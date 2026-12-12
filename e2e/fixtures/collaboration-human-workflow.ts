@@ -20,7 +20,7 @@ export function gapWorkflowObservations(issue: CollaborationIssue) {
   return { expected_collaboration_revision: issue.collaboration_revision, expected_lifecycle_epoch: issue.lifecycle_epoch,
     expected_participant_epoch: issue.write_context.participant_epoch, expected_account_epoch: issue.write_context.account_epoch };
 }
-export async function submitResultThroughUI(page: Page, issueId: string, result: string, basis: string) {
+export async function submitResultThroughUI(page: Page, issueId: string, result: string, basis: string, file?: { name: string; body: string }) {
   const action = page.getByRole("button", { name: "Submit result", exact: true }).or(page.getByRole("menuitem", { name: "Submit result", exact: true }));
   if (!await action.isVisible()) await revealCollaborationDisclosure(page, "More actions");
   const optionsPending = page.waitForResponse((response) => new URL(response.url()).pathname === `${gapIssuePath(issueId)}/status-options`
@@ -33,21 +33,31 @@ export async function submitResultThroughUI(page: Page, issueId: string, result:
   await form.getByLabel("Result", { exact: true }).fill(result);
   await form.getByLabel("Basis", { exact: true }).fill(basis);
   await selectWorkflowStatus(page, form, options.default_status, options.options);
+  let attachmentId: string | undefined;
+  if (file) {
+    const uploadPending = page.waitForResponse(response => new URL(response.url()).pathname === "/api/collaboration/attachments/drafts"
+      && response.request().method() === "POST");
+    await form.getByLabel("Attach files", { exact: true }).setInputFiles({ name: file.name, mimeType: "text/plain", buffer: Buffer.from(file.body) });
+    const uploadResponse = await uploadPending;
+    expect(uploadResponse.status()).toBe(201);
+    attachmentId = (await uploadResponse.json()).id;
+    await expect(form.getByRole("checkbox", { name: `Include ${file.name}`, exact: true })).toBeChecked();
+  }
   const pending = page.waitForResponse((response) => new URL(response.url()).pathname === `${gapIssuePath(issueId)}/acceptance-submissions`
     && response.request().method() === "POST");
   await form.getByRole("button", { name: "Submit result", exact: true }).click();
   const response = await pending;
   expect(response.status()).toBe(200);
   const input = response.request().postDataJSON();
-  expect(input).toMatchObject({ note: result, basis, attachment_ids: [], expected_status: options.default_status,
+  expect(input).toMatchObject({ note: result, basis, attachment_ids: attachmentId ? [attachmentId] : [], expected_status: options.default_status,
     status_options_version: options.status_options_version });
   const receipt: CollaborationOperation = await response.json();
   expect(receipt.code).toBe("acceptance_submitted");
   const submissionId = receipt.delivery_confirmation?.submission_id;
   expect(submissionId).toMatch(/^[0-9a-f-]{36}$/i);
-  expect(receipt.delivery_confirmation?.attachment_ids).toEqual([]);
+  expect(receipt.delivery_confirmation?.attachment_ids).toEqual(attachmentId ? [attachmentId] : []);
   await expect(form).toHaveCount(0);
-  return { submissionId: submissionId!, receipt, input };
+  return { submissionId: submissionId!, receipt, input, attachmentId };
 }
 export async function lifecycleThroughUI(page: Page, issueId: string, action: "complete" | "cancel" | "reopen", submissionId?: string) {
   if (action === "complete" && !submissionId) throw new Error("Acceptance must identify the exact submitted result");
@@ -135,6 +145,8 @@ export async function commentThroughUI(page: Page, issueId: string, marker: stri
   expect(response.status()).toBe(201);
   const receipt: CollaborationCommentReceipt = await response.json();
   expect(receipt.targets).toEqual([]);
-  await expect(form.getByText("Comment confirmed.", { exact: true })).toBeVisible();
+  const published = page.locator(`[id="comment-${receipt.comment_id}"]`);
+  await expect(published).toContainText(marker);
+  await expect(published).toBeVisible();
   return { marker, content: marker, requestId: response.request().headers()["idempotency-key"], receipt };
 }
