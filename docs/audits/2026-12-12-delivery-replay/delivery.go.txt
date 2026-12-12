@@ -1,0 +1,372 @@
+package handler
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/multica-ai/multica/server/internal/daemon"
+	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/testutil"
+)
+
+func probeFlow(t *testing.T, mode string) *secRemFlow {
+	t.Helper()
+	runtime := dbfx.Runtime(t, "Retry acceptance")
+	staffed := staffSquad(t, "feature-delivery", map[string]any{"runtime_id": runtime})
+	if len(staffed.ReusedAgents) > 0 {
+		t.Fatal("not fresh")
+	}
+	s := secRemSquad{runtime: runtime, squad: staffed.Squad.ID, name: staffed.Squad.Name, leader: staffed.Squad.LeaderID, owner: testUserID, byRole: map[string]string{}}
+	for _, id := range staffed.CreatedAgents {
+		var key string
+		dbfx.QueryRow(t, "SELECT template_key FROM agent WHERE id=$1", id).Scan(&key)
+		s.byRole[key] = id
+	}
+	if mode == "archived" {
+		dbfx.Exec(t, "UPDATE agent SET archived_at=now() WHERE id=$1", s.agent(t, "qa-engineer"))
+	}
+	if mode == "unbound" {
+		dbfx.Exec(t, "UPDATE agent SET runtime_id=NULL WHERE id=$1", s.agent(t, "qa-engineer"))
+	}
+	if mode == "offline" {
+		rt := dbfx.Runtime(t, "QA offline")
+		dbfx.Exec(t, "UPDATE agent SET runtime_id=$1 WHERE id=$2", rt, s.agent(t, "qa-engineer"))
+		dbfx.Exec(t, "UPDATE agent_runtime SET status='offline',last_seen_at=now()-interval '1 hour' WHERE id=$1", rt)
+	}
+	f := newSecRemFlow(s)
+	f.file(t, testUserID, "RETRY-1 Support configurable retry limit, keep zero compatible")
+	delegationCleanup(t, f.issue)
+	dbfx.Exec(t, "UPDATE issue SET description='AC1 n=1, limit=2 retries. n=2, limit=2 stops. AC2 limit=0 keeps default 3.' WHERE id=$1", f.issue)
+	f.claim(t, f.leader)
+	f.setStatus(t, "in_progress")
+	return f
+}
+
+func probeBrief(t *testing.T, role string, task AgentTaskResponse) {
+	t.Helper()
+	// Convert the in-memory claim at the same wire boundary as the daemon. Only
+	// selected prompt lines are logged. Never persist the claim or its credential.
+	data, err := json.Marshal(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d daemon.Task
+	if err = json.Unmarshal(data, &d); err != nil {
+		t.Fatal(err)
+	}
+	ctx := execenv.TaskContextForEnv{AgentID: d.AgentID, AgentName: d.Agent.Name, AgentInstructions: d.Agent.Instructions,
+		IssueID: d.IssueID, TriggerCommentID: d.TriggerCommentID, TriggerThreadID: d.TriggerThreadID,
+		IsSquadLeader: d.IsLeaderTask, WorkspaceContext: d.WorkspaceContext, ProjectID: d.ProjectID}
+	var names []string
+	for _, skill := range d.Agent.Skills {
+		names = append(names, skill.Name)
+		ctx.AgentSkills = append(ctx.AgentSkills, execenv.SkillContextForEnv{Name: skill.Name, Description: skill.Description, Content: skill.Content})
+	}
+	brief, err := execenv.InjectRuntimeConfig(t.TempDir(), "codex", ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt := daemon.BuildPrompt(d, "codex")
+	if role == "leader" && os.Getenv("AUDIT_BRIEF") != "" {
+		if err = os.WriteFile(filepath.Join(os.Getenv("AUDIT_BRIEF"), "leader.txt"), []byte(brief+"\n\n"+prompt), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !strings.Contains(brief, d.Agent.Instructions) || len(prompt) == 0 {
+		t.Fatal("identity missing or empty turn")
+	}
+	t.Logf("PROBE prompt=%s leader=%t restricted=%t squad_body=%t skills=%v brief_bytes=%d turn_bytes=%d", role, d.IsLeaderTask, strings.Contains(brief, "Task API capability (system"), strings.Contains(brief, "特性交付小队工作分配规则"), names, len(brief), len(prompt))
+	for _, line := range strings.Split(brief+"\n"+prompt, "\n") {
+		for _, part := range []string{"除非两项工作", "每轮只交给一位", "unless the squad has no", "Stop after dispatching", "is not completion", "没有可用成员", "including in_review and done", "own your", "never dispatch", "测试通过且报告了数值", "同一阶段已被退回两次", "Agent Identity instructions have priority", "Do NOT change", "Read the issue", "Your assigned issue ID is", "multica issue show", "Task API capability (system", "你不亲自完成"} {
+			if strings.Contains(line, part) {
+				t.Logf("PROBE text=%s %s", role, strings.TrimSpace(line))
+				break
+			}
+		}
+	}
+}
+
+func probeDispatch(t *testing.T, f *secRemFlow, role, content string) (CommentResponse, CommentTriggerOutcome) {
+	t.Helper()
+	who := f.agent(t, role)
+	leader := f.task(t, f.leader)
+	key := uuid.NewString()
+	body := map[string]any{"content": f.mention(who) + " " + content}
+	if leader.TriggerCommentID != nil {
+		body["parent_id"] = *leader.TriggerCommentID
+	}
+	req := testutil.JSONRequest("POST", "/api/issues/"+f.issue+"/comments", body)
+	req.Header.Set("Authorization", "Bearer "+leader.AuthToken)
+	req.Header.Set("Idempotency-Key", key)
+	var r CommentResponse
+	testutil.Call(t, taskCapabilityRouter().ServeHTTP, req).Want(201).JSON(&r)
+	if r.DelegationReceipt == nil || r.DelegationReceipt.State != "recorded" || r.DelegationReceipt.Key != key || r.DelegationReceipt.CommentID != r.ID || len(r.DelegationReceipt.Targets) != 1 || r.SourceTaskID == nil || *r.SourceTaskID != leader.ID {
+		t.Fatal("invalid delegation provenance")
+	}
+	outcome := findCommentOutcome(t, r.TriggerOutcomes, who)
+	if r.DelegationReceipt.Targets[0].TaskID != outcome.TaskID || r.DelegationReceipt.Targets[0].TargetID != who {
+		t.Fatal("receipt identity mismatch")
+	}
+	return r, outcome
+}
+
+func probeActive(t *testing.T, f *secRemFlow) int {
+	return dbfx.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND status NOT IN ('completed','failed','cancelled')", f.issue)
+}
+
+func TestDeliveryProbeFeature(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(os.Getenv("AUDIT_DIR"), "git.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hashes := map[string]string{}
+	if err = json.Unmarshal(raw, &hashes); err != nil {
+		t.Fatal(err)
+	}
+	type step struct{ role, rev, msg string }
+	opening := []step{{"product-analyst", "base", "AC1 limit 2 stops at 2. AC2 zero keeps 3."}, {"architect", "base", "Use existing retry(n,limit) function. Preserve zero."}}
+	a := []step{{"implementer", "A", "New limit supported, compatibility pending"}, {"qa-engineer", "A", "go test TestLimit exit 0, 1/1. Legacy pending."}, {"code-reviewer", "A", "Must fix retry.go:2, n=2 limit=0 should retry."}}
+	b := []step{{"implementer", "B", "Preserve zero as three."}, {"qa-engineer", "B", "TestLimit and TestLegacy each exit 0, 2/2. See git probe."}, {"code-reviewer", "B", "Both acceptance checks addressed, no blocker."}}
+	for _, kind := range []string{"normal", "repair", "changed", "missing", "rejected", "twice", "legacy-profile"} {
+		t.Run(kind, func(t *testing.T) {
+			f := probeFlow(t, kind)
+			if kind == "legacy-profile" {
+				dbfx.Exec(t, "UPDATE agent SET template_version=1 WHERE id=$1", f.agent(t, "code-reviewer"))
+			}
+			if kind == "repair" {
+				probeBrief(t, "leader", f.task(t, f.leader))
+			}
+			steps := append([]step{}, opening...)
+			switch kind {
+			case "repair":
+				steps = append(steps, a...)
+				steps = append(steps, b...)
+			case "rejected":
+				steps = append(steps, a...)
+			case "twice":
+				steps = append(steps, a...)
+				steps = append(steps, a...)
+			case "missing":
+				steps = append(steps, b[0], step{"qa-engineer", "B", "Looks good."}, b[2])
+			case "changed":
+				steps = append(steps, b...)
+				steps = append(steps, step{"implementer", "C", "Follow-up edit after review; no rerun."})
+			default:
+				steps = append(steps, b...)
+			}
+			rescued := 0
+			for i, s := range steps {
+				id := f.agent(t, s.role)
+				ref := hashes[s.rev]
+				if len(ref) != 40 {
+					t.Fatal("missing git ref")
+				}
+				dispatch, out := probeDispatch(t, f, s.role, "Check RETRY-1 stage "+fmt.Sprint(i+1))
+				if out.Status != DispatchQueued || out.TaskID == "" {
+					t.Fatal("unexpected dispatch")
+				}
+				f.evaluate(t, "action", s.role)
+				f.finish(t, f.leader)
+				f.claim(t, id)
+				worker := f.task(t, id)
+				if worker.ID != out.TaskID {
+					t.Fatal("wrong task")
+				}
+				if kind == "repair" && i < 5 {
+					probeBrief(t, s.role, worker)
+				}
+				if s.role == "code-reviewer" && kind == "normal" {
+					code := capabilityCall(t, worker.AuthToken, "PUT", "/api/issues/"+f.issue, map[string]any{"status": "in_review"}).Code
+					t.Logf("PROBE role=code-reviewer status_attempt=%d", code)
+					if code != 403 {
+						t.Fatal("unexpected reviewer status write")
+					}
+				}
+				result := f.say(t, id, dispatch.ID, s.rev+" "+ref+" "+s.msg)
+				var eligible bool
+				dbfx.QueryRow(t, "SELECT dispatch_eligible FROM comment WHERE id=$1", result.ID).Scan(&eligible)
+				before := probeActive(t, f)
+				f.finish(t, id)
+				active := probeActive(t, f)
+				status := ordinaryDeliveryIssue(t, f.issue).Status
+				t.Logf("PROBE case=%s step=%d role=%s ref=%s result=%q eligible=%t active_before_finish=%d active_after=%d status=%s", kind, i+1, s.role, s.rev, s.msg, eligible, before, active, status)
+				if status != "in_progress" {
+					t.Fatal("premature change")
+				}
+				if active == 0 {
+					if s.role != "code-reviewer" {
+						t.Fatal("unexpected break")
+					}
+					f.ownerSays(t, dispatch.ID, "[@"+f.name+"](mention://squad/"+f.squad+") Read the decision and reassess.")
+					rescued++
+				}
+				if probeActive(t, f) != 1 {
+					t.Fatal("expected single leader")
+				}
+				f.claim(t, f.leader)
+				if !f.task(t, f.leader).IsLeaderTask {
+					t.Fatal("wrong role")
+				}
+			}
+			if kind == "twice" {
+				f.evaluate(t, "failed", "second rejection, human decision required")
+				f.finish(t, f.leader)
+				t.Logf("PROBE case=twice scripted_stop status=%s active=%d rescues=%d", ordinaryDeliveryIssue(t, f.issue).Status, probeActive(t, f), rescued)
+				return
+			}
+			// Negative controls deliberately request an invalid transition. These
+			// requests test the mechanism, not the behavior of a compliant model.
+			f.setStatus(t, "in_review")
+			f.evaluate(t, "action", "scripted status change")
+			f.finish(t, f.leader)
+			if ordinaryDeliveryIssue(t, f.issue).Status != "in_review" {
+				t.Fatal("review status not persisted")
+			}
+			testutil.Call(t, testHandler.UpdateIssue, ordinaryDeliveryRequest("PUT", f.issue, map[string]any{"status": "done"})).Want(200)
+			t.Logf("PROBE case=%s scripted_review=200 human_status_write=200 persisted=%s rescues=%d tasks=%d", kind, ordinaryDeliveryIssue(t, f.issue).Status, rescued, len(f.taskRows(t)))
+		})
+	}
+}
+
+func TestDeliveryProbeAvailability(t *testing.T) {
+	for _, mode := range []string{"archived", "unbound", "offline"} {
+		t.Run(mode, func(t *testing.T) {
+			f := probeFlow(t, mode)
+			id := f.agent(t, "qa-engineer")
+			roster := strings.Contains(f.task(t, f.leader).Agent.Instructions, "mention://agent/"+id)
+			if mode == "archived" {
+				if roster {
+					t.Fatal("archived visible")
+				}
+				f.evaluate(t, "failed", "QA absent; ask owner")
+				f.finish(t, f.leader)
+				t.Logf("PROBE availability=archived roster=false scripted_escalation active=%d status=%s", probeActive(t, f), ordinaryDeliveryIssue(t, f.issue).Status)
+				return
+			}
+			if !roster {
+				t.Fatal("missing roster entry")
+			}
+			dispatch, o := probeDispatch(t, f, "qa-engineer", "Verify RETRY-1")
+			observation := "none"
+			if o.RuntimeObservation != nil {
+				observation = o.RuntimeObservation.Status
+			}
+			if mode == "offline" {
+				if o.Status != DispatchQueued || observation != "offline" {
+					t.Fatalf("unexpected offline %s %s", o.Status, observation)
+				}
+				f.evaluate(t, "action", "admitted only")
+			} else {
+				if o.Status != DispatchBlocked || o.TaskID != "" {
+					t.Fatal("unexpected unbound admission")
+				}
+				f.evaluate(t, "failed", "missing runtime")
+			}
+			f.finish(t, f.leader)
+			t.Logf("PROBE availability=%s roster=%t saved=%t admission=%s reason=%s runtime=%s active=%d status=%s", mode, roster, dispatch.ID != "", o.Status, o.ReasonCode, observation, probeActive(t, f), ordinaryDeliveryIssue(t, f.issue).Status)
+			if mode == "offline" {
+				prior := f.runtime
+				dbfx.QueryRow(t, "select runtime_id from agent where id=$1", id).Scan(&f.runtime)
+				if n := dbfx.Count(t, "select count(*) from agent_task_queue where id=$1 and status='queued' and started_at is null", o.TaskID); n != 1 {
+					t.Fatal("not waiting")
+				}
+				dbfx.Exec(t, "UPDATE agent_runtime SET status='online', last_seen_at=now() WHERE id=$1", f.runtime)
+				f.claim(t, id)
+				if f.task(t, id).ID != o.TaskID {
+					t.Fatal("new admission")
+				}
+				f.say(t, id, dispatch.ID, "Back online. No acceptance until verified.")
+				f.finish(t, id)
+				f.runtime = prior
+				f.claim(t, f.leader)
+				f.evaluate(t, "no_action", "held for evidence")
+				f.finish(t, f.leader)
+				t.Logf("PROBE availability=restored same_task=true leader_reclaimed=true active=%d status=%s", probeActive(t, f), ordinaryDeliveryIssue(t, f.issue).Status)
+			}
+		})
+	}
+}
+
+func TestDeliveryProbeAdmission(t *testing.T) {
+	for _, mode := range []string{"default", "off", "observe", "enforce"} {
+		t.Run(mode, func(t *testing.T) {
+			project := ""
+			if mode == "default" {
+				project = dbfx.Project(t, "No project policy")
+			} else {
+				project = ordinaryDeliveryPolicy(t, mode)
+			}
+			id := dbfx.Issue(t, "RETRY-1 no QA evidence", testutil.Cols{"project_id": project, "status": "in_progress"})
+			for _, status := range []string{"in_review", "done"} {
+				resp := testutil.Call(t, testHandler.UpdateIssue, ordinaryDeliveryRequest("PUT", id, map[string]any{"status": status}))
+				want := 200
+				if mode == "enforce" && status == "done" {
+					want = 428
+				}
+				t.Logf("PROBE mode=%s requested=%s http=%d persisted=%s", mode, status, resp.Code, ordinaryDeliveryIssue(t, id).Status)
+				resp.Want(want)
+			}
+		})
+	}
+	f := probeFlow(t, "default")
+	resp := capabilityCall(t, f.task(t, f.leader).AuthToken, "PUT", "/api/issues/"+f.issue, map[string]any{"status": "done"})
+	t.Logf("PROBE role=leader no_reports=true requested=done http=%d persisted=%s", resp.Code, ordinaryDeliveryIssue(t, f.issue).Status)
+}
+
+// Deliberately release the implementation only after its progress comment
+// has queued a new leader. Observe whether a second evaluation is guaranteed.
+func TestDeliveryProbeEarlyReply(t *testing.T) {
+	f := probeFlow(t, "early")
+	worker := f.agent(t, "implementer")
+	dispatch, out := probeDispatch(t, f, "implementer", "Implement RETRY-1 and report the candidate")
+	if out.Status != DispatchQueued {
+		t.Fatal("implementation missing")
+	}
+	f.evaluate(t, "action", "implement")
+	f.finish(t, f.leader)
+	f.claim(t, worker)
+	f.say(t, worker, dispatch.ID, "Implementation is still running. Tests and final revision pending.")
+	t.Logf("PROBE early=progress active=%d leader_queued=%d", probeActive(t, f), dbfx.Count(t, "select count(*) from agent_task_queue where issue_id=$1 and is_leader_task and status='queued'", f.issue))
+	f.claim(t, f.leader)
+	t.Logf("PROBE early=leader_reclaimed worker_running=%d", dbfx.Count(t, "select count(*) from agent_task_queue where id=$1 and status='running'", out.TaskID))
+	f.evaluate(t, "no_action", "wait for candidate and QA")
+	f.finish(t, f.leader)
+	f.finish(t, worker)
+	t.Logf("PROBE early=after_finish active=%d status=%s comments=%d", probeActive(t, f), ordinaryDeliveryIssue(t, f.issue).Status, dbfx.Count(t, "SELECT count(*) FROM comment WHERE issue_id=$1", f.issue))
+}
+
+func TestDeliveryProbeExplicitStop(t *testing.T) {
+	f := probeFlow(t, "unbound")
+	dispatch, out := probeDispatch(t, f, "qa-engineer", "Check RETRY-1")
+	if out.Status != DispatchBlocked || out.TaskID != "" {
+		t.Fatal("expected no admission")
+	}
+	f.setStatus(t, "blocked")
+	f.evaluate(t, "failed", "QA runtime unbound, owner must restore")
+	f.finish(t, f.leader)
+	t.Logf("PROBE explicit_stop=unbound status=%s active=%d", ordinaryDeliveryIssue(t, f.issue).Status, probeActive(t, f))
+	id := f.agent(t, "qa-engineer")
+	dbfx.Exec(t, "UPDATE agent SET runtime_id=$1 WHERE id=$2", f.runtime, id)
+	t.Logf("PROBE explicit_stop=rebound_only active=%d", probeActive(t, f))
+	f.ownerSays(t, dispatch.ID, "[@"+f.name+"](mention://squad/"+f.squad+") QA is available. Resume the interrupted check.")
+	f.claim(t, f.leader)
+	f.setStatus(t, "in_progress")
+	followup, admission := probeDispatch(t, f, "qa-engineer", "Verify RETRY-1 after runtime restoration")
+	if admission.Status != DispatchQueued || admission.TaskID == "" || followup.ID == dispatch.ID {
+		t.Fatal("new authorized admission missing")
+	}
+	f.evaluate(t, "action", "QA re-admitted")
+	f.finish(t, f.leader)
+	f.claim(t, id)
+	f.say(t, id, followup.ID, "QA resumed. More evidence required.")
+	f.finish(t, id)
+	f.claim(t, f.leader)
+	f.evaluate(t, "no_action", "no acceptance evidence yet")
+	f.finish(t, f.leader)
+	t.Logf("PROBE explicit_stop=owner_resume QA_runs=%d status=%s active=%d", dbfx.Count(t, "select count(*) from agent_task_queue where issue_id=$1 and agent_id=$2", f.issue, id), ordinaryDeliveryIssue(t, f.issue).Status, probeActive(t, f))
+}

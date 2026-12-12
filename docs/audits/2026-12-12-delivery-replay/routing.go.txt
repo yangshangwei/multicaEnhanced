@@ -1,0 +1,86 @@
+package handler
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/multica-ai/multica/server/internal/service"
+)
+
+func TestAuditRouting(t *testing.T) {
+	for _, squad := range service.SquadTemplates() {
+		t.Run(squad.Key, func(t *testing.T) {
+			runtime := dbfx.Runtime(t, "Prompt audit fixture")
+			staffed := staffSquad(t, squad.Key, map[string]any{"runtime_id": runtime})
+			if len(staffed.ReusedAgents) > 0 {
+				t.Fatalf("expected new roster")
+			}
+			s := secRemSquad{runtime: runtime, squad: staffed.Squad.ID, name: staffed.Squad.Name, leader: staffed.Squad.LeaderID, owner: testUserID, byRole: map[string]string{}}
+			for _, id := range staffed.CreatedAgents {
+				var key string
+				dbfx.QueryRow(t, "SELECT template_key FROM agent WHERE id=$1", id).Scan(&key)
+				s.byRole[key] = id
+			}
+			for _, member := range squad.Members {
+				t.Run(member.TemplateKey, func(t *testing.T) {
+					f := newSecRemFlow(s)
+					f.file(t, testUserID, "Synthetic routing probe")
+					f.claim(t, f.leader)
+					leader := f.task(t, f.leader)
+					own, _ := service.AgentRoleTemplateByKey(squad.LeaderTemplateKey)
+					if !leader.IsLeaderTask || leader.Agent == nil || !strings.Contains(leader.Agent.Instructions, own.Instructions()) || !strings.Contains(leader.Agent.Instructions, squad.Instructions()) || !strings.Contains(leader.Agent.Instructions, "## Squad Operating Protocol") {
+						t.Fatal("missing leader instructions")
+					}
+					f.setStatus(t, "in_progress")
+					who := f.agent(t, member.TemplateKey)
+					dispatch := f.say(t, f.leader, "", f.mention(who)+" 请对固定样例回报结果。")
+					if len(dispatch.TriggerOutcomes) != 1 || dispatch.TriggerOutcomes[0].Status != DispatchQueued {
+						t.Fatal("delegation was not queued")
+					}
+					f.evaluate(t, "action", "synthetic dispatch")
+					f.finish(t, f.leader)
+					f.claim(t, who)
+					w := f.task(t, who)
+					role, _ := service.AgentRoleTemplateByKey(member.TemplateKey)
+					if w.IsLeaderTask || w.Agent == nil || !strings.Contains(w.Agent.Instructions, role.Instructions()) || strings.Contains(w.Agent.Instructions, squad.Instructions()) {
+						t.Fatal("unexpected worker instructions")
+					}
+					queued := func() int {
+						return dbfx.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND is_leader_task AND squad_id=$3 AND status='queued'", f.issue, f.leader, f.squad)
+					}
+					before := queued()
+					result := f.say(t, who, dispatch.ID, "固定样例 A，检查已结束，结果已记录。")
+					var eligible bool
+					dbfx.QueryRow(t, "SELECT dispatch_eligible FROM comment WHERE id=$1", result.ID).Scan(&eligible)
+					afterComment := queued()
+					f.finish(t, who)
+					afterCompletion := queued()
+					var status string
+					dbfx.QueryRow(t, "SELECT status FROM issue WHERE id=$1", f.issue).Scan(&status)
+					t.Logf("AUDIT %s %d %s %d %t %d %d %d %s", squad.Key, squad.Version, member.TemplateKey, role.Version, eligible, before, afterComment, afterCompletion, status)
+					if before != 0 || afterCompletion > 1 || status != "in_progress" {
+						t.Fatal("unexpected control state")
+					}
+					if afterCompletion == 0 {
+						if n := dbfx.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND status NOT IN ('completed','failed','cancelled')", f.issue); n != 0 {
+							t.Fatalf("nonterminal tasks at rest: %d", n)
+						}
+						f.ownerSays(t, dispatch.ID, "[@"+f.name+"](mention://squad/"+f.squad+") 请核对已有结果并决定下一步。")
+						t.Logf("RECOVERY %s %s %d", squad.Key, member.TemplateKey, queued())
+						if queued() != 1 {
+							t.Fatal("owner mention did not queue exactly one leader")
+						}
+					}
+					if queued() == 1 {
+						f.claim(t, f.leader)
+						if !f.task(t, f.leader).IsLeaderTask {
+							t.Fatal("return was not a leader task")
+						}
+						f.evaluate(t, "no_action", "routing probe ends")
+						f.finish(t, f.leader)
+					}
+				})
+			}
+		})
+	}
+}

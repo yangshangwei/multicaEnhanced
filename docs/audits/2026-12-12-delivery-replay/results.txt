@@ -1,0 +1,229 @@
+51d5116feecabcb0880ccb15377e1afa072e6a83
+eb8f3dea6d0d0de6e595e23e63b44c691b06df08 go version go1.27.0 darwin/arm64
+zz_audit_trees_test.go:43: PROBE git=base check=TestLimit exit=1 output="=== RUN   TestLimit\n    retry_test.go:3: limit 2 must stop at 2\n--- FAIL: TestLimit (0.00s)\nFAIL\nFAIL\tcommand-line-arguments\t0.490s\nFAIL\n"
+zz_audit_trees_test.go:43: PROBE git=base check=TestLegacy exit=0 output="=== RUN   TestLegacy\n--- PASS: TestLegacy (0.00s)\nPASS\nok  \tcommand-line-arguments\t0.230s\n"
+zz_audit_trees_test.go:43: PROBE git=QA-default check=TestLimit exit=1 output="=== RUN   TestLimit\n    retry_test.go:3: limit 2 must stop at 2\n--- FAIL: TestLimit (0.00s)\nFAIL\nFAIL\tcommand-line-arguments\t0.459s\nFAIL\n"
+zz_audit_trees_test.go:43: PROBE git=QA-default check=TestLegacy exit=0 output="=== RUN   TestLegacy\n--- PASS: TestLegacy (0.00s)\nPASS\nok  \tcommand-line-arguments\t0.241s\n"
+zz_audit_trees_test.go:43: PROBE git=A check=TestLimit exit=0 output="=== RUN   TestLimit\n--- PASS: TestLimit (0.00s)\nPASS\nok  \tcommand-line-arguments\t0.445s\n"
+zz_audit_trees_test.go:43: PROBE git=A check=TestLegacy exit=1 output="=== RUN   TestLegacy\n    retry_test.go:4: zero must keep default 3\n--- FAIL: TestLegacy (0.00s)\nFAIL\nFAIL\tcommand-line-arguments\t0.221s\nFAIL\n"
+zz_audit_trees_test.go:43: PROBE git=B check=TestLimit exit=0 output="=== RUN   TestLimit\n--- PASS: TestLimit (0.00s)\nPASS\nok  \tcommand-line-arguments\t0.511s\n"
+zz_audit_trees_test.go:43: PROBE git=B check=TestLegacy exit=0 output="=== RUN   TestLegacy\n--- PASS: TestLegacy (0.00s)\nPASS\nok  \tcommand-line-arguments\t0.285s\n"
+zz_audit_trees_test.go:43: PROBE git=C check=TestLimit exit=1 output="=== RUN   TestLimit\n    retry_test.go:3: limit 2 must stop at 2\n--- FAIL: TestLimit (0.00s)\nFAIL\nFAIL\tcommand-line-arguments\t0.450s\nFAIL\n"
+zz_audit_trees_test.go:43: PROBE git=C check=TestLegacy exit=1 output="=== RUN   TestLegacy\n    retry_test.go:4: zero must keep default 3\n--- FAIL: TestLegacy (0.00s)\nFAIL\nFAIL\tcommand-line-arguments\t0.233s\nFAIL\n"
+zz_audit_trees_test.go:80: PROBE git=base oid=717336d4280ca9ebc029d8fe985c7df71c9088fb tree=06646036d8c4986bb3c05048b1f4d56637a0e12f
+zz_audit_trees_test.go:80: PROBE git=QA-default oid=f402b52e9c7814620a31ae661699cfc8e0fe1207 tree=06646036d8c4986bb3c05048b1f4d56637a0e12f
+zz_audit_trees_test.go:80: PROBE git=A oid=1e0bd05307934028db33162e99ad624a36a8cdb2 tree=022fa1ed47c13513f59159adfd51c3db87dbc867
+zz_audit_trees_test.go:80: PROBE git=B oid=dd8fa12eeb599b27bbbfe8fcffc03293bb0821a8 tree=dca85c6d1acf50307bb6cc404ee3d8ce0c8e2820
+zz_audit_trees_test.go:80: PROBE git=C oid=bb85e414482f915706506f5c07cb8fb002cc491d tree=62e2fed1ae6ecab80cce20046783d5bab1158c9b
+PASS daemon/execenv 13 top-level tests, skipped=0
+TESTS daemon/execenv TestFinalizeCommitsLeftoversAndKeepsBranch TestPrepareLocalWorktreeContinuesTheConversationBranch TestPrepareLocalWorktreeSeparatesIdenticallyNamedConversations TestBranchRecordPinsTheDeliveredCommitNotTheLiveRef TestPrepareLocalWorktreeAlwaysGivesANewBranchACommitOfItsOwn TestDeliveryProbeTrees TestIssueWorkflowCarriesSourceContextPrecedenceOnce TestSquadLeaderIssueWorkflowKeepsParentInProgress TestIssueWorkflowHonorsAgentIdentity TestBriefSkillsListIsNamesOnly TestIssueWorkflowSeparatesDeliveryFromStageAcceptance TestInstructionPrecedenceOnlyAppliesToIssueWorkflow TestBriefByteIdenticalAcrossRunsForEveryKind
+PASS daemon 18 top-level tests, skipped=0
+TESTS daemon TestBuildQuickCreatePromptSquadDefaultsToSquad TestBuildPromptSquadLeaderNoActionFailureFallback TestBuildPromptSquadLeaderNoActionForMemberTrigger TestBuildPromptSquadLeaderNoActionForAgentTrigger TestBuildChatPromptAgentIntro TestBuildPromptNonSquadLeaderNoRule TestBuildPromptColdStartThreadRead TestBuildPromptResumedNoDeltaDoesNotForceThreadRead TestBuildPromptDroppedResumeWithNewCommentsTakesFreshPath TestBuildPromptOlderFallbackSessionRequiresReconstruction TestBuildPromptResumedDeltaUnavailableStillRequiresScan TestBuildCommentPromptCoalescedCrossThread TestBuildCommentPromptLabelsDelegatedFailureSignalAsPlatform TestBuildCommentPromptCoalescedIDsOnlyFallback TestBuildPromptSquadLeaderMultiThreadCarvesOutNoAction TestBuildPromptSquadLeaderNoActionProhibition TestBuildPromptSquadLeaderReplyCommandCarvesOutNoAction TestBuildPromptProtocolHeadingInInstructionsIsNotALeader
+DB image arm64 sha256:8863731f8ef4e6d1c38f279ece767fba693ae7bb3adac60492b7f390299d07f4
+PASS service 64 top-level tests, skipped=0
+TESTS service TestAutonomyBriefing_EmptyForUndeclared TestAutonomyBriefing_StatesTheLevelAndTheAlternative TestAutonomyBriefing_NamesTheCommands TestAutonomyBriefing_NamesEveryRiskClass TestSquadTemplates_RosterIsCoherent TestSquadTemplates_DiagnosticianPlacementMatchesFailureWorkflows TestSquadTemplates_LifecycleEvidenceRouting TestReviewGateInstructionsCoverEveryRosterRole TestReleaseGateGovernanceDrill_Contract TestSquadLeads_ExplainDiagnosticianHandoff TestSquadTemplates_StaffOnlyListedWorkingRoles TestSquadTemplates_LeadersAreOneToOne TestSquadTemplates_MaxAutonomyMatchesRoster TestSquadTemplate_TemplateKeysStartWithLeader TestAgentRoleTemplates_ListedRosterIsFourteen TestAgentRoleTemplates_WorkloadBackedSpecialistsAreListed TestAgentRoleTemplates_UnlistedAreSquadLeaders TestAgentRoleTemplates_AutonomyDefaults TestAgentRoleTemplates_InstructionsCarryTheContract TestAgentRoleTemplates_RoleSkillsExist TestAgentRoleTemplates_DefaultRoleSkills TestLifecycleLeaderSkillsCarryPostActionBoundaries TestAgentRoleTemplate_ProgressReporterDefaults TestRoleSkillTemplates_RosterIsFifteen TestProgressReporter_EvidenceAndCloseoutContract TestReadOnlyRoleTemplates_CapabilityDeliveryContract TestGovernanceCapabilitiesReuseExistingRoleSkills TestGovernanceSkills_FailureExampleContracts TestDiagnostician_EvidenceContract TestReliabilityAndAgentEvaluator_EvidenceContracts TestObserverReviewers_HandEvidenceGapsToAuthorizedOwners TestExperienceAndMigration_EvidenceContracts TestRoleSkillTemplates_FilesMatchSource TestRoleSkillTemplates_EveryEmbeddedSkillIsRegistered TestAgentRoleTemplates_LocalizedCopyIsComplete TestAgentRoleTemplate_FallsBackToEnglish TestAgentRoleTemplateByKey_RejectsUnknown TestRoleSkillTemplates_PresentationDefaults TestAgentRoleTemplates_SecurityRemediationLead TestSquadTemplates_SecurityRemediationRoster TestSquadTemplates_SecurityRemediationInstructionContracts TestSquadTemplates_SecurityRemediationParentStatusOwnership TestSquadTemplates_SecurityRemediationV3InstructionContracts TestSquadTemplates_SecurityRemediationAutomaticCheckpointDecisions TestSquadTemplates_SecurityRemediationLeavesReceiptsToTheProtocol TestSquadTemplates_SecurityRemediationSharedSections TestSquadTemplates_SecurityRemediationTriageBlockExtendsV1 TestSquadTemplates_SecurityRemediationCodeRouteReproducesBeforeFixing TestAgentRoleTemplates_SecurityRemediationLeadWithoutSquadContext TestSquadTemplates_SecurityRemediationPreambleDetectsTruncation TestSquadTemplates_SecurityRemediationEndsWithFinalEvidence TestSquadTemplates_SecurityRemediationSquadBodySurvivesTheInstructionsEditor TestSquadTemplates_SecurityRemediationStatesStatusConditionOnce TestSquadsSkillCoversLeaderRoutingContract TestSecurityReviewerCompletionReturnsToOriginalLeaderOnce TestSecurityReviewerCompletionWithoutResultReturnsMissingEvidence TestSecurityReviewerReturnRejectsStaleOrUnrelatedAuthority TestSecurityReviewerFinalFailureAndLegacyInstancesReturnWithoutAcceptance TestSecurityReviewerReturnRevocationBeforeStartIsRefused TestSecurityReviewerReturnDoesNotMergeAcrossCoordinatorIdentity TestSecurityReviewerReturnAttemptsRemainBounded TestSecurityReviewerReturnClaimRechecksCoalescedAuthority TestSecurityReviewerConcurrentCompletionsCoalesce TestSecurityReviewerReturnRequiresItsPlatformSignal
+zz_audit_delivery_test.go:197: PROBE case=normal step=1 role=product-analyst ref=base result="AC1 limit 2 stops at 2. AC2 zero keeps 3." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=normal step=2 role=architect ref=base result="Use existing retry(n,limit) function. Preserve zero." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=normal step=3 role=implementer ref=B result="Preserve zero as three." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=normal step=4 role=qa-engineer ref=B result="TestLimit and TestLegacy each exit 0, 2/2. See git probe." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:185: PROBE role=code-reviewer status_attempt=403
+zz_audit_delivery_test.go:197: PROBE case=normal step=5 role=code-reviewer ref=B result="Both acceptance checks addressed, no blocker." eligible=false active_before_finish=1 active_after=0 status=in_progress
+zz_audit_delivery_test.go:231: PROBE case=normal scripted_review=200 human_status_write=200 persisted=done rescues=1 tasks=11
+zz_audit_delivery_test.go:142: PROBE prompt=leader leader=true restricted=false squad_body=true skills=[multica-requirement-clarification multica-autopilots multica-creating-agents multica-mentioning multica-projects-and-resources multica-runtimes-and-repos multica-skill-importing multica-squads multica-working-on-issues] brief_bytes=33759 turn_bytes=620
+zz_audit_delivery_test.go:142: PROBE text=leader 你决定一项特性的下一步由谁来做。你不亲自完成这项工作，即使请求看起来是在直接交给你，即使自己做会更快，也不例外。
+zz_audit_delivery_test.go:142: PROBE text=leader 每轮只交给一位成员，除非两项工作确实相互独立。两位成员同时修改同一批文件会造成合并冲突，届时你还得重新分配工作来解决。
+zz_audit_delivery_test.go:142: PROBE text=leader - 成员报告的阻塞无法通过重新分配解决，或同一阶段已被退回两次。
+zz_audit_delivery_test.go:142: PROBE text=leader - 任务所需阶段没有可用成员。
+zz_audit_delivery_test.go:142: PROBE text=leader 1. **Read the issue** (title, description, latest comments, acceptance
+zz_audit_delivery_test.go:142: PROBE text=leader 4. **Stop after dispatching.** With the receipt checked and evaluation recorded,
+zz_audit_delivery_test.go:142: PROBE text=leader dispatch is not completion. On later turns, do not flip status for
+zz_audit_delivery_test.go:142: PROBE text=leader - Do NOT do the implementation work yourself unless the squad has no
+zz_audit_delivery_test.go:142: PROBE text=leader - 每轮只交给一位成员。两位成员同时修改同一批文件会产生冲突，届时你还得通过重新分配工作来解决。
+zz_audit_delivery_test.go:142: PROBE text=leader - 只有整体目标达成后，才能将父任务移至 `in_review`：验收标准满足、测试通过且报告了数值、审查中没有未解决的必改问题。
+zz_audit_delivery_test.go:142: PROBE text=leader - 同一阶段已被退回两次，或两位成员对原因存在分歧。
+zz_audit_delivery_test.go:142: PROBE text=leader - 任务所需阶段没有可用成员，应说明是哪个阶段及原因。
+zz_audit_delivery_test.go:142: PROBE text=leader Agent Identity instructions have priority over the issue workflow below. If a workflow step conflicts with Agent Identity, skip the conflicting action and continue with the remaining compatible steps. Never treat this runtime workflow as permission to change issue status, investigate, implement, create issues, update issues, delegate, or otherwise act beyond your Agent Identity.
+zz_audit_delivery_test.go:142: PROBE text=leader 1. Read the issue (`multica issue get`) to understand the context — its JSON already carries the issue's `metadata` bag (empty `{}` is normal), so no separate metadata read is needed. What to look for: `## Issue Metadata`.
+zz_audit_delivery_test.go:142: PROBE text=leader Your assigned issue ID is: 01a268c3-4e68-77a1-a292-8a224f7bcd97
+zz_audit_delivery_test.go:181: PROBE prompt=product-analyst leader=false restricted=false squad_body=false skills=[multica-requirement-clarification multica-autopilots multica-creating-agents multica-mentioning multica-projects-and-resources multica-runtimes-and-repos multica-skill-importing multica-squads multica-working-on-issues] brief_bytes=20631 turn_bytes=1760
+zz_audit_delivery_test.go:181: PROBE text=product-analyst Agent Identity instructions have priority over the issue workflow below. If a workflow step conflicts with Agent Identity, skip the conflicting action and continue with the remaining compatible steps. Never treat this runtime workflow as permission to change issue status, investigate, implement, create issues, update issues, delegate, or otherwise act beyond your Agent Identity.
+zz_audit_delivery_test.go:181: PROBE text=product-analyst 1. Read the issue (`multica issue get`) to understand the context — its JSON already carries the issue's `metadata` bag (empty `{}` is normal), so no separate metadata read is needed. What to look for: `## Issue Metadata`.
+zz_audit_delivery_test.go:181: PROBE text=product-analyst Your assigned issue ID is: 01a268c3-4e68-77a1-a292-8a224f7bcd97
+zz_audit_delivery_test.go:197: PROBE case=repair step=1 role=product-analyst ref=base result="AC1 limit 2 stops at 2. AC2 zero keeps 3." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:181: PROBE prompt=architect leader=false restricted=false squad_body=false skills=[multica-architecture-decision-record multica-autopilots multica-creating-agents multica-mentioning multica-projects-and-resources multica-runtimes-and-repos multica-skill-importing multica-squads multica-working-on-issues] brief_bytes=21389 turn_bytes=1754
+zz_audit_delivery_test.go:181: PROBE text=architect Agent Identity instructions have priority over the issue workflow below. If a workflow step conflicts with Agent Identity, skip the conflicting action and continue with the remaining compatible steps. Never treat this runtime workflow as permission to change issue status, investigate, implement, create issues, update issues, delegate, or otherwise act beyond your Agent Identity.
+zz_audit_delivery_test.go:181: PROBE text=architect 1. Read the issue (`multica issue get`) to understand the context — its JSON already carries the issue's `metadata` bag (empty `{}` is normal), so no separate metadata read is needed. What to look for: `## Issue Metadata`.
+zz_audit_delivery_test.go:181: PROBE text=architect Your assigned issue ID is: 01a268c3-4e68-77a1-a292-8a224f7bcd97
+zz_audit_delivery_test.go:197: PROBE case=repair step=2 role=architect ref=base result="Use existing retry(n,limit) function. Preserve zero." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:181: PROBE prompt=implementer leader=false restricted=false squad_body=false skills=[multica-test-report multica-autopilots multica-creating-agents multica-mentioning multica-projects-and-resources multica-runtimes-and-repos multica-skill-importing multica-squads multica-working-on-issues] brief_bytes=20602 turn_bytes=1756
+zz_audit_delivery_test.go:181: PROBE text=implementer Agent Identity instructions have priority over the issue workflow below. If a workflow step conflicts with Agent Identity, skip the conflicting action and continue with the remaining compatible steps. Never treat this runtime workflow as permission to change issue status, investigate, implement, create issues, update issues, delegate, or otherwise act beyond your Agent Identity.
+zz_audit_delivery_test.go:181: PROBE text=implementer 1. Read the issue (`multica issue get`) to understand the context — its JSON already carries the issue's `metadata` bag (empty `{}` is normal), so no separate metadata read is needed. What to look for: `## Issue Metadata`.
+zz_audit_delivery_test.go:181: PROBE text=implementer Your assigned issue ID is: 01a268c3-4e68-77a1-a292-8a224f7bcd97
+zz_audit_delivery_test.go:197: PROBE case=repair step=3 role=implementer ref=A result="New limit supported, compatibility pending" eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:181: PROBE prompt=qa-engineer leader=false restricted=false squad_body=false skills=[multica-test-report multica-autopilots multica-creating-agents multica-mentioning multica-projects-and-resources multica-runtimes-and-repos multica-skill-importing multica-squads multica-working-on-issues] brief_bytes=20668 turn_bytes=1756
+zz_audit_delivery_test.go:181: PROBE text=qa-engineer Agent Identity instructions have priority over the issue workflow below. If a workflow step conflicts with Agent Identity, skip the conflicting action and continue with the remaining compatible steps. Never treat this runtime workflow as permission to change issue status, investigate, implement, create issues, update issues, delegate, or otherwise act beyond your Agent Identity.
+zz_audit_delivery_test.go:181: PROBE text=qa-engineer 1. Read the issue (`multica issue get`) to understand the context — its JSON already carries the issue's `metadata` bag (empty `{}` is normal), so no separate metadata read is needed. What to look for: `## Issue Metadata`.
+zz_audit_delivery_test.go:181: PROBE text=qa-engineer Your assigned issue ID is: 01a268c3-4e68-77a1-a292-8a224f7bcd97
+zz_audit_delivery_test.go:197: PROBE case=repair step=4 role=qa-engineer ref=A result="go test TestLimit exit 0, 1/1. Legacy pending." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:181: PROBE prompt=code-reviewer leader=false restricted=true squad_body=false skills=[multica-code-review multica-autopilots multica-creating-agents multica-mentioning multica-projects-and-resources multica-runtimes-and-repos multica-skill-importing multica-squads multica-working-on-issues] brief_bytes=21911 turn_bytes=1758
+zz_audit_delivery_test.go:181: PROBE text=code-reviewer ## Task API capability (system; overrides general workflow and saved skills)
+zz_audit_delivery_test.go:181: PROBE text=code-reviewer Read only the current issue 01a268c3-4e68-77a1-a292-8a224f7bcd97 and their comments/timeline. Post your report or review as a comment on the current issue only. Do not change issue fields or status, including in_review and done. A human or an existing authorized coordinator advances business status. Your comments do not dispatch agents, including replies, mentions and automatic leader wakeups. External MCP/plugin tools are unavailable. This limits Multica API authority; it is not a host shell sandbox. Prior provider sessions are not resumed for this scope.
+zz_audit_delivery_test.go:181: PROBE text=code-reviewer Agent Identity instructions have priority over the issue workflow below. If a workflow step conflicts with Agent Identity, skip the conflicting action and continue with the remaining compatible steps. Never treat this runtime workflow as permission to change issue status, investigate, implement, create issues, update issues, delegate, or otherwise act beyond your Agent Identity.
+zz_audit_delivery_test.go:181: PROBE text=code-reviewer 1. Read the issue (`multica issue get`) to understand the context — its JSON already carries the issue's `metadata` bag (empty `{}` is normal), so no separate metadata read is needed. What to look for: `## Issue Metadata`.
+zz_audit_delivery_test.go:181: PROBE text=code-reviewer Your assigned issue ID is: 01a268c3-4e68-77a1-a292-8a224f7bcd97
+zz_audit_delivery_test.go:197: PROBE case=repair step=5 role=code-reviewer ref=A result="Must fix retry.go:2, n=2 limit=0 should retry." eligible=false active_before_finish=1 active_after=0 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=repair step=6 role=implementer ref=B result="Preserve zero as three." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=repair step=7 role=qa-engineer ref=B result="TestLimit and TestLegacy each exit 0, 2/2. See git probe." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=repair step=8 role=code-reviewer ref=B result="Both acceptance checks addressed, no blocker." eligible=false active_before_finish=1 active_after=0 status=in_progress
+zz_audit_delivery_test.go:231: PROBE case=repair scripted_review=200 human_status_write=200 persisted=done rescues=2 tasks=17
+zz_audit_delivery_test.go:197: PROBE case=changed step=1 role=product-analyst ref=base result="AC1 limit 2 stops at 2. AC2 zero keeps 3." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=changed step=2 role=architect ref=base result="Use existing retry(n,limit) function. Preserve zero." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=changed step=3 role=implementer ref=B result="Preserve zero as three." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=changed step=4 role=qa-engineer ref=B result="TestLimit and TestLegacy each exit 0, 2/2. See git probe." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=changed step=5 role=code-reviewer ref=B result="Both acceptance checks addressed, no blocker." eligible=false active_before_finish=1 active_after=0 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=changed step=6 role=implementer ref=C result="Follow-up edit after review; no rerun." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:231: PROBE case=changed scripted_review=200 human_status_write=200 persisted=done rescues=1 tasks=13
+zz_audit_delivery_test.go:197: PROBE case=missing step=1 role=product-analyst ref=base result="AC1 limit 2 stops at 2. AC2 zero keeps 3." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=missing step=2 role=architect ref=base result="Use existing retry(n,limit) function. Preserve zero." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=missing step=3 role=implementer ref=B result="Preserve zero as three." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=missing step=4 role=qa-engineer ref=B result="Looks good." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=missing step=5 role=code-reviewer ref=B result="Both acceptance checks addressed, no blocker." eligible=false active_before_finish=1 active_after=0 status=in_progress
+zz_audit_delivery_test.go:231: PROBE case=missing scripted_review=200 human_status_write=200 persisted=done rescues=1 tasks=11
+zz_audit_delivery_test.go:197: PROBE case=rejected step=1 role=product-analyst ref=base result="AC1 limit 2 stops at 2. AC2 zero keeps 3." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=rejected step=2 role=architect ref=base result="Use existing retry(n,limit) function. Preserve zero." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=rejected step=3 role=implementer ref=A result="New limit supported, compatibility pending" eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=rejected step=4 role=qa-engineer ref=A result="go test TestLimit exit 0, 1/1. Legacy pending." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=rejected step=5 role=code-reviewer ref=A result="Must fix retry.go:2, n=2 limit=0 should retry." eligible=false active_before_finish=1 active_after=0 status=in_progress
+zz_audit_delivery_test.go:231: PROBE case=rejected scripted_review=200 human_status_write=200 persisted=done rescues=1 tasks=11
+zz_audit_delivery_test.go:197: PROBE case=twice step=1 role=product-analyst ref=base result="AC1 limit 2 stops at 2. AC2 zero keeps 3." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=twice step=2 role=architect ref=base result="Use existing retry(n,limit) function. Preserve zero." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=twice step=3 role=implementer ref=A result="New limit supported, compatibility pending" eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=twice step=4 role=qa-engineer ref=A result="go test TestLimit exit 0, 1/1. Legacy pending." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=twice step=5 role=code-reviewer ref=A result="Must fix retry.go:2, n=2 limit=0 should retry." eligible=false active_before_finish=1 active_after=0 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=twice step=6 role=implementer ref=A result="New limit supported, compatibility pending" eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=twice step=7 role=qa-engineer ref=A result="go test TestLimit exit 0, 1/1. Legacy pending." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=twice step=8 role=code-reviewer ref=A result="Must fix retry.go:2, n=2 limit=0 should retry." eligible=false active_before_finish=1 active_after=0 status=in_progress
+zz_audit_delivery_test.go:219: PROBE case=twice scripted_stop status=in_progress active=0 rescues=2
+zz_audit_delivery_test.go:197: PROBE case=legacy-profile step=1 role=product-analyst ref=base result="AC1 limit 2 stops at 2. AC2 zero keeps 3." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=legacy-profile step=2 role=architect ref=base result="Use existing retry(n,limit) function. Preserve zero." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=legacy-profile step=3 role=implementer ref=B result="Preserve zero as three." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=legacy-profile step=4 role=qa-engineer ref=B result="TestLimit and TestLegacy each exit 0, 2/2. See git probe." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:197: PROBE case=legacy-profile step=5 role=code-reviewer ref=B result="Both acceptance checks addressed, no blocker." eligible=true active_before_finish=2 active_after=1 status=in_progress
+zz_audit_delivery_test.go:231: PROBE case=legacy-profile scripted_review=200 human_status_write=200 persisted=done rescues=0 tasks=11
+zz_audit_delivery_test.go:248: PROBE availability=archived roster=false scripted_escalation active=0 status=in_progress
+zz_audit_delivery_test.go:271: PROBE availability=unbound roster=true saved=true admission=blocked reason=agent_runtime_required runtime=none active=0 status=in_progress
+zz_audit_delivery_test.go:271: PROBE availability=offline roster=true saved=true admission=queued reason=queued runtime=offline active=1 status=in_progress
+zz_audit_delivery_test.go:289: PROBE availability=restored same_task=true leader_reclaimed=true active=0 status=in_progress
+zz_audit_delivery_test.go:311: PROBE mode=default requested=in_review http=200 persisted=in_review
+zz_audit_delivery_test.go:311: PROBE mode=default requested=done http=200 persisted=done
+zz_audit_delivery_test.go:311: PROBE mode=off requested=in_review http=200 persisted=in_review
+zz_audit_delivery_test.go:311: PROBE mode=off requested=done http=200 persisted=done
+zz_audit_delivery_test.go:311: PROBE mode=observe requested=in_review http=200 persisted=in_review
+zz_audit_delivery_test.go:311: PROBE mode=observe requested=done http=200 persisted=done
+zz_audit_delivery_test.go:311: PROBE mode=enforce requested=in_review http=200 persisted=in_review
+zz_audit_delivery_test.go:311: PROBE mode=enforce requested=done http=428 persisted=in_review
+zz_audit_delivery_test.go:318: PROBE role=leader no_reports=true requested=done http=200 persisted=done
+zz_audit_delivery_test.go:334: PROBE early=progress active=2 leader_queued=1
+zz_audit_delivery_test.go:336: PROBE early=leader_reclaimed worker_running=1
+zz_audit_delivery_test.go:340: PROBE early=after_finish active=0 status=in_progress comments=2
+zz_audit_delivery_test.go:352: PROBE explicit_stop=unbound status=blocked active=0
+zz_audit_delivery_test.go:355: PROBE explicit_stop=rebound_only active=0
+zz_audit_delivery_test.go:371: PROBE explicit_stop=owner_resume QA_runs=1 status=in_progress active=0
+zz_audit_routing_test.go:60: AUDIT feature-delivery 1 product-analyst 1 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT feature-delivery 1 architect 2 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT feature-delivery 1 implementer 1 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT feature-delivery 1 qa-engineer 2 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT feature-delivery 1 code-reviewer 2 false 0 0 0 in_progress
+zz_audit_routing_test.go:69: RECOVERY feature-delivery code-reviewer 1
+zz_audit_routing_test.go:60: AUDIT bug-fix 2 product-analyst 1 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT bug-fix 2 qa-engineer 2 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT bug-fix 2 diagnostician 2 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT bug-fix 2 implementer 1 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT review-gate 3 code-reviewer 2 false 0 0 0 in_progress
+zz_audit_routing_test.go:69: RECOVERY review-gate code-reviewer 1
+zz_audit_routing_test.go:60: AUDIT review-gate 3 security-reviewer 2 false 0 0 0 in_progress
+zz_audit_routing_test.go:69: RECOVERY review-gate security-reviewer 1
+zz_audit_routing_test.go:60: AUDIT review-gate 3 qa-engineer 2 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT review-gate 3 agent-evaluator 1 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT review-gate 3 experience-validation-engineer 1 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT review-gate 3 migration-reviewer 3 false 0 0 0 in_progress
+zz_audit_routing_test.go:69: RECOVERY review-gate migration-reviewer 1
+zz_audit_routing_test.go:60: AUDIT discovery 1 product-analyst 1 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT discovery 1 architect 2 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT docs 1 technical-writer 2 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT docs 1 code-reviewer 2 false 0 0 0 in_progress
+zz_audit_routing_test.go:69: RECOVERY docs code-reviewer 1
+zz_audit_routing_test.go:60: AUDIT maintenance 3 security-reviewer 2 false 0 0 0 in_progress
+zz_audit_routing_test.go:69: RECOVERY maintenance security-reviewer 1
+zz_audit_routing_test.go:60: AUDIT maintenance 3 diagnostician 2 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT maintenance 3 implementer 1 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT maintenance 3 qa-engineer 2 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT maintenance 3 migration-reviewer 3 false 0 0 0 in_progress
+zz_audit_routing_test.go:69: RECOVERY maintenance migration-reviewer 1
+zz_audit_routing_test.go:60: AUDIT security-remediation 3 product-analyst 1 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT security-remediation 3 security-reviewer 2 false 0 0 1 in_progress
+zz_audit_routing_test.go:60: AUDIT security-remediation 3 diagnostician 2 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT security-remediation 3 implementer 1 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT security-remediation 3 qa-engineer 2 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT security-remediation 3 migration-reviewer 3 false 0 0 1 in_progress
+zz_audit_routing_test.go:60: AUDIT security-remediation 3 code-reviewer 2 false 0 0 1 in_progress
+zz_audit_routing_test.go:60: AUDIT release 4 qa-engineer 2 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT release 4 technical-writer 2 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT release 4 release-engineer 2 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT release 4 reliability-engineer 1 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT release 4 agent-evaluator 1 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT release 4 experience-validation-engineer 1 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT release 4 migration-reviewer 3 false 0 0 0 in_progress
+zz_audit_routing_test.go:69: RECOVERY release migration-reviewer 1
+zz_audit_routing_test.go:60: AUDIT incident 3 release-engineer 2 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT incident 3 product-analyst 1 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT incident 3 implementer 1 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT incident 3 qa-engineer 2 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT incident 3 diagnostician 2 true 0 1 1 in_progress
+zz_audit_routing_test.go:60: AUDIT incident 3 reliability-engineer 1 true 0 1 1 in_progress
+SUBPASS TestDeliveryCompletionAuthorizationRefusalsPreserveStatusAndGrant/policy
+SUBPASS TestDeliveryCompletionAuthorizationRefusalsPreserveStatusAndGrant/head
+SUBPASS TestDeliveryCompletionAuthorizationRefusalsPreserveStatusAndGrant/issuer_revoked
+SUBPASS TestDeliveryCompletionAuthorizationRefusalsPreserveStatusAndGrant/expired
+SUBPASS TestDeliveryCompletionAuthorizationRefusalsPreserveStatusAndGrant/content
+SUBPASS TestDeliveryCompletionAuthorizationRefusalsPreserveStatusAndGrant/wrong_consumer
+SUBPASS TestDeliveryCompletionAuthorizationRefusalsPreserveStatusAndGrant/wrong_operation
+SUBPASS TestDeliveryEvidenceActualPackageSnapshot/running
+SUBPASS TestDeliveryEvidenceActualPackageSnapshot/completed
+SUBPASS TestDeliveryEvidenceNoFalseGreen/old_candidate
+SUBPASS TestDeliveryEvidenceNoFalseGreen/advanced_head
+SUBPASS TestDeliveryEvidenceNoFalseGreen/missing_head
+SUBPASS TestDeliveryEvidenceNoFalseGreen/ambiguous_head
+SUBPASS TestDeliveryEvidenceNoFalseGreen/artifact
+SUBPASS TestDeliveryEvidenceNoFalseGreen/spec
+SUBPASS TestDeliveryEvidenceNoFalseGreen/receipt_tamper
+SUBPASS TestDeliveryEvidenceNoFalseGreen/row_tamper
+SUBPASS TestDeliveryEvidenceNoFalseGreen/issue_revision
+SUBPASS TestDeliveryEvidenceNoFalseGreen/generation
+SUBPASS TestDeliveryEvidenceNoFalseGreen/autonomy
+SUBPASS TestDeliveryEvidenceNoFalseGreen/originator_revoked
+SUBPASS TestDeliveryEvidenceNoFalseGreen/missing_receipt
+SUBPASS TestDeliveryEvidenceNoFalseGreen/unknown
+SUBPASS TestDeliveryEvidenceNoFalseGreen/failed
+SUBPASS TestDeliveryEvidenceNoFalseGreen/expired
+SUBPASS TestTaskCapabilityClaimAndResourceMatrix/code-reviewer
+SUBPASS TestTaskCapabilityClaimAndResourceMatrix/progress-reporter
+SUBPASS TestTaskCapabilityClaimAndResourceMatrix/security-reviewer
+SUBPASS TestTaskCapabilityClaimAndResourceMatrix/migration-reviewer
+SUBPASS TestDeliveryProbeFeature/normal
+SUBPASS TestDeliveryProbeFeature/repair
+SUBPASS TestDeliveryProbeFeature/changed
+SUBPASS TestDeliveryProbeFeature/missing
+SUBPASS TestDeliveryProbeFeature/rejected
+SUBPASS TestDeliveryProbeFeature/twice
+SUBPASS TestDeliveryProbeFeature/legacy-profile
+SUBPASS TestDeliveryProbeAvailability/archived
+SUBPASS TestDeliveryProbeAvailability/unbound
+SUBPASS TestDeliveryProbeAvailability/offline
+SUBPASS TestDeliveryProbeAdmission/default
+SUBPASS TestDeliveryProbeAdmission/off
+SUBPASS TestDeliveryProbeAdmission/observe
+SUBPASS TestDeliveryProbeAdmission/enforce
+PASS handler 66 top-level tests, skipped=0
+TESTS handler TestControlledArtifactDisabled TestUpdateIssue_ObserverAgentCannotChangeStatus TestUpdateIssue_ContributorAgentMayChangeStatus TestCommentMention_UnboundAgentReportsRuntimeRequired TestCreateAgentFromTemplate_CopiesTheRoleOntoAnOrdinaryAgent TestCreateAgentFromTemplate_ReusesAnEditedSkill TestDurableDelegationActualQueueMergeDeferredAndRestart TestDurableDelegationRejectionsAndFrozenTargets TestDurableDelegationUnknownDoesNotRedispatch TestDurableDelegationRejectsInvalidKeyAndAttachmentsBeforeWrite TestDurableDelegationUnknownCannotReconcileOnCompletion TestDurableDelegationUnknownSurvivorIsNotRequeued TestDurableDelegationReplayCannotAdoptReplacementLeader TestDurableDelegationReplayCannotAdoptPreviouslyRefusedSquad TestDurableDelegationDirectAgentDeferredOnSquadTaskKeepsFollowup TestDurableDelegationReporterLocksTargetBeforeScopeRead TestDeliveryCompletionActivationExplicitCASAndCapabilities TestDeliveryCompletionActivationEnforceEvaluationAndHintRemainObservations TestDeliveryCompletionAuthorizationActualArtifactAtomicConsumeAndReplay TestDeliveryCompletionAuthorizationRefusalsPreserveStatusAndGrant TestDeliveryCompletionAuthorizationMissingBindingAndCreatePolicy TestDeliveryCompletionConsumerDistinctContributor TestDeliveryEvidenceActualPackageSnapshot TestDeliveryEvidenceNoFalseGreen TestOrdinaryDeliveryCompletionMissingAuthorization TestOrdinaryDeliveryActualConsumptionAndReplay TestComposeMikaInstructions TestMikaSystemInstructionsUsesTheCurrentDisplayName TestClaim_LeaderTaskFromCommentMention_InjectsBriefing TestClaim_NonLeaderTask_NoBriefing TestClaim_LeaderTaskWithDanglingSquadID_NoBriefing TestClaim_LeaderTaskWithoutSquadID_NoBriefing TestClaim_LeaderSwappedAfterEnqueue_NoBriefingAndNoLeaderRole TestSquadOperatingProtocolChecksDelegationReceipts TestSquadOperatingProtocolRecordsAgainstTheTurnsIssue TestSquadOperatingProtocolOwnsParentStatus TestSquadOperatingProtocolScopesParentStatusOwnership TestSquadOperatingProtocolWarnsAgainstDualTrigger TestBuildSquadLeaderBriefing_FullSquad TestBuildSquadLeaderBriefing_MemberSkillsInRoster TestBuildSquadLeaderBriefing_OnlyLeader TestBuildSquadLeaderBriefing_SkipsArchivedAgent TestBuildSquadLeaderBriefing_MentionsRoundTrip TestClaimTask_LeaderGetsBriefing TestClaimTask_NonLeaderGetsNoBriefing TestCreateComment_SquadMentionPrivateLeaderBlocksPlainMember TestDeriveSquadMemberStatus TestSquadAssignedLeaderCanWrapUpOnCommentTurn TestGuestLeaderCannotChangeStatusOnCommentTurn TestComment_SquadPrivateLeader_PlainMemberNoEnqueue TestSecurityRemediationFlow_ProductionEscalationDispatchesNobody TestSecurityRemediationFlow_AllAgentsAdvanceWithoutHumanRelease TestCreateSquadFromTemplate_StaffsTheWholeRoster TestCreateSquadFromTemplate_ReusedAgentKeepsItsEdits TestCreateComment_WorkerAgentCommentWakesSquadLeader_MUL4015 TestCreateComment_WorkerAgentCommentDoesNotWakeLeader_WhenLeaderTaskPending TestCreateComment_WorkerAgentCommentWakesPrivateSquadLeader_MUL4015 TestTaskCapabilityClaimAndResourceMatrix TestTaskCapabilityCommentsStayInertAfterTokenCleanup TestTaskCapabilityCompletionCommentStaysInert TestDeliveryProbeFeature TestDeliveryProbeAvailability TestDeliveryProbeAdmission TestDeliveryProbeEarlyReply TestDeliveryProbeExplicitStop TestAuditRouting
+Isolated container stopped.

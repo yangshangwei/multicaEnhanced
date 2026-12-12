@@ -1,0 +1,89 @@
+package execenv
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
+
+func TestDeliveryProbeTrees(t *testing.T) {
+	repo := newTestRepo(t)
+	const suite = "package retry\nimport \"testing\"\nfunc TestLimit(t *testing.T){if !retry(1,2)||retry(2,2){t.Fatal(\"limit 2 must stop at 2\")}}\nfunc TestLegacy(t *testing.T){if !retry(2,0)||retry(3,0){t.Fatal(\"zero must keep default 3\")}}\n"
+	const base = "package retry\nfunc retry(n,limit int)bool{return n<3}\n"
+	const a = "package retry\nfunc retry(n,limit int)bool{return n<limit}\n"
+	const b = "package retry\nfunc retry(n,limit int)bool{if limit==0{limit=3};return n<limit}\n"
+	const c = "package retry\nfunc retry(n,limit int)bool{if limit==0{limit=3};return n<=limit}\n"
+	writeFile(t, filepath.Join(repo, "retry.go"), base)
+	writeFile(t, filepath.Join(repo, "retry_test.go"), suite)
+	gitRun(t, repo, "add", "retry.go", "retry_test.go")
+	gitRun(t, repo, "commit", "-m", "Pin unchanged acceptance checks")
+	hashes := map[string]string{"base": gitRun(t, repo, "rev-parse", "HEAD")}
+	prepare := func(id, name, task string) *LocalWorktree {
+		w, err := PrepareLocalWorktree(LocalWorktreeParams{LocalPath: repo, EnvRoot: t.TempDir(), AgentName: name, TaskID: task, ConversationKey: "RETRY-1", WorkspaceID: testBranchOwner.WorkspaceID, AgentID: id, ConversationID: testBranchOwner.ConversationID}, worktreeTestLogger())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	check := func(label, dir string, limit, legacy int) {
+		if readFile(t, filepath.Join(dir, "retry_test.go")) != suite {
+			t.Fatal("changed tests")
+		}
+		for i, test := range []string{"TestLimit", "TestLegacy"} {
+			cmd := exec.Command("go", "test", "-count=1", "-run", "^"+test+"$", "-v", "retry.go", "retry_test.go")
+			cmd.Dir = dir
+			out, err := cmd.CombinedOutput()
+			code := cmd.ProcessState.ExitCode()
+			if code != []int{limit, legacy}[i] || (err != nil && !bytes.Contains(out, []byte("--- FAIL: "+test))) || (err == nil && !bytes.Contains(out, []byte("--- PASS: "+test))) {
+				t.Fatalf("%s: %s", label, out)
+			}
+			t.Logf("PROBE git=%s check=%s exit=%d output=%q", label, test, code, out)
+		}
+	}
+	check("base", repo, 1, 0)
+	last := "base"
+	for i, change := range []struct {
+		label, code   string
+		limit, legacy int
+	}{{"A", a, 0, 1}, {"B", b, 0, 0}, {"C", c, 1, 1}} {
+		wt := prepare(testBranchOwner.AgentID, "Implementer", []string{turnOneTask, turnThreeTask, "cdd56655-7777-4000-9666-222233334444"}[i])
+		if i > 0 && wt.BaseCommit != hashes[last] {
+			t.Fatal("same agent did not continue")
+		}
+		writeFile(t, filepath.Join(wt.WorkDir, "retry.go"), change.code)
+		result := finalizeOK(t, wt)
+		tip := gitRun(t, repo, "rev-parse", result.Branch)
+		hashes[change.label] = tip
+		if gitRun(t, repo, "diff", "--name-only", hashes[last], tip) != "retry.go" {
+			t.Fatal("unexpected diff")
+		}
+		if i == 0 {
+			qa := prepare("11112222-3333-4444-5555-000000000004", "QA", turnTwoTask)
+			hashes["QA-default"] = qa.BaseCommit
+			if gitRun(t, repo, "rev-parse", qa.BaseCommit+"^{tree}") != gitRun(t, repo, "rev-parse", "HEAD^{tree}") {
+				t.Fatal("QA tree differs from initial baseline")
+			}
+			check("QA-default", qa.WorkDir, 1, 0)
+			finalizeOK(t, qa)
+		}
+		dir := t.TempDir()
+		for _, name := range []string{"retry.go", "retry_test.go"} {
+			writeFile(t, filepath.Join(dir, name), gitRun(t, repo, "show", tip+":"+name)+"\n")
+		}
+		check(change.label, dir, change.limit, change.legacy)
+		last = change.label
+	}
+	for _, label := range []string{"base", "QA-default", "A", "B", "C"} {
+		t.Logf("PROBE git=%s oid=%s tree=%s", label, hashes[label], gitRun(t, repo, "rev-parse", hashes[label]+"^{tree}"))
+	}
+	raw, err := json.Marshal(hashes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(os.Getenv("AUDIT_DIR"), "git.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
