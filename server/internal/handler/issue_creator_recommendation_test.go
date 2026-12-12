@@ -193,17 +193,17 @@ func TestRecommendCreatorsAdmissionAndUnavailable(t *testing.T) {
 	acquired := 0
 	defer func() {
 		for acquired > 0 {
-			<-descriptionAssistSlots
+			<-recommendAssistSlots
 			acquired--
 		}
 	}()
-	for len(descriptionAssistSlots) < cap(descriptionAssistSlots) {
-		descriptionAssistSlots <- struct{}{}
+	for len(recommendAssistSlots) < cap(recommendAssistSlots) {
+		recommendAssistSlots <- struct{}{}
 		acquired++
 	}
 	testutil.Call(t, h.RecommendIssueCreators, req()).Want(429)
 	for acquired > 0 {
-		<-descriptionAssistSlots
+		<-recommendAssistSlots
 		acquired--
 	}
 	if calls.Load() != 0 {
@@ -246,4 +246,57 @@ func TestRecommendCreatorsSerializedPayloadBudget(t *testing.T) {
 		dbfx.Agent(t, fmt.Sprintf("budget %d", i), runtime, testutil.Cols{"description": "界界" + strings.Repeat("&", 253)})
 	}
 	testutil.Call(t, h.RecommendIssueCreators, newRequest("POST", "/api/issues/recommend-creators", map[string]any{"text": "界界" + strings.Repeat("&", 19998)})).Want(200)
+}
+
+func TestRecommendCreatorsStreamsEventsAndVerifiesTOCTOU(t *testing.T) {
+	id := dbfx.Agent(t, "stream agent", handlerTestRuntimeID(t), testutil.Cols{"description": "Diagnose refund failures and verify fixes."})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		if req["stream"] != true {
+			t.Errorf("expected streaming request, got %v", req["stream"])
+		}
+		chunks := []string{
+			`{"recommendations":[{"ref":"c1",`,
+			`"evidence":"Diagnose refund failures and verify fixes."}]}`,
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		for _, chunk := range chunks {
+			raw, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": chunk}}}})
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	t.Cleanup(srv.Close)
+	retries, _ := llm.Retries(0)
+	h := &Handler{Queries: testHandler.Queries, LLM: llm.New(llm.Config{BaseURL: srv.URL, APIKey: "test", DefaultModel: "creator-test", MaxRetries: retries})}
+	req := newRequest("POST", "/api/issues/recommend-creators", map[string]any{"text": "Diagnose refund failures"})
+	req.Header.Set("Accept", "text/event-stream")
+	rec := httptest.NewRecorder()
+	h.RecommendIssueCreators(rec, req)
+	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("unexpected stream response: %d %q %s", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"event: start\n",
+		fmt.Sprintf(`event: recommendation`+"\n"+`data: {"actor_id":"%s","actor_type":"agent","index":0,"reason":"Diagnose refund failures and verify fixes."}`, id),
+		"event: progress\ndata: {\"elapsed_ms\":",
+		"\"stage\":\"verifying\"",
+		"event: done\n",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q in SSE body:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "event: error") {
+		t.Fatalf("unexpected error event: %s", body)
+	}
 }

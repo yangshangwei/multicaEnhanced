@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/multica-ai/multica/server/pkg/llm"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
@@ -23,7 +24,6 @@ import (
 const (
 	descriptionAssistBodyLimit = 128 * 1024
 	descriptionAssistTextLimit = 20000
-	descriptionAssistTimeout   = 120 * time.Second
 )
 
 // Admission is process-wide and released when the request finishes or cancels.
@@ -64,6 +64,10 @@ func (h *Handler) OptimizeIssueDescription(w http.ResponseWriter, r *http.Reques
 // Refinement and draft review share access, admission, timeout and provider
 // handling. Only refinement can stream intermediate replacement text.
 func (h *Handler) serveIssueAssist(w http.ResponseWriter, r *http.Request, draftPreview bool) {
+	if r.Header.Get("X-Agent-ID") != "" || r.Header.Get("X-Actor-Source") == "task_token" {
+		writeErrorCode(w, http.StatusForbidden, "member_required", "AI assistance requires a human member")
+		return
+	}
 	workspaceID := h.resolveWorkspaceID(r)
 	if _, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found"); !ok {
 		return
@@ -91,48 +95,110 @@ func (h *Handler) serveIssueAssist(w http.ResponseWriter, r *http.Request, draft
 		writeErrorCode(w, http.StatusTooManyRequests, "ai_busy", "AI optimization is busy; try again shortly")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), descriptionAssistTimeout)
+	timeouts := assistOptimizeTimeouts()
+	feature := "optimize_description"
+	if draftPreview {
+		timeouts = assistDraftTimeouts()
+		feature = "prepare_draft"
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeouts.Total)
 	defer cancel()
 	prompt, err := json.Marshal(req)
 	if err != nil {
 		writeErrorCode(w, http.StatusBadRequest, "invalid_request", "invalid request body")
 		return
 	}
-	streaming := false
-	for _, accept := range strings.Split(r.Header.Get("Accept"), ",") {
-		mediaType, parameters, parseErr := mime.ParseMediaType(strings.TrimSpace(accept))
-		if parseErr == nil && strings.EqualFold(mediaType, "text/event-stream") && parameters["q"] != "0" {
-			streaming = !draftPreview
+	streaming := wantsEventStream(r)
+	startedAt := time.Now()
+	var ttft time.Duration
+	emittedOutput := false
+	markOutput := func() {
+		if !emittedOutput {
+			emittedOutput = true
+			ttft = time.Since(startedAt)
 		}
 	}
 	if streaming {
-		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-cache, no-store")
-		w.Header().Set("X-Accel-Buffering", "no")
+		setAssistStreamHeaders(w)
+		if err := writeAssistStartEvent(w, r, h.LLM.DefaultModel()); err != nil {
+			return
+		}
 	}
-	writeFailure := func(status int, code, message string) {
+	writeFailure := func(status int, code, message string, retryable bool) {
+		logAIAssistOutcome(feature, streaming, code, time.Since(startedAt), ttft)
 		if streaming {
-			_ = writeDescriptionStreamEvent(w, "error", map[string]string{"code": code, "error": message})
+			_ = writeAssistErrorEvent(w, code, message, retryable, emittedOutput)
 		} else {
 			writeErrorCode(w, status, code, message)
 		}
 	}
 	var raw string
 	if streaming {
-		var extractor descriptionTextStream
-		raw, err = h.LLM.GenerateJSONStream(ctx, "", descriptionAssistSystemPrompt, string(prompt), 0, 16000, func(fragment string) error {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			delta, err := extractor.Push(fragment)
-			if err != nil {
-				return err
-			}
-			if delta == "" {
+		streamCtx := llm.WithStreamTimeouts(ctx, timeouts)
+		if draftPreview {
+			extractor := newDraftJSONStream()
+			criterionIndex := 0
+			raw, err = h.LLM.GenerateJSONStream(streamCtx, "", issueDraftSystemPrompt, string(prompt), 0, 16000, func(fragment string) error {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				chunk, err := extractor.Push(fragment)
+				if err != nil {
+					return err
+				}
+				for _, delta := range chunk.Deltas {
+					if delta.Text == "" {
+						continue
+					}
+					eventName := "text_delta"
+					if delta.Field == "title" {
+						eventName = "title_delta"
+					}
+					markOutput()
+					if err := writeDescriptionStreamEvent(w, eventName, map[string]string{"text": delta.Text}); err != nil {
+						return err
+					}
+				}
+				for _, obj := range chunk.Objects {
+					var item struct {
+						Text   string `json:"text"`
+						Source string `json:"source"`
+					}
+					if unmarshalErr := json.Unmarshal(obj, &item); unmarshalErr != nil {
+						continue
+					}
+					if !validIssueDraftLine(item.Text) || strings.TrimSpace(item.Source) == "" || utf8.RuneCountInString(item.Source) > 500 || !strings.Contains(req.Text, item.Source) {
+						continue
+					}
+					markOutput()
+					if err := writeDescriptionStreamEvent(w, "criterion", map[string]any{
+						"index":  criterionIndex,
+						"text":   item.Text,
+						"source": item.Source,
+					}); err != nil {
+						return err
+					}
+					criterionIndex++
+				}
 				return nil
-			}
-			return writeDescriptionStreamEvent(w, "text_delta", map[string]string{"text": delta})
-		})
+			})
+		} else {
+			var extractor descriptionTextStream
+			raw, err = h.LLM.GenerateJSONStream(streamCtx, "", descriptionAssistSystemPrompt, string(prompt), 0, 16000, func(fragment string) error {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				delta, err := extractor.Push(fragment)
+				if err != nil {
+					return err
+				}
+				if delta == "" {
+					return nil
+				}
+				markOutput()
+				return writeDescriptionStreamEvent(w, "text_delta", map[string]string{"text": delta})
+			})
+		}
 	} else {
 		systemPrompt := descriptionAssistSystemPrompt
 		if draftPreview {
@@ -142,39 +208,94 @@ func (h *Handler) serveIssueAssist(w http.ResponseWriter, r *http.Request, draft
 	}
 	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
+			logAIAssistOutcome(feature, streaming, "canceled", time.Since(startedAt), ttft)
+			return
+		}
+		if errors.Is(err, llm.ErrFirstTokenTimeout) {
+			writeFailure(http.StatusGatewayTimeout, "ai_first_token_timeout", "AI response took too long to start; try again", true)
+			return
+		}
+		if errors.Is(err, llm.ErrStreamIdleTimeout) {
+			writeFailure(http.StatusGatewayTimeout, "ai_idle_timeout", "AI response stalled mid-stream; try again", true)
 			return
 		}
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			writeFailure(http.StatusGatewayTimeout, "ai_timeout", "AI optimization timed out; try again")
+			writeFailure(http.StatusGatewayTimeout, "ai_timeout", "AI optimization timed out; try again", true)
 			return
 		}
 		if errors.Is(err, errDescriptionStreamOutput) {
-			writeFailure(http.StatusBadGateway, "ai_invalid_output", "AI returned an unusable suggestion; try again")
+			writeFailure(http.StatusBadGateway, "ai_invalid_output", "AI returned an unusable suggestion; try again", true)
 			return
 		}
 		// Upstream errors can contain prompts or credentials. Never reflect or log them.
-		writeFailure(http.StatusBadGateway, "ai_generation_failed", "AI optimization failed; try again")
+		writeFailure(http.StatusBadGateway, "ai_generation_failed", "AI optimization failed; try again", true)
 		return
 	}
 	if draftPreview {
 		result, ok := parseIssueDraftResponse(req.Text, raw)
 		if !ok {
-			writeFailure(http.StatusBadGateway, "ai_invalid_output", "AI returned an unusable draft; try again")
+			writeFailure(http.StatusBadGateway, "ai_invalid_output", "AI returned an unusable draft; try again", true)
 			return
 		}
-		writeJSON(w, http.StatusOK, result)
+		logAIAssistOutcome(feature, streaming, "ok", time.Since(startedAt), ttft)
+		if streaming {
+			_ = writeDescriptionStreamEvent(w, "done", result)
+		} else {
+			writeJSON(w, http.StatusOK, result)
+		}
 		return
 	}
 	result, ok := parseDescriptionAssistResponse(raw)
 	if !ok || !descriptionMarkdownPreserved(req.Text, result.Text) {
-		writeFailure(http.StatusBadGateway, "ai_invalid_output", "AI returned an unusable suggestion; try again")
+		writeFailure(http.StatusBadGateway, "ai_invalid_output", "AI returned an unusable suggestion; try again", true)
 		return
 	}
+	logAIAssistOutcome(feature, streaming, "ok", time.Since(startedAt), ttft)
 	if streaming {
 		_ = writeDescriptionStreamEvent(w, "done", result)
 	} else {
 		writeJSON(w, http.StatusOK, result)
 	}
+}
+
+func wantsEventStream(r *http.Request) bool {
+	for _, accept := range strings.Split(r.Header.Get("Accept"), ",") {
+		mediaType, parameters, parseErr := mime.ParseMediaType(strings.TrimSpace(accept))
+		if parseErr == nil && strings.EqualFold(mediaType, "text/event-stream") && parameters["q"] != "0" {
+			return true
+		}
+	}
+	return false
+}
+
+func setAssistStreamHeaders(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache, no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
+}
+
+func writeAssistStartEvent(w http.ResponseWriter, r *http.Request, model string) error {
+	requestID := strings.TrimSpace(r.Header.Get("X-Request-ID"))
+	return writeDescriptionStreamEvent(w, "start", map[string]any{
+		"request_id":    requestID,
+		"source":        "server",
+		"provider_name": "server",
+		"model":         model,
+		"streaming":     true,
+	})
+}
+
+func writeAssistErrorEvent(w http.ResponseWriter, code, message string, retryable, afterOutput bool) error {
+	stage := "before_output"
+	if afterOutput {
+		stage = "after_output"
+	}
+	return writeDescriptionStreamEvent(w, "error", map[string]any{
+		"code":      code,
+		"error":     message,
+		"retryable": retryable,
+		"stage":     stage,
+	})
 }
 
 func writeDescriptionStreamEvent(w http.ResponseWriter, event string, payload any) error {

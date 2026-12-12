@@ -108,6 +108,20 @@ func TestOptimizeIssueDescriptionStreamsBeforeUpstreamCompletes(t *testing.T) {
 		t.Fatalf("unexpected response %d %s", response.StatusCode, response.Header.Get("Content-Type"))
 	}
 	reader := bufio.NewReader(response.Body)
+	startEvent, err := reader.ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	startData, err := reader.ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	if startEvent != "event: start\n" || !strings.Contains(startData, `"streaming":true`) {
+		t.Fatalf("start event %q %q", startEvent, startData)
+	}
+	if _, err := reader.ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
 	event, err := reader.ReadString('\n')
 	if err != nil {
 		t.Fatal(err)
@@ -117,7 +131,7 @@ func TestOptimizeIssueDescriptionStreamsBeforeUpstreamCompletes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if event != "event: text_delta\n" || !strings.Contains(data, `"text":"First"`) {
-		t.Fatalf("first event %q %q", event, data)
+		t.Fatalf("first delta event %q %q", event, data)
 	}
 	close(release)
 	rest, err := io.ReadAll(reader)

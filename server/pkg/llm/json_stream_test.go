@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 func writeJSONStreamChunk(w http.ResponseWriter, content, finish string) {
@@ -105,5 +106,57 @@ func TestGenerateJSONStreamRejectsPartialAndStopsOnCallbackError(t *testing.T) {
 				t.Fatalf("restarted partial stream: %d requests", requests)
 			}
 		})
+	}
+}
+
+func TestGenerateJSONStreamFirstTokenTimeout(t *testing.T) {
+	srv := stubUpstream(t, func(w http.ResponseWriter, _ map[string]any) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.(http.Flusher).Flush()
+		time.Sleep(200 * time.Millisecond)
+	})
+	c := New(Config{APIKey: "test", BaseURL: srv.URL, MaxRetries: retries(0)})
+	ctx := WithStreamTimeouts(context.Background(), StreamTimeouts{FirstToken: 40 * time.Millisecond, Idle: 200 * time.Millisecond, Total: time.Second})
+	_, err := c.GenerateJSONStream(ctx, "", "JSON", "input", 0, 200, nil)
+	if !errors.Is(err, ErrFirstTokenTimeout) {
+		t.Fatalf("got %v, want ErrFirstTokenTimeout", err)
+	}
+}
+
+func TestGenerateJSONStreamIdleTimeoutAndContinuousFlowNotKilledByFirstToken(t *testing.T) {
+	// Continuous output exceeding FirstToken must succeed when Idle is not exceeded.
+	srvOK := stubUpstream(t, func(w http.ResponseWriter, _ map[string]any) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunks := []string{`{"text":"a`, `b`, `c`, `d"}`}
+		for i, ch := range chunks {
+			finish := ""
+			if i == len(chunks)-1 {
+				finish = "stop"
+			}
+			writeJSONStreamChunk(w, ch, finish)
+			if i < len(chunks)-1 {
+				time.Sleep(25 * time.Millisecond)
+			}
+		}
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	})
+	cOK := New(Config{APIKey: "test", BaseURL: srvOK.URL, MaxRetries: retries(0)})
+	ctxOK := WithStreamTimeouts(context.Background(), StreamTimeouts{FirstToken: 40 * time.Millisecond, Idle: 120 * time.Millisecond, Total: time.Second})
+	out, err := cOK.GenerateJSONStream(ctxOK, "", "JSON", "input", 0, 200, nil)
+	if err != nil || out != `{"text":"abcd"}` {
+		t.Fatalf("continuous stream failed: out=%q err=%v", out, err)
+	}
+
+	// Stall after first token must trigger ErrStreamIdleTimeout.
+	srvStall := stubUpstream(t, func(w http.ResponseWriter, _ map[string]any) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		writeJSONStreamChunk(w, `{"text":"hi`, "")
+		time.Sleep(200 * time.Millisecond)
+	})
+	cStall := New(Config{APIKey: "test", BaseURL: srvStall.URL, MaxRetries: retries(0)})
+	ctxStall := WithStreamTimeouts(context.Background(), StreamTimeouts{FirstToken: 100 * time.Millisecond, Idle: 40 * time.Millisecond, Total: time.Second})
+	_, err = cStall.GenerateJSONStream(ctxStall, "", "JSON", "input", 0, 200, nil)
+	if !errors.Is(err, ErrStreamIdleTimeout) {
+		t.Fatalf("got %v, want ErrStreamIdleTimeout", err)
 	}
 }

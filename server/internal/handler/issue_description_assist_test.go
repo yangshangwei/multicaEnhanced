@@ -121,6 +121,14 @@ func TestOptimizeIssueDescriptionAuthorization(t *testing.T) {
 		req.Header.Set("X-Workspace-ID", tc.ws)
 		testutil.Call(t, h.OptimizeIssueDescription, req).Want(tc.status)
 	}
+	for _, tc := range []struct{ header, value string }{
+		{"X-Agent-ID", "agent-123"},
+		{"X-Actor-Source", "task_token"},
+	} {
+		req := newRequest(http.MethodPost, "/api/issues/optimize-description", map[string]any{"text": "ok", "mode": "manual"})
+		req.Header.Set(tc.header, tc.value)
+		testutil.Call(t, h.OptimizeIssueDescription, req).Want(http.StatusForbidden)
+	}
 	if calls.Load() != 0 {
 		t.Fatal("unauthorized request reached provider")
 	}

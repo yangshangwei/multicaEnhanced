@@ -126,6 +126,10 @@ type AppConfig struct {
 	// which is continuously deployed so its users can't act on the version —
 	// and empty for dev builds that aren't stamped via -X main.version.
 	ServerVersion string `json:"server_version,omitempty"`
+
+	// AIAssist exposes whether server-side LLM is configured along with the
+	// platform data-boundary policy for desktop local/external providers.
+	AIAssist *AIAssistPublicConfig `json:"ai_assist,omitempty"`
 }
 
 // GetConfig is mounted on the public (unauthenticated) route group because
@@ -192,6 +196,7 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	config.AIAssist = h.publicAIAssistConfig()
 	writeJSON(w, http.StatusOK, config)
 }
 

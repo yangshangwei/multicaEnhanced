@@ -26,7 +26,6 @@ func TestPrepareIssueDraftReadOnly(t *testing.T) {
 			const source = "邀请链接 7 天后失效。\n\n!file[brief.pdf](/uploads/brief.pdf)"
 			h, calls := descriptionAssistHandler(t, http.StatusOK, `{"title":"邀请成员","description":"生成邀请链接。\n\n!file[brief.pdf](/uploads/brief.pdf)","criteria":[{"text":"邀请链接有效期为 7 天","source":"7 天后失效"}]}`)
 			req := newRequest(http.MethodPost, draftEndpoint, map[string]any{"text": source, "title": "邀请", "mode": mode})
-			req.Header.Set("Accept", "text/event-stream")
 			var result prepareIssueDraftResponse
 			testutil.Call(t, h.PrepareIssueDraft, req).Want(http.StatusOK).JSON(&result)
 			if calls.Load() != 1 || result.Title != "邀请成员" || !strings.Contains(result.Description, "!file[brief.pdf]") || len(result.Criteria) != 1 || result.Criteria[0].Source != "7 天后失效" {
@@ -170,5 +169,74 @@ func TestPrepareIssueDraftDeadline(t *testing.T) {
 	got := testutil.Call(t, h.PrepareIssueDraft, req.WithContext(ctx)).Want(http.StatusGatewayTimeout).Map()
 	if got["code"] != "ai_timeout" || len(descriptionAssistSlots) != 0 {
 		t.Fatalf("unexpected timeout or leaked slot: %+v", got)
+	}
+}
+
+func TestPrepareIssueDraftRejectsNonHumanActors(t *testing.T) {
+	h, calls := descriptionAssistHandler(t, http.StatusOK, `{"title":"Task","description":"Text","criteria":[]}`)
+	for _, tc := range []struct{ header, value string }{
+		{"X-Agent-ID", "agent-123"},
+		{"X-Actor-Source", "task_token"},
+	} {
+		req := newRequest(http.MethodPost, draftEndpoint, map[string]any{"mode": "agent", "text": "Text"})
+		req.Header.Set(tc.header, tc.value)
+		testutil.Call(t, h.PrepareIssueDraft, req).Want(http.StatusForbidden)
+	}
+	if calls.Load() != 0 {
+		t.Fatal("non-human actor reached provider")
+	}
+}
+
+func TestPrepareIssueDraftStreamsEventsAndValidatesDone(t *testing.T) {
+	const source = "邀请链接 7 天后失效。\n\n!file[brief.pdf](/uploads/brief.pdf)"
+	chunks := []string{
+		`{"title":"邀请`,
+		`成员","description":"生成邀请链接。\n\n!file[brief.pdf](/uploads/brief.pdf)",`,
+		`"criteria":[{"text":"邀请链接有效期为 7 天","source":"7 天后失效"}]}`,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+		}
+		if request["stream"] != true {
+			t.Fatalf("expected streaming upstream request, got %v", request["stream"])
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		for _, chunk := range chunks {
+			raw, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": chunk}}}})
+			_, _ = io.WriteString(w, "data: "+string(raw)+"\n\n")
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	t.Cleanup(srv.Close)
+	retries, _ := llm.Retries(0)
+	h := &Handler{Queries: testHandler.Queries, LLM: llm.New(llm.Config{APIKey: "test", BaseURL: srv.URL, DefaultModel: "assist-test-model", MaxRetries: retries})}
+	req := newRequest(http.MethodPost, draftEndpoint, map[string]any{"text": source, "title": "邀请", "mode": "agent"})
+	req.Header.Set("Accept", "text/event-stream")
+	rec := httptest.NewRecorder()
+	h.PrepareIssueDraft(rec, req)
+	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("unexpected stream response: %d %q %s", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"event: start\n",
+		"event: title_delta\ndata: {\"text\":\"邀请\"}\n\n",
+		"event: title_delta\ndata: {\"text\":\"成员\"}\n\n",
+		"event: text_delta\n",
+		"event: criterion\ndata: {\"index\":0,\"source\":\"7 天后失效\",\"text\":\"邀请链接有效期为 7 天\"}\n\n",
+		"event: done\n",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q in SSE body:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "event: error") {
+		t.Fatalf("unexpected error event: %s", body)
 	}
 }
