@@ -82,6 +82,11 @@ func claimVerifiedDelivery(t *testing.T, f *secRemFlow, agent string, want *prot
 	if (want == nil) != (actual == nil) || (want != nil && *want != *actual) {
 		t.Fatalf("claim for %s got %+v, want %+v", f.who(agent), actual, want)
 	}
+	// Only the gated implementer must prove its own branch; the leader has no
+	// binding and verifiers check out the pinned target instead.
+	if implementer := f.who(agent) == "implementer"; task.DeliveryCandidateRequired != implementer {
+		t.Fatalf("claim for %s has delivery_candidate_required=%v, want %v", f.who(agent), task.DeliveryCandidateRequired, implementer)
+	}
 	start := newDaemonTokenRequest("POST", "/api/daemon/tasks/"+task.ID+"/start", nil, testWorkspaceID, secRemDaemonID)
 	testutil.Call(t, testHandler.StartTask, withURLParam(start, "taskId", task.ID)).Want(200)
 	f.running[agent] = *task

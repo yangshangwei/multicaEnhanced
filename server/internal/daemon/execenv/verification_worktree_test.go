@@ -13,7 +13,7 @@ func TestVerificationWorktreeIsolatedPreparation(t *testing.T) {
 	prior := prepareTurn(t, repo, "MUL-6881", turnOneTask)
 	writeFile(t, filepath.Join(prior.Path, "previous.txt"), "previous turn\n")
 	old := finalizeOK(t, prior)
-	producer := prepareForTest(t, repo)
+	producer := prepareTaskScoped(t, repo, true)
 	writeFile(t, filepath.Join(producer.Path, "tracked.txt"), "submitted\n")
 	submitted := finalizeOK(t, producer)
 	writeFile(t, filepath.Join(repo, "tracked.txt"), "user edit\n")
@@ -62,7 +62,7 @@ func TestVerificationWorktreeIsolatedPreparation(t *testing.T) {
 
 func TestVerificationWorktreePreservesChanges(t *testing.T) {
 	repo := newTestRepo(t)
-	producer := prepareForTest(t, repo)
+	producer := prepareTaskScoped(t, repo, true)
 	writeFile(t, filepath.Join(producer.Path, "tracked.txt"), "submitted\n")
 	submitted := finalizeOK(t, producer)
 	for _, mode := range []string{"head", "index", "untracked", "aborted"} {
@@ -97,7 +97,7 @@ func TestVerificationWorktreePreservesChanges(t *testing.T) {
 
 func TestVerificationWorktreeRequiresSelectedDirectory(t *testing.T) {
 	repo := newTestRepo(t)
-	producer := prepareForTest(t, repo)
+	producer := prepareTaskScoped(t, repo, true)
 	writeFile(t, filepath.Join(producer.Path, "tracked.txt"), "candidate without subproject\n")
 	submitted := finalizeOK(t, producer)
 	subdir := filepath.Join(repo, "subproject")

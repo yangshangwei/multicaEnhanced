@@ -101,6 +101,9 @@ type TaskStatus struct {
 type Task struct {
 	// An explicit target requires a verified detached checkout before launch.
 	DeliveryVerificationTarget *protocol.DeliveryVerificationTarget `json:"delivery_verification_target,omitempty"`
+	// DeliveryCandidateRequired marks a gated implementer, which must deliver
+	// onto its own branch even when that branch is task-scoped.
+	DeliveryCandidateRequired bool `json:"delivery_candidate_required,omitempty"`
 
 	KnowledgeContext     *protocol.TaskKnowledgeClaimDescriptor `json:"knowledge_context,omitempty"`
 	ExecutionFence       *ExecutionFence                        `json:"execution_fence,omitempty"`

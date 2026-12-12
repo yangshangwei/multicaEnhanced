@@ -376,6 +376,11 @@ type TaskIssueStatusData struct {
 }
 
 type AgentTaskResponse struct {
+	// DeliveryCandidateRequired marks a gated implementer. Its daemon must
+	// deliver onto the task's own branch and report the candidate even on a
+	// task-scoped branch; other worktree tasks skip that proof.
+	DeliveryCandidateRequired bool `json:"delivery_candidate_required,omitempty"`
+
 	DeliveryVerificationTarget *protocol.DeliveryVerificationTarget `json:"delivery_verification_target,omitempty"`
 	FailureDiagnosticSummary   *protocol.FailureDiagnosticSummary   `json:"failure_diagnostic_summary,omitempty"`
 	taskCapability             []byte                               // Server-only expected scope; checked again by claim finalization.

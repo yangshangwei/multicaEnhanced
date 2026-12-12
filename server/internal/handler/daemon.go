@@ -3455,6 +3455,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			resp.DeliveryVerificationTarget = target
 			resp.PriorSessionID, resp.PriorWorkDir = "", ""
 		}
+		// FeatureDeliveryTarget returns no target only for a checked
+		// implementer binding; verifiers always get one.
+		resp.DeliveryCandidateRequired = target == nil
 	}
 
 	// Last gate before dispatch: refuse to hand a worktree-mode local_directory

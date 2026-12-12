@@ -112,6 +112,11 @@ type LocalWorktreeParams struct {
 	WorkspaceID    string
 	AgentID        string
 	ConversationID string
+	// CandidateRequired marks a gated implementer (the server's
+	// delivery_candidate_required). Its candidate is what QA and review are
+	// pinned to, so it must deliver onto its own branch even when that branch
+	// is task-scoped and records no state.
+	CandidateRequired bool
 }
 
 // owner is the identity a branch created for this task is recorded under.
@@ -203,6 +208,8 @@ type LocalWorktree struct {
 	// task-scoped branch, or the one a busy sibling forked. Recording a
 	// snapshot for those would leave a ref nothing ever reads.
 	tracksState bool
+	// candidateRequired is LocalWorktreeParams.CandidateRequired.
+	candidateRequired bool
 	// priorState is the snapshot the branch carried when this turn started, and
 	// the one to record when this turn could not get its own into the branch.
 	priorState string
@@ -234,20 +241,22 @@ func (w *LocalWorktree) MarshalJSON() ([]byte, error) {
 	type wire LocalWorktree
 	return json.Marshal(struct {
 		*wire
-		CreatedBranch   bool        `json:"created_branch"`
-		UserState       string      `json:"user_state"`
-		PriorState      string      `json:"prior_state"`
-		Owner           branchOwner `json:"owner"`
-		TracksState     bool        `json:"tracks_state"`
-		SnapshotPending bool        `json:"snapshot_pending"`
+		CreatedBranch     bool        `json:"created_branch"`
+		UserState         string      `json:"user_state"`
+		PriorState        string      `json:"prior_state"`
+		Owner             branchOwner `json:"owner"`
+		TracksState       bool        `json:"tracks_state"`
+		CandidateRequired bool        `json:"candidate_required"`
+		SnapshotPending   bool        `json:"snapshot_pending"`
 	}{
-		wire:            (*wire)(w),
-		CreatedBranch:   w.createdBranch,
-		UserState:       w.userState,
-		PriorState:      w.priorState,
-		Owner:           w.owner,
-		TracksState:     w.tracksState,
-		SnapshotPending: w.snapshotPending,
+		wire:              (*wire)(w),
+		CreatedBranch:     w.createdBranch,
+		UserState:         w.userState,
+		PriorState:        w.priorState,
+		Owner:             w.owner,
+		TracksState:       w.tracksState,
+		CandidateRequired: w.candidateRequired,
+		SnapshotPending:   w.snapshotPending,
 	})
 }
 
@@ -255,12 +264,13 @@ func (w *LocalWorktree) UnmarshalJSON(data []byte) error {
 	type wire LocalWorktree
 	aux := struct {
 		*wire
-		CreatedBranch   bool        `json:"created_branch"`
-		UserState       string      `json:"user_state"`
-		PriorState      string      `json:"prior_state"`
-		Owner           branchOwner `json:"owner"`
-		TracksState     bool        `json:"tracks_state"`
-		SnapshotPending bool        `json:"snapshot_pending"`
+		CreatedBranch     bool        `json:"created_branch"`
+		UserState         string      `json:"user_state"`
+		PriorState        string      `json:"prior_state"`
+		Owner             branchOwner `json:"owner"`
+		TracksState       bool        `json:"tracks_state"`
+		CandidateRequired bool        `json:"candidate_required"`
+		SnapshotPending   bool        `json:"snapshot_pending"`
 	}{wire: (*wire)(w)}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
@@ -270,6 +280,7 @@ func (w *LocalWorktree) UnmarshalJSON(data []byte) error {
 	w.priorState = aux.PriorState
 	w.owner = aux.Owner
 	w.tracksState = aux.TracksState
+	w.candidateRequired = aux.CandidateRequired
 	w.snapshotPending = aux.SnapshotPending
 	return nil
 }
@@ -412,7 +423,8 @@ func PrepareLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) (*Loc
 		owner:         plan.owner,
 		// A branch a sibling task forked because the conversation's own branch
 		// was busy is delivered once and never continued, so it records nothing.
-		tracksState: plan.tracksState && actualBranch == plan.name,
+		tracksState:       plan.tracksState && actualBranch == plan.name,
+		candidateRequired: params.CandidateRequired,
 	}
 
 	// Tear the worktree back down on every failure below. A half-replayed tree
@@ -1558,7 +1570,11 @@ func quotedPaths(paths []string) string {
 }
 
 // verifyDeliveryPoint checks the exact tip before recording a checkpoint or
-// reporting a candidate, including on task-scoped branches with no checkpoint.
+// reporting a candidate. A branch that records state (a conversation branch)
+// is always checked. A task-scoped branch records nothing, so it is checked
+// only for a gated implementer, whose candidate QA and review are pinned to;
+// any other task there reports no candidate and keeps whatever its branch
+// holds, as before candidates existed.
 //
 // Two things are asserted, and they are the two ways a delivery can be
 // something other than what this task built. The tip has to BE the task's
@@ -1572,6 +1588,9 @@ func quotedPaths(paths []string) string {
 // ours, and a tip without this turn's starting point no longer carries the
 // snapshot about to be recorded as delivered (MUL-6881 review).
 func (w *LocalWorktree) verifyDeliveryPoint(tip string) (*protocol.LocalWorktreeCandidate, error) {
+	if !w.tracksState && !w.candidateRequired {
+		return nil, nil
+	}
 	if tip == "" {
 		return nil, errors.New("the task worktree has no resolvable HEAD")
 	}

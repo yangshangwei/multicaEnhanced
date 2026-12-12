@@ -2,6 +2,7 @@ package execenv
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -162,10 +163,10 @@ func TestFinalizeCommitsLeftoversAndKeepsBranch(t *testing.T) {
 	if !outcome.AutoCommitted {
 		t.Error("AutoCommitted = false, want true")
 	}
-	if candidate := outcome.Candidate; candidate == nil || candidate.BaseCommit != wt.BaseCommit ||
-		candidate.Commit != gitRun(t, repo, "rev-parse", wt.Branch) ||
-		candidate.Tree != gitRun(t, repo, "rev-parse", wt.Branch+"^{tree}") {
-		t.Fatalf("auto-committed candidate = %+v, want task baseline and delivered revision", candidate)
+	// Only a gated implementer reports a candidate on a task-scoped branch;
+	// TestFinalizeGatedTaskBranchReportsCandidate covers the auto-committed one.
+	if outcome.Candidate != nil {
+		t.Fatalf("an ungated task reported a delivery candidate: %+v", outcome.Candidate)
 	}
 	if outcome.Branch != wt.Branch {
 		t.Errorf("Branch = %q, want %q", outcome.Branch, wt.Branch)
@@ -2122,11 +2123,116 @@ func TestFinalizeOmitsCandidateForEmptyCommit(t *testing.T) {
 
 func TestFinalizeRefusesOffBranchTaskScopedCandidate(t *testing.T) {
 	repo := newTestRepo(t)
-	wt := prepareForTest(t, repo)
+	wt := prepareTaskScoped(t, repo, true)
 	gitRun(t, wt.Path, "checkout", "--detach")
 	writeFile(t, filepath.Join(wt.Path, "lost.txt"), "detached change")
 	out, err := wt.Finalize(worktreeTestLogger())
 	if err == nil || out.Candidate != nil || out.PreservedPath != wt.Path {
 		t.Fatalf("off-branch output should be preserved without a candidate: %+v err=%v", out, err)
+	}
+}
+
+// prepareTaskScoped prepares a worktree with no conversation behind it, so the
+// task gets a task-scoped branch that records no state (tracksState=false).
+func prepareTaskScoped(t *testing.T, repo string, candidateRequired bool) *LocalWorktree {
+	t.Helper()
+	wt, err := PrepareLocalWorktree(LocalWorktreeParams{
+		LocalPath:         repo,
+		EnvRoot:           t.TempDir(),
+		AgentName:         "J",
+		TaskID:            "11112222-3333-4444-5555-666677778888",
+		CandidateRequired: candidateRequired,
+	}, worktreeTestLogger())
+	if err != nil {
+		t.Fatalf("PrepareLocalWorktree: %v", err)
+	}
+	if wt.tracksState {
+		t.Fatal("setup: a task-scoped branch must not track state")
+	}
+	return wt
+}
+
+// A task outside the delivery gate on a task-scoped branch records nothing and
+// reports no candidate, so a run that commits and then moves to another branch
+// keeps its first commit on the task branch instead of failing the task. This
+// is the behavior before delivery candidates were introduced (MUL-6881 keeps
+// the refusal for conversation branches, which do record state).
+func TestFinalizeUngatedTaskBranchToleratesAnotherBranch(t *testing.T) {
+	for _, move := range []string{"branch", "detach"} {
+		t.Run(move, func(t *testing.T) {
+			repo := newTestRepo(t)
+			wt := prepareTaskScoped(t, repo, false)
+			writeFile(t, filepath.Join(wt.Path, "first.txt"), "on the task branch\n")
+			gitRun(t, wt.Path, "add", "-A")
+			gitRun(t, wt.Path, "commit", "-m", "first")
+			delivered := gitRun(t, repo, "rev-parse", wt.Branch)
+			if move == "branch" {
+				gitRun(t, wt.Path, "checkout", "--quiet", "-b", "agent/j/elsewhere")
+			} else {
+				gitRun(t, wt.Path, "checkout", "--quiet", "--detach")
+			}
+			writeFile(t, filepath.Join(wt.Path, "second.txt"), "somewhere else\n")
+			gitRun(t, wt.Path, "add", "-A")
+			gitRun(t, wt.Path, "commit", "-m", "second")
+
+			outcome := finalizeOK(t, wt)
+			if outcome.Candidate != nil {
+				t.Fatalf("an ungated task reported a delivery candidate: %+v", outcome.Candidate)
+			}
+			if outcome.Branch != wt.Branch || outcome.PreservedPath != "" {
+				t.Fatalf("outcome = %+v, want the task branch %q and nothing preserved", outcome, wt.Branch)
+			}
+			if got := gitRun(t, repo, "rev-parse", wt.Branch); got != delivered {
+				t.Errorf("task branch moved to %s, want its first commit %s", got, delivered)
+			}
+		})
+	}
+}
+
+// A gated implementer must deliver onto its own branch even when that branch is
+// task-scoped: its candidate is what QA and review are pinned to.
+func TestFinalizeGatedTaskBranchRefusesAnotherBranch(t *testing.T) {
+	repo := newTestRepo(t)
+	wt := prepareTaskScoped(t, repo, true)
+	writeFile(t, filepath.Join(wt.Path, "first.txt"), "on the task branch\n")
+	gitRun(t, wt.Path, "add", "-A")
+	gitRun(t, wt.Path, "commit", "-m", "first")
+	gitRun(t, wt.Path, "checkout", "--quiet", "-b", "agent/j/elsewhere")
+	writeFile(t, filepath.Join(wt.Path, "second.txt"), "somewhere else\n")
+
+	outcome, err := wt.Finalize(worktreeTestLogger())
+	if err == nil || !strings.Contains(err.Error(), "did not deliver onto its own branch") {
+		t.Fatalf("Finalize error = %v, want the own-branch refusal", err)
+	}
+	if outcome.Candidate != nil || outcome.PreservedPath != wt.Path {
+		t.Fatalf("outcome = %+v, want no candidate and the worktree preserved at %q", outcome, wt.Path)
+	}
+}
+
+func TestFinalizeGatedTaskBranchReportsCandidate(t *testing.T) {
+	repo := newTestRepo(t)
+	wt := prepareTaskScoped(t, repo, true)
+	writeFile(t, filepath.Join(wt.Path, "feature.txt"), "delivered\n")
+
+	outcome := finalizeOK(t, wt)
+	if c := outcome.Candidate; c == nil || c.BaseCommit != wt.BaseCommit ||
+		c.Commit != gitRun(t, repo, "rev-parse", wt.Branch) || c.Tree != gitRun(t, repo, "rev-parse", wt.Branch+"^{tree}") {
+		t.Fatalf("candidate = %+v, want the task branch tip over %s", outcome.Candidate, wt.BaseCommit)
+	}
+}
+
+// Prepare runs in a helper process, so the flag must survive the JSON round
+// trip or production would silently skip the gated check.
+func TestLocalWorktreeJSONKeepsCandidateRequired(t *testing.T) {
+	raw, err := json.Marshal(&LocalWorktree{Branch: "agent/j/x", candidateRequired: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back LocalWorktree
+	if err := json.Unmarshal(raw, &back); err != nil {
+		t.Fatal(err)
+	}
+	if !back.candidateRequired || back.Branch != "agent/j/x" {
+		t.Fatalf("round trip lost candidateRequired: %+v", back)
 	}
 }

@@ -7410,7 +7410,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			Task:                  taskCtx,
 		}
 		if localAssignment.UsesWorktree() {
-			prepParams.LocalWorktree = &execenv.LocalWorktreeParams{LocalPath: localAssignment.AbsPath}
+			prepParams.LocalWorktree = &execenv.LocalWorktreeParams{LocalPath: localAssignment.AbsPath, CandidateRequired: task.DeliveryCandidateRequired}
 			if target := task.DeliveryVerificationTarget; target != nil {
 				prepParams.LocalWorktree.Verification = &target.Candidate
 			}

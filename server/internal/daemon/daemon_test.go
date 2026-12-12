@@ -6095,3 +6095,52 @@ func TestHermesProfileChainCoversLaunchPrefix(t *testing.T) {
 		t.Errorf("custom = %v, want only the selector removed", strippedCustom)
 	}
 }
+
+// A task-scoped worktree task that commits and then moves to another branch
+// completes unless the claim marked it a gated implementer, whose candidate
+// must come from its own branch.
+func TestRunTaskWorktreeOwnBranchProofOnlyForGatedImplementer(t *testing.T) {
+	for _, gated := range []bool{false, true} {
+		t.Run(fmt.Sprintf("gated=%v", gated), func(t *testing.T) {
+			d, _, cleanup := newLeaderReuseTestDaemon(t)
+			defer cleanup()
+			d.cfg.DaemonID = "worktree-test"
+			d.localPathLocks = NewLocalPathLocker()
+			repo := createDaemonTestRepo(t)
+			ref, err := json.Marshal(localDirectoryRef{LocalPath: repo, DaemonID: d.cfg.DaemonID, ExecutionMode: localDirectoryModeWorktree})
+			if err != nil {
+				t.Fatal(err)
+			}
+			task := leaderReuseTestTask("11112222-3333-4444-5555-666677778888")
+			task.IsLeaderTask = false
+			// No issue or chat session: the task gets a task-scoped branch.
+			task.IssueID = ""
+			task.DeliveryCandidateRequired = gated
+			task.ProjectResources = []ProjectResourceData{{ID: "r1", ResourceType: localDirectoryResourceType, ResourceRef: ref}}
+			const agentScript = `#!/bin/sh
+IFS= read -r _
+export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@a GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@a
+echo first > first.txt && git add -A >/dev/null && git commit -qm first
+git checkout -q -b agent/elsewhere
+echo second > second.txt && git add -A >/dev/null && git commit -qm second
+echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
+`
+			if err := os.WriteFile(d.cfg.Agents["claude"].Path, []byte(agentScript), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			result, err := d.runTask(t.Context(), task, "claude", 0, d.logger)
+			if gated {
+				if err == nil || !strings.Contains(err.Error(), "did not deliver onto its own branch") || result.LocalWorktreeCandidate != nil {
+					t.Fatalf("gated implementer off its branch: err=%v candidate=%+v", err, result.LocalWorktreeCandidate)
+				}
+				return
+			}
+			if err != nil || result.Status != "completed" || result.BranchName == "" || result.LocalWorktreeCandidate != nil {
+				t.Fatalf("ungated task off its branch: err=%v status=%s branch=%q candidate=%+v", err, result.Status, result.BranchName, result.LocalWorktreeCandidate)
+			}
+			if got := runGitForGC(t, repo, "show", result.BranchName+":first.txt"); got != "first" {
+				t.Fatalf("task branch lost its first commit: %q", got)
+			}
+		})
+	}
+}
