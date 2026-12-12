@@ -4,6 +4,7 @@ import (
 	"context"
 	"sort"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -268,6 +269,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"task_usage_hourly":                  workspaceDelete,
 	"task_usage_hourly_dirty":            workspaceDelete,
 	"task_usage_hourly_rollup_state":     workspaceDeleteKeep,
+	"pr_webhook_delivery":                workspaceDelete,
 	"template_upgrade":                   workspaceDelete,
 	"user":                               workspaceDeleteKeep,
 	"user_composio_connection":           workspaceDeleteKeep,
@@ -509,5 +511,24 @@ WHERE table_schema = 'public'
 				t.Errorf("%s table %s lost workspace_id; update its teardown selector", action, table)
 			}
 		}
+	}
+}
+
+func TestWorkspaceDeletionRemovesPRWebhookDeliveries(t *testing.T) {
+	t.Setenv("MULTICA_AUTH_MODE", "legacy")
+	workspace := knowledgeHookWorkspace(t)
+	connection := dbfx.Insert(t, "vcs_connection", testutil.Cols{"workspace_id": workspace, "provider": "forgejo", "instance_url": "https://forgejo.example.invalid", "account_login": "bot", "access_token_encrypted": "x", "webhook_secret_encrypted": "x"})
+	installation := time.Now().UnixNano()
+	vcs := dbfx.Insert(t, "pr_webhook_delivery", testutil.Cols{"kind": "vcs", "connection_id": connection, "workspace_id": workspace, "event_id": "evt-" + connection, "event_digest": "d", "body": []byte("{}")})
+	github := dbfx.Insert(t, "pr_webhook_delivery", testutil.Cols{"kind": "github", "installation_id": installation, "event_id": "evt-" + vcs, "event_digest": "d", "body": []byte("{}")})
+	dbfx.Cleanup(t, `DELETE FROM pr_webhook_delivery WHERE id=$1`, github)
+	r := newRequest("DELETE", "/api/workspaces/"+workspace, nil)
+	r.Header.Set("X-Workspace-ID", workspace)
+	testutil.Call(t, testHandler.DeleteWorkspace, withURLParam(r, "id", workspace)).Want(204)
+	if dbfx.Count(t, `SELECT count(*) FROM pr_webhook_delivery WHERE id=$1`, vcs) != 0 {
+		t.Fatal("workspace deletion retained its VCS webhook delivery")
+	}
+	if dbfx.Count(t, `SELECT count(*) FROM pr_webhook_delivery WHERE id=$1`, github) != 1 {
+		t.Fatal("workspace deletion removed a GitHub delivery that belongs to no workspace")
 	}
 }

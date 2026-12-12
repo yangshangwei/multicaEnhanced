@@ -2859,6 +2859,28 @@ type PluginStorage struct {
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 }
 
+type PrWebhookDelivery struct {
+	ID              pgtype.UUID        `json:"id"`
+	Kind            string             `json:"kind"`
+	InstallationID  pgtype.Int8        `json:"installation_id"`
+	ConnectionID    pgtype.UUID        `json:"connection_id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	EventID         string             `json:"event_id"`
+	EventDigest     string             `json:"event_digest"`
+	Body            []byte             `json:"body"`
+	Headers         []byte             `json:"headers"`
+	Status          string             `json:"status"`
+	Attempts        int32              `json:"attempts"`
+	AvailableAt     pgtype.Timestamptz `json:"available_at"`
+	DeadlineAt      pgtype.Timestamptz `json:"deadline_at"`
+	LeaseToken      pgtype.UUID        `json:"lease_token"`
+	LeaseExpiresAt  pgtype.Timestamptz `json:"lease_expires_at"`
+	LastError       pgtype.Text        `json:"last_error"`
+	SettledIssueIds []pgtype.UUID      `json:"settled_issue_ids"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	FinishedAt      pgtype.Timestamptz `json:"finished_at"`
+}
+
 type Project struct {
 	ID                    pgtype.UUID        `json:"id"`
 	WorkspaceID           pgtype.UUID        `json:"workspace_id"`

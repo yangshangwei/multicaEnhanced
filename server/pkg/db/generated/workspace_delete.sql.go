@@ -217,10 +217,15 @@ const deleteWorkspaceConnections = `-- name: DeleteWorkspaceConnections :exec
 WITH deleted_github_installations AS (
     DELETE FROM github_installation
     WHERE github_installation.workspace_id = $1
+), deleted_pr_webhooks AS (
+    DELETE FROM pr_webhook_delivery
+    WHERE pr_webhook_delivery.workspace_id = $1
 )
 DELETE FROM vcs_connection WHERE vcs_connection.workspace_id = $1
 `
 
+// GitHub PR webhook rows carry no workspace (one installation can bind
+// several); VCS rows belong to their connection's workspace.
 func (q *Queries) DeleteWorkspaceConnections(ctx context.Context, workspaceID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, deleteWorkspaceConnections, workspaceID)
 	return err
