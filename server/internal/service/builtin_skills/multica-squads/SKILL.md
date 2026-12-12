@@ -200,7 +200,7 @@ Two behaviors matter when debugging one:
   (English fallback), so a `zh` staffing conflicts with a hand-built
   实现工程师, not "Implementer".
 
-For `review-gate`, restricted code, security and migration review results do not wake the leader. When the deployment lists `review-gate` in `FF_SQUAD_REVIEW_RETURN_SQUADS`, the same validated platform signal returns a completed or finally failed review to the original authorized leader; otherwise a human mentions the squad to resume. The signal is not a review conclusion.
+For `review-gate` and `docs`, restricted code, security and migration review results do not wake the leader. When the deployment lists the squad in `FF_SQUAD_REVIEW_RETURN_SQUADS`, the same validated platform signal returns a completed or finally failed review to the original authorized leader; otherwise a human mentions the squad to resume. The signal is not a review conclusion.
 
 For `feature-delivery`, delegate one stage at a time. Verify the actual candidate before using test and review results. A replacement commit needs fresh verification and review. Keep prior blockers open until the reviewer confirms each fix. In the selected review pilot, a validated platform signal can return a restricted review to the original authorized leader. The comment itself remains inert. Read the result before deciding whether to return work, escalate or submit for acceptance. With no return route, identify an authorized human to resume coordination.
 

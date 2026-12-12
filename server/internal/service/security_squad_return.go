@@ -76,6 +76,7 @@ var squadReviewReturnPolicies = map[string]squadReviewReturnPolicy{
 	"security-remediation": {leader: "security-remediation-lead"},
 	"feature-delivery":     {leader: "feature-delivery-lead"},
 	"review-gate":          {leader: "review-gate-lead", flagged: true},
+	"docs":                 {leader: "docs-lead", flagged: true},
 }
 
 // SquadReviewReturnConfig splits the configured squad list into squads whose

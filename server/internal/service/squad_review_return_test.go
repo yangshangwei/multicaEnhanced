@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/util"
@@ -38,17 +39,22 @@ func (f *securityReturnFixture) returnSignals(t *testing.T) int {
 	return f.fx.Count(t, `SELECT count(*) FROM comment WHERE author_type='system' AND type='progress_update' AND source_task_id=$1`, f.workerTask)
 }
 
-func TestSquadReviewReturnReviewGate(t *testing.T) {
-	for _, tc := range []struct {
-		reviewer string
-		version  int32
-	}{
-		{"code-reviewer", 2},
-		{"security-reviewer", 2},
-		{"migration-reviewer", 3},
-	} {
-		t.Run(tc.reviewer, func(t *testing.T) {
-			f, svc := seedSquadReviewReturn(t, "review-gate", tc.reviewer, tc.version, "docs, review-gate")
+// squadReviewReturnCases lists every flagged squad and each restricted
+// reviewer seat its built-in roster provisions.
+var squadReviewReturnCases = []struct {
+	squad, reviewer string
+	version         int32
+}{
+	{"review-gate", "code-reviewer", 2},
+	{"review-gate", "security-reviewer", 2},
+	{"review-gate", "migration-reviewer", 3},
+	{"docs", "code-reviewer", 2},
+}
+
+func TestSquadReviewReturnToLeader(t *testing.T) {
+	for _, tc := range squadReviewReturnCases {
+		t.Run(tc.squad+"/"+tc.reviewer, func(t *testing.T) {
+			f, svc := seedSquadReviewReturn(t, tc.squad, tc.reviewer, tc.version, "incident, "+tc.squad+" ,")
 			result := f.result(t, "comment")
 			f.complete(t, svc)
 			f.complete(t, svc)
@@ -80,15 +86,32 @@ func TestSquadReviewReturnReviewGate(t *testing.T) {
 }
 
 func TestSquadReviewReturnFlagOff(t *testing.T) {
-	for name, flag := range map[string]string{"unset": "", "boolean": "true", "other squad": "docs", "case": "Review-Gate", "percent": "100%"} {
-		t.Run(name, func(t *testing.T) {
-			f, svc := seedSquadReviewReturn(t, "review-gate", "code-reviewer", 2, flag)
-			f.result(t, "comment")
-			f.complete(t, svc)
-			if n := f.returnSignals(t) + f.leaderReturns(t); n != 0 {
-				t.Fatalf("flag %q returned %d rows", flag, n)
-			}
-		})
+	for _, tc := range squadReviewReturnCases {
+		other := "review-gate"
+		if tc.squad == other {
+			other = "incident"
+		}
+		for name, flag := range map[string]string{"unset": "", "boolean": "true", "other squad": other, "case": strings.ToUpper(tc.squad), "percent": "100%"} {
+			t.Run(tc.squad+"/"+tc.reviewer+"/"+name, func(t *testing.T) {
+				f, svc := seedSquadReviewReturn(t, tc.squad, tc.reviewer, tc.version, flag)
+				f.result(t, "comment")
+				f.complete(t, svc)
+				if n := f.returnSignals(t) + f.leaderReturns(t); n != 0 {
+					t.Fatalf("flag %q returned %d rows", flag, n)
+				}
+			})
+		}
+	}
+}
+
+// A restricted reviewer from outside the built-in roster must not borrow a
+// flagged squad's return just because a workspace admin seated it there.
+func TestSquadReviewReturnRequiresBuiltinSeat(t *testing.T) {
+	f, svc := seedSquadReviewReturn(t, "docs", "security-reviewer", 2, "docs")
+	f.result(t, "comment")
+	f.complete(t, svc)
+	if n := f.returnSignals(t) + f.leaderReturns(t); n != 0 {
+		t.Fatalf("off-roster reviewer returned %d rows", n)
 	}
 }
 

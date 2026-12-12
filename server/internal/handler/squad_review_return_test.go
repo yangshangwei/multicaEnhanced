@@ -59,15 +59,20 @@ func runReviewReturn(t *testing.T, f *secRemFlow, reviewer string) (eligible boo
 	return eligible, queued
 }
 
-func TestReviewGateRestrictedReviewersReturnToLeaderWhenFlagged(t *testing.T) {
-	for _, reviewer := range []string{"code-reviewer", "security-reviewer", "migration-reviewer"} {
+func TestFlaggedSquadRestrictedReviewersReturnToLeader(t *testing.T) {
+	for _, seat := range []struct{ squad, reviewer string }{
+		{"review-gate", "code-reviewer"},
+		{"review-gate", "security-reviewer"},
+		{"review-gate", "migration-reviewer"},
+		{"docs", "code-reviewer"},
+	} {
 		for _, tc := range []struct {
 			flag string
 			want int
-		}{{"review-gate", 1}, {"", 0}} {
-			t.Run(reviewer+"/"+map[bool]string{true: "on", false: "off"}[tc.want == 1], func(t *testing.T) {
-				f := stageFlaggedReviewSquad(t, "review-gate", tc.flag)
-				eligible, queued := runReviewReturn(t, f, reviewer)
+		}{{seat.squad, 1}, {"", 0}} {
+			t.Run(seat.squad+"/"+seat.reviewer+"/"+map[bool]string{true: "on", false: "off"}[tc.want == 1], func(t *testing.T) {
+				f := stageFlaggedReviewSquad(t, seat.squad, tc.flag)
+				eligible, queued := runReviewReturn(t, f, seat.reviewer)
 				if eligible {
 					t.Fatal("a restricted reviewer comment became dispatch eligible")
 				}

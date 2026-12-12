@@ -340,7 +340,7 @@ var builtinAgentRoleTemplates = []AgentRoleTemplate{
 	},
 	{
 		Key:                "docs-lead",
-		Version:            2,
+		Version:            3,
 		DefaultName:        "Docs Lead",
 		AvatarEmoji:        "📚",
 		Autonomy:           AutonomyCoordinator,

@@ -310,6 +310,25 @@ func TestSquadTemplates_LifecycleEvidenceRouting(t *testing.T) {
 	}
 }
 
+// Flagged squad leaders must not promise an automatic return: restricted
+// results come back only through the deployment-enabled platform signal.
+func TestFlaggedReturnLeadersDescribeThePlatformReturn(t *testing.T) {
+	for key, version := range map[string]int32{"review-gate-lead": 4, "docs-lead": 3} {
+		leader, ok := AgentRoleTemplateByKey(key)
+		if !ok {
+			t.Fatalf("%s is missing", key)
+		}
+		if leader.Version != version {
+			t.Errorf("%s version = %d, want %d", key, leader.Version, version)
+		}
+		for _, marker := range []string{"不会唤醒你", "平台回传", "不是审查结论", "人类提及小队"} {
+			if !strings.Contains(leader.Instructions(), marker) {
+				t.Errorf("%s instructions lack %q", key, marker)
+			}
+		}
+	}
+}
+
 // Inspect each independently delivered instruction body. Combining them would
 // hide a stale leader policy behind the newer squad policy injected after it.
 func TestReviewGateInstructionsCoverEveryRosterRole(t *testing.T) {
@@ -323,9 +342,6 @@ func TestReviewGateInstructionsCoverEveryRosterRole(t *testing.T) {
 	}
 	if leader.Version != 4 || squad.Version != 3 {
 		t.Errorf("leader/squad versions = %d/%d, want 4/3 after adding the flagged platform return to the leader policy", leader.Version, squad.Version)
-	}
-	if !strings.Contains(leader.Instructions(), "平台回传") || !strings.Contains(leader.Instructions(), "不是审查结论") {
-		t.Error("review-gate leader must say restricted results return only through the flagged platform signal")
 	}
 	checks := map[string]string{
 		"code-reviewer":                  "差异",
