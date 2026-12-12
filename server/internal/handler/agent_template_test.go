@@ -133,7 +133,7 @@ func TestCreateAgentFromTemplate_ObserverRevisionsPreserveWorkspaceCopies(t *tes
 		roleVersion  int32
 		skillVersion int32
 	}{
-		{"migration-reviewer", "multica-migration-review", 3, 2},
+		{"migration-reviewer", "multica-migration-review", 4, 3},
 		{"code-reviewer", "multica-code-review", 3, 3},
 		{"architect", "multica-architecture-decision-record", 2, 6},
 	} {
@@ -248,7 +248,7 @@ func TestCreateAgentFromTemplate_DiagnosticianCopiesAndPreservesWorkspaceContent
 	if !ok || content != method.Content || description != method.Description {
 		t.Error("materialized debugging skill must copy the complete embedded content and description")
 	}
-	if category != "quality" || icon != "microscope" || origin != roleSkillOriginType || version != 2 {
+	if category != "quality" || icon != "microscope" || origin != roleSkillOriginType || version != 3 {
 		t.Errorf("debugging skill metadata = %s/%s/%s/v%d", category, icon, origin, version)
 	}
 
@@ -513,7 +513,7 @@ func TestCreateAgentFromTemplate_ReusesAnEditedSkill(t *testing.T) {
 // TestCreateAgentFromTemplate_SecondAgentSharesTheSkill covers the other half of
 // reuse: two agents of the same role attach one skill, so editing it reaches both.
 func TestCreateAgentFromTemplate_SecondAgentSharesTheSkill(t *testing.T) {
-	cleanupRoleSkill(t, "multica-test-report")
+	cleanupRoleSkill(t, "multica-implementation")
 
 	var first, second AgentResponse
 	testutil.Call(t, testHandler.CreateAgentFromTemplate, newRequest("POST", "/api/agents/from-template", map[string]any{
@@ -537,8 +537,8 @@ func TestCreateAgentFromTemplate_SecondAgentSharesTheSkill(t *testing.T) {
 		t.Error("the two implementers attached different skill rows; one edit would only reach one of them")
 	}
 	if count := dbfx.Count(t, `SELECT COUNT(*) FROM skill WHERE workspace_id = $1 AND name = $2`,
-		testWorkspaceID, "multica-test-report"); count != 1 {
-		t.Errorf("%d copies of multica-test-report, want 1", count)
+		testWorkspaceID, "multica-implementation"); count != 1 {
+		t.Errorf("%d copies of multica-implementation, want 1", count)
 	}
 }
 

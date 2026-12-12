@@ -200,7 +200,7 @@ describe("C account menu", () => {
     expect(navigation.push).not.toHaveBeenCalled();
   });
 
-  it("shares real assistance and factual versions while omitting workspace links in account context", async () => {
+  it("shares real assistance, factual versions and account-scoped help links in account context", async () => {
     configStore.getState().setServerVersion("1.2.3");
     renderWithI18n(shell({ workspace: null, version: true }));
     await userEvent.click(screen.getByRole("button", { name: "Alex" }));
@@ -208,8 +208,10 @@ describe("C account menu", () => {
     expect(await screen.findByRole("menuitem", { name: "Feedback" })).toBeVisible();
     expect(screen.getByText("Server version 1.2.3")).toBeVisible();
     expect(screen.getByText("Desktop version 1.0")).toBeVisible();
-    expect(screen.queryByRole("menuitem", { name: "Docs" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: "Changelog" })).not.toBeInTheDocument();
+    // Docs and Changelog stay reachable without a workspace; help-launcher.test.tsx
+    // owns the href matrix, this pins that the account menu wires the same content.
+    expect(screen.getByRole("menuitem", { name: "Docs" })).toHaveAttribute("href", "/account?view=current&help=docs");
+    expect(screen.getByRole("menuitem", { name: "Changelog" })).toHaveAttribute("href", "/account?view=current&help=changelog");
     await userEvent.click(screen.getByRole("menuitem", { name: "Feedback" }));
     expect(mocks.feedback).toHaveBeenCalledOnce();
     await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());

@@ -102,8 +102,8 @@ func TestCreateSquadFromTemplate_SecurityRemediationPrivateRoster(t *testing.T) 
 			if count := dbfx.Count(t, `SELECT COUNT(*) FROM squad_member WHERE squad_id = $1`, out.Squad.ID); count != 8 {
 				t.Errorf("squad has %d member rows, want eight with the leader seated once", count)
 			}
-			if count := dbfx.Count(t, `SELECT COUNT(*) FROM skill WHERE workspace_id = $1 AND name LIKE 'multica-%'`, testWorkspaceID); count != 6 {
-				t.Errorf("staffing created %d role skills, want six reused methods", count)
+			if count := dbfx.Count(t, `SELECT COUNT(*) FROM skill WHERE workspace_id = $1 AND name LIKE 'multica-%'`, testWorkspaceID); count != 7 {
+				t.Errorf("staffing created %d role skills, want seven reused methods", count)
 			}
 		})
 	}

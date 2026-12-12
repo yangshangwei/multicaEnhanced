@@ -55,7 +55,7 @@ func TestTemplateUpgradeBatch(t *testing.T) {
 	dbfx.Exec(t, "UPDATE squad SET instructions='local policy' WHERE id=$1", squad.Squad.ID)
 	before := inspectTemplates(t)
 	impl, review, team := before["implementer"], before["code-reviewer"], before["feature-delivery"]
-	if impl.State != "upgradeable" || impl.ContentVersion != 1 || impl.LatestVersion != 2 || review.State != "customized" || review.Capability != "" || team.State != "customized" || len(team.Bindings) != 6 {
+	if impl.State != "upgradeable" || impl.ContentVersion != 1 || impl.LatestVersion != 3 || review.State != "customized" || review.Capability != "" || team.State != "customized" || len(team.Bindings) != 6 {
 		t.Fatalf("unexpected inventory: %s %d %d %s %s %d", impl.State, impl.ContentVersion, impl.LatestVersion, review.State, team.State, len(team.Bindings))
 	}
 	next := upgradeChange(impl, "upgrade")
@@ -99,7 +99,8 @@ func TestTemplateUpgradeBatch(t *testing.T) {
 func TestTemplateUpgradeSkillConflict(t *testing.T) {
 	staffSquad(t, "feature-delivery", nil)
 	dbfx.Cleanup(t, "DELETE FROM template_upgrade WHERE workspace_id=$1", testWorkspaceID)
-	const key = "multica-test-report"
+	// The lead and the product analyst share this method in the feature-delivery roster.
+	const key = "multica-requirement-clarification"
 	item := inspectTemplates(t)[key]
 	if item.State != "current" || len(item.Bindings) != 2 || !item.Bindings[0].Enabled || !item.Bindings[1].Enabled || !slices.Contains(item.Warnings, "shared_skill") {
 		t.Fatal("missing active role skill")
@@ -131,7 +132,7 @@ func TestTemplateUpgradeSkillConflict(t *testing.T) {
 		t.Fatal("runtime did not receive the merged bundle")
 	}
 	dbfx.Exec(t, "UPDATE agent_skill SET enabled=false WHERE skill_id=$1", item.ID)
-	agent := inspectTemplates(t)["qa-engineer"]
+	agent := inspectTemplates(t)["product-analyst"]
 	if len(agent.Warnings) == 0 {
 		t.Fatal("disabled skill hidden")
 	}

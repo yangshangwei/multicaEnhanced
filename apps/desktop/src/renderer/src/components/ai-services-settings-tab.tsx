@@ -443,30 +443,30 @@ export function AIServicesSettingsTab({ introduction }: SettingsIntroductionProp
                             {idx + 1}
                           </span>
                           <span className="text-body font-medium text-foreground">{provider.name}</span>
-                          <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                          <span className="rounded bg-muted px-1.5 py-0.5 text-micro text-muted-foreground">
                             {provider.model}
                           </span>
                           {!check.allowed ? (
-                            <span className="rounded bg-destructive/10 px-1.5 py-0.5 text-[11px] text-destructive">
+                            <span className="rounded bg-destructive/10 px-1.5 py-0.5 text-micro text-destructive">
                               {t(($) => $.desktop.ai_services.status_blocked)}
                             </span>
                           ) : provider.enabled ? (
-                            <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[11px] text-emerald-700 dark:text-emerald-400">
+                            <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-micro text-emerald-700 dark:text-emerald-400">
                               {t(($) => $.desktop.ai_services.status_authorized)}
                             </span>
                           ) : (
-                            <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                            <span className="rounded bg-muted px-1.5 py-0.5 text-micro text-muted-foreground">
                               {t(($) => $.desktop.ai_services.status_disabled)}
                             </span>
                           )}
                           {provider.supportsStreaming && (
-                            <span className="rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                            <span className="rounded border border-border px-1.5 py-0.5 text-micro text-muted-foreground">
                               {t(($) => $.desktop.ai_services.streaming_badge)}
                             </span>
                           )}
                         </div>
                         <div className="flex flex-wrap items-center gap-2 text-caption text-muted-foreground">
-                          <span className="truncate font-mono text-[11px]">{provider.baseUrl}</span>
+                          <span className="truncate font-mono text-micro">{provider.baseUrl}</span>
                           <span>·</span>
                           <span>
                             {provider.hasApiKey
