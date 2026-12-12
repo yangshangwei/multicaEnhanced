@@ -90,11 +90,9 @@ describe("proxy legacy workspace route redirects", () => {
   });
 
   it("sends logged-in legacy URLs without a last workspace cookie to login", () => {
-    // Not root: the root-path rule below leaves "/" on the public site for the
-    // official marketing hosts even with a session, so bouncing there would
-    // dead-end on the landing page. /login resolves against the workspace list
-    // instead. The deep-link query is dropped because feeding a legacy path
-    // back through `next` would return here and loop.
+    // /login resolves against the workspace list. The deep-link query is
+    // dropped because feeding a legacy path back through `next` would return
+    // here and loop.
     expect(
       redirectLocation("/squads?view=members", { multica_logged_in: "1" }),
     ).toBe("https://app.multica.test/login");
@@ -113,23 +111,73 @@ describe("proxy legacy workspace route redirects", () => {
     expect(redirectLocation("/acme/squads", sessionCookies)).toBeNull();
   });
 
-  it("redirects app-host root URLs to the last workspace", () => {
-    expect(redirectLocation("/", sessionCookies)).toBe(
-      "https://app.multica.test/acme/issues",
-    );
-  });
-
-  it.each(["multica.ai", "www.multica.ai"])(
-    "does not redirect public marketing root on %s",
-    (host) => {
-      expect(redirectLocation("/", sessionCookies, host)).toBeNull();
-    },
-  );
-
   it("still redirects explicit legacy app routes on the public marketing host", () => {
     expect(redirectLocation("/issues/ABC-123", sessionCookies, "multica.ai")).toBe(
       "https://multica.ai/acme/issues/ABC-123",
     );
+  });
+});
+
+describe("proxy disabled marketing site", () => {
+  const sessionCookies = {
+    multica_logged_in: "1",
+    last_workspace_slug: "acme",
+  };
+  const marketingPaths = [
+    "/",
+    "/homepage",
+    "/usecases",
+    "/usecases/auto-data-analysis",
+    "/changelog",
+    "/about",
+    "/contact-sales",
+  ];
+  const hosts = ["app.multica.test", "multica.ai", "www.multica.ai"];
+
+  it.each(marketingPaths)("sends a logged-out visit to %s to login", (path) => {
+    expect(redirectLocation(`${path}?ref=hero`)).toBe(
+      "https://app.multica.test/login",
+    );
+  });
+
+  it.each(marketingPaths)(
+    "opens the last workspace for a signed-in visit to %s",
+    (path) => {
+      expect(redirectLocation(`${path}?ref=hero`, sessionCookies)).toBe(
+        "https://app.multica.test/acme/issues",
+      );
+    },
+  );
+
+  it.each(marketingPaths)(
+    "sends a signed-in visit to %s without a workspace cookie to login",
+    (path) => {
+      expect(redirectLocation(path, { multica_logged_in: "1" })).toBe(
+        "https://app.multica.test/login",
+      );
+    },
+  );
+
+  it.each(hosts)("disables the marketing root on %s too", (host) => {
+    expect(redirectLocation("/", {}, host)).toBe(`https://${host}/login`);
+    expect(redirectLocation("/", sessionCookies, host)).toBe(
+      `https://${host}/acme/issues`,
+    );
+  });
+
+  it.each([
+    "/acme/changelog",
+    "/acme/changelog?version=v0.4.37",
+    "/acme/issues",
+    "/account?help=changelog",
+    "/login",
+  ])("leaves the app route %s alone", (path) => {
+    expect(redirectLocation(path, sessionCookies)).toBeNull();
+  });
+
+  it("matches the first segment exactly", () => {
+    expect(redirectLocation("/changelogs", sessionCookies)).toBeNull();
+    expect(redirectLocation("/about-us", sessionCookies)).toBeNull();
   });
 });
 
@@ -264,7 +312,9 @@ describe("proxy runtime upstream rewrites", () => {
 });
 
 describe("proxy root and locale handling", () => {
-  it("redirects logged-in root visits to the last workspace", () => {
+  it("redirects root visits with a temporary redirect", () => {
+    // 307, not a permanent redirect: browsers and crawlers must not cache the
+    // disabled marketing site's redirect, so restoring the site works at once.
     const res = proxy(
       makeRequest("/", {
         multica_logged_in: "1",

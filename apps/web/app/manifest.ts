@@ -4,10 +4,11 @@ import type { MetadataRoute } from "next";
  * Web app manifest — what makes the mobile web app installable and lets it run
  * in its own window instead of a browser tab.
  *
- * `start_url` is deliberately NOT "/". The official marketing hosts keep the
- * root path on the public site even for a signed-in session (see
- * `isOfficialMarketingHost` in proxy.ts), so an installed app pointed at "/"
- * would open the landing page. "/inbox" is one of `LEGACY_ROUTE_SEGMENTS`,
+ * `start_url` is deliberately NOT "/". The root path belongs to the marketing
+ * site (currently disabled by `DISABLED_MARKETING_SEGMENTS` in proxy.ts), and
+ * when that site is enabled the official marketing hosts keep "/" public even
+ * for a signed-in session, so an installed app pointed at "/" would open the
+ * landing page. "/inbox" is one of `LEGACY_ROUTE_SEGMENTS`,
  * which proxy.ts resolves per session: signed in with a known workspace it
  * lands on that workspace's inbox, signed in without one it lands on /login
  * (which resolves against the workspace list), and signed out it lands on

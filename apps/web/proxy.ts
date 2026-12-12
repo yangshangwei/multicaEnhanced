@@ -5,7 +5,6 @@ import {
   resolveLocaleFromSignals,
 } from "./lib/locale-routing";
 import { runtimeRewriteDestination } from "./config/runtime-urls";
-import { isOfficialMarketingHost } from "./lib/public-host";
 
 // Old workspace-scoped route segments that existed before the URL refactor
 // (pre-#1131). Any URL with these as the FIRST segment is a legacy URL that
@@ -23,6 +22,21 @@ const LEGACY_ROUTE_SEGMENTS = new Set([
   "skills",
   "settings",
   "usage",
+]);
+
+// The public marketing site under app/(landing) is switched off for this
+// deployment: the root path plus these first segments never render. Only the
+// FIRST segment matches, so the in-app changelog at /{slug}/changelog is
+// unaffected, and every entry is a reserved workspace slug. The page code is
+// kept, so reverting the change that added this gate restores the site along
+// with its old root rule (signed-in app-host visits to "/" open the last
+// workspace; the official marketing hosts keep "/" public).
+const DISABLED_MARKETING_SEGMENTS = new Set([
+  "homepage",
+  "usecases",
+  "changelog",
+  "about",
+  "contact-sales",
 ]);
 
 function resolveLocale(req: NextRequest): string {
@@ -77,11 +91,8 @@ export function proxy(req: NextRequest) {
     }
 
     // Logged-in but no cookie yet (never opened a workspace, or the cookie was
-    // cleared). Root is the wrong destination: the root-path rule below leaves
-    // `/` on the public site for the official marketing hosts even with a
-    // session, so bouncing there dead-ends on the landing page instead of
-    // reaching the app. /login already resolves an authenticated visitor
-    // against their workspace list — including pending invitations and the
+    // cleared). /login already resolves an authenticated visitor against
+    // their workspace list — including pending invitations and the
     // no-workspace-yet case — and replaces to the right destination. Deep-link
     // path and query are dropped rather than passed as `next`: they are legacy
     // segments themselves, so feeding one back would land here again.
@@ -90,24 +101,21 @@ export function proxy(req: NextRequest) {
     return NextResponse.redirect(url);
   }
 
-  // --- Root path: redirect logged-in users to their last workspace ---
-  // The official cloud host also serves the public marketing site. Visiting
-  // https://multica.ai/ must remain a public-site navigation even when a local
-  // desktop/runtime session has fresh auth cookies; explicit app routes such
-  // as /acme/issues and legacy /issues still route to the workspace app.
-  if (
-    pathname === "/" &&
-    hasSession &&
-    lastSlug &&
-    !isOfficialMarketingHost(req.nextUrl.hostname)
-  ) {
+  // --- Disabled marketing site: send every visit into the app ---
+  // Applies on every host, including the official marketing hosts. A session
+  // with a known workspace opens it; anyone else lands on /login, which
+  // resolves a signed-in visitor without the cookie to onboarding, a pending
+  // invitation or their first workspace. The query is dropped because it
+  // belonged to a marketing page.
+  if (pathname === "/" || DISABLED_MARKETING_SEGMENTS.has(firstSegment)) {
     const url = req.nextUrl.clone();
-    url.pathname = `/${lastSlug}/issues`;
+    url.pathname = hasSession && lastSlug ? `/${lastSlug}/issues` : "/login";
+    url.search = "";
     return NextResponse.redirect(url);
   }
 
   // --- Default: forward locale header to RSC, no redirect/rewrite ---
-  // Covers logged-out root path, /login, /:slug/*, and everything else.
+  // Covers /login, /:slug/*, and everything else.
   return nextWithLocale(req);
 }
 

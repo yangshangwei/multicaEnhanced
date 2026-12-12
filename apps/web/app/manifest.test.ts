@@ -40,9 +40,9 @@ describe("web app manifest", () => {
   });
 
   it("does not launch at the root path", () => {
-    // The official marketing hosts keep "/" on the public site even for a
-    // signed-in session, so an installed app pointed there opens the landing
-    // page instead of the product.
+    // "/" belongs to the marketing site. With that site enabled, the official
+    // marketing hosts keep it public even for a signed-in session, so an
+    // installed app pointed there would open the landing page.
     expect(manifest().start_url).not.toBe("/");
   });
 
