@@ -102,7 +102,7 @@ func (t SquadTemplate) MaxAutonomy() AutonomyLevel {
 var builtinSquadTemplates = []SquadTemplate{
 	{
 		Key:               "feature-delivery",
-		Version:           2,
+		Version:           3,
 		DefaultName:       "Feature Delivery Squad",
 		AvatarEmoji:       "🚀",
 		LeaderTemplateKey: "feature-delivery-lead",

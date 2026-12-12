@@ -822,10 +822,10 @@ func TestFeatureDeliveryTemplates_CandidateHandoffs(t *testing.T) {
 		})
 	}
 	squad, ok := SquadTemplateByKey("feature-delivery")
-	if !ok || squad.Version != 2 {
-		t.Errorf("expected feature-delivery v2, got v%d", squad.Version)
+	if !ok || squad.Version != 3 {
+		t.Errorf("expected feature-delivery v3, got v%d", squad.Version)
 	}
-	for _, marker := range []string{"每轮只交给一位成员", "同一候选提交", "旧结论作废", "审查员明确关闭", "复审", "独立审查均通过", "两次", "证据不足", "in_progress", "in_review", "done"} {
+	for _, marker := range []string{"每轮只交给一位成员", "同一候选提交", "旧结论作废", "审查员明确关闭", "复审", "误报", "新的候选提交", "独立审查均通过", "两次", "证据不足", "in_progress", "in_review", "done"} {
 		if !strings.Contains(squad.Instructions(), marker) {
 			t.Errorf("missing squad policy %q", marker)
 		}

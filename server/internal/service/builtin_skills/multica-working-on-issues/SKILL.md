@@ -225,7 +225,7 @@ QA (`qa-engineer`) must report the actual command and counts, with the exit code
 {"commit":"<commit>","verdict":"pass","command":"go test -count=1 ./retry","passed":2,"failed":0,"skipped":0}
 ```
 
-Review and specialist gate roles (`code-reviewer`, `security-reviewer`, `migration-reviewer`, `experience-validation-engineer`, `agent-evaluator`) use `fail` with stable open IDs in `must_fix` and give locations and reproductions in prose. Only list prior IDs actually verified fixed in `resolved`. Use empty arrays if none. A revision change alone never resolves a finding.
+Review and specialist gate roles (`code-reviewer`, `security-reviewer`, `migration-reviewer`, `experience-validation-engineer`, `agent-evaluator`) use `fail` with stable open IDs in `must_fix` and give locations and reproductions in prose. Only list prior IDs actually verified fixed on a newer commit in `resolved`; a finding raised on this same commit stays open even if listed. Never list one ID in both arrays. Use empty arrays if none. A revision change alone never resolves a finding.
 ```multica-delivery
 {"commit":"<commit>","verdict":"pass","must_fix":[],"resolved":["F1"]}
 ```

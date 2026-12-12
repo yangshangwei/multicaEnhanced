@@ -384,7 +384,7 @@ func TestCreateSquadFromTemplate_DefaultsToPrivateAccess(t *testing.T) {
 	}
 }
 
-// Staffing a v2 squad can reuse a workspace-owned v1 leader. Applying the
+// Staffing a current squad can reuse a workspace-owned v1 leader. Applying the
 // reviewed defaults is an explicit conditional edit, not a provenance change.
 func TestFeatureDeliveryTemplateUpgradePreservesWorkspaceCopies(t *testing.T) {
 	first := staffSquad(t, "feature-delivery", nil)
@@ -395,9 +395,9 @@ func TestFeatureDeliveryTemplateUpgradePreservesWorkspaceCopies(t *testing.T) {
 	fresh := staffSquad(t, "feature-delivery", map[string]any{"name": "New feature policy"})
 	template, _ := service.SquadTemplateByKey("feature-delivery")
 	leader, _ := service.AgentRoleTemplateByKey(template.LeaderTemplateKey)
-	if fresh.Squad.TemplateVersion != 2 || fresh.Squad.Instructions != template.Instructions() ||
+	if fresh.Squad.TemplateVersion != template.Version || fresh.Squad.Instructions != template.Instructions() ||
 		fresh.Squad.LeaderID != first.Squad.LeaderID || len(fresh.CreatedAgents) != 0 {
-		t.Fatal("expected a v2 policy using the existing roster")
+		t.Fatalf("expected a v%d policy using the existing roster", template.Version)
 	}
 
 	for _, tc := range []struct{ kind, id, defaults string }{

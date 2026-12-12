@@ -229,6 +229,9 @@ func runVerifiedFeatureFlow(t *testing.T, end string) {
 	}
 	step("code-reviewer", a, `{"commit":"%s","verdict":"fail","must_fix":["F1"],"resolved":[]}`)
 	blocked("must_fix_open")
+	// A second look at the same commit cannot overturn the finding.
+	step("code-reviewer", a, `{"commit":"%s","verdict":"pass","must_fix":[],"resolved":["F1"]}`)
+	blocked("must_fix_open")
 	if end == "scope_change" {
 		dbfx.Exec(t, "UPDATE issue SET description='Zero keeps 3 and every retry is logged.' WHERE id=$1", f.issue)
 	}

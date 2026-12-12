@@ -1,7 +1,10 @@
 package service
 
 import (
+	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -63,6 +66,67 @@ func TestDeliveryReportSupportsSpecialistGateRoles(t *testing.T) {
 	}
 	if r := parseFeatureReport(passBlock, "implementer", commit); r != nil {
 		t.Fatalf("non-verifier role accepted: %+v", r)
+	}
+}
+
+// One report cannot both open and close an ID: folding it would add and then
+// delete the same finding.
+func TestDeliveryReportRejectsOverlappingIDs(t *testing.T) {
+	commit := strings.Repeat("a", 40)
+	overlap := "Evidence\n\n```multica-delivery\n{\"commit\":\"" + commit + "\",\"verdict\":\"fail\",\"must_fix\":[\"F1\"],\"resolved\":[\"F1\"]}\n```"
+	for _, role := range []string{"code-reviewer", "security-reviewer", "migration-reviewer", "experience-validation-engineer", "agent-evaluator"} {
+		if r := parseFeatureReport(overlap, role, commit); r != nil {
+			t.Errorf("%s accepted an ID in both must_fix and resolved: %+v", role, r)
+		}
+	}
+}
+
+// A review cannot close a finding on any commit that a review raised it on,
+// whether that raise came first, came later, or preceded an earlier closure.
+func TestFoldDeliveryRunsClosesFindingsOnlyOnLaterCommit(t *testing.T) {
+	const source, resource = "aaaa2222-1111-4000-8000-000000000001", "aaaa2222-1111-4000-8000-000000000002"
+	scope := deliveryBinding{Scope: "scope", ResourceID: resource}
+	var rows []db.ListFeatureDeliveryRunsRow
+	review := func(c byte, mustFix, resolved []string) {
+		commit := strings.Repeat(string(c), 40)
+		target := protocol.DeliveryVerificationTarget{SourceTaskID: source, ResourceID: resource,
+			Candidate: protocol.LocalWorktreeCandidate{BaseCommit: strings.Repeat("1", 40), Commit: commit, Tree: strings.Repeat("2", 40)}}
+		verdict := "pass"
+		if len(mustFix) > 0 {
+			verdict = "fail"
+		}
+		binding, _ := json.Marshal(deliveryBinding{Role: "code-reviewer", Scope: scope.Scope, ResourceID: resource, Target: &target})
+		facts, _ := json.Marshal(deliveryFacts{Attested: true, Verified: &target,
+			Report: &featureReport{Commit: commit, Verdict: verdict, MustFix: mustFix, Resolved: resolved}})
+		rows = append(rows, db.ListFeatureDeliveryRunsRow{ID: testUUID(byte(len(rows) + 1)), AgentID: testUUID(9), Status: "completed", Binding: binding, Facts: facts})
+	}
+	for _, step := range []struct {
+		name     string
+		commit   byte
+		mustFix  []string
+		resolved []string
+		open     string
+	}{
+		{"raised on A", 'a', []string{"F1"}, []string{}, "F1"},
+		{"closed on the same A", 'a', []string{}, []string{"F1"}, "F1"},
+		{"closed on later B", 'b', []string{}, []string{"F1"}, ""},
+		{"raised on B", 'b', []string{"F2"}, []string{}, "F2"},
+		{"re-raised on C", 'c', []string{"F2"}, []string{}, "F2"},
+		{"closed on the re-raising C", 'c', []string{}, []string{"F2"}, "F2"},
+		{"closed on the raising B", 'b', []string{}, []string{"F2"}, "F2"},
+		{"closed on later D", 'd', []string{}, []string{"F2"}, ""},
+		{"F1 re-raised on E after its fix", 'e', []string{"F1"}, []string{}, "F1"},
+		{"F1 closed on A, which raised it before", 'a', []string{}, []string{"F1"}, "F1"},
+		{"F1 closed on later F", 'f', []string{}, []string{"F1"}, ""},
+	} {
+		review(step.commit, step.mustFix, step.resolved)
+		state, err := foldDeliveryRuns(rows, scope)
+		if err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		if got := strings.Join(slices.Sorted(maps.Keys(state.outstanding)), ","); got != step.open {
+			t.Fatalf("%s: open findings %q, want %q", step.name, got, step.open)
+		}
 	}
 }
 

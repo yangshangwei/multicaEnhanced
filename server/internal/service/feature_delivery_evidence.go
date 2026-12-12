@@ -90,6 +90,7 @@ func featureDeliveryState(ctx context.Context, q *db.Queries, issue db.Issue) (d
 
 func foldDeliveryRuns(rows []db.ListFeatureDeliveryRunsRow, scope deliveryBinding) (deliveryState, error) {
 	state := deliveryState{outstanding: make(map[string]bool)}
+	raisedOn := map[string]map[string]bool{}
 	for _, row := range rows {
 		var binding deliveryBinding
 		var facts deliveryFacts
@@ -100,15 +101,24 @@ func foldDeliveryRuns(rows []db.ListFeatureDeliveryRunsRow, scope deliveryBindin
 			state.last = row.CompletedAt.Time
 		}
 		// Historical findings survive changes to the requirements, resource or
-		// commit. Only a reviewed, attested decision may close an earlier ID.
+		// commit. Only a reviewed, attested decision may close an earlier ID,
+		// and only on a commit that no review has ever raised it on: a second
+		// look at the same code is not evidence of a fix. A false positive also
+		// needs a new candidate, or a human.
 		if binding.Role == "code-reviewer" && row.Status == "completed" && facts.Attested &&
 			binding.Target.Valid() && facts.Verified != nil && *facts.Verified == *binding.Target &&
 			facts.Report != nil && facts.Report.Commit == binding.Target.Candidate.Commit {
 			for _, id := range facts.Report.MustFix {
 				state.outstanding[id] = true
+				if raisedOn[id] == nil {
+					raisedOn[id] = map[string]bool{}
+				}
+				raisedOn[id][facts.Report.Commit] = true
 			}
 			for _, id := range facts.Report.Resolved {
-				delete(state.outstanding, id)
+				if !raisedOn[id][facts.Report.Commit] {
+					delete(state.outstanding, id)
+				}
 			}
 		}
 		if binding.Role == "implementer" {

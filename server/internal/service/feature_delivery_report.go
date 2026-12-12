@@ -63,6 +63,8 @@ func parseFeatureReport(content, role, commit string) *featureReport {
 		if len(fields) != 4 || r.MustFix == nil || r.Resolved == nil || (r.Verdict == "pass") != (len(r.MustFix) == 0) {
 			return nil
 		}
+		// One seen set spans both arrays on purpose: a report that opens and
+		// closes the same ID would cancel itself out in foldDeliveryRuns.
 		seen := map[string]bool{}
 		for _, ids := range [][]string{r.MustFix, r.Resolved} {
 			for _, id := range ids {
