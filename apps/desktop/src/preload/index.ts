@@ -1,4 +1,17 @@
 import { APPEARANCE_CHANNELS, type AppearanceAPI, type AppearanceSnapshot } from "../shared/appearance";
+import {
+  AI_ASSIST_CHANNELS,
+  type AIAssistConfigPatch,
+  type AIAssistConfigSnapshot,
+  type AIAssistDataBoundaryPolicy,
+  type AIAssistHealthSnapshot,
+  type AIAssistListModelsResult,
+  type AIAssistProviderInput,
+  type AIAssistServerOutcomeReport,
+  type AIAssistStreamIpcEvent,
+  type AIAssistStreamStartPayload,
+  type AIAssistTestResult,
+} from "../shared/ai-assist";
 import type { DaemonReauthResult } from "../shared/daemon-types";
 import type { InstallationMetadataProof } from "../shared/managed-installation";
 import { contextBridge, ipcRenderer } from "electron";
@@ -288,6 +301,55 @@ const desktopAPI = {
     subscribeToMainRendererChannel("settings:open", () => callback()),
   /** Ask the main process to close the window (used after closing the last tab). */
   closeWindow: () => ipcRenderer.send("window:close"),
+  aiAssist: {
+    getState: () => ipcRenderer.invoke(AI_ASSIST_CHANNELS.getState) as Promise<AIAssistConfigSnapshot>,
+    updateConfig: (patch: AIAssistConfigPatch) =>
+      ipcRenderer.invoke(AI_ASSIST_CHANNELS.updateConfig, patch) as Promise<AIAssistConfigSnapshot>,
+    upsertProvider: (input: AIAssistProviderInput) =>
+      ipcRenderer.invoke(AI_ASSIST_CHANNELS.upsertProvider, input) as Promise<AIAssistConfigSnapshot>,
+    deleteProvider: (id: string) =>
+      ipcRenderer.invoke(AI_ASSIST_CHANNELS.deleteProvider, id) as Promise<AIAssistConfigSnapshot>,
+    reorderProviders: (orderedIds: string[]) =>
+      ipcRenderer.invoke(AI_ASSIST_CHANNELS.reorderProviders, orderedIds) as Promise<AIAssistConfigSnapshot>,
+    testProvider: (args: {
+      providerId?: string;
+      baseUrl?: string;
+      model?: string;
+      apiKey?: string;
+      supportsStreaming?: boolean;
+      policy?: AIAssistDataBoundaryPolicy;
+    }) => ipcRenderer.invoke(AI_ASSIST_CHANNELS.testProvider, args) as Promise<AIAssistTestResult>,
+    listModels: (args: {
+      providerId?: string;
+      baseUrl?: string;
+      apiKey?: string;
+      policy?: AIAssistDataBoundaryPolicy;
+    }) => ipcRenderer.invoke(AI_ASSIST_CHANNELS.listModels, args) as Promise<AIAssistListModelsResult>,
+    getHealth: () => ipcRenderer.invoke(AI_ASSIST_CHANNELS.getHealth) as Promise<AIAssistHealthSnapshot>,
+    reportServerOutcome: (report: AIAssistServerOutcomeReport) =>
+      ipcRenderer.invoke(AI_ASSIST_CHANNELS.reportServerOutcome, report) as Promise<AIAssistHealthSnapshot>,
+    resetCircuit: (providerId: string) =>
+      ipcRenderer.invoke(AI_ASSIST_CHANNELS.resetCircuit, providerId) as Promise<AIAssistHealthSnapshot>,
+    streamStart: (payload: AIAssistStreamStartPayload) =>
+      ipcRenderer.invoke(AI_ASSIST_CHANNELS.streamStart, payload) as Promise<{ started: boolean }>,
+    streamCancel: (requestId: string) =>
+      ipcRenderer.invoke(AI_ASSIST_CHANNELS.streamCancel, requestId) as Promise<boolean>,
+    onStreamEvent: (callback: (event: AIAssistStreamIpcEvent) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, ev: AIAssistStreamIpcEvent) => callback(ev);
+      ipcRenderer.on(AI_ASSIST_CHANNELS.streamEvent, handler);
+      return () => ipcRenderer.removeListener(AI_ASSIST_CHANNELS.streamEvent, handler);
+    },
+    onStateChange: (callback: (snapshot: AIAssistConfigSnapshot) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, snap: AIAssistConfigSnapshot) => callback(snap);
+      ipcRenderer.on(AI_ASSIST_CHANNELS.stateChanged, handler);
+      return () => ipcRenderer.removeListener(AI_ASSIST_CHANNELS.stateChanged, handler);
+    },
+    onHealthChange: (callback: (health: AIAssistHealthSnapshot) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, snap: AIAssistHealthSnapshot) => callback(snap);
+      ipcRenderer.on(AI_ASSIST_CHANNELS.healthChanged, handler);
+      return () => ipcRenderer.removeListener(AI_ASSIST_CHANNELS.healthChanged, handler);
+    },
+  },
   /** Open a validated issue-detail route in a dedicated native window. */
   openIssueWindow: (request: IssueWindowRequest) =>
     ipcRenderer.invoke("window:open-issue", request),

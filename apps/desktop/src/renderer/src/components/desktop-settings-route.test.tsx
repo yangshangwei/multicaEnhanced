@@ -11,6 +11,7 @@ vi.mock("@multica/views/settings", () => ({
   SettingsPage: (props: ComponentProps<typeof SettingsPage>) => settingsPage(props),
 }));
 vi.mock("./daemon-settings-tab", () => ({ DaemonSettingsTab: () => null }));
+vi.mock("./ai-services-settings-tab", () => ({ AIServicesSettingsTab: () => null }));
 vi.mock("./updates-settings-tab", () => ({ UpdatesSettingsTab: () => null }));
 vi.mock("./runtime-config-settings-tab", () => ({ RuntimeConfigSettingsTab: () => null }));
 vi.mock("./desktop-behavior-settings-tab", () => ({ DesktopBehaviorSettingsTab: () => null }));
@@ -26,10 +27,10 @@ afterEach(() => {
 
 describe("DesktopSettingsRoute", () => {
   it.each([
-    ["macos", ["appearance", "daemon", "server", "updates"]],
-    ["windows", ["appearance", "daemon", "server", "updates", "behavior"]],
-    ["linux", ["appearance", "daemon", "server", "updates", "behavior"]],
-    ["unknown", ["appearance", "daemon", "server", "updates"]],
+    ["macos", ["appearance", "daemon", "ai-services", "server", "updates"]],
+    ["windows", ["appearance", "daemon", "ai-services", "server", "updates", "behavior"]],
+    ["linux", ["appearance", "daemon", "ai-services", "server", "updates", "behavior"]],
+    ["unknown", ["appearance", "daemon", "ai-services", "server", "updates"]],
   ])("registers only the settings supported by %s", (os, expectedTabs) => {
     vi.stubGlobal("desktopAPI", { appInfo: { os, version: "0.1.0" } });
 

@@ -5,6 +5,7 @@ import { DaemonSettingsTab } from "./daemon-settings-tab";
 import { UpdatesSettingsTab } from "./updates-settings-tab";
 import { RuntimeConfigSettingsTab } from "./runtime-config-settings-tab";
 import { DesktopBehaviorSettingsTab } from "./desktop-behavior-settings-tab";
+import { AIServicesSettingsTab } from "./ai-services-settings-tab";
 import { AppearanceSettingsTab } from "./appearance-settings-tab";
 
 /**
@@ -17,6 +18,7 @@ export function DesktopSettingsRoute() {
   const content: Record<DesktopSettingsId, (introduction: ReactNode) => ReactNode> = {
     appearance: (introduction) => <AppearanceSettingsTab introduction={introduction} />,
     daemon: (introduction) => <DaemonSettingsTab introduction={introduction} />,
+    "ai-services": (introduction) => <AIServicesSettingsTab introduction={introduction} />,
     server: (introduction) => <RuntimeConfigSettingsTab introduction={introduction} />,
     updates: (introduction) => <UpdatesSettingsTab introduction={introduction} />,
     behavior: (introduction) => <DesktopBehaviorSettingsTab introduction={introduction} />,

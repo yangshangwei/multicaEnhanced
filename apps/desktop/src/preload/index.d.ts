@@ -1,4 +1,16 @@
 import type { AppearanceAPI } from "../shared/appearance";
+import type {
+  AIAssistConfigPatch,
+  AIAssistConfigSnapshot,
+  AIAssistDataBoundaryPolicy,
+  AIAssistHealthSnapshot,
+  AIAssistListModelsResult,
+  AIAssistProviderInput,
+  AIAssistServerOutcomeReport,
+  AIAssistStreamIpcEvent,
+  AIAssistStreamStartPayload,
+  AIAssistTestResult,
+} from "../shared/ai-assist";
 import type { DaemonReauthResult } from "../shared/daemon-types";
 import type { InstallationMetadataProof } from "../shared/managed-installation";
 import { ElectronAPI } from "@electron-toolkit/preload";
@@ -139,6 +151,36 @@ interface DesktopAPI {
   onOpenSettings: (callback: () => void) => () => void;
   /** Ask the main process to close the window. */
   closeWindow: () => void;
+  /** Desktop AI assist service center IPC bridge (no plaintext keys cross IPC). */
+  aiAssist: {
+    getState: () => Promise<AIAssistConfigSnapshot>;
+    updateConfig: (patch: AIAssistConfigPatch) => Promise<AIAssistConfigSnapshot>;
+    upsertProvider: (input: AIAssistProviderInput) => Promise<AIAssistConfigSnapshot>;
+    deleteProvider: (id: string) => Promise<AIAssistConfigSnapshot>;
+    reorderProviders: (orderedIds: string[]) => Promise<AIAssistConfigSnapshot>;
+    testProvider: (args: {
+      providerId?: string;
+      baseUrl?: string;
+      model?: string;
+      apiKey?: string;
+      supportsStreaming?: boolean;
+      policy?: AIAssistDataBoundaryPolicy;
+    }) => Promise<AIAssistTestResult>;
+    listModels: (args: {
+      providerId?: string;
+      baseUrl?: string;
+      apiKey?: string;
+      policy?: AIAssistDataBoundaryPolicy;
+    }) => Promise<AIAssistListModelsResult>;
+    getHealth: () => Promise<AIAssistHealthSnapshot>;
+    reportServerOutcome: (report: AIAssistServerOutcomeReport) => Promise<AIAssistHealthSnapshot>;
+    resetCircuit: (providerId: string) => Promise<AIAssistHealthSnapshot>;
+    streamStart: (payload: AIAssistStreamStartPayload) => Promise<{ started: boolean }>;
+    streamCancel: (requestId: string) => Promise<boolean>;
+    onStreamEvent: (callback: (event: AIAssistStreamIpcEvent) => void) => () => void;
+    onStateChange: (callback: (snapshot: AIAssistConfigSnapshot) => void) => () => void;
+    onHealthChange: (callback: (health: AIAssistHealthSnapshot) => void) => () => void;
+  };
   /** Open an issue-detail tab in a dedicated native window. */
   openIssueWindow: (
     request: IssueWindowRequest,

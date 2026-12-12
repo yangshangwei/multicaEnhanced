@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { parseDesktopAccountPath } from "../../shared/account-navigation";
+import { installDesktopAIAssistAdapter } from "./platform/desktop-ai-assist-adapter";
 import { AdminSessionBoundary } from "@multica/views/admin";
 import { QueryClient, useQueryClient } from "@tanstack/react-query";
 import { clearClientSessionData } from "@multica/core/platform";
@@ -419,6 +420,8 @@ export default function App() {
   // Mounted at the App root for the same reason as Cmd+W: the chord has to
   // work in every renderer state, not only inside the tab shell.
   useOpenSettingsShortcut();
+
+  useEffect(() => installDesktopAIAssistAdapter(), []);
 
   // Flush a freeze/crash breadcrumb the main process parked from a previous
   // session. A true hang or process death can't report itself when it happens

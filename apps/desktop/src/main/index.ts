@@ -1,4 +1,5 @@
 import { registerAppearanceController } from "./appearance";
+import { registerAIAssistController } from "./ai-assist/controller";
 import { parseAccountDeepLink, parseDesktopAccountPath } from "../shared/account-navigation";
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, Notification, screen } from "electron";
 import { homedir } from "os";
@@ -91,6 +92,7 @@ import {
 } from "./tray";
 
 let appearance: Awaited<ReturnType<typeof registerAppearanceController>>;
+let aiAssist: Awaited<ReturnType<typeof registerAIAssistController>> | null = null;
 
 // Guards against registering the will-download handler more than once on the
 // same session. window.webContents.session is shared, and createWindow() can
@@ -389,6 +391,7 @@ function createWindow(): BrowserWindow {
   });
   const window = mainWindow;
   appearance.attachWindow(window);
+  aiAssist?.attachWindow(window);
 
   // Persist bounds on resize/move (debounced) and on close so the next
   // launch restores size/position and max/fullscreen flags. getNormalBounds
@@ -565,6 +568,7 @@ function createIssueWindow(context: IssueWindowContext): void {
   });
 
   appearance.attachWindow(window);
+  aiAssist?.attachWindow(window);
   issueWindows.add(window);
   authSessionCoordinator.registerIssueWindow(window);
   window.on("closed", () => {
@@ -1092,6 +1096,8 @@ if (!gotTheLock) {
 
     appearance = await registerAppearanceController(app.getPath("userData"));
     app.once("will-quit", () => appearance.dispose());
+    aiAssist = await registerAIAssistController(app.getPath("userData"));
+    app.once("will-quit", () => aiAssist?.dispose());
     desktopInitialized = true;
     createWindow();
 
