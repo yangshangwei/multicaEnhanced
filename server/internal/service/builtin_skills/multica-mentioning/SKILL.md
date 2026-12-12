@@ -231,7 +231,9 @@ lineage to the editing task; any other editor — including a workspace owner/ad
 editing an agent's comment — CLEARS it. So editing an old autopilot comment from
 an unrelated issue, or an admin editing an agent's comment (manage rights, not
 invoke rights), fails closed at the deferred completion-reconcile instead of
-reusing the original run's authority.
+reusing the original run's authority. An agent delivery report (a `multica-delivery`
+result block) is the exception: only its authoring agent, through its verified task
+credential, may edit it.
 
 ## Incorrect → Correct
 

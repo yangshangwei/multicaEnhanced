@@ -46,8 +46,28 @@ func commentMutationActor(r *http.Request, userID, workspaceID string) (string, 
 
 // deliveryReportMarker is the substring ListFeatureDeliveryReports
 // (pkg/db/queries/feature_delivery.sql) uses to pick a task's QA or review
-// report. Keep the two in step.
+// report. comment_subtree_has_delivery_report (migration 924), which
+// DeleteComment and HasDeliveryReportInCommentSubtree call, repeats it to
+// protect report replies. Keep all three in step.
 const deliveryReportMarker = "multica-delivery"
+
+// isDeliveryReport mirrors ListFeatureDeliveryReports: an agent comment that
+// carries its writing task and the marker may be read as QA or review
+// evidence, so only its author may edit or delete it.
+func isDeliveryReport(c db.Comment) bool {
+	return c.AuthorType == "agent" && c.SourceTaskID.Valid && c.Type == "comment" && strings.Contains(c.Content, deliveryReportMarker)
+}
+
+const deliveryReportProtectedRecovery = "This is an agent's delivery report used by the delivery gate, or a thread that contains one. Ask the agent that wrote the report to correct it instead of deleting or editing it."
+
+func writeDeliveryReportProtected(w http.ResponseWriter) {
+	writeJSON(w, http.StatusConflict, map[string]string{
+		"code":     "delivery_report_protected",
+		"error":    "delivery_report_protected",
+		"message":  deliveryReportProtectedRecovery,
+		"recovery": deliveryReportProtectedRecovery,
+	})
+}
 
 // deliveryReportAuthorized reports whether a new comment may carry the
 // delivery report marker. ListFeatureDeliveryReports trusts author_type,
@@ -3383,6 +3403,10 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "only comment author or admin can edit")
 		return
 	}
+	if !isAuthor && isDeliveryReport(existing) {
+		writeDeliveryReportProtected(w)
+		return
+	}
 
 	var req struct {
 		Content          string    `json:"content"`
@@ -3649,6 +3673,21 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "only comment author or admin can delete")
 		return
 	}
+	if !isAuthor && isDeliveryReport(comment) {
+		writeDeliveryReportProtected(w)
+		return
+	}
+	// Replies cascade with their parent. Refuse before cancelling any task;
+	// DeleteComment repeats the check under the issue lock.
+	protectedReply, err := h.Queries.HasDeliveryReportInCommentSubtree(r.Context(), db.HasDeliveryReportInCommentSubtreeParams{CommentID: comment.ID, WorkspaceID: comment.WorkspaceID})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete comment")
+		return
+	}
+	if protectedReply {
+		writeDeliveryReportProtected(w)
+		return
+	}
 	issue, err := h.Queries.GetIssue(r.Context(), comment.IssueID)
 	hasIssue := err == nil
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -3687,9 +3726,12 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 		if hasIssue {
 			h.retriggerCancelledTaskSurvivors(r.Context(), issue, cancelled, pgtype.UUID{})
 		}
-		if err != nil {
+		switch {
+		case err != nil:
 			writeError(w, http.StatusInternalServerError, "failed to delete comment")
-		} else {
+		case deleted.ProtectedDescendant:
+			writeDeliveryReportProtected(w)
+		default:
 			writeError(w, http.StatusNotFound, "comment not found")
 		}
 		return

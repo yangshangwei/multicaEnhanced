@@ -336,11 +336,17 @@ WITH locked_issue AS MATERIALIZED (
     -- acquired before DELETE can lock the comment. MATERIALIZED only prevents
     -- folding/re-evaluation and is not, by itself, a lock-order guarantee.
     SELECT count(*) AS locked_count FROM locked_issue
+), protected_descendant AS MATERIALIZED (
+    -- Consuming locked_count orders the call after the issue lock.
+    SELECT CASE WHEN issue_fence.locked_count >= 0
+               THEN comment_subtree_has_delivery_report($1, $2) END AS found
+    FROM issue_fence
 ), deleted_comment AS (
     DELETE FROM comment
-    USING issue_fence
+    USING issue_fence, protected_descendant
     WHERE comment.id = $1 AND comment.workspace_id = $2
       AND issue_fence.locked_count >= 0
+      AND NOT protected_descendant.found
       AND CASE WHEN issue_fence.locked_count > 0
           THEN lock_ordinary_issue_write(comment.issue_id) ELSE false END
     RETURNING issue_id, workspace_id
@@ -354,7 +360,8 @@ WITH locked_issue AS MATERIALIZED (
     RETURNING issue.id, issue.revision
 )
 SELECT EXISTS(SELECT 1 FROM deleted_comment) AS changed,
-       COALESCE((SELECT revision FROM touched_issue), 0)::bigint AS issue_revision
+       COALESCE((SELECT revision FROM touched_issue), 0)::bigint AS issue_revision,
+       (SELECT found FROM protected_descendant)::boolean AS protected_descendant
 `
 
 type DeleteCommentParams struct {
@@ -363,15 +370,22 @@ type DeleteCommentParams struct {
 }
 
 type DeleteCommentRow struct {
-	Changed       bool  `json:"changed"`
-	IssueRevision int64 `json:"issue_revision"`
+	Changed             bool  `json:"changed"`
+	IssueRevision       int64 `json:"issue_revision"`
+	ProtectedDescendant bool  `json:"protected_descendant"`
 }
 
 // Defense-in-depth: workspace_id is a SQL-layer tenant guard. See DeleteIssue.
+// comment_parent_id_fkey cascades, so a delete also removes every reply below
+// it. A subtree holding an agent delivery report is refused. The check runs in
+// comment_subtree_has_delivery_report (migration 924) after the issue lock
+// that CreateComment and UpdateComment also take; being VOLATILE, it reads a
+// fresh snapshot, so a report reply committed while this statement waited for
+// the lock is still seen.
 func (q *Queries) DeleteComment(ctx context.Context, arg DeleteCommentParams) (DeleteCommentRow, error) {
 	row := q.db.QueryRow(ctx, deleteComment, arg.ID, arg.WorkspaceID)
 	var i DeleteCommentRow
-	err := row.Scan(&i.Changed, &i.IssueRevision)
+	err := row.Scan(&i.Changed, &i.IssueRevision, &i.ProtectedDescendant)
 	return i, err
 }
 
@@ -688,6 +702,25 @@ func (q *Queries) HasAgentRepliedInThread(ctx context.Context, arg HasAgentRepli
 	var has_replied bool
 	err := row.Scan(&has_replied)
 	return has_replied, err
+}
+
+const hasDeliveryReportInCommentSubtree = `-- name: HasDeliveryReportInCommentSubtree :one
+SELECT comment_subtree_has_delivery_report($1::uuid, $2::uuid)::boolean AS found
+`
+
+type HasDeliveryReportInCommentSubtreeParams struct {
+	CommentID   pgtype.UUID `json:"comment_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Unlocked preflight for DeleteComment's protected_descendant check, so a
+// refused delete does not first cancel tasks. DeleteComment stays the
+// authority.
+func (q *Queries) HasDeliveryReportInCommentSubtree(ctx context.Context, arg HasDeliveryReportInCommentSubtreeParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasDeliveryReportInCommentSubtree, arg.CommentID, arg.WorkspaceID)
+	var found bool
+	err := row.Scan(&found)
+	return found, err
 }
 
 const hasSecurityReviewerResult = `-- name: HasSecurityReviewerResult :one
