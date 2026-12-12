@@ -49,6 +49,8 @@ var squadReviewReturnCases = []struct {
 	{"review-gate", "security-reviewer", 2},
 	{"review-gate", "migration-reviewer", 3},
 	{"docs", "code-reviewer", 2},
+	{"maintenance", "security-reviewer", 2},
+	{"maintenance", "migration-reviewer", 3},
 }
 
 func TestSquadReviewReturnToLeader(t *testing.T) {

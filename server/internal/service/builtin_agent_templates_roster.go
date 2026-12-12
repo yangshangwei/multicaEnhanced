@@ -356,7 +356,7 @@ var builtinAgentRoleTemplates = []AgentRoleTemplate{
 	},
 	{
 		Key:                "maintenance-lead",
-		Version:            3,
+		Version:            4,
 		DefaultName:        "Maintenance Lead",
 		AvatarEmoji:        "🧹",
 		Autonomy:           AutonomyCoordinator,

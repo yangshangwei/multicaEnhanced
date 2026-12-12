@@ -65,6 +65,8 @@ func TestFlaggedSquadRestrictedReviewersReturnToLeader(t *testing.T) {
 		{"review-gate", "security-reviewer"},
 		{"review-gate", "migration-reviewer"},
 		{"docs", "code-reviewer"},
+		{"maintenance", "security-reviewer"},
+		{"maintenance", "migration-reviewer"},
 	} {
 		for _, tc := range []struct {
 			flag string

@@ -313,7 +313,7 @@ func TestSquadTemplates_LifecycleEvidenceRouting(t *testing.T) {
 // Flagged squad leaders must not promise an automatic return: restricted
 // results come back only through the deployment-enabled platform signal.
 func TestFlaggedReturnLeadersDescribeThePlatformReturn(t *testing.T) {
-	for key, version := range map[string]int32{"review-gate-lead": 4, "docs-lead": 3} {
+	for key, version := range map[string]int32{"review-gate-lead": 4, "docs-lead": 3, "maintenance-lead": 4} {
 		leader, ok := AgentRoleTemplateByKey(key)
 		if !ok {
 			t.Fatalf("%s is missing", key)
