@@ -77,6 +77,7 @@ var squadReviewReturnPolicies = map[string]squadReviewReturnPolicy{
 	"feature-delivery":     {leader: "feature-delivery-lead"},
 	"review-gate":          {leader: "review-gate-lead", flagged: true},
 	"docs":                 {leader: "docs-lead", flagged: true},
+	"release":              {leader: "release-lead", flagged: true},
 	"maintenance":          {leader: "maintenance-lead", flagged: true},
 }
 

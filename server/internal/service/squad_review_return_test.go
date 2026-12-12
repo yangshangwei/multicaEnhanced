@@ -49,6 +49,7 @@ var squadReviewReturnCases = []struct {
 	{"review-gate", "security-reviewer", 2},
 	{"review-gate", "migration-reviewer", 3},
 	{"docs", "code-reviewer", 2},
+	{"release", "migration-reviewer", 3},
 	{"maintenance", "security-reviewer", 2},
 	{"maintenance", "migration-reviewer", 3},
 }

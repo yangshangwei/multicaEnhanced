@@ -159,7 +159,7 @@ Contracts:
 - `squadReviewReturnPolicies` in `security_squad_return.go` lists the squad and
   leader template-key pairs that use this return. `security-remediation` and
   `feature-delivery` return unconditionally under their own rules. Flagged squads
-  (`review-gate` with `review-gate-lead` v4, `docs` with `docs-lead` v3, `maintenance` with `maintenance-lead` v4) return only when the server-only
+  (`review-gate` with `review-gate-lead` v4, `docs` with `docs-lead` v3, `maintenance` with `maintenance-lead` v4, `release` with `release-lead` v5) return only when the server-only
   variant `FF_SQUAD_REVIEW_RETURN_SQUADS` (`featureflags.SquadReviewReturnSquads`,
   an exact, comma-separated list of squad template keys) names the squad, and only
   for a restricted reviewer whose template fills a seat of that built-in roster

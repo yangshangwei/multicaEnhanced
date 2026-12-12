@@ -56,10 +56,17 @@ func TestBuiltinContentVersionHistoricalVariants(t *testing.T) {
 	}
 	// The same instructions were shipped with two distinct creation versions (v2 and v3).
 	lead, _ := AgentRoleTemplateByKey("release-lead")
-	leadV2V3 := strings.Replace(lead.Instructions(), "\n| 发布后同一产物的基线、观察窗口与恢复/回滚信号验证 | 可靠性工程师 |", "", 1)
+	leadV4 := strings.Replace(lead.Instructions(), "\n\n迁移审查员的结果评论不会唤醒你。部署启用了本小队的平台回传时，审查员执行结束后平台会向原队长发送受控通知；通知不是审查结论，回读审查员的实际结果再决定下一步。未启用时由人类提及小队接回。", "", 1)
+	leadV2V3 := strings.Replace(leadV4, "\n| 发布后同一产物的基线、观察窗口与恢复/回滚信号验证 | 可靠性工程师 |", "", 1)
+	if leadV4 == lead.Instructions() || leadV2V3 == leadV4 {
+		t.Fatal("release lead fixture no longer matches the shipped text")
+	}
 	if !BuiltinContentMatchesOrigin("agent", lead.Key, leadV2V3, "", nil, 2) ||
 		BuiltinContentVersion("agent", lead.Key, leadV2V3, "", nil, 2) != 3 {
 		t.Fatal("v2 release lead should match its origin and also v3")
+	}
+	if !BuiltinContentMatchesOrigin("agent", lead.Key, leadV4, "", nil, 4) || BuiltinContentVersion("agent", lead.Key, leadV4, "", nil, 4) != 4 {
+		t.Fatal("v4 release lead copies must stay recognized after the v5 release")
 	}
 	reviewer, _ := AgentRoleTemplateByKey("code-reviewer")
 	if BuiltinContentMatchesOrigin("agent", reviewer.Key, reviewer.Instructions(), "", nil, 2) ||

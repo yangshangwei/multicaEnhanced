@@ -65,6 +65,7 @@ func TestFlaggedSquadRestrictedReviewersReturnToLeader(t *testing.T) {
 		{"review-gate", "security-reviewer"},
 		{"review-gate", "migration-reviewer"},
 		{"docs", "code-reviewer"},
+		{"release", "migration-reviewer"},
 		{"maintenance", "security-reviewer"},
 		{"maintenance", "migration-reviewer"},
 	} {
