@@ -55,3 +55,30 @@ export const api = new Proxy({} as ApiClientType, {
 });
 
 export type { InstallationMetadataProofInput } from "./installation-metadata";
+export {
+  AI_ASSIST_DRAFT_TIMEOUT_MS,
+  AI_ASSIST_OPTIMIZE_TIMEOUT_MS,
+  AI_ASSIST_RECOMMEND_TIMEOUT_MS,
+  AIAssistStreamError,
+  classifyAIAssistError,
+} from "./ai-assist-stream";
+export type {
+  AIAssistCriterionEvent,
+  AIAssistErrorKind,
+  AIAssistProgressEvent,
+  AIAssistRecommendationEvent,
+  AIAssistStartEvent,
+  ClassifiedAIAssistError,
+} from "./ai-assist-stream";
+export {
+  canSwitchAIAssistService,
+  getAIAssistPlatformAdapter,
+  registerAIAssistPlatformAdapter,
+} from "./ai-assist-adapter";
+export type {
+  AIAssistDataBoundaryPolicy,
+  AIAssistPlatformAdapter,
+  AIAssistServerPolicyResponse,
+  CreatorRecommendationCatalogCandidate,
+  CreatorRecommendationCatalogResponse,
+} from "./ai-assist-adapter";

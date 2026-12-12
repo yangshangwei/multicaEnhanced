@@ -381,7 +381,20 @@ import { type Logger, noopLogger } from "../logger";
 import { createRequestId, createSafeId } from "../utils";
 import { getCurrentSlug, getCurrentWsId } from "../platform/workspace-storage";
 import { parseWithFallback } from "./schema";
-import { readIssueDescriptionStream, IssueDescriptionStreamError } from "./issue-description-stream";
+import {
+  getAIAssistPlatformAdapter,
+  type AIAssistServerPolicyResponse,
+  type CreatorRecommendationCatalogResponse,
+} from "./ai-assist-adapter";
+import {
+  AI_ASSIST_DRAFT_TIMEOUT_MS,
+  AI_ASSIST_OPTIMIZE_TIMEOUT_MS,
+  AI_ASSIST_RECOMMEND_TIMEOUT_MS,
+  AIAssistStreamError,
+  readOptimizeDescriptionStream,
+  readPrepareDraftStream,
+  readRecommendCreatorsStream,
+} from "./ai-assist-stream";
 import { OptimizeIssueDescriptionResponseSchema, PrepareIssueDraftResponseSchema, RecommendIssueCreatorsResponseSchema } from "./schemas";
 import {
   AgentListSchema,
@@ -3302,18 +3315,40 @@ export class ApiClient {
     });
   }
 
-  async recommendIssueCreators(
+  async getAIAssistPolicy(
+    options: { workspaceId: string; signal?: AbortSignal },
+  ): Promise<AIAssistServerPolicyResponse> {
+    return this.fetch<AIAssistServerPolicyResponse>("/api/issues/ai-assist-policy", {
+      ...workspaceRequestInit(options),
+      method: "GET",
+    });
+  }
+
+  async fetchCreatorRecommendationCatalog(
     text: string,
     options: { workspaceId: string; signal?: AbortSignal },
-  ): Promise<RecommendIssueCreatorsResponse> {
-    const raw = await this.fetch<unknown>("/api/issues/recommend-creators", {
+  ): Promise<CreatorRecommendationCatalogResponse> {
+    return this.fetch<CreatorRecommendationCatalogResponse>("/api/issues/recommend-creators/catalog", {
       ...workspaceRequestInit(options),
       method: "POST",
       body: JSON.stringify({ text }),
     });
+  }
+
+  async verifyCreatorRecommendations(
+    body: { catalog_token: string; candidates: Array<{ ref: string; evidence: string }> },
+    options: { workspaceId: string; signal?: AbortSignal },
+  ): Promise<RecommendIssueCreatorsResponse> {
+    const raw = await this.fetch<RecommendIssueCreatorsResponse>("/api/issues/recommend-creators/verify", {
+      ...workspaceRequestInit(options),
+      method: "POST",
+      body: JSON.stringify(body),
+    });
     const result = parseWithFallback<RecommendIssueCreatorsResponse | null>(
-      raw, RecommendIssueCreatorsResponseSchema, null,
-      { endpoint: "POST /api/issues/recommend-creators", redact: true },
+      raw,
+      RecommendIssueCreatorsResponseSchema,
+      null,
+      { endpoint: "POST /api/issues/recommend-creators/verify", redact: true },
     );
     if (!result) {
       throw new ApiError("Invalid creator recommendation response", 502, "Bad Gateway", { code: "ai_invalid_output" });
@@ -3321,55 +3356,214 @@ export class ApiClient {
     return result;
   }
 
+  async recommendIssueCreators(
+    text: string,
+    options: {
+      workspaceId: string;
+      signal?: AbortSignal;
+      timeoutMs?: number;
+      preferAlternate?: boolean;
+      onStart?: (event: import("./ai-assist-stream").AIAssistStartEvent) => void;
+      onProgress?: (event: import("./ai-assist-stream").AIAssistProgressEvent) => void;
+      onRecommendation?: (event: import("./ai-assist-stream").AIAssistRecommendationEvent) => void;
+    },
+  ): Promise<RecommendIssueCreatorsResponse> {
+    const runServer = () => {
+      const endpointEpoch = this.endpointEpoch;
+      return withRequestDeadline(
+        { signal: options.signal, timeoutMs: options.timeoutMs ?? AI_ASSIST_RECOMMEND_TIMEOUT_MS },
+        this.endpointController.signal,
+        async (streamSignal) => {
+          const response = await this.fetchRaw("/api/issues/recommend-creators", {
+            ...workspaceRequestInit({ workspaceId: options.workspaceId, signal: streamSignal }),
+            extraHeaders: { "Content-Type": "application/json", Accept: "text/event-stream" },
+            method: "POST",
+            body: JSON.stringify({ text }),
+          });
+          if (response.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase() === "text/event-stream") {
+            try {
+              const result = await readRecommendCreatorsStream(response, {
+                signal: streamSignal,
+                onStart: options.onStart,
+                onProgress: options.onProgress,
+                onRecommendation: options.onRecommendation,
+              });
+              if (endpointEpoch !== this.endpointEpoch) throw new Error("Server session changed");
+              return result;
+            } catch (error) {
+              if (error instanceof AIAssistStreamError) {
+                throw new ApiError(error.message, 502, "Bad Gateway", { code: error.code, stage: error.stage, retryable: error.retryable });
+              }
+              throw error;
+            }
+          }
+          let raw: unknown;
+          try {
+            raw = await response.json();
+          } catch (error) {
+            if (error instanceof SyntaxError) throw new Error("Issue response could not be decoded");
+            throw error;
+          }
+          if (endpointEpoch !== this.endpointEpoch) throw new Error("Server session changed");
+          streamSignal.throwIfAborted();
+          const result = parseWithFallback<RecommendIssueCreatorsResponse | null>(
+            raw, RecommendIssueCreatorsResponseSchema, null,
+            { endpoint: "POST /api/issues/recommend-creators", redact: true },
+          );
+          if (!result) {
+            throw new ApiError("Invalid creator recommendation response", 502, "Bad Gateway", { code: "ai_invalid_output" });
+          }
+          return result;
+        },
+      );
+    };
+    const adapter = getAIAssistPlatformAdapter();
+    if (adapter?.recommendIssueCreators) {
+      return adapter.recommendIssueCreators(text, { ...options, serverFallback: runServer });
+    }
+    return runServer();
+  }
+
   async prepareIssueDraft(
     { text, title, mode }: PrepareIssueDraftRequest,
-    options: { workspaceId: string; signal?: AbortSignal },
+    options: {
+      workspaceId: string;
+      signal?: AbortSignal;
+      timeoutMs?: number;
+      preferAlternate?: boolean;
+      onStart?: (event: import("./ai-assist-stream").AIAssistStartEvent) => void;
+      onProgress?: (event: import("./ai-assist-stream").AIAssistProgressEvent) => void;
+      onTitle?: (title: string) => void;
+      onDescription?: (description: string) => void;
+      onCriterion?: (criterion: import("./ai-assist-stream").AIAssistCriterionEvent) => void;
+    },
   ): Promise<PrepareIssueDraftResponse> {
-    const raw = await this.fetch<unknown>("/api/issues/prepare-draft", {
-      ...workspaceRequestInit(options),
-      method: "POST",
-      body: JSON.stringify({ text, title, mode }),
-    });
-    const result = parseWithFallback<PrepareIssueDraftResponse | null>(
-      raw, PrepareIssueDraftResponseSchema, null,
-      { endpoint: "POST /api/issues/prepare-draft", redact: true },
-    );
-    if (!result || result.criteria.some(({ source }) => !text.includes(source))) {
-      throw new ApiError("Invalid issue draft response", 502, "Bad Gateway", { code: "ai_invalid_output" });
+    const runServer = () => {
+      const endpointEpoch = this.endpointEpoch;
+      return withRequestDeadline(
+        { signal: options.signal, timeoutMs: options.timeoutMs ?? AI_ASSIST_DRAFT_TIMEOUT_MS },
+        this.endpointController.signal,
+        async (streamSignal) => {
+          const response = await this.fetchRaw("/api/issues/prepare-draft", {
+            ...workspaceRequestInit({ workspaceId: options.workspaceId, signal: streamSignal }),
+            extraHeaders: { "Content-Type": "application/json", Accept: "text/event-stream" },
+            method: "POST",
+            body: JSON.stringify({ text, title, mode }),
+          });
+          if (response.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase() === "text/event-stream") {
+            try {
+              const result = await readPrepareDraftStream(response, {
+                sourceText: text,
+                signal: streamSignal,
+                onStart: options.onStart,
+                onProgress: options.onProgress,
+                onTitle: options.onTitle,
+                onDescription: options.onDescription,
+                onCriterion: options.onCriterion,
+              });
+              if (endpointEpoch !== this.endpointEpoch) throw new Error("Server session changed");
+              return result;
+            } catch (error) {
+              if (error instanceof AIAssistStreamError) {
+                throw new ApiError(error.message, 502, "Bad Gateway", { code: error.code, stage: error.stage, retryable: error.retryable });
+              }
+              throw error;
+            }
+          }
+          let raw: unknown;
+          try {
+            raw = await response.json();
+          } catch (error) {
+            if (error instanceof SyntaxError) throw new Error("Issue response could not be decoded");
+            throw error;
+          }
+          if (endpointEpoch !== this.endpointEpoch) throw new Error("Server session changed");
+          streamSignal.throwIfAborted();
+          const result = parseWithFallback<PrepareIssueDraftResponse | null>(
+            raw, PrepareIssueDraftResponseSchema, null,
+            { endpoint: "POST /api/issues/prepare-draft", redact: true },
+          );
+          if (!result || result.criteria.some(({ source }) => !text.includes(source))) {
+            throw new ApiError("Invalid issue draft response", 502, "Bad Gateway", { code: "ai_invalid_output" });
+          }
+          return result;
+        },
+      );
+    };
+    const adapter = getAIAssistPlatformAdapter();
+    if (adapter?.prepareIssueDraft) {
+      return adapter.prepareIssueDraft({ text, title, mode }, { ...options, serverFallback: runServer });
     }
-    return result;
+    return runServer();
   }
 
   async optimizeIssueDescription(
     data: OptimizeIssueDescriptionRequest,
-    options: { workspaceId: string; signal?: AbortSignal; onText?: (text: string) => void },
+    options: {
+      workspaceId: string;
+      signal?: AbortSignal;
+      timeoutMs?: number;
+      preferAlternate?: boolean;
+      onStart?: (event: import("./ai-assist-stream").AIAssistStartEvent) => void;
+      onProgress?: (event: import("./ai-assist-stream").AIAssistProgressEvent) => void;
+      onText?: (text: string) => void;
+    },
   ): Promise<OptimizeIssueDescriptionResponse> {
-    const response = await this.fetchRaw("/api/issues/optimize-description", {
-      ...workspaceRequestInit(options),
-      extraHeaders: { "Content-Type": "application/json", Accept: "text/event-stream" },
-      method: "POST",
-      body: JSON.stringify(data),
-    });
-    if (response.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase() === "text/event-stream") {
-      try {
-        return await readIssueDescriptionStream(response, options);
-      } catch (error) {
-        if (error instanceof IssueDescriptionStreamError) {
-          throw new ApiError(error.message, 502, "Bad Gateway", { code: error.code });
-        }
-        throw error;
-      }
+    const runServer = () => {
+      const endpointEpoch = this.endpointEpoch;
+      return withRequestDeadline(
+        { signal: options.signal, timeoutMs: options.timeoutMs ?? AI_ASSIST_OPTIMIZE_TIMEOUT_MS },
+        this.endpointController.signal,
+        async (streamSignal) => {
+          const response = await this.fetchRaw("/api/issues/optimize-description", {
+            ...workspaceRequestInit({ workspaceId: options.workspaceId, signal: streamSignal }),
+            extraHeaders: { "Content-Type": "application/json", Accept: "text/event-stream" },
+            method: "POST",
+            body: JSON.stringify(data),
+          });
+          if (response.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase() === "text/event-stream") {
+            try {
+              const result = await readOptimizeDescriptionStream(response, {
+                signal: streamSignal,
+                onStart: options.onStart,
+                onProgress: options.onProgress,
+                onText: options.onText,
+              });
+              if (endpointEpoch !== this.endpointEpoch) throw new Error("Server session changed");
+              return result;
+            } catch (error) {
+              if (error instanceof AIAssistStreamError) {
+                throw new ApiError(error.message, 502, "Bad Gateway", { code: error.code, stage: error.stage, retryable: error.retryable });
+              }
+              throw error;
+            }
+          }
+          // An older API may still return its validated JSON response to an SSE request.
+          let raw: unknown;
+          try {
+            raw = await response.json();
+          } catch (error) {
+            if (error instanceof SyntaxError) throw new Error("Issue response could not be decoded");
+            throw error;
+          }
+          if (endpointEpoch !== this.endpointEpoch) throw new Error("Server session changed");
+          streamSignal.throwIfAborted();
+          const result = parseWithFallback<OptimizeIssueDescriptionResponse | null>(
+            raw, OptimizeIssueDescriptionResponseSchema, null,
+            { endpoint: "POST /api/issues/optimize-description", redact: true },
+          );
+          if (!result) {
+            throw new ApiError("Invalid optimization response", 502, "Bad Gateway", { code: "ai_invalid_output" });
+          }
+          return result;
+        },
+      );
+    };
+    const adapter = getAIAssistPlatformAdapter();
+    if (adapter?.optimizeIssueDescription) {
+      return adapter.optimizeIssueDescription(data, { ...options, serverFallback: runServer });
     }
-    // An older API may still return its validated JSON response to an SSE request.
-    const raw: unknown = await response.json();
-    const result = parseWithFallback<OptimizeIssueDescriptionResponse | null>(
-      raw, OptimizeIssueDescriptionResponseSchema, null,
-      { endpoint: "POST /api/issues/optimize-description", redact: true },
-    );
-    if (!result) {
-      throw new ApiError("Invalid optimization response", 502, "Bad Gateway", { code: "ai_invalid_output" });
-    }
-    return result;
+    return runServer();
   }
 
   async createIssue(data: CreateIssueRequest, options?: ConfirmedWriteRequestOptions): Promise<Issue> {

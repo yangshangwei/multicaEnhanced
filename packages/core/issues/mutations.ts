@@ -1225,8 +1225,17 @@ export function useUnsubscribeFromIssueSubtree(issueId: string) {
 export function usePrepareIssueDraft(wsId: string) {
   return useSessionMutation({
     mutationKey: ["issues", wsId, "prepare-draft"],
-    mutationFn: ({ signal, ...data }: PrepareIssueDraftRequest & { signal?: AbortSignal }) =>
-      api.prepareIssueDraft(data, { workspaceId: wsId, signal }),
+    mutationFn: ({
+      signal, preferAlternate, onStart, onProgress, onTitle, onDescription, onCriterion, ...data
+    }: PrepareIssueDraftRequest & {
+      signal?: AbortSignal;
+      preferAlternate?: boolean;
+      onStart?: (event: import("../api/ai-assist-stream").AIAssistStartEvent) => void;
+      onProgress?: (event: import("../api/ai-assist-stream").AIAssistProgressEvent) => void;
+      onTitle?: (title: string) => void;
+      onDescription?: (description: string) => void;
+      onCriterion?: (criterion: import("../api/ai-assist-stream").AIAssistCriterionEvent) => void;
+    }) => api.prepareIssueDraft(data, { workspaceId: wsId, signal, preferAlternate, onStart, onProgress, onTitle, onDescription, onCriterion }),
     retry: false,
     gcTime: 0,
   });
@@ -1236,10 +1245,15 @@ export function usePrepareIssueDraft(wsId: string) {
 export function useOptimizeIssueDescription(wsId: string) {
   return useSessionMutation({
     mutationKey: ["issues", wsId, "optimize-description"],
-    mutationFn: ({ signal, onText, ...data }: OptimizeIssueDescriptionRequest & {
+    mutationFn: ({
+      signal, preferAlternate, onStart, onProgress, onText, ...data
+    }: OptimizeIssueDescriptionRequest & {
       signal?: AbortSignal;
+      preferAlternate?: boolean;
+      onStart?: (event: import("../api/ai-assist-stream").AIAssistStartEvent) => void;
+      onProgress?: (event: import("../api/ai-assist-stream").AIAssistProgressEvent) => void;
       onText?: (text: string) => void;
-    }) => api.optimizeIssueDescription(data, { workspaceId: wsId, signal, onText }),
+    }) => api.optimizeIssueDescription(data, { workspaceId: wsId, signal, preferAlternate, onStart, onProgress, onText }),
     retry: false,
     gcTime: 0,
   });
@@ -1249,8 +1263,16 @@ export function useOptimizeIssueDescription(wsId: string) {
 export function useRecommendIssueCreators(wsId: string) {
   return useSessionMutation({
     mutationKey: ["issues", wsId, "recommend-creators"],
-    mutationFn: ({ text, signal }: { text: string; signal?: AbortSignal }) =>
-      api.recommendIssueCreators(text, { workspaceId: wsId, signal }),
+    mutationFn: ({
+      text, signal, preferAlternate, onStart, onProgress, onRecommendation,
+    }: {
+      text: string;
+      signal?: AbortSignal;
+      preferAlternate?: boolean;
+      onStart?: (event: import("../api/ai-assist-stream").AIAssistStartEvent) => void;
+      onProgress?: (event: import("../api/ai-assist-stream").AIAssistProgressEvent) => void;
+      onRecommendation?: (event: import("../api/ai-assist-stream").AIAssistRecommendationEvent) => void;
+    }) => api.recommendIssueCreators(text, { workspaceId: wsId, signal, preferAlternate, onStart, onProgress, onRecommendation }),
     retry: false,
     gcTime: 0,
   });

@@ -32,3 +32,4 @@ export {
   isLegacyCompletionHintError,
   type CompletionHintIntent,
 } from "./completion-hint";
+export * from "./assist-validation";
