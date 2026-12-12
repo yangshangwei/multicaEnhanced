@@ -284,6 +284,15 @@
         "p3": "Stopping a local service can affect work running on this computer."
       }
     },
+    "ai-services": {
+      "title": "AI Assist Services",
+      "purpose": "Configure desktop AI assist routing, local or backup models, and enterprise policy visibility.",
+      "points": {
+        "p1": "Server configuration remains the default source unless you change it.",
+        "p2": "API keys are encrypted in system secure storage and never uploaded to the server.",
+        "p3": "Workspace policies control whether local or external model endpoints are permitted."
+      }
+    },
     "server": {
       "title": "Server connection",
       "purpose": "Choose which Multica deployment the desktop app connects to.",

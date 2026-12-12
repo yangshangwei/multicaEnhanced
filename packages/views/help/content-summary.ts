@@ -14,7 +14,7 @@ export const SETTINGS_GUIDE_VARIANTS = [
   "overview", "profile", "preferences", "notifications", "shortcuts", "tokens",
   "workspace", "members", "labels", "triage", "iterations", "billing",
   "issue-statuses", "properties", "quick-actions", "repositories", "integrations",
-  "mcp", "plugins", "appearance", "daemon", "server", "updates", "behavior",
+  "mcp", "plugins", "appearance", "daemon", "ai-services", "server", "updates", "behavior",
 ] as const;
 export type SettingsGuideVariant = typeof SETTINGS_GUIDE_VARIANTS[number];
 export function settingsGuideVariant(value?: string): SettingsGuideVariant {

@@ -62,7 +62,14 @@ it("prepares without writing, keeps edits across takeover and back, and consumes
   render(setup());
   click("Prepare draft");
   await screen.findByText("Build *report*");
-  expect(prepare).toHaveBeenCalledWith({ mode: "agent", text: original, signal: expect.any(AbortSignal) });
+  expect(prepare).toHaveBeenCalledWith(expect.objectContaining({
+    mode: "agent",
+    text: original,
+    signal: expect.any(AbortSignal),
+    onTitle: expect.any(Function),
+    onDescription: expect.any(Function),
+    onCriterion: expect.any(Function),
+  }));
   expect(screen.getByTestId("payload").textContent).toBe("Build \\*report\\*\n\nPreserve **formatting**\n\n- [ ] Verify \\[reports\\]");
   click("Edit manually");
   fireEvent.change(screen.getByLabelText("Draft title"), { target: { value: "Reviewed" } });

@@ -221,6 +221,7 @@ vi.mock("@multica/core/api", () => ({
     uploadFile: mockApiUploadFile,
   },
   ApiError,
+  canSwitchAIAssistService: () => false,
 }));
 
 vi.mock("@multica/core/hooks", () => ({
@@ -919,7 +920,7 @@ describe("AgentCreatePanel", () => {
       renderDraft({ prompt: "Caller seed" });
       typePrompt("Check delivery");
       await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Prepare draft" })); });
-      expect(mockPrepareDraft).toHaveBeenCalledWith({ text: "Check delivery", mode: "agent", signal: expect.any(AbortSignal) });
+      expect(mockPrepareDraft).toHaveBeenCalledWith(expect.objectContaining({ text: "Check delivery", mode: "agent", signal: expect.any(AbortSignal) }));
       expect(mockQuickCreateIssue).not.toHaveBeenCalled();
       expect(realDraftStore.getState().draft.agent.prompt).toBe("Check delivery");
       expect(screen.getByTestId("draft-source-text")).toHaveTextContent("Check delivery");

@@ -2,7 +2,7 @@
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { PanelsTopLeft, Sparkles } from "lucide-react";
-import { api, ApiError } from "@multica/core/api";
+import { api, canSwitchAIAssistService, classifyAIAssistError } from "@multica/core/api";
 import { usePrepareIssueDraft } from "@multica/core/issues/mutations";
 import type { CreateMode } from "@multica/core/issues/stores/create-mode-store";
 import { useIssueDraftStore, type IssueCreateDraft, type IssueCreateManual } from "@multica/core/issues/stores/draft-store";
@@ -31,6 +31,9 @@ interface Review {
   snapshot: Snapshot;
   mode: CreateMode;
   draft: Draft | null;
+  streamingDraft?: Draft | null;
+  interruptedPreview?: Draft | null;
+  providerLabel?: string | null;
   dirty: boolean;
   manual?: IssueCreateManual;
   pending: boolean;
@@ -116,7 +119,7 @@ export function useIssueDraftWorkspace(wsId: string, origin: CreateMode, context
     setReview((last) => previous ?? (last?.draft ? { ...last, pending: false } : null));
   }
 
-  async function prepare(next: Review) {
+  async function prepare(next: Review, preferAlternate = false) {
     const { snapshot } = next;
     if (!sameOwner(snapshot)) return;
     abort();
@@ -124,23 +127,58 @@ export function useIssueDraftWorkspace(wsId: string, origin: CreateMode, context
     const controller = new AbortController();
     request.current = controller;
     setOpen(true);
-    setReview({ ...next, pending: true, error: undefined });
+    setReview({ ...next, streamingDraft: null, interruptedPreview: null, pending: true, error: undefined });
     const { input } = snapshot;
     const live = () => request.current === controller && sameOwner(snapshot);
+    let latestStreaming: Draft | null = null;
+    const updateStream = (patch: (prev: Draft) => Draft) => {
+      if (!live()) return;
+      setReview((currentReview) => {
+        if (!currentReview || !currentReview.pending) return currentReview;
+        const base: Draft = currentReview.streamingDraft ?? { title: "", description: "", criteria: [] };
+        const updated = patch(base);
+        latestStreaming = updated;
+        return { ...currentReview, streamingDraft: updated };
+      });
+    };
     try {
       if (Array.from(input.text).length > 20000 || Array.from(input.title ?? "").length > 500) {
-        setReview({ ...next, pending: false, error: t(($) => $.create_issue.draft_review.limit) });
+        setReview({ ...next, streamingDraft: null, pending: false, error: t(($) => $.create_issue.draft_review.limit) });
         return;
       }
-      const result = await mutateAsync({ ...input, signal: controller.signal });
+      const result = await mutateAsync({
+        ...input,
+        signal: controller.signal,
+        ...(preferAlternate ? { preferAlternate: true } : {}),
+        onStart: (start) => {
+          if (!live()) return;
+          const sourceName = start.source === "server" ? t(($) => $.create_issue.ai_wait.server_source) : start.provider_name;
+          const label = start.model ? `${sourceName} · ${start.model}` : sourceName;
+          setReview((currentReview) => currentReview && currentReview.pending ? { ...currentReview, providerLabel: label } : currentReview);
+        },
+        onTitle: (nextTitle) => updateStream((prev) => ({ ...prev, title: nextTitle })),
+        onDescription: (nextDescription) => updateStream((prev) => ({ ...prev, description: nextDescription })),
+        onCriterion: (item) => updateStream((prev) => {
+          if (prev.criteria.some((existing) => existing.text === item.text && existing.source === item.source)) {
+            return prev;
+          }
+          return { ...prev, criteria: [...prev.criteria, { text: item.text, source: item.source }] };
+        }),
+      });
       if (!live()) return;
       backup.current = null;
-      setReview({ ...next, draft: result, dirty: false, pending: false, error: undefined });
+      setReview({ ...next, draft: result, streamingDraft: null, interruptedPreview: null, providerLabel: null, dirty: false, pending: false, error: undefined });
     } catch (error) {
       if (!live()) return;
-      const unavailable = error instanceof ApiError && (error.status === 404 || error.status === 503);
-      setReview({ ...next, pending: false, error: unavailable
-        ? t(($) => $.create_issue.draft_review.unavailable) : t(($) => $.create_issue.draft_review.failed) });
+      const classified = classifyAIAssistError(error);
+      if (classified.kind === "aborted") return;
+      const interrupted = classified.stage === "after_output" ? latestStreaming : null;
+      const message = interrupted ? t(($) => $.create_issue.ai_wait.stream_interrupted)
+        : classified.kind === "unavailable" ? t(($) => $.create_issue.draft_review.unavailable)
+        : classified.kind === "busy" ? t(($) => $.create_issue.draft_review.busy)
+        : classified.kind === "timeout" ? t(($) => $.create_issue.draft_review.timeout)
+        : t(($) => $.create_issue.draft_review.failed);
+      setReview({ ...next, streamingDraft: null, interruptedPreview: interrupted, providerLabel: null, pending: false, error: message });
     } finally {
       if (request.current === controller) {
         request.current = null;
@@ -248,12 +286,16 @@ export function useIssueDraftWorkspace(wsId: string, origin: CreateMode, context
         source={current.snapshot.input}
         mode={current.mode}
         draft={current.draft}
+        streamingDraft={current.streamingDraft ?? null}
+        interruptedPreview={current.interruptedPreview ?? null}
+        providerLabel={current.providerLabel ?? null}
         pending={current.pending}
         error={stale ? t(($) => $.create_issue.draft_review.stale) : current.error ?? null}
         disabled={disabled || stale}
         actor={actor}
         onCancel={back}
         onRetry={() => replace(current)}
+        onSwitchService={canSwitchAIAssistService() ? () => void prepare(current, true) : undefined}
         onSwitchMode={current.snapshot.input.mode === "agent" ? switchDestination : undefined}
         onChange={(next) => setReview({ ...current, draft: next, dirty: true, error: undefined })}
       >

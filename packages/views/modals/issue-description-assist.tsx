@@ -2,7 +2,8 @@
 
 import { useEffect, useLayoutEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ChevronDown, LoaderCircle, Sparkles } from "lucide-react";
-import { ApiError } from "@multica/core/api";
+import { canSwitchAIAssistService, classifyAIAssistError } from "@multica/core/api";
+import { AIAssistWaitStatus } from "./ai-assist-waiting";
 import { useOptimizeIssueDescription } from "@multica/core/issues/mutations";
 import type { Attachment } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
@@ -71,25 +72,28 @@ export function IssueDescriptionAssist({
   const replacementHintId = useId();
   const disabledHintId = useId();
   const assistRef = useRef<HTMLDivElement>(null);
-  const { mutateAsync } = useOptimizeIssueDescription(wsId);
+  const { mutateAsync, reset } = useOptimizeIssueDescription(wsId);
   const requestRef = useRef<AbortController | null>(null);
   const latestRef = useRef({ submitting, uploading, isBlocked, onChange, onRevealEditor, isCurrent, disabledReason });
   useLayoutEffect(() => { latestRef.current = { submitting, uploading, isBlocked, onChange, onRevealEditor, isCurrent, disabledReason }; });
   const returnFocusRef = useRef(false);
   const [pending, setPending] = useState(false);
   const [partialText, setPartialText] = useState("");
+  const [interruptedText, setInterruptedText] = useState<string | null>(null);
+  const [providerLabel, setProviderLabel] = useState<string | null>(null);
   const [suggestion, setSuggestion] = useState<Suggestion | null>(null);
   const [questions, setQuestions] = useState<string[]>([]);
   const [questionsOpen, setQuestionsOpen] = useState(true);
   const [answers, setAnswers] = useState<string[]>([]);
   const [undo, setUndo] = useState<UndoDraft | null>(null);
-  const [error, setError] = useState<"unavailable" | "failed" | null>(null);
+  const [error, setError] = useState<"unavailable" | "busy" | "timeout" | "failed" | null>(null);
   const [notice, setNotice] = useState<"stale" | "applied" | "undone" | "blocked" | "answered" | null>(null);
 
   useEffect(() => () => {
     requestRef.current?.abort();
     requestRef.current = null;
-  }, [wsId, mode]);
+    reset?.();
+  }, [wsId, mode, reset]);
 
   const ownerCurrent = isCurrent?.() !== false;
   const clearOwnerState = () => {
@@ -98,12 +102,14 @@ export function IssueDescriptionAssist({
     returnFocusRef.current = false;
     setPending(false);
     setPartialText("");
+    setProviderLabel(null);
     setSuggestion(null);
     setQuestions([]);
     setAnswers([]);
     setUndo(null);
     setError(null);
     setNotice(null);
+    reset?.();
   };
   useEffect(() => {
     if (!ownerCurrent) clearOwnerState();
@@ -138,9 +144,11 @@ export function IssueDescriptionAssist({
     requestRef.current = null;
     setPending(false);
     setPartialText("");
+    setInterruptedText(null);
+    setProviderLabel(null);
   };
 
-  const generate = async () => {
+  const generate = async (preferAlternate = false) => {
     if (latestRef.current.disabledReason) return;
     const editor = editorRef.current;
     if (!editor || submitting || uploading || isBlocked() || latestRef.current.isCurrent?.() === false) return;
@@ -155,17 +163,29 @@ export function IssueDescriptionAssist({
     setPending(true);
     setQuestionsOpen(true);
     setPartialText("");
+    setInterruptedText(null);
+    setProviderLabel(null);
     setSuggestion(null);
     setQuestions([]);
     setAnswers([]);
     setUndo(null);
     setError(null);
     setNotice(null);
+    let latestPartial = "";
     try {
       const result = await mutateAsync({
         text: source, title, mode, signal: controller.signal,
+        ...(preferAlternate ? { preferAlternate: true } : {}),
+        onStart: (start) => {
+          if (!ownsRequest(controller)) return;
+          const sourceName = start.source === "server" ? t(($) => $.create_issue.ai_wait.server_source) : start.provider_name;
+          setProviderLabel(start.model ? `${sourceName} · ${start.model}` : sourceName);
+        },
         onText: (text) => {
-          if (ownsRequest(controller)) setPartialText(text);
+          if (ownsRequest(controller)) {
+            latestPartial = text;
+            setPartialText(text);
+          }
         },
       });
       if (!ownsRequest(controller)) return;
@@ -183,12 +203,19 @@ export function IssueDescriptionAssist({
       setNotice("applied");
     } catch (cause) {
       if (!ownsRequest(controller)) return;
-      setError(cause instanceof ApiError && cause.status === 503 ? "unavailable" : "failed");
+      const classified = classifyAIAssistError(cause);
+      if (classified.kind === "aborted") return;
+      if (classified.stage === "after_output" && latestPartial.length > 0) {
+        setInterruptedText(latestPartial);
+      }
+      setError(classified.kind);
     } finally {
       if (requestRef.current === controller) {
         requestRef.current = null;
         setPending(false);
         setPartialText("");
+        setProviderLabel(null);
+        reset?.();
       }
     }
   };
@@ -284,7 +311,17 @@ export function IssueDescriptionAssist({
           {t(($) => $.create_issue.ai_optimize.replacement_hint)}
         </span>
         <div className="ml-auto flex min-w-0 items-center gap-1">
-          <p role="status" aria-live="polite" className="min-w-0 break-words text-caption text-muted-foreground empty:hidden">{status}</p>
+          {pending ? (
+            <AIAssistWaitStatus
+              pending={pending}
+              label={t(($) => $.create_issue.ai_optimize.generating)}
+              providerLabel={providerLabel}
+              onSwitchService={canSwitchAIAssistService() ? () => { void generate(true); } : undefined}
+              onReturnManual={cancel}
+            />
+          ) : (
+            <p role="status" aria-live="polite" className="min-w-0 break-words text-caption text-muted-foreground empty:hidden">{status}</p>
+          )}
           {undo && (
             <Button type="button" variant="ghost" size="sm" className="min-h-11 sm:min-h-7" disabled={blocked} onClick={undoAdoption}>
               {t(($) => $.create_issue.ai_optimize.undo)}
@@ -330,14 +367,37 @@ export function IssueDescriptionAssist({
       )}
       {error && (
         <div className="space-y-2">
+          {interruptedText && interruptedText.trim().length > 0 && (
+            <section data-testid="description-interrupted-preview" className="min-w-0 space-y-2 rounded-md border border-border bg-muted/30 p-3">
+              <div className="max-h-40 overflow-y-auto overscroll-contain break-words whitespace-pre-wrap text-body text-muted-foreground">{interruptedText}</div>
+            </section>
+          )}
           <p role="alert" className="text-caption text-destructive">
-            {error === "unavailable"
-              ? t(($) => $.create_issue.ai_optimize.unavailable)
-              : t(($) => $.create_issue.ai_optimize.failed)}
+            {interruptedText
+              ? t(($) => $.create_issue.ai_wait.stream_interrupted)
+              : error === "unavailable"
+                ? t(($) => $.create_issue.ai_optimize.unavailable)
+                : error === "busy"
+                  ? t(($) => $.create_issue.ai_optimize.busy)
+                  : error === "timeout"
+                    ? t(($) => $.create_issue.ai_optimize.timeout)
+                    : t(($) => $.create_issue.ai_optimize.failed)}
           </p>
-          <Button type="button" variant="outline" size="sm" className="min-h-11 sm:min-h-7" disabled={generationBlocked || empty} aria-describedby={disabledReason ? disabledHintId : undefined} onClick={() => { void generate(); }}>
-            {t(($) => $.create_issue.ai_optimize.retry)}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" size="sm" className="min-h-11 sm:min-h-7" disabled={generationBlocked || empty} aria-describedby={disabledReason ? disabledHintId : undefined} onClick={() => { void generate(false); }}>
+              {interruptedText ? t(($) => $.create_issue.ai_wait.retry_current) : t(($) => $.create_issue.ai_optimize.retry)}
+            </Button>
+            {canSwitchAIAssistService() && (
+              <Button type="button" variant="outline" size="sm" className="min-h-11 sm:min-h-7" disabled={generationBlocked || empty} onClick={() => { void generate(true); }}>
+                {t(($) => $.create_issue.ai_wait.switch_and_retry)}
+              </Button>
+            )}
+            {interruptedText && (
+              <Button type="button" variant="ghost" size="sm" className="min-h-11 sm:min-h-7" onClick={() => { setError(null); setInterruptedText(null); }}>
+                {t(($) => $.create_issue.ai_wait.return_manual)}
+              </Button>
+            )}
+          </div>
         </div>
       )}
       {(suggestion !== null || (pending && partialText.length > 0)) && (

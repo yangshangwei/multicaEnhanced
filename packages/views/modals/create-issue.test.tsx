@@ -358,6 +358,7 @@ vi.mock("@multica/core/api", async () => {
       listIterations: mockIterationList,
     },
     ApiError,
+    canSwitchAIAssistService: () => false,
     isIterationAccessDenied: (error: unknown) => error instanceof ApiError && [401, 403].includes(error.status),
     parseWithFallback,
     DuplicateIssueErrorBodySchema,

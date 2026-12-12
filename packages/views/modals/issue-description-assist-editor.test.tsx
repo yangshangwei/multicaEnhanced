@@ -92,7 +92,10 @@ it("preserves file cards, mentions and code through AI apply/undo and returns fo
 
   await userEvent.click(screen.getByRole("button", { name: "Refine description" }));
   await screen.findByRole("button", { name: "Undo" });
-  expect(optimize).toHaveBeenCalledWith(expect.objectContaining({ text: originalSerialized, mode: "manual" }), { workspaceId: "workspace-1", signal: expect.any(AbortSignal), onText: expect.any(Function) });
+  expect(optimize).toHaveBeenCalledWith(
+    expect.objectContaining({ text: originalSerialized, mode: "manual" }),
+    expect.objectContaining({ workspaceId: "workspace-1", signal: expect.any(AbortSignal), onText: expect.any(Function) }),
+  );
   expect(editor).toHaveTextContent("Review the report and explain the result.");
   expect(editorRef.current!.getMarkdown()).toContain(protectedContent);
   expect(screen.getByLabelText("Persisted draft")).toHaveTextContent("Review the report and explain the result.");

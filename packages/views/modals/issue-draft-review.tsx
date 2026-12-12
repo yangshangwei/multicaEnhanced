@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { ArrowRight, ChevronDown, FileCheck2, LoaderCircle, PenLine, RefreshCw, ScanText, Square, TextAlignStart, Undo2 } from "lucide-react";
+import { ArrowRight, ChevronDown, FileCheck2, PenLine, RefreshCw, ScanText, Square, TextAlignStart, Undo2 } from "lucide-react";
 import type { PrepareIssueDraftResponse } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
@@ -9,11 +9,15 @@ import { Textarea } from "@multica/ui/components/ui/textarea";
 import { useIsBelow } from "@multica/ui/hooks/use-mobile";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
+import { AIAssistWaitStatus } from "./ai-assist-waiting";
 import { DraftSignalWave } from "./draft-signal-wave";
 
 interface IssueDraftReviewProps {
   source: { title?: string; text: string };
   draft: PrepareIssueDraftResponse | null;
+  streamingDraft?: PrepareIssueDraftResponse | null;
+  interruptedPreview?: PrepareIssueDraftResponse | null;
+  providerLabel?: string | null;
   mode: "agent" | "manual";
   pending: boolean;
   error: string | null;
@@ -21,6 +25,7 @@ interface IssueDraftReviewProps {
   onChange: (draft: PrepareIssueDraftResponse) => void;
   onRetry: () => void;
   onCancel: () => void;
+  onSwitchService?: () => void;
   onSwitchMode?: () => void;
   actor?: ReactNode;
   children?: ReactNode;
@@ -49,7 +54,7 @@ const touchTarget = "max-sm:min-h-11 pointer-coarse:min-h-11";
 const linkStyle = "rounded-sm text-left break-words focus-visible:outline-2 focus-visible:outline-ring motion-safe:transition-colors data-[highlighted=true]:bg-[var(--draft-tint)]";
 
 export function IssueDraftReview({
-  source, draft, mode, pending, error, disabled, onChange, onRetry, onCancel, onSwitchMode, actor, children,
+  source, draft, streamingDraft = null, interruptedPreview = null, providerLabel = null, mode, pending, error, disabled, onChange, onRetry, onCancel, onSwitchService, onSwitchMode, actor, children,
 }: IssueDraftReviewProps) {
   const { t } = useT("modals");
   const compact = useIsBelow(640);
@@ -60,7 +65,8 @@ export function IssueDraftReview({
   const criteriaPane = useRef<HTMLDivElement>(null);
   const manual = mode === "manual";
   const current = pending ? null : draft;
-  const parts = sourceParts(source.text, current?.criteria ?? []);
+  const previewCriteria = pending ? (streamingDraft?.criteria ?? []) : (current?.criteria ?? interruptedPreview?.criteria ?? []);
+  const parts = sourceParts(source.text, previewCriteria);
   const sourceLabel = t(($) => $.create_issue.draft_review.source);
 
   function link(indices: number[], target: "source" | "criterion") {
@@ -149,16 +155,77 @@ export function IssueDraftReview({
             )}
           </div>
           {pending ? (
-            <div className="flex flex-wrap items-center gap-3 py-4">
-              <p role="status" className="flex items-center gap-2 text-body text-muted-foreground">
-                <LoaderCircle aria-hidden className="size-4 motion-safe:animate-spin" />{t(($) => $.create_issue.draft_review.preparing)}
-              </p>
-              <Button type="button" variant="outline" size="sm" className={touchTarget} onClick={onCancel}>{t(($) => $.create_issue.ai_optimize.cancel)}</Button>
+            <div aria-busy="true" className="space-y-4">
+              <AIAssistWaitStatus
+                pending={pending}
+                label={t(($) => $.create_issue.draft_review.preparing)}
+                providerLabel={providerLabel}
+                onCancel={onCancel}
+                onSwitchService={onSwitchService}
+                onReturnManual={onCancel}
+                showInlineCancel
+                className="py-2"
+              />
+              {streamingDraft && (streamingDraft.title || streamingDraft.description || streamingDraft.criteria.length > 0) && (
+                <div data-testid="draft-streaming-preview" className="space-y-3">
+                  {streamingDraft.title && <h4 className="text-title leading-snug font-semibold">{streamingDraft.title}</h4>}
+                  {streamingDraft.description && (
+                    <p className="text-body leading-relaxed whitespace-pre-wrap text-muted-foreground">{streamingDraft.description}</p>
+                  )}
+                  {streamingDraft.criteria.length > 0 && (
+                    <div ref={criteriaPane} className="pt-2">
+                      <h4 className="mb-2 text-label font-medium text-muted-foreground">{t(($) => $.create_issue.draft_review.criteria)}</h4>
+                      <ul className="space-y-1">
+                        {streamingDraft.criteria.map((item, i) => (
+                          <li key={i} className="flex min-w-0 items-start gap-2">
+                            <button type="button" className={cn(linkStyle, touchTarget, "flex max-w-full cursor-pointer items-start gap-2 px-1 py-1 text-body leading-relaxed")} {...link([i], "source")}>
+                              <Square aria-hidden className="mt-1 size-3.5 shrink-0 text-muted-foreground" />
+                              <span className="min-w-0 whitespace-pre-wrap">{item.text}</span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           ) : error && (
-            <div className="mb-3 flex flex-wrap items-center gap-2">
-              <p role="alert" className="text-body text-destructive-foreground">{error}</p>
-              <Button type="button" variant="outline" size="sm" className={touchTarget} disabled={disabled} onClick={onRetry}>{t(($) => $.create_issue.ai_optimize.retry)}</Button>
+            <div className="mb-3 space-y-3">
+              {interruptedPreview && (interruptedPreview.title || interruptedPreview.description || interruptedPreview.criteria.length > 0) && (
+                <div data-testid="draft-interrupted-preview" className="space-y-2 rounded-md border border-border bg-muted/30 p-3">
+                  {interruptedPreview.title && <h4 className="text-title leading-snug font-semibold">{interruptedPreview.title}</h4>}
+                  {interruptedPreview.description && (
+                    <p className="text-body leading-relaxed whitespace-pre-wrap text-muted-foreground">{interruptedPreview.description}</p>
+                  )}
+                  {interruptedPreview.criteria.length > 0 && (
+                    <ul className="space-y-1 pt-1">
+                      {interruptedPreview.criteria.map((item, i) => (
+                        <li key={i} className="flex min-w-0 items-start gap-2 text-body text-muted-foreground">
+                          <Square aria-hidden className="mt-1 size-3.5 shrink-0" />
+                          <span className="min-w-0 whitespace-pre-wrap">{item.text}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <p role="alert" className="text-body text-destructive-foreground">{error}</p>
+                <Button type="button" variant="outline" size="sm" className={touchTarget} disabled={disabled} onClick={onRetry}>
+                  {interruptedPreview ? t(($) => $.create_issue.ai_wait.retry_current) : t(($) => $.create_issue.ai_optimize.retry)}
+                </Button>
+                {onSwitchService && (
+                  <Button type="button" variant="outline" size="sm" className={touchTarget} disabled={disabled} onClick={onSwitchService}>
+                    {t(($) => $.create_issue.ai_wait.switch_and_retry)}
+                  </Button>
+                )}
+                {interruptedPreview && (
+                  <Button type="button" variant="ghost" size="sm" className={touchTarget} onClick={onCancel}>
+                    {t(($) => $.create_issue.ai_wait.return_manual)}
+                  </Button>
+                )}
+              </div>
             </div>
           )}
           {current && (manual ? (
