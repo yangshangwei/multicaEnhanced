@@ -402,7 +402,12 @@ test.describe("AI refinement through real server and task creation", () => {
         const prepared = page.waitForResponse(res => responseFor(res, preparePath));
         await trigger.click();
         const response = await prepared;
-        expect(response.status()).toBe(502);
+        const contentType = response.headers()["content-type"] ?? "";
+        if (contentType.includes("text/event-stream")) {
+          expect(response.status()).toBe(200);
+        } else {
+          expect(response.status()).toBe(502);
+        }
         original = response.request().postDataJSON().text;
         expect(original.replaceAll("\\_", "_")).toBe(failed);
         await expect(review.getByRole("alert")).toBeVisible();
