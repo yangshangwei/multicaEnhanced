@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -66,6 +69,8 @@ func newPRWebhookScene(t *testing.T, provider string) *prWebhookScene {
 	box := withVCSBox(t)
 	s.secret = vcsTestSecret
 	s.connection = seedVCSConnection(t, context.Background(), box, provider, "https://"+uuid.NewString()+".example.invalid")
+	dbfx.Cleanup(t, `DELETE FROM vcs_connection WHERE id=$1`, s.connection)
+	dbfx.Cleanup(t, `DELETE FROM vcs_pull_request WHERE connection_id=$1`, s.connection)
 	dbfx.Cleanup(t, `DELETE FROM pr_webhook_delivery WHERE connection_id=$1`, s.connection)
 	return s
 }
@@ -258,5 +263,204 @@ func webhookThenDrain(t *testing.T, h *Handler, serve http.HandlerFunc) http.Han
 		serve(w, r)
 		drainPRWebhooks(t, h)
 		dbfx.Exec(t, `DELETE FROM pr_webhook_delivery WHERE status<>'queued' AND created_at>=$1`, since)
+	}
+}
+
+// refuseCompletion makes the first n status-write transactions fail with err
+// before they start, the way a refused delivery refresh surfaces from
+// withDeliveryRefresh. Later attempts run normally.
+type refuseCompletion struct {
+	base  txStarter
+	err   error
+	left  *int
+	calls *int
+}
+
+func (r refuseCompletion) Begin(ctx context.Context) (pgx.Tx, error) {
+	*r.calls++
+	if *r.left > 0 {
+		*r.left--
+		return nil, r.err
+	}
+	return r.base.Begin(ctx)
+}
+
+func withRefusedCompletion(t *testing.T, err error, times int) (calls *int) {
+	t.Helper()
+	left, n := times, 0
+	prior := testHandler.TxStarter
+	testHandler.TxStarter = refuseCompletion{base: prior, err: err, left: &left, calls: &n}
+	t.Cleanup(func() { testHandler.TxStarter = prior })
+	return &n
+}
+
+func (s *prWebhookScene) delivery(t *testing.T) (status string, attempts int, lastError string, due time.Duration) {
+	t.Helper()
+	column, value := "installation_id", any(s.installation)
+	if s.provider != "github" {
+		column, value = "connection_id", s.connection
+	}
+	var available time.Time
+	var reason *string
+	dbfx.QueryRow(t, `SELECT status,attempts,last_error,available_at FROM pr_webhook_delivery WHERE `+column+`=$1`, value).Scan(&status, &attempts, &reason, &available)
+	if reason != nil {
+		lastError = *reason
+	}
+	return status, attempts, lastError, time.Until(available)
+}
+
+func (s *prWebhookScene) makeDue(t *testing.T) {
+	t.Helper()
+	dbfx.Exec(t, `UPDATE pr_webhook_delivery SET available_at=now() WHERE status='queued' AND (installation_id=$1 OR connection_id::text=$2)`, s.installation, s.connection)
+}
+
+func (s *prWebhookScene) notices(t *testing.T) []string {
+	t.Helper()
+	var raw string
+	dbfx.QueryRow(t, `SELECT COALESCE(json_agg(content ORDER BY created_at),'[]')::text FROM comment WHERE issue_id=$1 AND author_type='system'`, s.issue).Scan(&raw)
+	var out []string
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestPRWebhookRetriesRateLimitedCompletion(t *testing.T) {
+	for _, provider := range []string{"github", "forgejo"} {
+		t.Run(provider, func(t *testing.T) {
+			s := newPRWebhookScene(t, provider)
+			merges := s.countMerges()
+			withRefusedCompletion(t, service.FeatureDeliveryChecksRateLimited{RetryAfter: 90 * time.Second}, 1)
+			testutil.Call(t, s.serve(testHandler), s.request(t, uuid.NewString())).Want(http.StatusAccepted)
+			drainPRWebhooks(t, testHandler)
+			status, attempts, reason, due := s.delivery(t)
+			if s.status(t) == "done" || status != "queued" || attempts != 1 || reason != "feature_delivery_checks_rate_limited" || due < 85*time.Second {
+				t.Fatalf("rate-limited completion: issue=%s row=%s/%d/%s due in %s", s.status(t), status, attempts, reason, due)
+			}
+			s.makeDue(t)
+			drainPRWebhooks(t, testHandler)
+			if status, _, _, _ = s.delivery(t); s.status(t) != "done" || status != "done" || merges() != 1 {
+				t.Fatalf("retry: issue=%s row=%s merges=%d", s.status(t), status, merges())
+			}
+			if n := len(s.notices(t)); n != 0 {
+				t.Fatalf("a completed retry left %d notices", n)
+			}
+		})
+	}
+}
+
+func TestPRWebhookRetryStopsOnRotatedSecret(t *testing.T) {
+	for _, provider := range []string{"github", "forgejo"} {
+		t.Run(provider, func(t *testing.T) {
+			s := newPRWebhookScene(t, provider)
+			withRefusedCompletion(t, service.DeliveryCompletionError{Status: http.StatusServiceUnavailable, Code: "feature_delivery_checks_unavailable"}, 1)
+			testutil.Call(t, s.serve(testHandler), s.request(t, uuid.NewString())).Want(http.StatusAccepted)
+			drainPRWebhooks(t, testHandler)
+			if provider == "github" {
+				t.Setenv("GITHUB_WEBHOOK_SECRET", "rotated-"+uuid.NewString())
+			} else {
+				sealed, err := testHandler.VCSSecretBox.Seal([]byte("rotated-" + uuid.NewString()))
+				if err != nil {
+					t.Fatal(err)
+				}
+				dbfx.Exec(t, `UPDATE vcs_connection SET webhook_secret_encrypted=$1 WHERE id=$2`, base64.StdEncoding.EncodeToString(sealed), s.connection)
+			}
+			s.makeDue(t)
+			drainPRWebhooks(t, testHandler)
+			status, _, reason, _ := s.delivery(t)
+			if s.status(t) == "done" || status != "failed" || reason != "webhook_signature_invalid" {
+				t.Fatalf("rotated secret: issue=%s row=%s/%s", s.status(t), status, reason)
+			}
+		})
+	}
+}
+
+func TestPRWebhookTerminalRefusalLeavesNotice(t *testing.T) {
+	s := newPRWebhookScene(t, "github")
+	calls := withRefusedCompletion(t, service.DeliveryCompletionError{Status: http.StatusConflict, Code: "feature_delivery_checks_head_changed"}, 5)
+	testutil.Call(t, s.serve(testHandler), s.request(t, uuid.NewString())).Want(http.StatusAccepted)
+	drainPRWebhooks(t, testHandler)
+	s.makeDue(t)
+	drainPRWebhooks(t, testHandler)
+	status, _, reason, _ := s.delivery(t)
+	notices := s.notices(t)
+	if s.status(t) == "done" || status != "failed" || reason != "feature_delivery_checks_head_changed" || *calls != 1 {
+		t.Fatalf("terminal refusal: issue=%s row=%s/%s attempts=%d", s.status(t), status, reason, *calls)
+	}
+	if len(notices) != 1 || !strings.Contains(notices[0], "feature_delivery_checks_head_changed") || !strings.Contains(notices[0], "acme/widget#7") {
+		t.Fatalf("notices = %q", notices)
+	}
+}
+
+func TestPRWebhookRetryWindowExhaustedLeavesNotice(t *testing.T) {
+	s := newPRWebhookScene(t, "forgejo")
+	withRefusedCompletion(t, service.DeliveryCompletionError{Status: http.StatusServiceUnavailable, Code: "feature_delivery_checks_unavailable"}, 100)
+	testutil.Call(t, s.serve(testHandler), s.request(t, uuid.NewString())).Want(http.StatusAccepted)
+	drainPRWebhooks(t, testHandler)
+	if status, _, _, _ := s.delivery(t); status != "queued" || len(s.notices(t)) != 0 {
+		t.Fatalf("first refusal ended the delivery: %s", status)
+	}
+	dbfx.Exec(t, `UPDATE pr_webhook_delivery SET available_at=now(), deadline_at=now()-interval '1 second' WHERE connection_id=$1`, s.connection)
+	drainPRWebhooks(t, testHandler)
+	status, _, reason, _ := s.delivery(t)
+	notices := s.notices(t)
+	if s.status(t) == "done" || status != "failed" || reason != "webhook_retry_window_exhausted:feature_delivery_checks_unavailable" {
+		t.Fatalf("exhausted window: issue=%s row=%s/%s", s.status(t), status, reason)
+	}
+	if len(notices) != 1 || !strings.Contains(notices[0], "webhook_retry_window_exhausted") {
+		t.Fatalf("notices = %q", notices)
+	}
+}
+
+func TestPRWebhookCleanupKeepsRecentAndQueuedRows(t *testing.T) {
+	install := time.Now().UnixNano()
+	insert := func(status, finished, deadline string) string {
+		id := uuid.NewString()
+		finishedAt := any(nil)
+		if finished != "" {
+			finishedAt = testutil.Raw("now() - interval '" + finished + "'")
+		}
+		dbfx.Insert(t, "pr_webhook_delivery", testutil.Cols{"id": id, "kind": "github", "installation_id": install, "event_id": id, "event_digest": "d", "body": []byte("{}"),
+			"status": status, "finished_at": finishedAt, "deadline_at": testutil.Raw("now() - interval '" + deadline + "'")})
+		dbfx.Cleanup(t, `DELETE FROM pr_webhook_delivery WHERE id=$1`, id)
+		return id
+	}
+	old := insert("done", "8 days", "9 days")
+	recent := insert("failed", "1 day", "2 days")
+	stranded := insert("queued", "", "8 days")
+	pending := insert("queued", "", "1 day")
+	if _, err := testHandler.Queries.DeleteExpiredPRWebhookDeliveries(t.Context(), prWebhookRetentionDays); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]int{old: 0, recent: 1, stranded: 0, pending: 1} {
+		if n := dbfx.Count(t, `SELECT count(*) FROM pr_webhook_delivery WHERE id=$1`, id); n != want {
+			t.Errorf("row %s count=%d, want %d", id, n, want)
+		}
+	}
+}
+
+// The notice tells an operator to redeliver after fixing the cause, so a
+// redelivery of a failed event must run again; a completed one must not.
+func TestPRWebhookRedeliveryRequeuesFailedEvent(t *testing.T) {
+	for _, provider := range []string{"github", "forgejo"} {
+		t.Run(provider, func(t *testing.T) {
+			s := newPRWebhookScene(t, provider)
+			merges := s.countMerges()
+			withRefusedCompletion(t, service.DeliveryCompletionError{Status: http.StatusConflict, Code: "feature_delivery_checks_head_changed"}, 1)
+			id := uuid.NewString()
+			testutil.Call(t, s.serve(testHandler), s.request(t, id)).Want(http.StatusAccepted)
+			drainPRWebhooks(t, testHandler)
+			if status, _, _, _ := s.delivery(t); status != "failed" || s.status(t) == "done" {
+				t.Fatalf("refused completion: issue=%s row=%s", s.status(t), status)
+			}
+			testutil.Call(t, s.serve(testHandler), s.request(t, id)).Want(http.StatusAccepted)
+			if status, attempts, reason, _ := s.delivery(t); status != "queued" || attempts != 0 || reason != "" {
+				t.Fatalf("redelivered failed event: row=%s/%d/%s, want a fresh queued row", status, attempts, reason)
+			}
+			drainPRWebhooks(t, testHandler)
+			if status, _, _, _ := s.delivery(t); status != "done" || s.status(t) != "done" || merges() != 1 || s.deliveries(t) != 1 {
+				t.Fatalf("redelivery after the fix: issue=%s row=%s merges=%d rows=%d", s.status(t), status, merges(), s.deliveries(t))
+			}
+		})
 	}
 }

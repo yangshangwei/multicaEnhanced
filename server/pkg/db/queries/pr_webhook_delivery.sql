@@ -1,7 +1,10 @@
 -- name: AdmitPRWebhookDelivery :one
--- Records one verified PR webhook. A redelivery of the same event (same
--- provider delivery id, or the same body digest when the provider sent none)
--- returns no row, so the caller acknowledges it without queueing it twice.
+-- Records one verified PR webhook. A redelivery of a queued or completed
+-- event (same provider delivery id, or the same body digest when the
+-- provider sent none) returns no row, so the caller acknowledges it without
+-- processing it twice. A redelivery of a failed event is an operator's retry
+-- after fixing the cause: it requeues the row with the freshly verified body
+-- and headers and a new retry window.
 INSERT INTO pr_webhook_delivery (
     kind, installation_id, connection_id, workspace_id,
     event_id, event_digest, body, headers
@@ -9,7 +12,20 @@ INSERT INTO pr_webhook_delivery (
     @kind, sqlc.narg('installation_id'), sqlc.narg('connection_id'), sqlc.narg('workspace_id'),
     @event_id, @event_digest, @body, @headers
 )
-ON CONFLICT (kind, (COALESCE(connection_id, '00000000-0000-0000-0000-000000000000'::uuid)), event_id) DO NOTHING
+ON CONFLICT (kind, (COALESCE(connection_id, '00000000-0000-0000-0000-000000000000'::uuid)), event_id) DO UPDATE
+SET event_digest = EXCLUDED.event_digest,
+    body = EXCLUDED.body,
+    headers = EXCLUDED.headers,
+    status = 'queued',
+    attempts = 0,
+    available_at = now(),
+    deadline_at = now() + interval '24 hours',
+    lease_token = NULL,
+    lease_expires_at = NULL,
+    last_error = NULL,
+    settled_issue_ids = '{}',
+    finished_at = NULL
+WHERE pr_webhook_delivery.status = 'failed'
 RETURNING id;
 
 -- name: ClaimQueuedPRWebhookDelivery :one

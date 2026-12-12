@@ -52,6 +52,7 @@ func newCompletionWebhookRouterFixture(t *testing.T, provider string) *completio
 	// call can run the PR webhook worker the way the server does right after.
 	router, h := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{})
 	f.router, f.handler = router, h
+	f.fx.Cleanup(t, `DELETE FROM comment WHERE issue_id=$1 AND author_type='system'`, f.request.ResourceID)
 	// Packaging and the physical archive are genuine; only integration account
 	// rows are local fixtures, so this test never connects to a remote provider.
 	f.archive(t)
@@ -172,6 +173,13 @@ func (f *completionWebhookRouterFixture) webhook(t *testing.T, action string) *t
 	}
 }
 
+// notices counts the platform comments a refused merge completion left. Each
+// one bumps the issue revision; nothing else may write the issue.
+func (f *completionWebhookRouterFixture) notices(t *testing.T) int64 {
+	t.Helper()
+	return int64(f.fx.Count(t, `SELECT count(*) FROM comment WHERE issue_id=$1 AND author_type='system' AND content LIKE 'A merged pull request%'`, f.request.ResourceID))
+}
+
 func TestDeliveryCompletionWebhookRouterRequiresExplicitAuthorization(t *testing.T) {
 	for _, provider := range []string{"github", "forgejo", "gitlab"} {
 		t.Run(provider, func(t *testing.T) {
@@ -183,8 +191,8 @@ func TestDeliveryCompletionWebhookRouterRequiresExplicitAuthorization(t *testing
 			var after string
 			var revisionAfter int64
 			f.fx.QueryRow(t, `SELECT status,revision FROM issue WHERE id=$1`, f.request.ResourceID).Scan(&after, &revisionAfter)
-			if after != before || revisionAfter != revisionBefore {
-				t.Fatalf("signed %s webhook completed enforce issue without explicit authorization: %s/%d -> %s/%d", provider, before, revisionBefore, after, revisionAfter)
+			if notices := f.notices(t); after != before || notices != 1 || revisionAfter != revisionBefore+notices {
+				t.Fatalf("signed %s webhook completed enforce issue without explicit authorization: %s/%d -> %s/%d (notices=%d)", provider, before, revisionBefore, after, revisionAfter, notices)
 			}
 		})
 	}
@@ -274,8 +282,13 @@ func TestDeliveryCompletionWebhookRouterTrustChangeRefuses(t *testing.T) {
 			var status string
 			var revision int64
 			f.fx.QueryRow(t, `SELECT status,revision FROM issue WHERE id=$1`, f.request.ResourceID).Scan(&status, &revision)
-			if status == "done" || revision != grant.IssueRevision || f.fx.Count(t, `SELECT count(*) FROM delivery_completion_terminal WHERE authorization_id=$1`, grant.AuthorizationID) != 0 {
-				t.Fatal("changed or removed integration consumed an old authorization")
+			wantNotices := int64(1)
+			if scenario == "vcs_disconnect" {
+				wantNotices = 0 // refused at intake; nothing was stored
+			}
+			notices := f.notices(t)
+			if status == "done" || notices != wantNotices || revision != grant.IssueRevision+notices || f.fx.Count(t, `SELECT count(*) FROM delivery_completion_terminal WHERE authorization_id=$1`, grant.AuthorizationID) != 0 {
+				t.Fatalf("changed or removed integration consumed an old authorization (notices=%d)", notices)
 			}
 		})
 	}
@@ -296,8 +309,13 @@ func TestDeliveryCompletionWebhookRouterAmbiguousGrantAndOpenSibling(t *testing.
 			var status string
 			var revision int64
 			f.fx.QueryRow(t, `SELECT status,revision FROM issue WHERE id=$1`, f.request.ResourceID).Scan(&status, &revision)
-			if status == "done" || revision != grant.IssueRevision || f.fx.Count(t, `SELECT count(*) FROM delivery_completion_terminal t JOIN delivery_completion_authorization a ON a.id=t.authorization_id WHERE a.issue_id=$1`, f.request.ResourceID) != 0 {
-				t.Fatal("ambiguous authorization or still-open aggregate was treated as completion permission")
+			wantNotices := int64(1)
+			if scenario == "open_sibling" {
+				wantNotices = 0 // an open sibling means no completion was attempted
+			}
+			notices := f.notices(t)
+			if status == "done" || notices != wantNotices || revision != grant.IssueRevision+notices || f.fx.Count(t, `SELECT count(*) FROM delivery_completion_terminal t JOIN delivery_completion_authorization a ON a.id=t.authorization_id WHERE a.issue_id=$1`, f.request.ResourceID) != 0 {
+				t.Fatalf("ambiguous authorization or still-open aggregate was treated as completion permission (notices=%d)", notices)
 			}
 		})
 	}

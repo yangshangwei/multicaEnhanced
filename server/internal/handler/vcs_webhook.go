@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -209,7 +210,9 @@ func (h *Handler) processVCSPullRequestDelivery(ctx context.Context, d db.PrWebh
 			return "", err == nil && current != "" && provider.VerifySignature(current, headers, raw)
 		},
 	}
-	return h.mirrorVCSPullRequest(ctx, conn, pr, proof, settled)
+	result := h.mirrorVCSPullRequest(ctx, conn, pr, proof, settled)
+	result.pr = fmt.Sprintf("%s/%s#%d", pr.RepoOwner, pr.RepoName, pr.Number)
+	return result
 }
 
 func (h *Handler) mirrorVCSPullRequest(ctx context.Context, conn db.VcsConnection, ev vcs.PullRequestEvent, proof *service.DeliveryWebhookProof, settled map[pgtype.UUID]bool) (result prWebhookResult) {
@@ -242,7 +245,7 @@ func (h *Handler) mirrorVCSPullRequest(ctx context.Context, conn db.VcsConnectio
 	})
 	if err != nil {
 		slog.Warn("vcs: upsert pr failed", "err", err)
-		return
+		return prWebhookResult{retry: prWebhookFirstBackoff, reason: "pull_request_upsert_failed"}
 	}
 	proof.PullRequestID = pr.ID
 
@@ -326,6 +329,9 @@ func (h *Handler) mirrorVCSPullRequest(ctx context.Context, conn db.VcsConnectio
 			counts, err := h.Queries.GetIssueCombinedPullRequestCloseAggregate(ctx, issue.ID)
 			if err != nil {
 				slog.Warn("vcs: count linked pr states failed", "err", err, "issue_id", uuidToString(issue.ID))
+				if !settled[issue.ID] {
+					result.add(issue, err)
+				}
 				continue
 			}
 			if counts.OpenCount == 0 && counts.MergedWithCloseIntentCount > 0 && !settled[issue.ID] {

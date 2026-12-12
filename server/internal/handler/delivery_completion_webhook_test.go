@@ -164,8 +164,11 @@ func TestDeliveryCompletionWebhookSignatureRecheckedInStatusTransaction(t *testi
 			var afterStatus string
 			var afterRevision int64
 			dbfx.QueryRow(t, `SELECT status,revision FROM issue WHERE id=$1`, issueID).Scan(&afterStatus, &afterRevision)
-			if !reached || afterStatus != issue.Status || afterRevision != issue.Revision || dbfx.Count(t, `SELECT count(*) FROM delivery_completion_terminal WHERE authorization_id=$1`, grant.AuthorizationID) != 0 {
-				t.Fatal("initial signature success survived current secret drift inside the actual status transaction")
+			// The refused merge leaves exactly one system notice, which is the
+			// only write the issue may receive.
+			notices := dbfx.Count(t, `SELECT count(*) FROM comment WHERE issue_id=$1 AND author_type='system' AND content LIKE '%delivery_completion_denied%'`, issueID)
+			if !reached || afterStatus != issue.Status || notices != 1 || afterRevision != issue.Revision+1 || dbfx.Count(t, `SELECT count(*) FROM delivery_completion_terminal WHERE authorization_id=$1`, grant.AuthorizationID) != 0 {
+				t.Fatalf("initial signature success survived current secret drift inside the actual status transaction (notices=%d revision %d→%d)", notices, issue.Revision, afterRevision)
 			}
 		})
 	}

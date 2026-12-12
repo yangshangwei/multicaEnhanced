@@ -1364,6 +1364,7 @@ func (h *Handler) handlePullRequestEvent(ctx context.Context, body []byte, signa
 	// only the doorbell — its own mergeable/checks payload is not used for
 	// display anymore (MUL-5265). A retried completion also needs it.
 	h.PRRefresh.Enqueue(p.Installation.ID, p.Repository.Owner.Login, p.Repository.Name, p.PullRequest.Number)
+	result.pr = fmt.Sprintf("%s/%s#%d", p.Repository.Owner.Login, p.Repository.Name, p.PullRequest.Number)
 	return result
 }
 
@@ -1634,7 +1635,7 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 	}
 	if err != nil {
 		slog.Warn("github: upsert pr failed", "err", err)
-		return
+		return prWebhookResult{retry: prWebhookFirstBackoff, reason: "pull_request_upsert_failed"}
 	}
 	proof.PullRequestID = pr.ID
 
@@ -1763,6 +1764,9 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 				counts, err := h.Queries.GetIssueCombinedPullRequestCloseAggregate(ctx, issue.ID)
 				if err != nil {
 					slog.Warn("github: count linked pr states failed", "err", err, "issue_id", uuidToString(issue.ID))
+					if !settled[issue.ID] {
+						result.add(issue, err)
+					}
 					continue
 				}
 				if counts.OpenCount == 0 && counts.MergedWithCloseIntentCount > 0 && !settled[issue.ID] {

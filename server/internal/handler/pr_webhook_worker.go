@@ -13,9 +13,12 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 const (
@@ -195,11 +198,21 @@ func (w *PRWebhookWorker) WaitWithTimeout(timeout time.Duration) bool {
 
 // prWebhookResult is what one processing attempt decided for the delivery.
 type prWebhookResult struct {
-	settled []pgtype.UUID // issues that need nothing further from this event
-	retry   time.Duration // >0 keeps the delivery queued
-	reason  string        // last refusal code, recorded on the row
-	failed  bool          // the event could not be authenticated or an issue was left blocked
+	settled []pgtype.UUID    // issues that need nothing further from this event
+	pending []prBlockedIssue // transient refusals, retried while the window lasts
+	blocked []prBlockedIssue // final refusals, each left a notice
+	retry   time.Duration    // provider wait (Retry-After) or a lookup backoff
+	reason  string           // last refusal code, recorded on the row
+	failed  bool             // the event could not be authenticated
+	pr      string           // owner/repo#number, named in notices
 }
+
+type prBlockedIssue struct {
+	issue  db.Issue
+	reason string
+}
+
+func (r prWebhookResult) retryable() bool { return r.retry > 0 || len(r.pending) > 0 }
 
 func (w *PRWebhookWorker) ProcessNext(ctx context.Context) (bool, error) {
 	delivery, err := w.h.Queries.ClaimQueuedPRWebhookDelivery(ctx)
@@ -220,6 +233,24 @@ func (w *PRWebhookWorker) ProcessNext(ctx context.Context) (bool, error) {
 	default:
 		result = w.h.processVCSPullRequestDelivery(ctx, delivery, settled)
 	}
+	retry := result.retryable() && !result.failed && time.Now().Before(delivery.DeadlineAt.Time)
+	exhausted := result.retryable() && !result.failed && !retry
+	if exhausted {
+		// The window is over: report what kept each issue from completing.
+		const prefix = "webhook_retry_window_exhausted:"
+		for _, p := range result.pending {
+			p.reason = prefix + p.reason
+			result.blocked = append(result.blocked, p)
+		}
+		result.pending = nil
+		result.reason = prefix + result.reason
+	}
+	for _, b := range result.blocked {
+		if !settled[b.issue.ID] {
+			w.h.notePRAutoCompleteBlocked(ctx, b.issue, result.pr, b.reason)
+			result.settled = append(result.settled, b.issue.ID)
+		}
+	}
 	ids := append([]pgtype.UUID{}, delivery.SettledIssueIds...)
 	for _, id := range result.settled {
 		if !settled[id] {
@@ -228,14 +259,14 @@ func (w *PRWebhookWorker) ProcessNext(ctx context.Context) (bool, error) {
 		}
 	}
 	reason := pgtype.Text{String: result.reason, Valid: result.reason != ""}
-	if result.retry > 0 {
+	if retry {
 		_, err = w.h.Queries.RetryClaimedPRWebhookDelivery(ctx, db.RetryClaimedPRWebhookDeliveryParams{
 			ID: delivery.ID, LeaseToken: delivery.LeaseToken, LastError: reason, SettledIssueIds: ids,
-			AvailableAt: pgtype.Timestamptz{Time: time.Now().Add(result.retry), Valid: true},
+			AvailableAt: pgtype.Timestamptz{Time: time.Now().Add(prWebhookBackoff(delivery.Attempts, result.retry)), Valid: true},
 		})
 	} else {
 		status := "done"
-		if result.failed {
+		if result.failed || exhausted || len(result.blocked) > 0 {
 			status = "failed"
 		}
 		_, err = w.h.Queries.FinishClaimedPRWebhookDelivery(ctx, db.FinishClaimedPRWebhookDeliveryParams{
@@ -250,18 +281,32 @@ func (w *PRWebhookWorker) ProcessNext(ctx context.Context) (bool, error) {
 	return true, err
 }
 
-// add records one issue's completion outcome. Each outcome settles the
-// issue for this event: the stored delivery is not re-run for it.
+// add records one issue's completion outcome. Success and permanent
+// refusals settle the issue for this event; a transient refusal keeps the
+// delivery queued so the next attempt runs the issue again.
 func (r *prWebhookResult) add(issue db.Issue, err error) {
-	r.settled = append(r.settled, issue.ID)
-	if err != nil {
-		r.reason = prAdvanceReason(err)
+	if err == nil {
+		r.settled = append(r.settled, issue.ID)
+		return
 	}
+	reason := prAdvanceReason(err)
+	if wait, retryable := prAdvanceRetry(err); retryable {
+		r.pending = append(r.pending, prBlockedIssue{issue: issue, reason: reason})
+		if wait > r.retry {
+			r.retry = wait
+		}
+		r.reason = reason
+		return
+	}
+	r.blocked = append(r.blocked, prBlockedIssue{issue: issue, reason: reason})
+	r.reason = reason
 }
 
 // merge folds one workspace's outcome into the delivery's.
 func (r *prWebhookResult) merge(other prWebhookResult) {
 	r.settled = append(r.settled, other.settled...)
+	r.pending = append(r.pending, other.pending...)
+	r.blocked = append(r.blocked, other.blocked...)
 	if other.retry > 0 && (r.retry == 0 || other.retry > r.retry) {
 		r.retry = other.retry
 	}
@@ -269,6 +314,9 @@ func (r *prWebhookResult) merge(other prWebhookResult) {
 		r.reason = other.reason
 	}
 	r.failed = r.failed || other.failed
+	if r.pr == "" {
+		r.pr = other.pr
+	}
 }
 
 // prAdvanceReason is the refusal code recorded for an operator.
@@ -277,5 +325,72 @@ func prAdvanceReason(err error) string {
 	if errors.As(err, &refusal) {
 		return refusal.Code
 	}
+	var postgres *pgconn.PgError
+	if errors.As(err, &postgres) {
+		return "database_" + postgres.Code
+	}
 	return "completion_error"
+}
+
+// prAdvanceRetry decides whether a completion refusal can succeed later
+// without anyone acting. Throttling, an unavailable check refresh and
+// errors outside the completion contract (lock contention, connection loss,
+// shutdown) retry; a missing row does not. Denials, conflicts (including a changed PR head) and
+// other client errors are final: this event can never complete the issue.
+func prAdvanceRetry(err error) (time.Duration, bool) {
+	var limited service.FeatureDeliveryChecksRateLimited
+	if errors.As(err, &limited) {
+		return limited.RetryAfter, true
+	}
+	var pending *service.FeatureDeliveryRefreshRequired
+	if errors.As(err, &pending) {
+		return 0, true
+	}
+	var refusal service.DeliveryCompletionError
+	if errors.As(err, &refusal) {
+		return 0, refusal.Status >= 500
+	}
+	// A row that vanished (the issue was deleted) will not come back.
+	return 0, !errors.Is(err, pgx.ErrNoRows)
+}
+
+// prWebhookBackoff doubles from 30 seconds up to 30 minutes, and never asks
+// for a retry sooner than the provider's own wait.
+func prWebhookBackoff(attempts int32, wait time.Duration) time.Duration {
+	backoff := prWebhookFirstBackoff
+	for i := int32(0); i < attempts && backoff < prWebhookMaxBackoff; i++ {
+		backoff *= 2
+	}
+	backoff = min(backoff, prWebhookMaxBackoff)
+	return max(backoff, wait)
+}
+
+// notePRAutoCompleteBlocked leaves a durable reason on an issue a merged PR
+// should have completed. Like other platform notices it is a system comment
+// without mentions, so it wakes no agent and notifies no subscriber.
+func (h *Handler) notePRAutoCompleteBlocked(ctx context.Context, issue db.Issue, pr, reason string) {
+	content := fmt.Sprintf("A merged pull request (PR `%s`) closes this issue, but automatic completion did not run: `%s`. "+
+		"The issue keeps its current status. Mark it done manually after checking the delivery evidence, or redeliver the webhook after fixing the cause.", pr, reason)
+	created, err := h.Queries.CreateComment(ctx, db.CreateCommentParams{
+		ID:          dbid.NewV7(),
+		IssueID:     issue.ID,
+		WorkspaceID: issue.WorkspaceID,
+		AuthorType:  "system",
+		AuthorID:    pgtype.UUID{Valid: true},
+		Content:     content,
+		Type:        "system",
+	})
+	if err != nil {
+		slog.Warn("pr webhook worker: create blocked-completion notice failed", "error", err, "issue_id", uuidToString(issue.ID))
+		return
+	}
+	comment := created.Comment()
+	h.publish(protocol.EventCommentCreated, uuidToString(issue.WorkspaceID), "system", "", map[string]any{
+		"comment":             commentToResponse(comment, nil, nil),
+		"issue_title":         issue.Title,
+		"issue_assignee_type": textToPtr(issue.AssigneeType),
+		"issue_assignee_id":   uuidToPtr(issue.AssigneeID),
+		"issue_status":        issue.Status,
+		"issue_revision":      created.IssueRevision,
+	})
 }

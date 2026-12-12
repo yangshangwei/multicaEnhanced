@@ -56,6 +56,12 @@ Fix login MUL-2759                                 # links only — keyword not 
 A bare title prefix or branch reference links the PR without closing the issue
 on merge; only close intent can advance it to `done`.
 
+The advance runs shortly after the webhook is acknowledged, not inside it.
+Transient refusals are retried for up to 24 hours. If the merge cannot complete
+the issue, the issue keeps its status and gets a system comment naming the PR
+and the reason code; check the delivery evidence and mark it done yourself only
+when the project's delivery policy allows it.
+
 **Reference-only links (hidden from the PR list).** A key that appears **only**
 as a bare mention in the body — no closing keyword, and not in the title or
 branch — still writes a link row, but the row is flagged `reference_only` and
