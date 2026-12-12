@@ -103,6 +103,7 @@ var builtinContentHistory = map[string][]struct {
 		{2, "c7632a1362ba353542fbb036c80ff698adbaf039f5020d3dfa3b665db95a000f"}, // df85cc9e1
 		{3, "c7632a1362ba353542fbb036c80ff698adbaf039f5020d3dfa3b665db95a000f"}, // d8b3a5adf
 		{4, "4beead46fb079f6a7f57f8f782931e69f0497c5809a62c6ca4c2137b03dc8e96"}, // 68e4c0de4
+		{5, "00773411cbf7c8b7ef85a761e719853903093c30ce02be686f38099608351be4"}, // 3bf5481f4
 	},
 	"agent/reliability-engineer": {
 		{1, "6c2da20182d72f3b790bb5b4c01b3b0cabbad916c0b3f5e3a6754156890d0deb"}, // d8b3a5adf
