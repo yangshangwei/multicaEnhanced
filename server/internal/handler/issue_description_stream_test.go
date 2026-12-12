@@ -198,12 +198,14 @@ func TestOptimizeIssueDescriptionStreamFailures(t *testing.T) {
 func TestOptimizeIssueDescriptionStreamCancellationAndDeadline(t *testing.T) {
 	for _, cancelClient := range []bool{false, true} {
 		t.Run(fmt.Sprintf("client_cancel_%t", cancelClient), func(t *testing.T) {
+			upstreamStarted := make(chan struct{})
 			upstreamCanceled := make(chan struct{})
 			release := make(chan struct{})
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				_, _ = io.Copy(io.Discard, r.Body)
 				w.Header().Set("Content-Type", "text/event-stream")
 				assistStreamChunk(w, `{"text":"partial`, "")
+				close(upstreamStarted)
 				select {
 				case <-r.Context().Done():
 					close(upstreamCanceled)
@@ -233,6 +235,13 @@ func TestOptimizeIssueDescriptionStreamCancellationAndDeadline(t *testing.T) {
 				t.Fatal(err)
 			}
 			if cancelClient {
+				// The start event reaches the client before the provider is called,
+				// so disconnect only once the provider request is in flight.
+				select {
+				case <-upstreamStarted:
+				case <-time.After(time.Second):
+					t.Fatal("upstream request not started")
+				}
 				_ = response.Body.Close()
 			} else {
 				body, readErr := io.ReadAll(response.Body)
