@@ -115,6 +115,29 @@ func realtimeRelayModeFromEnv() string {
 	}
 }
 
+// The gate matches only the project's canonical lowercase UUID, so a
+// mistyped value leaves every project ungated unless this says so.
+func logFeatureDeliveryGateConfig(gate service.FeatureDeliveryGateSettings) {
+	if gate.Project == "" {
+		return
+	}
+	if gate.Enabled {
+		slog.Info("feature delivery gate enabled", "project_id", gate.Project)
+	}
+	for _, problem := range gate.Problems {
+		switch problem {
+		case "gate_project_noncanonical":
+			slog.Warn("invalid env var, feature delivery gate stays off: use the project's canonical lowercase UUID", "name", "MULTICA_FEATURE_DELIVERY_GATE_PROJECT", "value", gate.Project)
+		case "github_repository_missing":
+			slog.Warn("feature delivery gate has no GitHub repository: every submission is refused as checks_unverified", "name", "MULTICA_FEATURE_DELIVERY_GITHUB_REPOSITORY")
+		case "required_checks_missing":
+			slog.Warn("feature delivery gate has an empty required check: every submission is refused as checks_unverified", "name", "MULTICA_FEATURE_DELIVERY_REQUIRED_CHECKS")
+		default:
+			slog.Warn("feature delivery gate configuration problem", "problem", problem)
+		}
+	}
+}
+
 func envPositiveInt(name string, def int) int {
 	raw := os.Getenv(name)
 	if raw == "" {
@@ -357,6 +380,7 @@ func main() {
 	if strings.TrimSpace(os.Getenv("MULTICA_DESKTOP_DOWNLOAD_URL")) != "" && handler.DesktopDownloadURLFromEnv() == "" {
 		slog.Warn("invalid env var, ignored: desktop download links stay hidden until it is an absolute http(s) URL without credentials", "name", "MULTICA_DESKTOP_DOWNLOAD_URL")
 	}
+	logFeatureDeliveryGateConfig(service.FeatureDeliveryGateConfig())
 
 	port := os.Getenv("PORT")
 	if port == "" {

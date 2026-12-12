@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -38,6 +40,10 @@ func writeDeliveryCompletionError(w http.ResponseWriter, err error, commitAttemp
 		status, code = 403, "delivery_completion_denied"
 	case errors.As(err, &pgerr) && (pgerr.Code == "55P03" || pgerr.Code == "40P01" || pgerr.Code == "40001" || pgerr.Code == "23505"):
 		status, code = 409, "delivery_completion_conflict"
+	}
+	var limited service.FeatureDeliveryChecksRateLimited
+	if !commitAttempted && errors.As(err, &limited) {
+		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(limited.RetryAfter.Seconds())))))
 	}
 	response := map[string]any{"code": code, "error": code, "message": code}
 	if recovery := deliveryCheckRecovery(code); recovery != "" {

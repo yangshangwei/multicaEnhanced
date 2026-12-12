@@ -5174,7 +5174,7 @@ func batchDeliveryFailure(err error) (int, string, bool) {
 		return 503, "commit_unknown", true
 	case errors.As(err, &delivery):
 		switch delivery.Code {
-		case "stage_proposal_required", "stage_ancestry_unresolved":
+		case "stage_proposal_required", "stage_ancestry_unresolved", "feature_delivery_checks_rate_limited":
 			return delivery.Status, delivery.Code, false
 		case "delivery_completion_authorization_required", "delivery_project_change_denied", "delivery_project_change_reason_required", "delivery_project_change_conflict", "delivery_skip_not_supported":
 			return delivery.Status, delivery.Code, false

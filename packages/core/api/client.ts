@@ -689,6 +689,12 @@ export interface LoginResponse {
   user: User;
 }
 
+// Error bodies vary by endpoint. A wrongly typed field drops only that field.
+const ApiErrorBodySchema = z.object({
+  error: z.string().optional().catch(undefined),
+  recovery: z.string().optional().catch(undefined),
+}).passthrough();
+
 export class ApiError extends Error {
   readonly status: number;
   readonly statusText: string;
@@ -2633,13 +2639,16 @@ export class ApiClient {
   // structured fields. The Response stream can only be consumed once, so
   // both pieces have to come from a single read.
   private async parseErrorBody(res: Response, fallback: string): Promise<{ message: string; body: unknown }> {
+    let data: unknown;
     try {
-      const data = await res.json() as { error?: string };
-      const message = typeof data.error === "string" && data.error ? data.error : fallback;
-      return { message, body: data };
+      data = await res.json();
     } catch {
       return { message: fallback, body: undefined };
     }
+    const parsed = parseWithFallback<z.infer<typeof ApiErrorBodySchema>>(data, ApiErrorBodySchema, {}, { endpoint: "api-error-body", redact: true });
+    // Delivery refusals put the actionable step in `recovery`; their `error` is the bare code.
+    const message = parsed.recovery?.trim() || parsed.error || fallback;
+    return { message, body: data };
   }
 
   private async requireHumanDelivery(signal?: AbortSignal): Promise<void> {

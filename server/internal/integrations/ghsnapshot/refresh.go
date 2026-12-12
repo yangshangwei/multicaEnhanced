@@ -2,6 +2,7 @@ package ghsnapshot
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"math/rand"
 	"sync"
@@ -517,11 +518,7 @@ func (m *Manager) sweepOnce(ctx context.Context) {
 // ── helpers ──────────────────────────────────────────────────────────────────
 
 func asRateLimit(err error, target **RateLimitError) bool {
-	if rl, ok := err.(*RateLimitError); ok {
-		*target = rl
-		return true
-	}
-	return false
+	return errors.As(err, target)
 }
 
 func textOrNull(s string) pgtype.Text {

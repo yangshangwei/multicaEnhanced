@@ -34,7 +34,11 @@ func (h *Handler) withDeliveryRefresh(ctx context.Context, attempt func(context.
 	refreshCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err = h.PRRefresh.RefreshForDelivery(refreshCtx, pending.PRID, pending.Head, pending.ObservedAt); err != nil {
-		if errors.Is(err, ghsnapshot.ErrDeliveryHeadChanged) {
+		var limited *ghsnapshot.RateLimitError
+		switch {
+		case errors.As(err, &limited):
+			return service.FeatureDeliveryChecksRateLimited{RetryAfter: limited.RetryAfter}
+		case errors.Is(err, ghsnapshot.ErrDeliveryHeadChanged):
 			return service.DeliveryCompletionError{Status: http.StatusConflict, Code: "feature_delivery_checks_head_changed"}
 		}
 		return unavailable
@@ -48,6 +52,8 @@ func deliveryCheckRecovery(code string) string {
 		return "Refresh the PR checks and retry this transition."
 	case "feature_delivery_checks_unavailable":
 		return "Check GitHub App access or wait for the service to recover, then retry this transition."
+	case "feature_delivery_checks_rate_limited":
+		return "GitHub is rate limiting check refreshes. Wait for the Retry-After interval, then retry this transition."
 	case "feature_delivery_checks_pending":
 		return "Wait for all required checks to finish, then retry."
 	case "feature_delivery_checks_missing":

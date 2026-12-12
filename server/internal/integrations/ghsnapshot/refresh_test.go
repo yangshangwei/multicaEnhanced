@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -171,6 +172,32 @@ func TestRateLimitIsolatedByInstallation(t *testing.T) {
 	}
 	if pause := m.rateLimitPause(2); pause > 0 {
 		t.Fatalf("installation 2 unexpectedly paused for %v", pause)
+	}
+}
+
+// A wrapped throttling error still extends the installation pause, and the
+// caller still sees the throttling error.
+func TestProcessWrappedRateLimitSetsPause(t *testing.T) {
+	m := NewManager(enabledClient(t), nil, nil, nil)
+	now := time.Unix(20000, 0)
+	m.now = func() time.Time { return now }
+	m.jitter = func() time.Duration { return 0 }
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	m.ctx = ctx
+	m.fetch = func(context.Context, *Client, int64, string, string, int32) (*PRSnapshot, error) {
+		return nil, fmt.Errorf("fetch pull request: %w", &RateLimitError{RetryAfter: 90 * time.Second})
+	}
+	m.process(ctx, address{InstallationID: 1, Owner: "o", Repo: "r", Number: 1})
+	if got := m.rateUntil[1]; !got.Equal(now.Add(90 * time.Second)) {
+		t.Fatalf("rateUntil = %v, want %v", got, now.Add(90*time.Second))
+	}
+	var rl *RateLimitError
+	if !asRateLimit(fmt.Errorf("outer: %w", &RateLimitError{RetryAfter: time.Second}), &rl) || rl.RetryAfter != time.Second {
+		t.Fatalf("wrapped rate limit not recognized: %v", rl)
+	}
+	if asRateLimit(errors.New("github graphql error: boom"), &rl) {
+		t.Fatal("ordinary error recognized as a rate limit")
 	}
 }
 

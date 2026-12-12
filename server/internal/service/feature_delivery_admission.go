@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,6 +19,40 @@ import (
 // the opt-in reviewer wakeup. Empty, wildcard and noncanonical values do not match.
 func FeatureDeliveryGated(project pgtype.UUID) bool {
 	return project.Valid && project.Bytes != [16]byte{} && os.Getenv("MULTICA_FEATURE_DELIVERY_GATE_PROJECT") == util.UUIDToString(project)
+}
+
+// FeatureDeliveryGateSettings describes how the gate environment will be read.
+type FeatureDeliveryGateSettings struct {
+	Project  string
+	Enabled  bool
+	Problems []string
+}
+
+// FeatureDeliveryGateConfig is for startup logging only. Enabled uses the
+// same exact match as FeatureDeliveryGated, so a value it rejects is reported
+// instead of silently leaving every project ungated.
+func FeatureDeliveryGateConfig() FeatureDeliveryGateSettings {
+	s := FeatureDeliveryGateSettings{Project: os.Getenv("MULTICA_FEATURE_DELIVERY_GATE_PROJECT")}
+	if s.Project == "" {
+		return s
+	}
+	if parsed, err := util.ParseUUID(s.Project); err == nil && FeatureDeliveryGated(parsed) {
+		s.Enabled = true
+	} else {
+		return FeatureDeliveryGateSettings{Project: s.Project, Problems: []string{"gate_project_noncanonical"}}
+	}
+	// checkDeliverySnapshot refuses every submission as checks_unverified
+	// without these.
+	if strings.TrimSpace(os.Getenv("MULTICA_FEATURE_DELIVERY_GITHUB_REPOSITORY")) == "" {
+		s.Problems = append(s.Problems, "github_repository_missing")
+	}
+	for _, name := range strings.Split(os.Getenv("MULTICA_FEATURE_DELIVERY_REQUIRED_CHECKS"), ",") {
+		if strings.TrimSpace(name) == "" {
+			s.Problems = append(s.Problems, "required_checks_missing")
+			break
+		}
+	}
+	return s
 }
 
 // FeatureDeliveryRefreshRequired is a request to leave the status transaction
@@ -36,6 +71,16 @@ type FeatureDeliveryRefreshRequired struct {
 func (*FeatureDeliveryRefreshRequired) Error() string { return "feature_delivery_checks_stale" }
 func (e *FeatureDeliveryRefreshRequired) Unwrap() error {
 	return DeliveryCompletionError{409, e.Error()}
+}
+
+// FeatureDeliveryChecksRateLimited is a refusal the caller may retry after
+// RetryAfter, because GitHub throttled the check refresh. It unwraps to a 429
+// DeliveryCompletionError so every delivery error writer reports it.
+type FeatureDeliveryChecksRateLimited struct{ RetryAfter time.Duration }
+
+func (FeatureDeliveryChecksRateLimited) Error() string { return "feature_delivery_checks_rate_limited" }
+func (e FeatureDeliveryChecksRateLimited) Unwrap() error {
+	return DeliveryCompletionError{429, e.Error()}
 }
 
 type featureDeliveryRefreshKey struct{}
