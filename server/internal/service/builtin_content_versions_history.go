@@ -7,6 +7,7 @@ var builtinContentHistory = map[string][]struct {
 }{
 	"agent/agent-evaluator": {
 		{1, "e2984c7356d9c8a2c43e3b3c99811692565491fef098a050216567a722405534"}, // d8b3a5adf
+		{2, "931e40bacbb6ac27b769dcff89014514d9510ba2634ea029a2935e0834b717ae"}, // 68e4c0de4
 	},
 	"agent/architect": {
 		{1, "0c769e779a20d51ef8e47ae7b3e93d140228eae6a8d8773c43f79b4d17aec88a"}, // c6383f29e
@@ -38,9 +39,11 @@ var builtinContentHistory = map[string][]struct {
 		{1, "83898e51d9150a4d92cec34ecbfc5f2a8b345d4aa8d0fc37498eb971d5c67d6b"}, // d00f69247
 		{2, "28aca8c05416a6d9ebc2ceef386f15351737065ab08ea084922ab9cdda7eec98"}, // df85cc9e1
 		{2, "83898e51d9150a4d92cec34ecbfc5f2a8b345d4aa8d0fc37498eb971d5c67d6b"}, // 089441cb8
+		{3, "25f34cd247fae1fb84ce6fd90bddfafaa6c778484129c1e3245028e80ee1e2b9"}, // d570b23fd
 	},
 	"agent/experience-validation-engineer": {
 		{1, "746f472b6b6b39db0c395c9ee1f868ac8c146dd482b65a0b59ab75d6e78d4dda"}, // 1a7ca5ad2
+		{2, "2626a3c8171f46364dcf84e746a78571ef889407d8cffd7900bf05382ef4e13d"}, // 68e4c0de4
 	},
 	"agent/feature-delivery-lead": {
 		{1, "845c9d97816638562118eb5cd2baa7190f2e5f53eaabde2715f4ca45fd0b5b3b"}, // c6383f29e
@@ -51,6 +54,7 @@ var builtinContentHistory = map[string][]struct {
 		{1, "66bee8d683d77948a956b86a31b0141687bb5805efdb7958c648d7d2adf0ef50"}, // c6383f29e
 		{1, "cc6df5efa6d07daf89b915a8e0f2d4ebb6a87d4a925458a5f51c7070f31ac99c"}, // df85cc9e1
 		{2, "4127afaf1657301d2aae54e81a54bc47d3f2b15e2521013164ecaf60b9cc8b89"}, // 45399b8d7
+		{3, "4127afaf1657301d2aae54e81a54bc47d3f2b15e2521013164ecaf60b9cc8b89"}, // 68e4c0de4
 	},
 	"agent/incident-lead": {
 		{1, "a093a6f3792babd9ea3eab56ba5e8ea3f87165e37bbcb4a97e8f24370c5fdf4b"}, // d00f69247
@@ -64,11 +68,13 @@ var builtinContentHistory = map[string][]struct {
 		{2, "bcf55789f4680e0f086f93f2769a3efb8fb4be3b4db3245d6833cc50ee64d480"}, // df85cc9e1
 		{2, "c63fd6cc24b193ee6c4f774bc1b7b77aaed9425eb3a957ab2d16eb63fb54c0ee"}, // 089441cb8
 		{3, "78d50c440ab1ede60646059eca86f610254b95e905e7bae1086e90bb76cb74da"}, // 29f895cf6
+		{4, "c05b93eed17aeadfc964b37fd530508b8a03ee94f4dd0f576cc077ce2958b965"}, // 81b04e9bd
 	},
 	"agent/migration-reviewer": {
 		{1, "6c1e31df7fc937336c1559cf3729084c960d1cc99c66f26127bd910f4ae60cf3"}, // 1a7ca5ad2
 		{2, "0bee6b1301abdf7266095fd4b6f6c58fb2642d8f2904a273ee38c25ec7059bad"}, // 38fa7218a
 		{3, "ceea8444460e0ece834b96c2138fb53f841ef8ca4c9c7f85ec416091326f3eed"}, // 8fd32bab7
+		{4, "59356f2c9957ede58770824970ff512ff28599c6c60e235cad14c301be388003"}, // 68e4c0de4
 	},
 	"agent/product-analyst": {
 		{1, "22f15ba8ba64f38ca78d754cf574d48189371c04cc608c77d881e49c97b97532"}, // c6383f29e
@@ -96,6 +102,7 @@ var builtinContentHistory = map[string][]struct {
 		{2, "3c87935ac9d485e66179adf8d360dbc36c0bb4ede3fc447641e70306344498bc"}, // 089441cb8
 		{2, "c7632a1362ba353542fbb036c80ff698adbaf039f5020d3dfa3b665db95a000f"}, // df85cc9e1
 		{3, "c7632a1362ba353542fbb036c80ff698adbaf039f5020d3dfa3b665db95a000f"}, // d8b3a5adf
+		{4, "4beead46fb079f6a7f57f8f782931e69f0497c5809a62c6ca4c2137b03dc8e96"}, // 68e4c0de4
 	},
 	"agent/reliability-engineer": {
 		{1, "6c2da20182d72f3b790bb5b4c01b3b0cabbad916c0b3f5e3a6754156890d0deb"}, // d8b3a5adf
@@ -105,6 +112,7 @@ var builtinContentHistory = map[string][]struct {
 		{2, "3b9495d149089b0674fc0bb80afd196fe3410aa6549a5b4c944046fe3d9946e7"}, // df85cc9e1
 		{2, "d4c40140c61ffb936770b23ddf3d29479c246a672d47b5ed6fb125e436319cb4"}, // 089441cb8
 		{3, "29219a66b7fb7d4c77602b24974d2b2d41be76f8ed89d9e07cd0e0839c63101b"}, // 806a4a43d
+		{4, "423d93f6512236551ae196797d26bc1cdf7b1a29f2dafe0f43dc835a1d57ce80"}, // fde2bea3f
 	},
 	"agent/security-remediation-lead": {
 		{1, "f3eabdef6fa998a7080ec092c140f1e0361c84fbd98d1bbbd0ab27aeb51369cd"}, // 16e2cb777
@@ -116,6 +124,7 @@ var builtinContentHistory = map[string][]struct {
 		{1, "7a1a6a5f10e9c930960b7d7f129a7ef7d6f623e1c09796e8840b28cae627ea6c"}, // c6826c0d1
 		{1, "c41bc64dca5b3565e0da298e4d364c7d52de565261545f7feb4d733e7c1b2ce1"}, // df85cc9e1
 		{2, "30954037dbf1fd26a86584bea8157150d8f05aeea15e1ef613c0a83c8d48c58f"}, // 8fd32bab7
+		{3, "220c1b46a224bd69a39d121d0ac2c5b28b76b55e7b2ed279f3ae13e691a472fc"}, // 68e4c0de4
 	},
 	"agent/technical-writer": {
 		{1, "af6a482a28987e8eb27555a0579ab6995b2cec1810bf856d74200e1c2d9a5e9f"}, // c6383f29e
@@ -126,6 +135,7 @@ var builtinContentHistory = map[string][]struct {
 		{1, "sha256:00e15d9aae4a1ebbb5521714a6a359800b4190648885b42e025d9ca382d5c68b"}, // d8b3a5adf
 		{1, "sha256:12bc1b16967c3a4058f4bce182ebbb20ea6063f3073ddc95b43a911a87319dc4"}, // bd91caa8c
 		{2, "sha256:bce7cc500c618f8e6c8083cd00c089685e72ab81d6d104060fe55df94c7b944d"}, // 38fa7218a
+		{3, "sha256:4b96808996b4ecbcb644ff679a8085ef6671a011109d7e4caea63d73ddc25c23"}, // 68e4c0de4
 	},
 	"skill/multica-architecture-decision-record": {
 		{1, "sha256:bf4cc318b13c008ace397a4bb8a03d580c8dcb75a281ec771208378dc85d8b14"}, // c6383f29e
@@ -152,6 +162,7 @@ var builtinContentHistory = map[string][]struct {
 		{1, "sha256:c31d45ff60b6fffa36446ad4c8ab510aafd59be651b422779379ffda327c9cf2"}, // bd91caa8c
 		{1, "sha256:f04b220c764bcb3d03655e321f66d68d68ea2c5480bcb863034712fade3a3809"}, // d58600884
 		{2, "sha256:3099575c191dfe7da32a1a79d4cc908983aff15231dc4e60d9205eedfe206f50"}, // 5c1e3e29d
+		{3, "sha256:0f46e7484f2b2b057a867353bddb879777441a53e5bed707c6dcd1ddcb7b56e7"}, // 68e4c0de4
 	},
 	"skill/multica-documentation-change": {
 		{1, "sha256:96113dafd0db8988115703fdb9111604034e5e20081b8b33114ff3dd5e91f0c6"}, // c6383f29e
@@ -162,14 +173,20 @@ var builtinContentHistory = map[string][]struct {
 	},
 	"skill/multica-experience-validation": {
 		{1, "sha256:90592df9f0da8f1138150407ad11d09f958d61683a24f0d773163427b4446862"}, // 1a7ca5ad2
+		{2, "sha256:52d53389eb42b6a32083c3faa83b987dbf25411eafdd7dbce93aa7650aea0f0d"}, // 68e4c0de4
+	},
+	"skill/multica-implementation": {
+		{1, "sha256:fd8e7c899498e7a3beec0e68a60373e665d2c805045ef1d145f827f5cde656bd"}, // 68e4c0de4
 	},
 	"skill/multica-incident-learning": {
 		{1, "sha256:2040327c9a3fd533e49068e0ecb4ef14b73348210e182ea2a648845192312de7"}, // bd91caa8c
 		{1, "sha256:a1ab93029f56ce626a342424f306ae8982f3a91bbb938bdfe6288c08204df2ce"}, // d8b3a5adf
+		{2, "sha256:a6e0ef324dd6f94778b174a404bc74a08cd8bcadb4d27a7f04e4a7532c1ac6ba"}, // 68e4c0de4
 	},
 	"skill/multica-migration-review": {
 		{1, "sha256:511b015904ccbad07054f91f63b3d2a98c6833b00834dd516ea68a66798f2f16"}, // 1a7ca5ad2
 		{2, "sha256:26ac175dfad06598e630cac011f1ddda8a24aa32243fd03dbd813cab594a7ade"}, // 8fd32bab7
+		{3, "sha256:1036d5d1a37125eee69c9e8059191b4cfe479e5997b16ea41aabd86f873020ab"}, // 68e4c0de4
 	},
 	"skill/multica-progress-report": {
 		{1, "sha256:0830d44b3b27f7538b30326aa4c4df9fbe4b219787641e902f859ada305fc944"}, // a1c9ba695
@@ -189,10 +206,12 @@ var builtinContentHistory = map[string][]struct {
 		{2, "sha256:73b8660f23919136c0efa4990db2c7000c57fbba82e10bec5ac84c545b2ab0ca"}, // e82a863b1
 		{3, "sha256:a5bea77f49669f7427d0e69843cd778c9a2b1a2cf0bd7d61a93167107c97213e"}, // d8b3a5adf
 		{4, "sha256:7fce235393e808dea232e6bef06a08fb9cd54ad604dfadd3ec3c70176586fe10"}, // c496084dd
+		{5, "sha256:b14486fb329fb53a3dc7dc68ac2d7fa432120762afdece32d628d24ca1cec3f4"}, // 68e4c0de4
 	},
 	"skill/multica-reliability-engineering": {
 		{1, "sha256:dd0446ded64e5d9980841845334ad82115cda864b097ea86e2db759af6f7826c"}, // d8b3a5adf
 		{2, "sha256:e33ff05f3bd11856efe26eb9497a5f780af414c8253bb0fef5ac560d13de4f09"}, // c496084dd
+		{3, "sha256:1aaafba51a288920992661691cf114473e704c9997eb9d6ac4a7a42a01ac73b2"}, // 68e4c0de4
 	},
 	"skill/multica-requirement-clarification": {
 		{1, "sha256:1ec3d28b56b26919363e270a4609b592d19ae108843610890fd4dd428827a53f"}, // 5691c0410
@@ -217,6 +236,7 @@ var builtinContentHistory = map[string][]struct {
 		{3, "sha256:2a93b4666d45cd5e19407e262ceef57de516c83aae5db1e25b7a1fe40725a442"}, // c6826c0d1
 		{3, "sha256:473ffdbafcbcf9ca805d775eecebbf365072f972aff033672c063a5e4afe35b5"}, // c496084dd
 		{4, "sha256:3f519dee51b91e4a693e5e8a8da591ba5f079501e2589852514d49517a1ce578"}, // 8fd32bab7
+		{5, "sha256:dc1b85333a6726951a735d02c133f721f13a35725e8bb49f60fb6f6f7c2c8171"}, // 68e4c0de4
 	},
 	"skill/multica-test-report": {
 		{1, "sha256:1bf8ea4972466e5292edaa87b889acb39a1cffa1ecb8b80725d721b3ef1be355"}, // 5691c0410
@@ -244,6 +264,7 @@ var builtinContentHistory = map[string][]struct {
 		{1, "5f78be68eea175ff3678415a78596fa51e5b4950abd004c22d4f82978efb2d2a"}, // df85cc9e1
 		{1, "f9c9e84b9e80d4ff12e22ad27992e4885ea01b2fe37c45b606e9cb30f0bfe919"}, // c6383f29e
 		{2, "cf553057273c6adc704403e649f46b750cd5ea4cf06531f8b523d32468a00195"}, // 45399b8d7
+		{3, "34e75b3f7b38e2e32763d6baedadcdf896051f7a8fd108eb38efafe2742629ca"}, // 384533354
 	},
 	"squad/incident": {
 		{1, "5c5aa0f718c8a67f8b675055b67845e5004207aebc66188eaa62712200633905"}, // d00f69247
