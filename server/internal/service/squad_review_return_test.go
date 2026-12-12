@@ -1,0 +1,171 @@
+package service
+
+import (
+	"context"
+	"testing"
+
+	"github.com/multica-ai/multica/server/internal/util"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
+)
+
+const squadReviewReturnEnv = "FF_SQUAD_REVIEW_RETURN_SQUADS"
+
+// seedSquadReviewReturn turns the security-return fixture into a flagged
+// built-in squad: its squad and leader template keys, a restricted reviewer
+// seat, and the env flag naming the enabled squads.
+func seedSquadReviewReturn(t *testing.T, squadKey, reviewer string, version int32, flag string) (*securityReturnFixture, *TaskService) {
+	t.Helper()
+	f, svc := seedSecurityReturnFixture(t)
+	template, ok := SquadTemplateByKey(squadKey)
+	if !ok {
+		t.Fatalf("unknown squad template %q", squadKey)
+	}
+	f.fx.Exec(t, `UPDATE squad SET template_key=$1,template_version=$2 WHERE id=$3`, squadKey, template.Version, f.squad)
+	f.fx.Exec(t, `UPDATE agent SET template_key=$1,template_version=1 WHERE id=$2`, template.LeaderTemplateKey, f.coordinator)
+	f.fx.Exec(t, `UPDATE agent SET template_key=$1,template_version=$2 WHERE id=$3`, reviewer, version, f.worker)
+	t.Setenv(squadReviewReturnEnv, flag)
+	svc.FeatureFlags = featureflag.NewService(featureflag.NewEnvProvider("FF_"))
+	return f, svc
+}
+
+func (f *securityReturnFixture) leaderReturns(t *testing.T) int {
+	t.Helper()
+	return f.fx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND id<>$3`, f.issueID, f.coordinator, f.sourceTask)
+}
+
+func (f *securityReturnFixture) returnSignals(t *testing.T) int {
+	t.Helper()
+	return f.fx.Count(t, `SELECT count(*) FROM comment WHERE author_type='system' AND type='progress_update' AND source_task_id=$1`, f.workerTask)
+}
+
+func TestSquadReviewReturnReviewGate(t *testing.T) {
+	for _, tc := range []struct {
+		reviewer string
+		version  int32
+	}{
+		{"code-reviewer", 2},
+		{"security-reviewer", 2},
+		{"migration-reviewer", 3},
+	} {
+		t.Run(tc.reviewer, func(t *testing.T) {
+			f, svc := seedSquadReviewReturn(t, "review-gate", tc.reviewer, tc.version, "docs, review-gate")
+			result := f.result(t, "comment")
+			f.complete(t, svc)
+			f.complete(t, svc)
+			if _, err := svc.RecoverPendingDelegatedFailures(context.Background(), 50); err != nil {
+				t.Fatal(err)
+			}
+			if n := f.returnSignals(t); n != 1 {
+				t.Fatalf("return signals=%d, want 1", n)
+			}
+			if n := f.leaderReturns(t); n != 1 {
+				t.Fatalf("leader returns=%d, want 1", n)
+			}
+			var agent, squad, status string
+			f.fx.QueryRow(t, `SELECT agent_id::text,squad_id::text,status FROM agent_task_queue WHERE trigger_evidence_kind='delegated_result' AND trigger_evidence_ref_id=$1`, f.workerTask).Scan(&agent, &squad, &status)
+			if agent != f.coordinator || squad != f.squad || status != "queued" {
+				t.Fatalf("wrong return identity %s/%s/%s", agent, squad, status)
+			}
+			var eligible bool
+			f.fx.QueryRow(t, `SELECT dispatch_eligible FROM comment WHERE id=$1`, result).Scan(&eligible)
+			if eligible {
+				t.Fatal("reviewer result became dispatch eligible")
+			}
+			f.fx.QueryRow(t, `SELECT status FROM issue WHERE id=$1`, f.issueID).Scan(&status)
+			if status != "in_progress" {
+				t.Fatalf("return accepted issue: %s", status)
+			}
+		})
+	}
+}
+
+func TestSquadReviewReturnFlagOff(t *testing.T) {
+	for name, flag := range map[string]string{"unset": "", "boolean": "true", "other squad": "docs", "case": "Review-Gate", "percent": "100%"} {
+		t.Run(name, func(t *testing.T) {
+			f, svc := seedSquadReviewReturn(t, "review-gate", "code-reviewer", 2, flag)
+			f.result(t, "comment")
+			f.complete(t, svc)
+			if n := f.returnSignals(t) + f.leaderReturns(t); n != 0 {
+				t.Fatalf("flag %q returned %d rows", flag, n)
+			}
+		})
+	}
+}
+
+func TestSquadReviewReturnFinalFailure(t *testing.T) {
+	f, svc := seedSquadReviewReturn(t, "review-gate", "security-reviewer", 2, "review-gate")
+	if _, err := svc.FailTask(context.Background(), f.workerTask, "review failed", "", "", "", "agent_error.process_failure", false, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.fx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE trigger_evidence_kind='delegated_failure' AND trigger_evidence_ref_id=$1`, util.UUIDToString(f.workerTask)); n != 1 {
+		t.Fatalf("failure returns=%d, want 1", n)
+	}
+}
+
+func TestSquadReviewReturnRejectsStaleOrUnrelatedAuthority(t *testing.T) {
+	for _, tc := range []struct {
+		name, reviewer, sql string
+		args                func(*securityReturnFixture) []any
+	}{
+		{"rotated leader", "code-reviewer", `UPDATE squad SET leader_id=$1 WHERE id=$2`, func(f *securityReturnFixture) []any { return []any{f.worker, f.squad} }},
+		{"archived leader", "code-reviewer", `UPDATE agent SET archived_at=now() WHERE id=$1`, func(f *securityReturnFixture) []any { return []any{f.coordinator} }},
+		{"wrong leader template", "code-reviewer", `UPDATE agent SET template_key='docs-lead' WHERE id=$1`, func(f *securityReturnFixture) []any { return []any{f.coordinator} }},
+		{"removed reviewer", "code-reviewer", `DELETE FROM squad_member WHERE squad_id=$1`, func(f *securityReturnFixture) []any { return []any{f.squad} }},
+		{"reassigned issue", "code-reviewer", `UPDATE issue SET assignee_type='agent',assignee_id=$1 WHERE id=$2`, func(f *securityReturnFixture) []any { return []any{f.worker, f.issueID} }},
+		{"runtime changed", "code-reviewer", `UPDATE agent SET runtime_id=NULL WHERE id=$1`, func(f *securityReturnFixture) []any { return []any{f.worker} }},
+		{"archived squad", "code-reviewer", `UPDATE squad SET archived_at=now() WHERE id=$1`, func(f *securityReturnFixture) []any { return []any{f.squad} }},
+		{"unrestricted qa", "qa-engineer", `SELECT $1::uuid`, func(f *securityReturnFixture) []any { return []any{f.squad} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, svc := seedSquadReviewReturn(t, "review-gate", tc.reviewer, 2, "review-gate")
+			f.result(t, "comment")
+			f.fx.Exec(t, tc.sql, tc.args(f)...)
+			f.complete(t, svc)
+			if n := f.leaderReturns(t); n != 0 {
+				t.Fatalf("unauthorized return created %d tasks", n)
+			}
+		})
+	}
+}
+
+func TestSquadReviewReturnWithdrawnWhenFlagCleared(t *testing.T) {
+	f, svc := seedSquadReviewReturn(t, "review-gate", "code-reviewer", 2, "review-gate")
+	f.result(t, "comment")
+	f.complete(t, svc)
+	var signal string
+	f.fx.QueryRow(t, `SELECT id::text FROM comment WHERE author_type='system' AND type='progress_update' AND source_task_id=$1`, f.workerTask).Scan(&signal)
+	// The queued return was cancelled before it ran, so the outbox owns the
+	// signal again and the next sweep re-evaluates its authority.
+	f.fx.Exec(t, `UPDATE agent_task_queue SET status='cancelled',completed_at=now() WHERE trigger_evidence_kind='delegated_result' AND trigger_evidence_ref_id=$1`, f.workerTask)
+	t.Setenv(squadReviewReturnEnv, "")
+	if _, err := svc.RecoverPendingDelegatedFailures(context.Background(), 50); err != nil {
+		t.Fatal(err)
+	}
+	var eligible bool
+	f.fx.QueryRow(t, `SELECT dispatch_eligible FROM comment WHERE id=$1`, signal).Scan(&eligible)
+	if eligible {
+		t.Fatal("cleared flag left the return signal dispatchable")
+	}
+	if n := f.fx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND status='queued'`, f.issueID, f.coordinator); n != 0 {
+		t.Fatalf("cleared flag still queued %d leader tasks", n)
+	}
+}
+
+func TestSquadReviewReturnClaimRechecksFlag(t *testing.T) {
+	f, svc := seedSquadReviewReturn(t, "review-gate", "migration-reviewer", 3, "review-gate")
+	f.result(t, "comment")
+	f.complete(t, svc)
+	var returned string
+	f.fx.QueryRow(t, `SELECT id::text FROM agent_task_queue WHERE trigger_evidence_kind='delegated_result' AND trigger_evidence_ref_id=$1`, f.workerTask).Scan(&returned)
+	if returned == "" {
+		t.Fatal("no leader return was queued")
+	}
+	f.fx.Exec(t, `UPDATE agent_task_queue SET status='dispatched',dispatched_at=now() WHERE id=$1`, returned)
+	t.Setenv(squadReviewReturnEnv, "")
+	if err := finalizeReturnTestTask(t, svc, f, returned); err == nil {
+		t.Fatal("claim minted credentials after the squad flag was cleared")
+	}
+	if n := f.fx.Count(t, `SELECT count(*) FROM task_token WHERE task_id=$1`, returned); n != 0 {
+		t.Fatalf("claim minted %d tokens", n)
+	}
+}

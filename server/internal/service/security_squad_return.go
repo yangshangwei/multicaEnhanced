@@ -12,6 +12,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 )
 
 // The successful terminal update holds the worker row lock. Persist the
@@ -64,13 +65,45 @@ func scopedWorkerReturn(ctx context.Context, q *db.Queries, worker db.AgentTaskQ
 // squadReviewReturnPolicy names the coordinator template a squad's restricted
 // reviewers return to. The squad and leader template keys are immutable, so the
 // pair identifies the built-in workflow even after the saved prompts change.
+// A flagged squad also needs SquadReviewReturnEnabled and accepts only
+// reviewers seated by its built-in roster.
 type squadReviewReturnPolicy struct {
-	leader string
+	leader  string
+	flagged bool
 }
 
 var squadReviewReturnPolicies = map[string]squadReviewReturnPolicy{
 	"security-remediation": {leader: "security-remediation-lead"},
 	"feature-delivery":     {leader: "feature-delivery-lead"},
+	"review-gate":          {leader: "review-gate-lead", flagged: true},
+}
+
+// SquadReviewReturnConfig splits the configured squad list into squads whose
+// return it enables and entries that enable nothing, for the startup log.
+func SquadReviewReturnConfig(ctx context.Context, flags *featureflag.Service) (enabled, unknown []string) {
+	for _, key := range featureflags.SquadReviewReturnSquadKeys(ctx, flags) {
+		if policy, ok := squadReviewReturnPolicies[key]; ok && policy.flagged {
+			enabled = append(enabled, key)
+		} else {
+			unknown = append(unknown, key)
+		}
+	}
+	return enabled, unknown
+}
+
+// squadSeatsRole reports whether the built-in squad roster has a seat filled
+// from the role template. Workspace-added members cannot widen the return.
+func squadSeatsRole(squadKey, role string) bool {
+	template, ok := SquadTemplateByKey(squadKey)
+	if !ok {
+		return false
+	}
+	for _, seat := range template.Members {
+		if seat.TemplateKey == role {
+			return true
+		}
+	}
+	return false
 }
 
 // Restricted reviewer completion is a platform lifecycle return, never permission
@@ -121,7 +154,9 @@ func (s *TaskService) securityReviewerReturnAllowed(ctx context.Context, q *db.Q
 			return false, nil
 		}
 	default:
-		return false, nil
+		if binding != nil || !policy.flagged || !featureflags.SquadReviewReturnEnabled(ctx, s.FeatureFlags, squad.TemplateKey) {
+			return false, nil
+		}
 	}
 	member, err := q.IsSquadMember(ctx, db.IsSquadMemberParams{SquadID: squad.ID, MemberType: "agent", MemberID: worker.AgentID})
 	if err != nil || !member {
@@ -143,6 +178,9 @@ func (s *TaskService) securityReviewerReturnAllowed(ctx context.Context, q *db.Q
 		return false, nil
 	}
 	if binding != nil && binding.Role != reviewer.TemplateKey {
+		return false, nil
+	}
+	if policy.flagged && !squadSeatsRole(squad.TemplateKey, reviewer.TemplateKey) {
 		return false, nil
 	}
 	if binding == nil || binding.Role == "code-reviewer" {

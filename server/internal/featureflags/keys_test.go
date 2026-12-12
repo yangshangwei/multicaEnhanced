@@ -3,6 +3,8 @@ package featureflags
 import (
 	"context"
 	"testing"
+
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 )
 
 func TestResourceLabelsCompatDecisionStaysEnabled(t *testing.T) {
@@ -69,5 +71,35 @@ func TestPluginSubFlagsAreNotPublished(t *testing.T) {
 		if _, published := flags[retired]; published {
 			t.Fatalf("retired Plugin sub-flag %q must not be published", retired)
 		}
+	}
+}
+
+func TestSquadReviewReturnEnabledMatchesExactKeys(t *testing.T) {
+	ctx := context.Background()
+	if SquadReviewReturnEnabled(ctx, nil, "review-gate") {
+		t.Fatal("nil flag service enabled a squad")
+	}
+	for raw, want := range map[string]bool{
+		"":                         false,
+		"true":                     false,
+		"on":                       false,
+		"100%":                     false,
+		"Review-Gate":              false,
+		"review-gates":             false,
+		"review-gate":              true,
+		" docs , review-gate ,":    true,
+		"docs,maintenance":         false,
+		"docs,review-gate,release": true,
+	} {
+		t.Run(raw, func(t *testing.T) {
+			t.Setenv("FF_SQUAD_REVIEW_RETURN_SQUADS", raw)
+			flags := featureflag.NewService(featureflag.NewEnvProvider("FF_"))
+			if got := SquadReviewReturnEnabled(ctx, flags, "review-gate"); got != want {
+				t.Fatalf("%q enabled review-gate = %v, want %v", raw, got, want)
+			}
+			if SquadReviewReturnEnabled(ctx, flags, "") {
+				t.Fatal("empty squad key matched")
+			}
+		})
 	}
 }

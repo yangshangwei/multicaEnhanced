@@ -321,8 +321,11 @@ func TestReviewGateInstructionsCoverEveryRosterRole(t *testing.T) {
 	if !ok {
 		t.Fatal("review-gate leader is missing")
 	}
-	if leader.Version != 3 || squad.Version != 3 {
-		t.Errorf("leader/squad versions = %d/%d, want 3/3 after correcting the leader policy", leader.Version, squad.Version)
+	if leader.Version != 4 || squad.Version != 3 {
+		t.Errorf("leader/squad versions = %d/%d, want 4/3 after adding the flagged platform return to the leader policy", leader.Version, squad.Version)
+	}
+	if !strings.Contains(leader.Instructions(), "平台回传") || !strings.Contains(leader.Instructions(), "不是审查结论") {
+		t.Error("review-gate leader must say restricted results return only through the flagged platform signal")
 	}
 	checks := map[string]string{
 		"code-reviewer":                  "差异",

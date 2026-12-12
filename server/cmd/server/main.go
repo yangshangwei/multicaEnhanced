@@ -138,6 +138,17 @@ func logFeatureDeliveryGateConfig(gate service.FeatureDeliveryGateSettings) {
 	}
 }
 
+// The squad list matches built-in keys exactly, so a typo or an unflagged
+// squad enables nothing unless this says so.
+func logSquadReviewReturnConfig(enabled, unknown []string) {
+	if len(enabled) > 0 {
+		slog.Info("restricted reviewer return enabled", "squads", strings.Join(enabled, ","))
+	}
+	if len(unknown) > 0 {
+		slog.Warn("invalid env var entries ignored: list built-in squad template keys that support reviewer return", "name", "FF_SQUAD_REVIEW_RETURN_SQUADS", "ignored", strings.Join(unknown, ","))
+	}
+}
+
 func envPositiveInt(name string, def int) int {
 	raw := os.Getenv(name)
 	if raw == "" {
@@ -403,6 +414,7 @@ func main() {
 		slog.Error("feature flag configuration failed to load", "error", err)
 		os.Exit(1)
 	}
+	logSquadReviewReturnConfig(service.SquadReviewReturnConfig(context.Background(), flags))
 	_ = flags // adopted by the router (opts.FeatureFlags) and server-side toggle points; see server/pkg/featureflag
 
 	dbURL := os.Getenv("DATABASE_URL")

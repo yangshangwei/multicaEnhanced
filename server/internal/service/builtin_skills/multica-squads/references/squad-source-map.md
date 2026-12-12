@@ -156,6 +156,19 @@ Contracts:
   requests evaluation. It neither accepts the issue nor dispatches comment
   mentions. Completion without results and final failure request bounded recovery.
   Other restricted reviewers/reporters keep their existing routing limits.
+- `squadReviewReturnPolicies` in `security_squad_return.go` lists the squad and
+  leader template-key pairs that use this return. `security-remediation` and
+  `feature-delivery` return unconditionally under their own rules. Flagged squads
+  (`review-gate` with `review-gate-lead` v4) return only when the server-only
+  variant `FF_SQUAD_REVIEW_RETURN_SQUADS` (`featureflags.SquadReviewReturnSquads`,
+  an exact, comma-separated list of squad template keys) names the squad, and only
+  for a restricted reviewer whose template fills a seat of that built-in roster
+  (`squadSeatsRole`). Boolean, percentage and unknown values enable nothing;
+  startup logs the enabled squads and warns about ignored entries
+  (`cmd/server/main.go` `logSquadReviewReturnConfig`). Clearing the list withdraws
+  a pending return signal on the next outbox sweep and refuses an already-queued
+  leader return at claim. See `squad_review_return_test.go` in `internal/service`
+  and `internal/handler`.
 - The backend identifies the security squad/leader by server-recorded template
   keys, not names, role text or a user-supplied version. Existing built-in
   instances can adopt new saved instructions without rewriting creation metadata.

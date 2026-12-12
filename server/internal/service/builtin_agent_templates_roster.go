@@ -307,7 +307,7 @@ var builtinAgentRoleTemplates = []AgentRoleTemplate{
 	},
 	{
 		Key:                "review-gate-lead",
-		Version:            3,
+		Version:            4,
 		DefaultName:        "Review Gate Lead",
 		AvatarEmoji:        "🚧",
 		Autonomy:           AutonomyCoordinator,

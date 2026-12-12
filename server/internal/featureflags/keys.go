@@ -2,6 +2,8 @@ package featureflags
 
 import (
 	"context"
+	"slices"
+	"strings"
 
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
@@ -11,6 +13,11 @@ const (
 	// FeatureDeliveryReviewProject is a server-only variant. Only an exact
 	// project UUID opts into the pilot; boolean rollout values never match.
 	FeatureDeliveryReviewProject = "feature_delivery_review_project"
+	// SquadReviewReturnSquads is a server-only variant listing built-in squad
+	// template keys whose restricted reviewers return to the original leader.
+	// Only an explicit comma-separated list of known keys opts in; boolean and
+	// percentage rollout values never match a squad.
+	SquadReviewReturnSquads = "squad_review_return_squads"
 	// ProjectsP1 gates new progress writes and discovery, never description CAS or retained history reads.
 	ProjectsP1 = "projects_p1"
 	// BillingWorkspaceSubscriptions gates the workspace-scoped entitlement,
@@ -64,6 +71,30 @@ func FeatureDeliveryReviewProjectID(ctx context.Context, flags *featureflag.Serv
 		return ""
 	}
 	return raw
+}
+
+// SquadReviewReturnSquadKeys returns the configured list as written, trimmed
+// and without empty items. Callers decide which entries are known squads. An
+// empty or false value reaches here as the "off" variant and lists nothing;
+// a true value stays "on" so the startup log can report it.
+func SquadReviewReturnSquadKeys(ctx context.Context, flags *featureflag.Service) []string {
+	raw := flags.Variant(ctx, SquadReviewReturnSquads, "")
+	if raw == "off" {
+		return nil
+	}
+	var keys []string
+	for _, item := range strings.Split(raw, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			keys = append(keys, item)
+		}
+	}
+	return keys
+}
+
+// SquadReviewReturnEnabled matches the squad template key exactly. Built-in
+// keys are lowercase, so "on", "off" and differently cased values stay off.
+func SquadReviewReturnEnabled(ctx context.Context, flags *featureflag.Service, squadKey string) bool {
+	return squadKey != "" && slices.Contains(SquadReviewReturnSquadKeys(ctx, flags), squadKey)
 }
 
 func BillingWorkspaceSubscriptionsEnabled(ctx context.Context, flags *featureflag.Service) bool {
