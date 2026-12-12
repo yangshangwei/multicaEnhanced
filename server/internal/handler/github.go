@@ -1082,7 +1082,10 @@ func (h *Handler) HandleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 	case "installation":
 		h.handleInstallationEvent(ctx, body)
 	case "pull_request":
-		h.handlePullRequestEvent(ctx, body, sigHeader, r.Header.Get("X-GitHub-Delivery"))
+		// Completion may refresh GitHub checks; never do that before the 202.
+		if !h.admitGitHubPullRequest(ctx, w, body, r.Header) {
+			return
+		}
 	case "check_suite", "check_run", "status":
 		// CI events are pure triggers under Plan C (MUL-5265): their payload is
 		// never read for display. Each just asks the API pipeline to re-fetch
@@ -1263,24 +1266,60 @@ type ghPullRequestPayload struct {
 	} `json:"installation"`
 }
 
-func (h *Handler) handlePullRequestEvent(ctx context.Context, body []byte, signature, deliveryID string) {
+// admitGitHubPullRequest stores a verified pull_request event for the PR
+// webhook worker. It reports false after writing a 503: the delivery was not
+// recorded, so GitHub marks it failed and an operator can redeliver it.
+func (h *Handler) admitGitHubPullRequest(ctx context.Context, w http.ResponseWriter, body []byte, header http.Header) bool {
 	var p ghPullRequestPayload
 	if err := json.Unmarshal(body, &p); err != nil {
 		slog.Warn("github: bad pull_request payload", "err", err)
-		return
+		return true
 	}
 	if p.Installation.ID == 0 {
-		return
+		return true
+	}
+	if err := h.admitPRWebhook(ctx, prWebhookAdmission{kind: "github", provider: "github", installationID: p.Installation.ID,
+		eventID: header.Get("X-GitHub-Delivery"), body: bytes.Clone(body), headers: header}); err != nil {
+		slog.Error("github: store pull_request webhook failed", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "webhook storage unavailable")
+		return false
+	}
+	return true
+}
+
+// processGitHubPullRequestDelivery re-authenticates a stored pull_request
+// event against the current secret, then mirrors it into every bound
+// workspace. The signature is checked again inside each completion
+// transaction, so a secret rotated mid-attempt still refuses completion.
+func (h *Handler) processGitHubPullRequestDelivery(ctx context.Context, d db.PrWebhookDelivery, settled map[pgtype.UUID]bool) prWebhookResult {
+	header := prWebhookHeader(d)
+	signature := header.Get("X-Hub-Signature-256")
+	secret := githubWebhookSecret()
+	if secret == "" || !verifyWebhookSignature(secret, signature, d.Body) {
+		slog.Warn("github: stored pull_request webhook no longer verifies; dropping", "delivery_id", uuidToString(d.ID))
+		return prWebhookResult{failed: true, reason: prWebhookSignatureError}
+	}
+	return h.handlePullRequestEvent(ctx, d.Body, signature, d.EventID, settled)
+}
+
+func (h *Handler) handlePullRequestEvent(ctx context.Context, body []byte, signature, deliveryID string, settled map[pgtype.UUID]bool) prWebhookResult {
+	var p ghPullRequestPayload
+	if err := json.Unmarshal(body, &p); err != nil {
+		slog.Warn("github: bad pull_request payload", "err", err)
+		return prWebhookResult{}
+	}
+	if p.Installation.ID == 0 {
+		return prWebhookResult{}
 	}
 	insts, err := h.Queries.ListGitHubInstallationsByInstallationID(ctx, p.Installation.ID)
 	if err != nil {
 		slog.Warn("github: lookup installation failed", "err", err)
-		return
+		return prWebhookResult{retry: prWebhookFirstBackoff, reason: "installation_lookup_failed"}
 	}
 	if len(insts) == 0 {
 		// Webhook from an installation we never wired up — nothing we
 		// can attribute to a workspace, so drop it silently.
-		return
+		return prWebhookResult{}
 	}
 	// #4855 lets one GitHub App installation bind to several workspaces. A
 	// repo's events belong to every bound workspace, so fan the delivery out:
@@ -1305,6 +1344,7 @@ func (h *Handler) handlePullRequestEvent(ctx context.Context, body []byte, signa
 		// raw body still supplies a deterministic original-event identity.
 		deliveryID = "sha256:" + eventDigest
 	}
+	var result prWebhookResult
 	for _, inst := range insts {
 		proof := &service.DeliveryWebhookProof{
 			Kind: "github", WorkspaceID: inst.WorkspaceID, IntegrationID: inst.ID,
@@ -1317,13 +1357,14 @@ func (h *Handler) handlePullRequestEvent(ctx context.Context, body []byte, signa
 				return service.DeliveryWebhookConfigIdentity(current), current != "" && verifyWebhookSignature(current, signature, raw)
 			},
 		}
-		h.mirrorPullRequestForWorkspace(ctx, inst.WorkspaceID, inst.InstallationID, &p, closePolicy, proof)
+		result.merge(h.mirrorPullRequestForWorkspace(ctx, inst.WorkspaceID, inst.InstallationID, &p, closePolicy, proof, settled))
 	}
 	// The PR row(s) now carry the new head; ask the API pipeline for the
 	// authoritative CI + mergeability snapshot for that head. The webhook is
 	// only the doorbell — its own mergeable/checks payload is not used for
-	// display anymore (MUL-5265).
+	// display anymore (MUL-5265). A retried completion also needs it.
 	h.PRRefresh.Enqueue(p.Installation.ID, p.Repository.Owner.Login, p.Repository.Name, p.PullRequest.Number)
+	return result
 }
 
 // closeIntentPolicy decides which (closing identifier, workspace) pairs this
@@ -1559,7 +1600,7 @@ func (h *Handler) triggerPRRefreshFromCIEvent(ctx context.Context, body []byte) 
 // carry close_intent, so they can never advance an issue to done. This function
 // only ever narrows that verdict — it cannot grant close intent the policy
 // withheld.
-func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype.UUID, installationID int64, p *ghPullRequestPayload, closePolicy closeIntentPolicy, proof *service.DeliveryWebhookProof) {
+func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype.UUID, installationID int64, p *ghPullRequestPayload, closePolicy closeIntentPolicy, proof *service.DeliveryWebhookProof, settled map[pgtype.UUID]bool) (result prWebhookResult) {
 	state := derivePRState(p.PullRequest.State, p.PullRequest.Draft, p.PullRequest.Merged)
 	mergeable, clearMergeable := derivePRMergeableState(p.Action, p.PullRequest.MergeableState, baseRefChanged(p.Changes))
 	pr, err := h.Queries.UpsertGitHubPullRequest(ctx, db.UpsertGitHubPullRequestParams{
@@ -1724,8 +1765,8 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 					slog.Warn("github: count linked pr states failed", "err", err, "issue_id", uuidToString(issue.ID))
 					continue
 				}
-				if counts.OpenCount == 0 && counts.MergedWithCloseIntentCount > 0 {
-					h.advanceIssueToDone(ctx, issue, workspaceID, proof)
+				if counts.OpenCount == 0 && counts.MergedWithCloseIntentCount > 0 && !settled[issue.ID] {
+					result.add(issue, h.advanceIssueToDone(ctx, issue, workspaceID, proof))
 				}
 			}
 		}
@@ -1737,6 +1778,7 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 		"pull_request":     resp,
 		"linked_issue_ids": linkedIssueIDs,
 	})
+	return result
 }
 
 // derivePRMergeableState resolves the upsert behaviour for the PR row's
@@ -1936,7 +1978,10 @@ func (h *Handler) lookupIssueByIdentifier(ctx context.Context, workspaceID pgtyp
 	return issue, true
 }
 
-func (h *Handler) advanceIssueToDone(ctx context.Context, issue db.Issue, workspaceID string, proof *service.DeliveryWebhookProof) {
+// advanceIssueToDone returns the completion refusal, if any, so the PR
+// webhook worker can retry or report it. Nil means the issue completed or
+// needed nothing.
+func (h *Handler) advanceIssueToDone(ctx context.Context, issue db.Issue, workspaceID string, proof *service.DeliveryWebhookProof) error {
 	policy := func(ctx context.Context, q *db.Queries, current db.Issue) (bool, error) {
 		if err := service.CheckFeatureDeliveryRefreshIssue(ctx, current); err != nil {
 			return false, err
@@ -1962,11 +2007,11 @@ func (h *Handler) advanceIssueToDone(ctx context.Context, issue db.Issue, worksp
 		return writeErr
 	})
 	if err != nil {
-		slog.Warn("github: advance issue to done failed", "err", err)
-		return
+		slog.Warn("github: advance issue to done failed", "err", err, "issue_id", uuidToString(issue.ID))
+		return err
 	}
 	if !changed {
-		return
+		return nil
 	}
 	issue = before
 
@@ -1989,6 +2034,7 @@ func (h *Handler) advanceIssueToDone(ctx context.Context, issue db.Issue, worksp
 		"creator_id":     uuidToString(issue.CreatorID),
 		"source":         "github_pr_merged",
 	})
+	return nil
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────

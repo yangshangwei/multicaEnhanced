@@ -377,17 +377,17 @@ func TestStageWriterContinuationGitHubVCSRootM1Modes(t *testing.T) {
 				if provider == "github" {
 					r := testutil.WithHeaders(testutil.JSONRequest(http.MethodPost, "/api/webhooks/github", raw), "X-GitHub-Event", "pull_request",
 						"X-Hub-Signature-256", "sha256="+signature, "X-GitHub-Delivery", uuid.NewString())
-					testutil.Call(t, s.h.HandleGitHubWebhook, r).Want(http.StatusAccepted)
+					testutil.Call(t, githubWebhookThenDrain(t, s.h), r).Want(http.StatusAccepted)
 				} else {
 					r := vcsWebhookReq(connection, map[string]string{"X-Gitea-Event": "pull_request", "X-Gitea-Signature": signature, "X-Gitea-Delivery": uuid.NewString()}, raw)
-					testutil.Call(t, s.h.HandleVCSWebhook, r).Want(http.StatusAccepted)
+					testutil.Call(t, vcsWebhookThenDrain(t, s.h), r).Want(http.StatusAccepted)
 				}
 				if stageExitHTTPState(t, s) != before {
 					t.Fatalf("signed %s merge completed or mutated a managed root under M1 %s", provider, mode)
 				}
 				// Drive the actual shared writer as well; an accepted webhook
 				// alone cannot establish that its auto-advance branch ran.
-				s.h.advanceIssueToDone(t.Context(), issue, s.fx.WorkspaceID, nil)
+				_ = s.h.advanceIssueToDone(t.Context(), issue, s.fx.WorkspaceID, nil)
 				if stageExitHTTPState(t, s) != before || s.fx.Count(t, `SELECT count(*) FROM delivery_completion_terminal terminal
  JOIN delivery_completion_authorization a ON a.id=terminal.authorization_id WHERE a.issue_id=$1`, s.issue) != 0 {
 					t.Fatalf("%s shared system completion writer bypassed root ownership", provider)

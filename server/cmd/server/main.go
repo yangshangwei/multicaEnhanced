@@ -823,6 +823,9 @@ func main() {
 		go runAutopilotQuotaReconciler(autopilotCtx, autopilotSvc)
 	}
 	go runDBStatsLogger(sweepCtx, pool)
+	if h.PRWebhookWorker != nil {
+		go h.PRWebhookWorker.Run(sweepCtx)
+	}
 	if h.WebhookDeliveryWorker != nil {
 		go h.WebhookDeliveryWorker.Run(sweepCtx)
 	}
@@ -948,6 +951,9 @@ func main() {
 		JoinWebhookWorker: func() {
 			if h.WebhookDeliveryWorker != nil && !h.WebhookDeliveryWorker.WaitWithTimeout(5*time.Second) {
 				slog.Warn("webhook delivery worker did not exit within shutdown timeout")
+			}
+			if h.PRWebhookWorker != nil && !h.PRWebhookWorker.WaitWithTimeout(5*time.Second) {
+				slog.Warn("pr webhook worker did not exit within shutdown timeout")
 			}
 		},
 		JoinTelegram: func() {

@@ -35,7 +35,7 @@ func TestPullRequestWebhookIterationFacts(t *testing.T) {
 				t.Cleanup(func() { cleanupVCS(ctx, issueID) })
 				raw, _ := json.Marshal(map[string]any{"object_kind": "merge_request", "user": map[string]any{"username": "alice"}, "project": map[string]any{"path_with_namespace": "acme/widget"}, "object_attributes": map[string]any{"iid": 433, "title": "Fix " + identifier, "description": "Closes " + identifier, "state": "merged", "action": "merge", "source_branch": "fix/i1", "url": "https://gitlab.test/acme/widget/-/merge_requests/433", "last_commit": map[string]any{"id": "abc"}}})
 				for i := 0; i < 2; i++ {
-					testutil.Call(t, testHandler.HandleVCSWebhook, vcsWebhookReq(connID, map[string]string{"X-Gitlab-Event": "Merge Request Hook", "X-Gitlab-Token": vcsTestSecret}, raw)).Want(http.StatusAccepted)
+					testutil.Call(t, vcsWebhookThenDrain(t, testHandler), vcsWebhookReq(connID, map[string]string{"X-Gitlab-Event": "Merge Request Hook", "X-Gitlab-Token": vcsTestSecret}, raw)).Want(http.StatusAccepted)
 				}
 			} else {
 				ctx := context.Background()
@@ -44,7 +44,7 @@ func TestPullRequestWebhookIterationFacts(t *testing.T) {
 				t.Cleanup(func() { cleanupVCS(ctx, issueID) })
 				raw, _ := json.Marshal(map[string]any{"action": "closed", "pull_request": map[string]any{"number": 432, "html_url": "https://forgejo.test/acme/widget/pulls/432", "title": "Fix " + identifier, "body": "Closes " + identifier, "state": "closed", "merged": true, "merged_at": "2026-10-01T00:00:00Z", "closed_at": "2026-10-01T00:00:00Z", "created_at": "2026-09-30T00:00:00Z", "updated_at": "2026-10-01T00:00:00Z", "head": map[string]any{"ref": "fix/i1", "sha": "abc"}, "user": map[string]any{"username": "octo"}}, "repository": map[string]any{"name": "widget", "owner": map[string]any{"username": "acme"}}})
 				for i := 0; i < 2; i++ {
-					testutil.Call(t, testHandler.HandleVCSWebhook, vcsWebhookReq(connID, map[string]string{"X-Gitea-Event": "pull_request", "X-Gitea-Signature": giteaSig(raw)}, raw)).Want(http.StatusAccepted)
+					testutil.Call(t, vcsWebhookThenDrain(t, testHandler), vcsWebhookReq(connID, map[string]string{"X-Gitea-Event": "pull_request", "X-Gitea-Signature": giteaSig(raw)}, raw)).Want(http.StatusAccepted)
 				}
 			}
 			var status string

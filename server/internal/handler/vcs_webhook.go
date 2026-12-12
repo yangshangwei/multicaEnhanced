@@ -3,8 +3,6 @@ package handler
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"io"
 	"log/slog"
@@ -142,33 +140,20 @@ func (h *Handler) HandleVCSWebhook(w http.ResponseWriter, r *http.Request) {
 
 	switch provider.EventKind(r.Header) {
 	case vcs.EventPullRequest:
-		if pr, err := provider.ParsePullRequest(body); err != nil {
+		if _, err := provider.ParsePullRequest(body); err != nil {
 			slog.Warn("vcs: bad pull_request payload", "provider", conn.Provider, "err", err)
 		} else {
-			raw, headers := bytes.Clone(body), r.Header.Clone()
-			digest := sha256.Sum256(raw)
-			eventDigest := hex.EncodeToString(digest[:])
-			eventID := headers.Get("X-Gitea-Delivery")
+			// Completion may refresh checks; never do that before the 202.
+			eventID := r.Header.Get("X-Gitea-Delivery")
 			if conn.Provider == "gitlab" {
-				eventID = headers.Get("X-Gitlab-Event-UUID")
+				eventID = r.Header.Get("X-Gitlab-Event-UUID")
 			}
-			if eventID == "" {
-				eventID = "sha256:" + eventDigest
+			if err := h.admitPRWebhook(r.Context(), prWebhookAdmission{kind: "vcs", provider: conn.Provider, connectionID: conn.ID, workspaceID: conn.WorkspaceID,
+				eventID: eventID, body: bytes.Clone(body), headers: r.Header}); err != nil {
+				slog.Error("vcs: store pull_request webhook failed", "provider", conn.Provider, "err", err)
+				writeError(w, http.StatusServiceUnavailable, "webhook storage unavailable")
+				return
 			}
-			proof := &service.DeliveryWebhookProof{
-				Kind: "vcs", WorkspaceID: conn.WorkspaceID, IntegrationID: conn.ID, TrustRevision: conn.TrustRevision,
-				Provider: conn.Provider, InstanceURL: conn.InstanceUrl,
-				RepoOwner: pr.RepoOwner, RepoName: pr.RepoName, PRNumber: pr.Number, HeadSHA: pr.HeadSHA, State: pr.State, Action: pr.Action,
-				EventID: eventID, EventDigest: eventDigest,
-				VerifySignature: func(currentEncryptedSecret string) (string, bool) {
-					if !h.isVCSAvailable() || !h.isVCSConfigured() {
-						return "", false
-					}
-					current, err := h.openVCSSecret(currentEncryptedSecret)
-					return "", err == nil && current != "" && provider.VerifySignature(current, headers, raw)
-				},
-			}
-			h.mirrorVCSPullRequest(r.Context(), conn, pr, proof)
 		}
 	case vcs.EventCIStatus:
 		if st, err := provider.ParseCIStatus(body); err != nil {
@@ -182,7 +167,52 @@ func (h *Handler) HandleVCSWebhook(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 }
 
-func (h *Handler) mirrorVCSPullRequest(ctx context.Context, conn db.VcsConnection, ev vcs.PullRequestEvent, proof *service.DeliveryWebhookProof) {
+// processVCSPullRequestDelivery re-authenticates a stored PR/MR event with the
+// connection's current secret, then mirrors it. The completion transaction
+// checks the signature again against the secret it locks.
+func (h *Handler) processVCSPullRequestDelivery(ctx context.Context, d db.PrWebhookDelivery, settled map[pgtype.UUID]bool) prWebhookResult {
+	invalid := prWebhookResult{failed: true, reason: prWebhookSignatureError}
+	if !h.isVCSAvailable() || !h.isVCSConfigured() {
+		return invalid
+	}
+	conn, err := h.Queries.GetVCSConnectionByID(ctx, d.ConnectionID)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && conn.WorkspaceID != d.WorkspaceID {
+		return invalid
+	}
+	if err != nil {
+		return prWebhookResult{retry: prWebhookFirstBackoff, reason: "connection_lookup_failed"}
+	}
+	provider, ok := vcs.For(conn.Provider)
+	if !ok {
+		return invalid
+	}
+	secret, err := h.openVCSSecret(conn.WebhookSecretEncrypted)
+	headers, raw := prWebhookHeader(d), d.Body
+	if err != nil || secret == "" || !provider.VerifySignature(secret, headers, raw) {
+		slog.Warn("vcs: stored pull_request webhook no longer verifies; dropping", "delivery_id", uuidToString(d.ID))
+		return invalid
+	}
+	pr, err := provider.ParsePullRequest(raw)
+	if err != nil {
+		return prWebhookResult{}
+	}
+	proof := &service.DeliveryWebhookProof{
+		Kind: "vcs", WorkspaceID: conn.WorkspaceID, IntegrationID: conn.ID, TrustRevision: conn.TrustRevision,
+		Provider: conn.Provider, InstanceURL: conn.InstanceUrl,
+		RepoOwner: pr.RepoOwner, RepoName: pr.RepoName, PRNumber: pr.Number, HeadSHA: pr.HeadSHA, State: pr.State, Action: pr.Action,
+		EventID: d.EventID, EventDigest: d.EventDigest,
+		VerifySignature: func(currentEncryptedSecret string) (string, bool) {
+			if !h.isVCSAvailable() || !h.isVCSConfigured() {
+				return "", false
+			}
+			current, err := h.openVCSSecret(currentEncryptedSecret)
+			return "", err == nil && current != "" && provider.VerifySignature(current, headers, raw)
+		},
+	}
+	return h.mirrorVCSPullRequest(ctx, conn, pr, proof, settled)
+}
+
+func (h *Handler) mirrorVCSPullRequest(ctx context.Context, conn db.VcsConnection, ev vcs.PullRequestEvent, proof *service.DeliveryWebhookProof, settled map[pgtype.UUID]bool) (result prWebhookResult) {
 	if ev.RepoOwner == "" || ev.RepoName == "" || ev.Number == 0 {
 		slog.Warn("vcs: pull_request missing repo identity", "provider", conn.Provider)
 		return
@@ -298,8 +328,8 @@ func (h *Handler) mirrorVCSPullRequest(ctx context.Context, conn db.VcsConnectio
 				slog.Warn("vcs: count linked pr states failed", "err", err, "issue_id", uuidToString(issue.ID))
 				continue
 			}
-			if counts.OpenCount == 0 && counts.MergedWithCloseIntentCount > 0 {
-				h.advanceIssueToDone(ctx, issue, workspaceID, proof)
+			if counts.OpenCount == 0 && counts.MergedWithCloseIntentCount > 0 && !settled[issue.ID] {
+				result.add(issue, h.advanceIssueToDone(ctx, issue, workspaceID, proof))
 			}
 		}
 	}
@@ -308,6 +338,7 @@ func (h *Handler) mirrorVCSPullRequest(ctx context.Context, conn db.VcsConnectio
 		"pull_request":     resp,
 		"linked_issue_ids": linkedIssueIDs,
 	})
+	return result
 }
 
 func (h *Handler) mirrorVCSCIStatus(ctx context.Context, conn db.VcsConnection, ev vcs.CIStatusEvent) {

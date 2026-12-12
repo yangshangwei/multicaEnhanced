@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -13,6 +14,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/handler"
+	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util/secretbox"
 )
@@ -24,6 +29,7 @@ type completionWebhookRouterFixture struct {
 	installation                                           int64
 	policyRevision                                         int64
 	box                                                    *secretbox.Box
+	handler                                                *handler.Handler
 }
 
 func newCompletionWebhookRouterFixture(t *testing.T, provider string) *completionWebhookRouterFixture {
@@ -42,6 +48,10 @@ func newCompletionWebhookRouterFixture(t *testing.T, provider string) *completio
 		}
 	}
 	f := &completionWebhookRouterFixture{deliveryPolicyRouterFixture: newDeliveryPolicyRouterFixture(t, "legacy", true), provider: provider, secret: secret, box: box}
+	// PR webhooks are acknowledged before processing; keep the handler so each
+	// call can run the PR webhook worker the way the server does right after.
+	router, h := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{})
+	f.router, f.handler = router, h
 	// Packaging and the physical archive are genuine; only integration account
 	// rows are local fixtures, so this test never connects to a remote provider.
 	f.archive(t)
@@ -150,7 +160,16 @@ func (f *completionWebhookRouterFixture) webhook(t *testing.T, action string) *t
 	} else {
 		testutil.WithHeaders(req, "X-Gitea-Event", "pull_request", "X-Gitea-Delivery", f.lastEventID, "X-Gitea-Signature", signature)
 	}
-	return testutil.Call(t, f.router.ServeHTTP, req)
+	response := testutil.Call(t, f.router.ServeHTTP, req)
+	for {
+		worked, err := f.handler.PRWebhookWorker.ProcessNext(context.Background())
+		if err != nil {
+			t.Fatalf("process PR webhook: %v", err)
+		}
+		if !worked {
+			return response
+		}
+	}
 }
 
 func TestDeliveryCompletionWebhookRouterRequiresExplicitAuthorization(t *testing.T) {

@@ -75,7 +75,7 @@ func TestStageGitHubOlderEventCannotRestoreOldHeadOrLinks(t *testing.T) {
 		r := testutil.WithHeaders(testutil.JSONRequest(http.MethodPost, "/api/webhooks/github", nil), "X-GitHub-Event", "pull_request", "X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 		r.Body = io.NopCloser(bytes.NewReader(raw))
 		r.ContentLength = int64(len(raw))
-		testutil.Call(t, s.h.HandleGitHubWebhook, r).Want(http.StatusAccepted)
+		testutil.Call(t, githubWebhookThenDrain(t, s.h), r).Want(http.StatusAccepted)
 	}
 	head := strings.Repeat("b", 40)
 	fire(current.Number, head, now)

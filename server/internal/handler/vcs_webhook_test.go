@@ -125,7 +125,7 @@ func TestVCSWebhook_ForgejoMirrorsAndCloses(t *testing.T) {
 		"repository": map[string]any{"name": "widget", "owner": map[string]any{"username": "acme"}},
 	})
 	w := httptest.NewRecorder()
-	testHandler.HandleVCSWebhook(w, vcsWebhookReq(connID, map[string]string{
+	vcsWebhookThenDrain(t, testHandler)(w, vcsWebhookReq(connID, map[string]string{
 		"X-Gitea-Event": "pull_request", "X-Gitea-Signature": giteaSig(raw),
 	}, raw))
 	if w.Code != http.StatusAccepted {
@@ -171,7 +171,7 @@ func TestVCSWebhook_ReferenceOnlyExcludedAndNonBlocking(t *testing.T) {
 		"repository": map[string]any{"name": "widget", "owner": map[string]any{"username": "acme"}},
 	})
 	w := httptest.NewRecorder()
-	testHandler.HandleVCSWebhook(w, vcsWebhookReq(connID, map[string]string{
+	vcsWebhookThenDrain(t, testHandler)(w, vcsWebhookReq(connID, map[string]string{
 		"X-Gitea-Event": "pull_request", "X-Gitea-Signature": giteaSig(refRaw),
 	}, refRaw))
 	if w.Code != http.StatusAccepted {
@@ -210,7 +210,7 @@ func TestVCSWebhook_ReferenceOnlyExcludedAndNonBlocking(t *testing.T) {
 		"repository": map[string]any{"name": "widget", "owner": map[string]any{"username": "acme"}},
 	})
 	w = httptest.NewRecorder()
-	testHandler.HandleVCSWebhook(w, vcsWebhookReq(connID, map[string]string{
+	vcsWebhookThenDrain(t, testHandler)(w, vcsWebhookReq(connID, map[string]string{
 		"X-Gitea-Event": "pull_request", "X-Gitea-Signature": giteaSig(closeRaw),
 	}, closeRaw))
 	if w.Code != http.StatusAccepted {
@@ -308,7 +308,7 @@ func TestDeleteIssue_VCSLinkCleanupIsWorkspaceScoped(t *testing.T) {
 		"repository": map[string]any{"name": "widget", "owner": map[string]any{"username": "acme"}},
 	})
 	w := httptest.NewRecorder()
-	testHandler.HandleVCSWebhook(w, vcsWebhookReq(connID, map[string]string{
+	vcsWebhookThenDrain(t, testHandler)(w, vcsWebhookReq(connID, map[string]string{
 		"X-Gitea-Event": "pull_request", "X-Gitea-Signature": giteaSig(raw),
 	}, raw))
 	if w.Code != http.StatusAccepted {
@@ -369,7 +369,7 @@ func TestVCSWebhook_StaleEventDoesNotRewriteLink(t *testing.T) {
 			"repository": map[string]any{"name": "widget", "owner": map[string]any{"username": "acme"}},
 		})
 		w := httptest.NewRecorder()
-		testHandler.HandleVCSWebhook(w, vcsWebhookReq(connID, map[string]string{
+		vcsWebhookThenDrain(t, testHandler)(w, vcsWebhookReq(connID, map[string]string{
 			"X-Gitea-Event": "pull_request", "X-Gitea-Signature": giteaSig(raw),
 		}, raw))
 		if w.Code != http.StatusAccepted {
@@ -419,7 +419,7 @@ func TestVCSWebhook_GitlabMergeRequest(t *testing.T) {
 	})
 	// GitLab authenticates by plaintext X-Gitlab-Token, not HMAC.
 	w := httptest.NewRecorder()
-	testHandler.HandleVCSWebhook(w, vcsWebhookReq(connID, map[string]string{
+	vcsWebhookThenDrain(t, testHandler)(w, vcsWebhookReq(connID, map[string]string{
 		"X-Gitlab-Event": "Merge Request Hook", "X-Gitlab-Token": vcsTestSecret,
 	}, raw))
 	if w.Code != http.StatusAccepted {
@@ -461,7 +461,7 @@ func TestVCSWebhook_CommitStatusMirrors(t *testing.T) {
 		"repository": map[string]any{"name": "widget", "owner": map[string]any{"username": "acme"}},
 	})
 	w := httptest.NewRecorder()
-	testHandler.HandleVCSWebhook(w, vcsWebhookReq(connID, map[string]string{
+	vcsWebhookThenDrain(t, testHandler)(w, vcsWebhookReq(connID, map[string]string{
 		"X-Gitea-Event": "pull_request", "X-Gitea-Signature": giteaSig(prRaw),
 	}, prRaw))
 	if w.Code != http.StatusAccepted {
@@ -470,7 +470,7 @@ func TestVCSWebhook_CommitStatusMirrors(t *testing.T) {
 
 	stRaw, _ := json.Marshal(map[string]any{"sha": "deadbeef", "context": "ci/woodpecker", "state": "success"})
 	w = httptest.NewRecorder()
-	testHandler.HandleVCSWebhook(w, vcsWebhookReq(connID, map[string]string{
+	vcsWebhookThenDrain(t, testHandler)(w, vcsWebhookReq(connID, map[string]string{
 		"X-Gitea-Event": "status", "X-Gitea-Signature": giteaSig(stRaw),
 	}, stRaw))
 	if w.Code != http.StatusAccepted {
@@ -491,7 +491,7 @@ func TestVCSWebhook_BadSignature(t *testing.T) {
 
 	raw := []byte(`{"action":"opened","pull_request":{"number":1}}`)
 	w := httptest.NewRecorder()
-	testHandler.HandleVCSWebhook(w, vcsWebhookReq(connID, map[string]string{
+	vcsWebhookThenDrain(t, testHandler)(w, vcsWebhookReq(connID, map[string]string{
 		"X-Gitea-Event": "pull_request", "X-Gitea-Signature": "00",
 	}, raw))
 	if w.Code != http.StatusUnauthorized {
@@ -505,7 +505,7 @@ func TestVCSWebhook_UnknownConnection(t *testing.T) {
 		"X-Gitea-Event": "pull_request", "X-Gitea-Signature": "00",
 	}, []byte(`{}`))
 	w := httptest.NewRecorder()
-	testHandler.HandleVCSWebhook(w, req)
+	vcsWebhookThenDrain(t, testHandler)(w, req)
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("expected 404, got %d", w.Code)
 	}
@@ -528,7 +528,7 @@ func TestVCSWebhook_DisabledDeploymentReturns404(t *testing.T) {
 
 	raw := []byte(`{"action":"opened","pull_request":{"number":1}}`)
 	w := httptest.NewRecorder()
-	testHandler.HandleVCSWebhook(w, vcsWebhookReq(connID, map[string]string{
+	vcsWebhookThenDrain(t, testHandler)(w, vcsWebhookReq(connID, map[string]string{
 		"X-Gitea-Event": "pull_request", "X-Gitea-Signature": giteaSig(raw),
 	}, raw))
 	if w.Code != http.StatusNotFound {
@@ -544,7 +544,7 @@ func TestVCSWebhook_MalformedTolerated(t *testing.T) {
 
 	raw := []byte(`{"action":"opened","pull_request":"not-an-object"}`)
 	w := httptest.NewRecorder()
-	testHandler.HandleVCSWebhook(w, vcsWebhookReq(connID, map[string]string{
+	vcsWebhookThenDrain(t, testHandler)(w, vcsWebhookReq(connID, map[string]string{
 		"X-Gitea-Event": "pull_request", "X-Gitea-Signature": giteaSig(raw),
 	}, raw))
 	if w.Code != http.StatusAccepted {

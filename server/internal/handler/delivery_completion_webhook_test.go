@@ -155,10 +155,10 @@ func TestDeliveryCompletionWebhookSignatureRecheckedInStatusTransaction(t *testi
 			var response *testutil.Response
 			if provider == "github" {
 				req := testutil.WithHeaders(testutil.JSONRequest("POST", "/api/webhooks/github", raw), "X-GitHub-Event", "pull_request", "X-Hub-Signature-256", "sha256="+sig, "X-GitHub-Delivery", uuid.NewString())
-				response = testutil.Call(t, f.h.HandleGitHubWebhook, req)
+				response = testutil.Call(t, githubWebhookThenDrain(t, &f.h), req)
 			} else {
 				req := vcsWebhookReq(integration, map[string]string{"X-Gitea-Event": "pull_request", "X-Gitea-Signature": sig, "X-Gitea-Delivery": uuid.NewString()}, raw)
-				response = testutil.Call(t, f.h.HandleVCSWebhook, req)
+				response = testutil.Call(t, vcsWebhookThenDrain(t, &f.h), req)
 			}
 			response.Want(http.StatusAccepted)
 			var afterStatus string
