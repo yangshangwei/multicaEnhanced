@@ -16,6 +16,9 @@ ORDER BY t.created_at, t.id;
 
 -- name: ListFeatureDeliveryReports :many
 -- An explicit comment is the only source for a review or QA decision.
+-- CreateComment refuses the marker on an agent-attributed comment unless the
+-- request carries that agent's task token (deliveryReportAuthorized), so these
+-- author and source task columns can be trusted.
 SELECT id, content FROM comment
 WHERE issue_id=sqlc.arg(issue_id) AND workspace_id=sqlc.arg(workspace_id)
   AND author_type='agent' AND author_id=sqlc.arg(agent_id)

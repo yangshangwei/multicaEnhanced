@@ -100,6 +100,9 @@ type ListFeatureDeliveryReportsRow struct {
 }
 
 // An explicit comment is the only source for a review or QA decision.
+// CreateComment refuses the marker on an agent-attributed comment unless the
+// request carries that agent's task token (deliveryReportAuthorized), so these
+// author and source task columns can be trusted.
 func (q *Queries) ListFeatureDeliveryReports(ctx context.Context, arg ListFeatureDeliveryReportsParams) ([]ListFeatureDeliveryReportsRow, error) {
 	rows, err := q.db.Query(ctx, listFeatureDeliveryReports,
 		arg.IssueID,

@@ -44,6 +44,26 @@ func commentMutationActor(r *http.Request, userID, workspaceID string) (string, 
 	return "member", userID, true
 }
 
+// deliveryReportMarker is the substring ListFeatureDeliveryReports
+// (pkg/db/queries/feature_delivery.sql) uses to pick a task's QA or review
+// report. Keep the two in step.
+const deliveryReportMarker = "multica-delivery"
+
+// deliveryReportAuthorized reports whether a new comment may carry the
+// delivery report marker. ListFeatureDeliveryReports trusts author_type,
+// author_id and source_task_id, so an agent-attributed report must come from
+// that agent's verified task token. resolveActor also attributes a member
+// JWT or PAT carrying X-Agent-ID and X-Task-ID to the agent (MUL-4015); that
+// path may still comment, but not post evidence. Member-authored reports are
+// never read as evidence, so they pass.
+func deliveryReportAuthorized(r *http.Request, authorType, authorID, userID, workspaceID string) bool {
+	if authorType != "agent" {
+		return true
+	}
+	actorType, actorID, ok := commentMutationActor(r, userID, workspaceID)
+	return ok && actorType == "agent" && actorID == authorID
+}
+
 type CommentResponse struct {
 	ID             string  `json:"id"`
 	IssueID        string  `json:"issue_id"`
@@ -1791,6 +1811,13 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 
 	// Determine author identity: agent (via X-Agent-ID header) or member.
 	authorType, authorID := h.resolveActor(r, userID, uuidToString(issue.WorkspaceID))
+	// Match the reader's substring test, not the parser: a malformed comment
+	// that still carries the marker would make the real report one of two and
+	// void it.
+	if strings.Contains(req.Content, deliveryReportMarker) && !deliveryReportAuthorized(r, authorType, authorID, userID, uuidToString(issue.WorkspaceID)) {
+		writeErrorCode(w, http.StatusForbidden, "delivery_report_task_token_required", "delivery reports must be posted with the running task's credential")
+		return
+	}
 
 	// sourceTaskID captures the agent's currently-executing task when it posts
 	// via the CLI (X-Task-ID header). Stamping it on the comment row keeps the
