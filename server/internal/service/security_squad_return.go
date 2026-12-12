@@ -61,6 +61,18 @@ func scopedWorkerReturn(ctx context.Context, q *db.Queries, worker db.AgentTaskQ
 	return RestrictedAgentResult(ctx, q, util.UUIDToString(worker.AgentID))
 }
 
+// squadReviewReturnPolicy names the coordinator template a squad's restricted
+// reviewers return to. The squad and leader template keys are immutable, so the
+// pair identifies the built-in workflow even after the saved prompts change.
+type squadReviewReturnPolicy struct {
+	leader string
+}
+
+var squadReviewReturnPolicies = map[string]squadReviewReturnPolicy{
+	"security-remediation": {leader: "security-remediation-lead"},
+	"feature-delivery":     {leader: "feature-delivery-lead"},
+}
+
 // Restricted reviewer completion is a platform lifecycle return, never permission
 // for an inert reviewer comment to dispatch. Immutable template keys establish
 // the workflow; versions describe creation defaults, not current saved prompts.
@@ -79,14 +91,18 @@ func (s *TaskService) securityReviewerReturnAllowed(ctx context.Context, q *db.Q
 	if squad.ArchivedAt.Valid || squad.LeaderID != source.AgentID {
 		return false, nil
 	}
+	policy, ok := squadReviewReturnPolicies[squad.TemplateKey]
+	if !ok || leader.TemplateKey != policy.leader {
+		return false, nil
+	}
 	binding := readFeatureBinding(worker)
 	switch squad.TemplateKey {
 	case "security-remediation":
-		if binding != nil || leader.TemplateKey != "security-remediation-lead" {
+		if binding != nil {
 			return false, nil
 		}
 	case "feature-delivery":
-		if leader.TemplateKey != "feature-delivery-lead" || !issue.ProjectID.Valid {
+		if !issue.ProjectID.Valid {
 			return false, nil
 		}
 		if binding != nil {
