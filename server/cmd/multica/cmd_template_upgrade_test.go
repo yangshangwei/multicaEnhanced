@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/cli"
 )
 
 func runTemplateCLI(args ...string) (string, error) {
@@ -159,6 +161,37 @@ func TestTemplateUpgradeRejectsMalformedResults(t *testing.T) {
 	for _, args := range [][]string{{"check"}, {"history"}, {"apply", path, "--confirm"}} {
 		if out, err := runTemplateCLI(args...); err == nil || out != "" {
 			t.Errorf("%q trusted an incomplete or unrelated receipt %q err=%v", args, out, err)
+		}
+	}
+}
+
+// Lock contention (409) and an unavailable database (503) are retryable. The
+// CLI must not present them as a permission problem the administrator would
+// go and fix.
+func TestTemplateUpgradeRetryableFailuresAreNotPermissionErrors(t *testing.T) {
+	t.Setenv("LC_ALL", "")
+	t.Setenv("LC_MESSAGES", "")
+	t.Setenv("LANG", "en_US.UTF-8")
+	for _, tc := range []struct {
+		status int
+		body   string
+		want   string
+	}{
+		{http.StatusConflict, `{"error":"artifact_authority_busy"}`, "artifact_authority_busy"},
+		{http.StatusServiceUnavailable, `{"error":"artifact_execution_unavailable"}`, "try again"},
+	} {
+		reportSnapshotFake(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(tc.status)
+			fmt.Fprint(w, tc.body)
+		})
+		_, err := runTemplateCLI("check")
+		if err == nil {
+			t.Fatalf("%d: check succeeded", tc.status)
+		}
+		msg := cli.FormatError(err, false)
+		if strings.Contains(strings.ToLower(msg), "permission") || !strings.Contains(msg, tc.want) {
+			t.Errorf("%d rendered as %q, want a retryable message containing %q", tc.status, msg, tc.want)
 		}
 	}
 }

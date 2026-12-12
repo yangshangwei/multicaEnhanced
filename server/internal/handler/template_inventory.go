@@ -55,7 +55,12 @@ func templateDigest(v any) string {
 
 func (item *templateItem) classify() {
 	// PostgreSQL collation can differ from the binary ordering used by Go.
-	slices.SortFunc(item.Current.Files, func(a, b service.AgentSkillFileData) int { return strings.Compare(a.Path, b.Path) })
+	byPath := func(a, b service.AgentSkillFileData) int { return strings.Compare(a.Path, b.Path) }
+	slices.SortFunc(item.Current.Files, byPath)
+	// Built-in files keep fs.WalkDir order; compare in the same order as the
+	// saved copy. Sort a clone so a shared template slice is never reordered.
+	item.Latest.Files = slices.Clone(item.Latest.Files)
+	slices.SortFunc(item.Latest.Files, byPath)
 	c := item.Current
 	item.ContentVersion = service.BuiltinContentVersion(item.Kind, item.Key, c.Content, c.Description, c.Files, item.OriginVersion)
 	switch {

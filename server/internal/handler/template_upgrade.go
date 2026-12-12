@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/iteration"
 	"github.com/multica-ai/multica/server/internal/service"
 	skillpkg "github.com/multica-ai/multica/server/internal/skill"
@@ -75,15 +76,33 @@ func (h *Handler) beginTemplateAccess(w http.ResponseWriter, r *http.Request) (p
 			return nil, db.Member{}, false
 		}
 	}
-	if service.LockArtifactWorkspace(ctx, q, ws) == nil && service.CheckArtifactCredentialInTx(ctx, tx, artifactCredentialSnapshot(ctx, p)) == nil {
-		members, err := service.LockArtifactUsers(ctx, q, ws, user)
-		if err == nil && roleAllowed(members[user].Role, "owner", "admin") {
-			return tx, members[user], true
-		}
+	err = artifactFence(ctx, q, ws)
+	if err == nil {
+		err = artifactCredential(ctx, q, tx, p)
+	}
+	var members map[string]db.Member
+	if err == nil {
+		members, err = artifactUsers(ctx, q, ws, user)
+	}
+	if err == nil && roleAllowed(members[user].Role, "owner", "admin") {
+		return tx, members[user], true
 	}
 	tx.Rollback(ctx)
-	writeError(w, 403, "human workspace administrator required")
+	writeTemplateAccessError(w, err)
 	return nil, db.Member{}, false
+}
+
+// writeTemplateAccessError keeps every genuine refusal (revoked or expired
+// credential, disabled user, non-member, insufficient role) on the
+// administrator message, and reports lock contention and database failures
+// with the retryable artifact authority codes instead.
+func writeTemplateAccessError(w http.ResponseWriter, err error) {
+	var fail artifactFailure
+	if err == nil || errors.Is(err, auth.ErrPasswordSession) || errors.As(err, &fail) && fail.status == http.StatusForbidden {
+		writeError(w, 403, "human workspace administrator required")
+		return
+	}
+	writeArtifactError(w, err)
 }
 
 func (h *Handler) CheckTemplateUpgrades(w http.ResponseWriter, r *http.Request) {

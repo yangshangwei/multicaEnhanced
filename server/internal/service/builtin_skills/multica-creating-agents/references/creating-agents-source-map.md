@@ -32,6 +32,12 @@ go test ./internal/service -run TestBuiltinSkillsConformToTemplate
 
 Only a human workspace owner or admin can use `multica template`. Run
 `check --diff` or `check --output json` to inspect `GET /api/template-upgrades`.
+A 403 `human workspace administrator required` means the credential, user,
+membership or role does not qualify; do not retry it. A 409
+`artifact_authority_busy` (a workspace, credential or member lock is held) or
+503 `artifact_execution_unavailable` is temporary: wait and run the same
+command again. `handler/template_upgrade.go` (`writeTemplateAccessError`)
+reuses the `writeArtifactError` codes; see `template_upgrade_access_test.go`.
 Review each binding, especially for a skill shared across agents. Creation
 version governs task capability. The content version describes the saved copy,
 and an unknown version needs manual inspection.
