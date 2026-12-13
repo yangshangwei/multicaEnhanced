@@ -166,9 +166,15 @@ Contracts:
   (`squadSeatsRole`). Boolean, percentage and unknown values enable nothing;
   startup logs the enabled squads and warns about ignored entries
   (`cmd/server/main.go` `logSquadReviewReturnConfig`). Clearing the list withdraws
-  a pending return signal on the next outbox sweep and refuses an already-queued
-  leader return at claim. See `squad_review_return_test.go` in `internal/service`
-  and `internal/handler`.
+  a pending return signal on the next outbox sweep. A leader return already
+  queued is refused at claim (`validateSecurityReviewReturnTask` returns
+  `service.ErrReviewReturnRefused`, the same recheck that covers a removed
+  reviewer or reassigned issue for `security-remediation`): both daemon claim
+  routes settle it as failed `invalid_task_identity` with HTTP 409 on the single
+  route (`settleReviewReturnFinalizeRefusal` in `server/internal/handler/daemon.go`),
+  withdraw its signal, and replay any human comment that coalesced into it to a
+  fresh leader run, so the human squad mention stays the fallback. See
+  `squad_review_return_test.go` in `internal/service` and `internal/handler`.
 - The backend identifies the security squad/leader by server-recorded template
   keys, not names, role text or a user-supplied version. Existing built-in
   instances can adopt new saved instructions without rewriting creation metadata.

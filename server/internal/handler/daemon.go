@@ -1945,6 +1945,9 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 			if failure := h.settleKnowledgeFinalizeRefusal(r.Context(), &task, ferr); failure != nil {
 				continue
 			}
+			if failure := h.settleReviewReturnFinalizeRefusal(r.Context(), &task, ferr); failure != nil {
+				continue
+			}
 			slog.Error("batch claim: finalize task claim failed; requeueing claim",
 				"task_id", uuidToString(task.ID), "error", ferr)
 			if _, rerr := h.TaskService.RequeueTaskAfterClaimFailure(r.Context(), task); rerr != nil {
@@ -2167,6 +2170,36 @@ func (h *Handler) settleKnowledgeFinalizeRefusal(ctx context.Context, task *db.A
 	slog.Warn("task claim: knowledge finalization refused; settling task",
 		"task_id", uuidToString(task.ID), "code", domain.Code)
 	return h.failClaimedTaskBeforeLaunch(ctx, task, domain.Code, taskfailure.Reason(domain.Code), "error_knowledge_claim", http.StatusConflict, domain.Code)
+}
+
+// settleReviewReturnFinalizeRefusal settles a claim whose FinalizeTaskClaim
+// refused a platform review return (service.ErrReviewReturnRefused) and returns
+// nil for any other error so the caller keeps its requeue. The recheck reads
+// current squad, flag, membership and assignment facts, so a requeued claim
+// would be refused on every poll and hold the leader's pending slot. After
+// settling, every input the task carried is replayed the way a cancelled batch
+// is: a return signal goes back through the recovery path, which rechecks
+// authority and withdraws it when that is gone, and an ordinary comment (a
+// human mention that coalesced into the return) reaches a fresh leader run.
+func (h *Handler) settleReviewReturnFinalizeRefusal(ctx context.Context, task *db.AgentTaskQueue, err error) *claimBuildFailure {
+	if !errors.Is(err, service.ErrReviewReturnRefused) {
+		return nil
+	}
+	slog.Warn("task claim: platform review return refused; settling task", "task_id", uuidToString(task.ID))
+	failure := h.failClaimedTaskBeforeLaunch(ctx, task,
+		"The platform review return no longer has current authority, so the leader did not run. Mention the squad to resume coordination.",
+		taskfailure.ReasonInvalidTaskIdentity, "error_review_return", http.StatusConflict, "platform review return no longer authorized")
+	if failure.outcome != "error_review_return" {
+		// The settlement failed and the claim was requeued; nothing to replay.
+		return failure
+	}
+	if issue, ierr := h.Queries.GetIssue(ctx, task.IssueID); ierr == nil {
+		h.retriggerCancelledTaskSurvivors(ctx, issue, []db.AgentTaskQueue{*task}, pgtype.UUID{})
+	} else {
+		slog.Error("task claim: load issue to replay a refused return's inputs failed",
+			"task_id", uuidToString(task.ID), "error", ierr)
+	}
+	return failure
 }
 
 // knowledgeClaimErrorDisposition classifies a BuildTaskKnowledgeClaim error.
@@ -3745,6 +3778,11 @@ func (h *Handler) ClaimTaskByRuntime(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if failure := h.settleKnowledgeFinalizeRefusal(r.Context(), task, ferr); failure != nil {
+			outcome = failure.outcome
+			writeError(w, failure.status, failure.message)
+			return
+		}
+		if failure := h.settleReviewReturnFinalizeRefusal(r.Context(), task, ferr); failure != nil {
 			outcome = failure.outcome
 			writeError(w, failure.status, failure.message)
 			return

@@ -15,6 +15,13 @@ import (
 	"github.com/multica-ai/multica/server/pkg/featureflag"
 )
 
+// ErrReviewReturnRefused reports that a queued platform review return lost its
+// authority before launch. Current squad, flag, membership and assignment facts
+// decide it, not timing, so retrying the same claim cannot succeed; claim paths
+// settle the task instead of requeueing it. It wraps auth.ErrTaskCapability so
+// existing capability checks keep matching.
+var ErrReviewReturnRefused = fmt.Errorf("platform review return refused: %w", auth.ErrTaskCapability)
+
 // The successful terminal update holds the worker row lock. Persist the
 // pilot's recovery signal before commit so even a lost acknowledgement leaves
 // the existing sweeper something to deliver. A later callback must never
@@ -82,14 +89,25 @@ var squadReviewReturnPolicies = map[string]squadReviewReturnPolicy{
 }
 
 // SquadReviewReturnConfig splits the configured squad list into squads whose
-// return it enables and entries that enable nothing, for the startup log.
+// return it enables and entries that enable nothing, for the startup log. A
+// repeated key enables nothing more, and a malformed percentage evaluates to
+// off, so both are reported rather than passing silently.
 func SquadReviewReturnConfig(ctx context.Context, flags *featureflag.Service) (enabled, unknown []string) {
+	if flags.Decision(ctx, featureflags.SquadReviewReturnSquads, false).Reason == featureflag.ReasonError {
+		unknown = append(unknown, "malformed percentage")
+	}
+	seen := map[string]bool{}
 	for _, key := range featureflags.SquadReviewReturnSquadKeys(ctx, flags) {
-		if policy, ok := squadReviewReturnPolicies[key]; ok && policy.flagged {
+		policy, ok := squadReviewReturnPolicies[key]
+		switch {
+		case ok && policy.flagged && !seen[key]:
 			enabled = append(enabled, key)
-		} else {
+		case seen[key]:
+			unknown = append(unknown, key+" (duplicate)")
+		default:
 			unknown = append(unknown, key)
 		}
+		seen[key] = true
 	}
 	return enabled, unknown
 }
@@ -235,7 +253,7 @@ func (s *TaskService) securityReviewerReturnAllowed(ctx context.Context, q *db.Q
 // still follow their existing unconditional non-dispatch contract.
 func (s *TaskService) validateSecurityReviewReturnTask(ctx context.Context, q *db.Queries, task db.AgentTaskQueue) error {
 	if task.TriggerEvidenceKind.String == "delegated_result" && !task.TriggerCommentID.Valid {
-		return auth.ErrTaskCapability
+		return ErrReviewReturnRefused
 	}
 	ids := append(append([]pgtype.UUID{}, task.CoalescedCommentIds...), task.TriggerCommentID)
 	for _, id := range ids {
@@ -268,7 +286,7 @@ func (s *TaskService) validateSecurityReviewReturnTask(ctx context.Context, q *d
 		}
 		for _, principalTask := range []pgtype.UUID{worker.ID, worker.DelegatedFromTaskID} {
 			if !principalTask.Valid {
-				return auth.ErrTaskCapability
+				return ErrReviewReturnRefused
 			}
 			if _, err := q.LockTaskCapabilityPrincipals(ctx, principalTask); err != nil {
 				return err
@@ -292,7 +310,7 @@ func (s *TaskService) validateSecurityReviewReturnTask(ctx context.Context, q *d
 		}
 		if target == nil || !target.securityReturn || !task.IsLeaderTask || task.AgentID != source.AgentID || task.SquadID != source.SquadID ||
 			task.OriginatorUserID != worker.OriginatorUserID || task.IssueID != comment.IssueID || task.RuntimeID != target.agent.RuntimeID {
-			return auth.ErrTaskCapability
+			return ErrReviewReturnRefused
 		}
 	}
 	return nil

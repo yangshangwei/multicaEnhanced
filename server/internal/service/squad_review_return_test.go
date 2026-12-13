@@ -2,9 +2,11 @@ package service
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
 )
@@ -188,10 +190,28 @@ func TestSquadReviewReturnClaimRechecksFlag(t *testing.T) {
 	}
 	f.fx.Exec(t, `UPDATE agent_task_queue SET status='dispatched',dispatched_at=now() WHERE id=$1`, returned)
 	t.Setenv(squadReviewReturnEnv, "")
-	if err := finalizeReturnTestTask(t, svc, f, returned); err == nil {
-		t.Fatal("claim minted credentials after the squad flag was cleared")
+	// The typed refusal is what lets claim routes settle the task instead of
+	// requeueing it; a transient error would keep the requeue.
+	if err := finalizeReturnTestTask(t, svc, f, returned); !errors.Is(err, ErrReviewReturnRefused) || !errors.Is(err, auth.ErrTaskCapability) {
+		t.Fatalf("claim after the squad flag was cleared: err=%v, want ErrReviewReturnRefused", err)
 	}
 	if n := f.fx.Count(t, `SELECT count(*) FROM task_token WHERE task_id=$1`, returned); n != 0 {
 		t.Fatalf("claim minted %d tokens", n)
+	}
+}
+
+// A feature-delivery binding belongs to the feature-delivery workflow. A bound
+// worker seated in an enabled flagged squad must not borrow that squad's
+// return: the binding scope was never validated for it.
+func TestSquadReviewReturnRefusesFeatureDeliveryBinding(t *testing.T) {
+	f, svc := seedSquadReviewReturn(t, "review-gate", "code-reviewer", 2, "review-gate")
+	f.fx.Exec(t, `UPDATE agent_task_queue SET context=jsonb_build_object('feature_delivery', jsonb_build_object('role','code-reviewer','scope','project','resource_id','r1')) WHERE id=$1`, f.workerTask)
+	f.result(t, "comment")
+	f.complete(t, svc)
+	if _, err := svc.RecoverPendingDelegatedFailures(context.Background(), 50); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.returnSignals(t) + f.leaderReturns(t); n != 0 {
+		t.Fatalf("a feature-delivery bound worker returned %d rows through a flagged squad", n)
 	}
 }
