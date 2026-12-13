@@ -41,7 +41,8 @@ func drainPRWebhooks(t *testing.T, h *Handler) {
 }
 
 // prWebhookScene is one issue that a merged, close-intent PR completes, plus a
-// signed webhook for that merge from either GitHub or Forgejo.
+// signed webhook for that merge from GitHub or a self-hosted provider
+// (Forgejo, Gitea or GitLab).
 type prWebhookScene struct {
 	provider, issue, connection string
 	installation                int64
@@ -87,7 +88,7 @@ func (s *prWebhookScene) request(t *testing.T, deliveryID string) *http.Request 
 	t.Helper()
 	identifier := s.identifier(t)
 	clock := "2026-12-13T00:00:00Z"
-	raw, err := json.Marshal(map[string]any{
+	payload := map[string]any{
 		"action": "closed", "installation": map[string]any{"id": s.installation},
 		"repository": map[string]any{"name": "widget", "owner": map[string]any{"login": "acme", "username": "acme"}},
 		"pull_request": map[string]any{"number": 7, "title": "Fix " + identifier, "body": "Closes " + identifier,
@@ -95,9 +96,25 @@ func (s *prWebhookScene) request(t *testing.T, deliveryID string) *http.Request 
 			"created_at": clock, "updated_at": clock, "merged_at": clock, "closed_at": clock,
 			"head": map[string]any{"ref": "fix/" + identifier, "sha": "abc123"},
 			"user": map[string]any{"login": "octocat", "username": "octocat"}},
-	})
+	}
+	if s.provider == "gitlab" {
+		payload = map[string]any{
+			"object_kind": "merge_request", "user": map[string]any{"username": "octocat"},
+			"project": map[string]any{"path_with_namespace": "acme/widget"},
+			"object_attributes": map[string]any{"iid": 7, "title": "Fix " + identifier, "description": "Closes " + identifier,
+				"state": "merged", "action": "merge", "source_branch": "fix/" + identifier,
+				"url":        "https://example.invalid/acme/widget/-/merge_requests/7",
+				"created_at": "2026-12-13 00:00:00 UTC", "updated_at": "2026-12-13 00:00:00 UTC",
+				"last_commit": map[string]any{"id": "abc123"}},
+		}
+	}
+	raw, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if s.provider == "gitlab" {
+		// GitLab sends the shared secret itself as its whole authentication.
+		return vcsWebhookReq(s.connection, map[string]string{"X-Gitlab-Event": "Merge Request Hook", "X-Gitlab-Token": s.secret, "X-Gitlab-Event-UUID": deliveryID}, raw)
 	}
 	mac := hmac.New(sha256.New, []byte(s.secret))
 	mac.Write(raw)
@@ -263,6 +280,10 @@ func webhookThenDrain(t *testing.T, h *Handler, serve http.HandlerFunc) http.Han
 		serve(w, r)
 		drainPRWebhooks(t, h)
 		dbfx.Exec(t, `DELETE FROM pr_webhook_delivery WHERE status<>'queued' AND created_at>=$1`, since)
+		// A delivery left queued for retry stays for the test to inspect. It
+		// goes at cleanup, or a rerun's identical event would be acknowledged
+		// as a redelivery of it and never run.
+		dbfx.Cleanup(t, `DELETE FROM pr_webhook_delivery WHERE created_at>=$1`, since)
 	}
 }
 
@@ -462,5 +483,244 @@ func TestPRWebhookRedeliveryRequeuesFailedEvent(t *testing.T) {
 				t.Fatalf("redelivery after the fix: issue=%s row=%s merges=%d rows=%d", s.status(t), status, merges(), s.deliveries(t))
 			}
 		})
+	}
+}
+
+// Gitea shares the Forgejo adapter, and GitLab authenticates by token. Every
+// self-hosted provider a connection can name must complete a merged PR from
+// its stored delivery.
+func TestPRWebhookCompletesForEverySelfHostedProvider(t *testing.T) {
+	for _, provider := range []string{"forgejo", "gitea", "gitlab"} {
+		t.Run(provider, func(t *testing.T) {
+			s := newPRWebhookScene(t, provider)
+			testutil.Call(t, s.serve(testHandler), s.request(t, uuid.NewString())).Want(http.StatusAccepted)
+			drainPRWebhooks(t, testHandler)
+			status, _, reason, _ := s.delivery(t)
+			if status != "done" || s.status(t) != "done" {
+				t.Fatalf("%s delivery: row=%s/%s issue=%s", provider, status, reason, s.status(t))
+			}
+		})
+	}
+}
+
+// The GitLab token is the connection's webhook secret in plaintext. The queue
+// may keep a row for days, so it must hold only a digest of the token.
+func TestPRWebhookDoesNotStoreGitLabToken(t *testing.T) {
+	s := newPRWebhookScene(t, "gitlab")
+	testutil.Call(t, s.serve(testHandler), s.request(t, uuid.NewString())).Want(http.StatusAccepted)
+	var headers string
+	dbfx.QueryRow(t, `SELECT headers::text FROM pr_webhook_delivery WHERE connection_id=$1`, s.connection).Scan(&headers)
+	if strings.Contains(headers, s.secret) {
+		t.Fatalf("stored headers carry the GitLab token: %s", headers)
+	}
+	drainPRWebhooks(t, testHandler)
+	if status, _, reason, _ := s.delivery(t); status != "done" {
+		t.Fatalf("digest-verified delivery: row=%s/%s", status, reason)
+	}
+}
+
+// A stored GitLab event re-verifies against the current secret, exactly like
+// an HMAC provider: rotating the secret ends the retries.
+func TestPRWebhookGitLabRetryStopsOnRotatedSecret(t *testing.T) {
+	s := newPRWebhookScene(t, "gitlab")
+	withRefusedCompletion(t, service.DeliveryCompletionError{Status: http.StatusServiceUnavailable, Code: "feature_delivery_checks_unavailable"}, 1)
+	testutil.Call(t, s.serve(testHandler), s.request(t, uuid.NewString())).Want(http.StatusAccepted)
+	drainPRWebhooks(t, testHandler)
+	sealed, err := testHandler.VCSSecretBox.Seal([]byte("rotated-" + uuid.NewString()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbfx.Exec(t, `UPDATE vcs_connection SET webhook_secret_encrypted=$1 WHERE id=$2`, base64.StdEncoding.EncodeToString(sealed), s.connection)
+	s.makeDue(t)
+	drainPRWebhooks(t, testHandler)
+	if status, _, reason, _ := s.delivery(t); s.status(t) == "done" || status != "failed" || reason != prWebhookSignatureError {
+		t.Fatalf("rotated GitLab secret: issue=%s row=%s/%s", s.status(t), status, reason)
+	}
+}
+
+// Another writer holding the project row makes the completion's NOWAIT lock
+// fail. That clears on its own, so the delivery must stay queued without a
+// notice and complete once the lock is gone.
+func TestPRWebhookRetriesLockContention(t *testing.T) {
+	ctx := context.Background()
+	s := newPRWebhookScene(t, "forgejo")
+	project := dbfx.Project(t, "PR webhook lock contention")
+	dbfx.Exec(t, `UPDATE issue SET project_id=$1 WHERE id=$2`, project, s.issue)
+	merges := s.countMerges()
+	testutil.Call(t, s.serve(testHandler), s.request(t, uuid.NewString())).Want(http.StatusAccepted)
+
+	holder, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = holder.Rollback(ctx) })
+	if _, err := holder.Exec(ctx, `SELECT 1 FROM project WHERE id=$1 FOR UPDATE`, project); err != nil {
+		t.Fatal(err)
+	}
+	drainPRWebhooks(t, testHandler)
+	status, attempts, reason, _ := s.delivery(t)
+	if status != "queued" || attempts != 1 || !strings.HasPrefix(reason, "delivery_completion_busy") || len(s.notices(t)) != 0 || s.status(t) == "done" {
+		t.Fatalf("contended attempt: issue=%s row=%s/%d/%s notices=%q", s.status(t), status, attempts, reason, s.notices(t))
+	}
+	if err := holder.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s.makeDue(t)
+	drainPRWebhooks(t, testHandler)
+	if status, _, _, _ = s.delivery(t); status != "done" || s.status(t) != "done" || merges() != 1 {
+		t.Fatalf("after the lock cleared: issue=%s row=%s merges=%d", s.status(t), status, merges())
+	}
+}
+
+// refuseThenHoldIssue refuses every status write with refusal. On the first
+// refusal it also has another transaction take the issue row, the way a
+// concurrent issue edit would hold it while the worker writes its notice. The
+// row is taken only after the pull request is linked, so the attempt reaches
+// the notice instead of waiting on the link. The test releases that holder.
+type refuseThenHoldIssue struct {
+	issue   string
+	refusal error
+	held    *pgx.Tx
+}
+
+func (r refuseThenHoldIssue) Begin(ctx context.Context) (pgx.Tx, error) {
+	refusal := r.refusal
+	if *r.held != nil {
+		return nil, refusal
+	}
+	tx, err := testPool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM issue WHERE id=$1 FOR UPDATE`, r.issue); err != nil {
+		_ = tx.Rollback(ctx)
+		return nil, err
+	}
+	*r.held = tx
+	return nil, refusal
+}
+
+// A final refusal settles the issue only once its notice exists; a notice
+// that could not be written is retried, never dropped.
+func TestPRWebhookRetriesNoticeThatCouldNotBeWritten(t *testing.T) {
+	ctx := context.Background()
+	s := newPRWebhookScene(t, "github")
+	var held pgx.Tx
+	prior := testHandler.TxStarter
+	testHandler.TxStarter = refuseThenHoldIssue{
+		issue:   s.issue,
+		refusal: service.DeliveryCompletionError{Status: http.StatusConflict, Code: "feature_delivery_checks_head_changed"},
+		held:    &held,
+	}
+	t.Cleanup(func() {
+		testHandler.TxStarter = prior
+		if held != nil {
+			_ = held.Rollback(ctx)
+		}
+	})
+	testutil.Call(t, s.serve(testHandler), s.request(t, uuid.NewString())).Want(http.StatusAccepted)
+	drainPRWebhooks(t, testHandler)
+	if held == nil {
+		t.Fatal("the refusal did not run")
+	}
+	status, _, reason, _ := s.delivery(t)
+	if status != "queued" || len(s.notices(t)) != 0 || !strings.HasPrefix(reason, "notice_failed") {
+		t.Fatalf("lost notice: row=%s/%s notices=%q", status, reason, s.notices(t))
+	}
+	if err := held.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s.makeDue(t)
+	drainPRWebhooks(t, testHandler)
+	status, _, reason, _ = s.delivery(t)
+	notices := s.notices(t)
+	if status != "failed" || reason != "feature_delivery_checks_head_changed" || len(notices) != 1 || !strings.Contains(notices[0], "feature_delivery_checks_head_changed") || s.status(t) == "done" {
+		t.Fatalf("notice retry: issue=%s row=%s/%s notices=%q", s.status(t), status, reason, notices)
+	}
+	// A finished delivery is not claimed again.
+	s.makeDue(t)
+	drainPRWebhooks(t, testHandler)
+	if n := len(s.notices(t)); n != 1 {
+		t.Fatalf("finished delivery wrote %d notices", n)
+	}
+}
+
+// A notice that cannot be written at the end of the retry window keeps the
+// delivery queued past its deadline until the notice lands.
+func TestPRWebhookExhaustedWindowRetriesLostNotice(t *testing.T) {
+	ctx := context.Background()
+	s := newPRWebhookScene(t, "github")
+	var held pgx.Tx
+	prior := testHandler.TxStarter
+	testHandler.TxStarter = refuseThenHoldIssue{
+		issue:   s.issue,
+		refusal: service.DeliveryCompletionError{Status: http.StatusServiceUnavailable, Code: "feature_delivery_checks_unavailable"},
+		held:    &held,
+	}
+	t.Cleanup(func() {
+		testHandler.TxStarter = prior
+		if held != nil {
+			_ = held.Rollback(ctx)
+		}
+	})
+	testutil.Call(t, s.serve(testHandler), s.request(t, uuid.NewString())).Want(http.StatusAccepted)
+	dbfx.Exec(t, `UPDATE pr_webhook_delivery SET deadline_at=now()-interval '1 second' WHERE installation_id=$1`, s.installation)
+	drainPRWebhooks(t, testHandler)
+	if held == nil {
+		t.Fatal("the refusal did not run")
+	}
+	status, _, reason, _ := s.delivery(t)
+	if status != "queued" || reason != "notice_failed:webhook_retry_window_exhausted:feature_delivery_checks_unavailable" || len(s.notices(t)) != 0 {
+		t.Fatalf("lost exhausted notice: row=%s/%s notices=%q", status, reason, s.notices(t))
+	}
+	if err := held.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s.makeDue(t)
+	drainPRWebhooks(t, testHandler)
+	status, _, reason, _ = s.delivery(t)
+	notices := s.notices(t)
+	if status != "failed" || reason != "webhook_retry_window_exhausted:feature_delivery_checks_unavailable" || len(notices) != 1 || !strings.Contains(notices[0], "webhook_retry_window_exhausted") {
+		t.Fatalf("notice retry after the window: row=%s/%s notices=%q", status, reason, notices)
+	}
+}
+
+// The worker abandons an attempt before its lease can expire, so a reclaimed
+// delivery is never processed by two workers at once.
+func TestPRWebhookAttemptEndsBeforeLease(t *testing.T) {
+	if prWebhookAttemptTimeout <= 0 || prWebhookAttemptTimeout >= prWebhookLease {
+		t.Fatalf("attempt timeout %s must be positive and shorter than the %s lease", prWebhookAttemptTimeout, prWebhookLease)
+	}
+	s := newPRWebhookScene(t, "github")
+	testutil.Call(t, s.serve(testHandler), s.request(t, uuid.NewString())).Want(http.StatusAccepted)
+	// The claim takes the earliest due row, so date this one first.
+	dbfx.Exec(t, `UPDATE pr_webhook_delivery SET available_at='2000-01-01' WHERE installation_id=$1`, s.installation)
+	claimed, err := testHandler.Queries.ClaimQueuedPRWebhookDelivery(t.Context(), int32(prWebhookLease/time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !claimed.InstallationID.Valid || claimed.InstallationID.Int64 != s.installation {
+		t.Fatalf("claimed another test's delivery %s", uuidToString(claimed.ID))
+	}
+	var lease float64
+	dbfx.QueryRow(t, `SELECT extract(epoch FROM lease_expires_at - now()) FROM pr_webhook_delivery WHERE id=$1`, claimed.ID).Scan(&lease)
+	if want := prWebhookLease.Seconds(); lease > want+1 || lease < want-5 {
+		t.Fatalf("lease lasts %.0fs, want %.0fs", lease, want)
+	}
+}
+
+// Disconnecting a provider removes its stored deliveries, including any
+// GitLab token digest, with the connection.
+func TestDeleteVCSConnectionRemovesStoredDeliveries(t *testing.T) {
+	s := newPRWebhookScene(t, "gitlab")
+	withRefusedCompletion(t, service.DeliveryCompletionError{Status: http.StatusServiceUnavailable, Code: "feature_delivery_checks_unavailable"}, 1)
+	testutil.Call(t, s.serve(testHandler), s.request(t, uuid.NewString())).Want(http.StatusAccepted)
+	if n := s.deliveries(t); n != 1 {
+		t.Fatalf("stored %d deliveries, want 1", n)
+	}
+	req := testutil.WithURLParams(newRequest("DELETE", "/api/workspaces/"+testWorkspaceID+"/vcs/connections/"+s.connection, nil), "id", testWorkspaceID, "connectionId", s.connection)
+	testutil.Call(t, testHandler.DeleteVCSConnection, req).Want(http.StatusNoContent)
+	if n := s.deliveries(t); n != 0 {
+		t.Fatalf("disconnect left %d stored deliveries", n)
 	}
 }

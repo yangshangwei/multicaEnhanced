@@ -84,13 +84,19 @@ func deliveryCompletionError(err error) error {
 		return nil
 	}
 	var p *pgconn.PgError
-	if errors.As(err, &p) && (p.Code == "55P03" || p.Code == "40P01" || p.Code == "40001" || p.Code == "23505") {
+	if errors.As(err, &p) && (p.Code == "55P03" || p.Code == "40P01" || p.Code == "40001") {
+		return deliveryCompletionBusy{}
+	}
+	if errors.As(err, &p) && p.Code == "23505" {
 		return completionConflict()
 	}
 	var a ArtifactError
 	if errors.As(err, &a) {
 		if a.Status == 403 {
 			return completionDenied()
+		}
+		if a.Status == 409 && a.Code == "artifact_authority_busy" {
+			return deliveryCompletionBusy{}
 		}
 		if a.Status == 409 {
 			return completionConflict()

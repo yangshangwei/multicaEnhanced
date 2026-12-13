@@ -33,8 +33,9 @@ RETURNING *;
 -- name: DeleteVCSConnection :exec
 -- These tables carry no FKs, so the cascade that once removed the connection's
 -- mirrored PRs, their issue links, and CI statuses is gone (migration 213). Do
--- that cleanup explicitly here, in one statement so it commits or rolls back
--- atomically with the connection row. The target CTE also scopes every child
+-- that cleanup explicitly here, together with the connection's stored PR
+-- webhook events, in one statement so it commits or rolls back atomically with
+-- the connection row. The target CTE also scopes every child
 -- delete to a connection that actually belongs to the workspace, so a wrong
 -- workspace_id is a no-op rather than deleting another tenant's child rows.
 WITH target AS (
@@ -52,6 +53,11 @@ cleared_statuses AS (
 ),
 cleared_prs AS (
     DELETE FROM vcs_pull_request WHERE connection_id IN (SELECT target.id FROM target)
+),
+-- Stored PR webhook events of a removed connection can never verify again,
+-- and a GitLab row carries a digest of the removed secret.
+cleared_deliveries AS (
+    DELETE FROM pr_webhook_delivery WHERE connection_id IN (SELECT target.id FROM target)
 )
 DELETE FROM vcs_connection WHERE vcs_connection.id = $1 AND vcs_connection.workspace_id = $2;
 

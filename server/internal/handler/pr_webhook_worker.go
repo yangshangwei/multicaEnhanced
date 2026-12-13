@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,14 +30,42 @@ const (
 	prWebhookFirstBackoff   = 30 * time.Second
 	prWebhookMaxBackoff     = 30 * time.Minute
 	prWebhookSignatureError = "webhook_signature_invalid"
+	// The lease outlives the attempt deadline, so an attempt is abandoned
+	// before another worker can reclaim the row and run it a second time.
+	prWebhookLease          = 2 * time.Minute
+	prWebhookAttemptTimeout = 90 * time.Second
+	// A blocked-completion notice that cannot be written keeps the delivery
+	// queued past its window for at most this long.
+	prWebhookNoticeGrace = time.Hour
 )
 
 // prWebhookHeaders lists, per provider, the request headers the verifier and
-// parser read. Only these are stored with the raw body.
+// parser read. Only these are stored with the raw body. Gitea shares the
+// Forgejo adapter and its headers.
 var prWebhookHeaders = map[string][]string{
 	"github":  {"X-GitHub-Event", "X-GitHub-Delivery", "X-Hub-Signature-256"},
 	"forgejo": {"X-Gitea-Event", "X-Gitea-Delivery", "X-Gitea-Signature"},
+	"gitea":   {"X-Gitea-Event", "X-Gitea-Delivery", "X-Gitea-Signature"},
 	"gitlab":  {"X-Gitlab-Event", "X-Gitlab-Event-UUID", "X-Gitlab-Token"},
+}
+
+// GitLab authenticates a webhook by sending the connection's secret itself.
+// The queue keeps only a digest of that token, and a stored GitLab event is
+// verified against the same digest of the current secret.
+const prWebhookGitLabToken = "X-Gitlab-Token"
+
+func prWebhookTokenDigest(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// prWebhookStoredSecret is the value a stored event of provider is verified
+// against. An empty secret stays empty, so it still never verifies.
+func prWebhookStoredSecret(provider, secret string) string {
+	if provider == "gitlab" && secret != "" {
+		return prWebhookTokenDigest(secret)
+	}
+	return secret
 }
 
 // prWebhookAdmission is one verified pull-request event to persist.
@@ -61,9 +90,17 @@ func (h *Handler) admitPRWebhook(ctx context.Context, in prWebhookAdmission) err
 		// raw body still supplies a deterministic original-event identity.
 		in.eventID = "sha256:" + eventDigest
 	}
+	names, ok := prWebhookHeaders[in.provider]
+	if !ok {
+		// Storing no headers would fail every later verification.
+		return fmt.Errorf("pr webhook: no stored headers for provider %q", in.provider)
+	}
 	kept := map[string]string{}
-	for _, name := range prWebhookHeaders[in.provider] {
+	for _, name := range names {
 		if value := in.headers.Get(name); value != "" {
+			if in.provider == "gitlab" && name == prWebhookGitLabToken {
+				value = prWebhookTokenDigest(value)
+			}
 			kept[name] = value
 		}
 	}
@@ -200,9 +237,9 @@ func (w *PRWebhookWorker) WaitWithTimeout(timeout time.Duration) bool {
 type prWebhookResult struct {
 	settled []pgtype.UUID    // issues that need nothing further from this event
 	pending []prBlockedIssue // transient refusals, retried while the window lasts
-	blocked []prBlockedIssue // final refusals, each left a notice
+	blocked []prBlockedIssue // final refusals, each to be left a notice
 	retry   time.Duration    // provider wait (Retry-After) or a lookup backoff
-	reason  string           // last refusal code, recorded on the row
+	reason  string           // event-level cause (lookup failure, bad signature)
 	failed  bool             // the event could not be authenticated
 	pr      string           // owner/repo#number, named in notices
 }
@@ -214,14 +251,25 @@ type prBlockedIssue struct {
 
 func (r prWebhookResult) retryable() bool { return r.retry > 0 || len(r.pending) > 0 }
 
+// retryLater asks for the whole event to run again, for a cause that is not
+// tied to one issue's completion.
+func (r *prWebhookResult) retryLater(reason string) {
+	r.retry = max(r.retry, prWebhookFirstBackoff)
+	r.reason = reason
+}
+
 func (w *PRWebhookWorker) ProcessNext(ctx context.Context) (bool, error) {
-	delivery, err := w.h.Queries.ClaimQueuedPRWebhookDelivery(ctx)
+	delivery, err := w.h.Queries.ClaimQueuedPRWebhookDelivery(ctx, int32(prWebhookLease/time.Second))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("claim pr webhook delivery: %w", err)
 	}
+	// The attempt, notices included, must finish while this worker still holds
+	// the lease; the outcome write below uses the caller's context.
+	attemptCtx, cancel := context.WithTimeout(ctx, prWebhookAttemptTimeout)
+	defer cancel()
 	settled := map[pgtype.UUID]bool{}
 	for _, id := range delivery.SettledIssueIds {
 		settled[id] = true
@@ -229,11 +277,12 @@ func (w *PRWebhookWorker) ProcessNext(ctx context.Context) (bool, error) {
 	var result prWebhookResult
 	switch delivery.Kind {
 	case "github":
-		result = w.h.processGitHubPullRequestDelivery(ctx, delivery, settled)
+		result = w.h.processGitHubPullRequestDelivery(attemptCtx, delivery, settled)
 	default:
-		result = w.h.processVCSPullRequestDelivery(ctx, delivery, settled)
+		result = w.h.processVCSPullRequestDelivery(attemptCtx, delivery, settled)
 	}
-	retry := result.retryable() && !result.failed && time.Now().Before(delivery.DeadlineAt.Time)
+	now := time.Now()
+	retry := result.retryable() && !result.failed && now.Before(delivery.DeadlineAt.Time)
 	exhausted := result.retryable() && !result.failed && !retry
 	if exhausted {
 		// The window is over: report what kept each issue from completing.
@@ -243,13 +292,28 @@ func (w *PRWebhookWorker) ProcessNext(ctx context.Context) (bool, error) {
 			result.blocked = append(result.blocked, p)
 		}
 		result.pending = nil
-		result.reason = prefix + result.reason
-	}
-	for _, b := range result.blocked {
-		if !settled[b.issue.ID] {
-			w.h.notePRAutoCompleteBlocked(ctx, b.issue, result.pr, b.reason)
-			result.settled = append(result.settled, b.issue.ID)
+		if result.reason != "" {
+			result.reason = prefix + result.reason
 		}
+	}
+	// An issue settles on a final refusal only once its notice exists. A
+	// notice that could not be written runs the event again, so the issue
+	// either completes on a later attempt or gets its notice then.
+	var noted, unnoted []string
+	for _, b := range result.blocked {
+		if settled[b.issue.ID] {
+			continue
+		}
+		if err := w.h.notePRAutoCompleteBlocked(attemptCtx, b.issue, result.pr, b.reason); err != nil {
+			slog.Warn("pr webhook worker: create blocked-completion notice failed", "error", err, "issue_id", uuidToString(b.issue.ID), "delivery_id", uuidToString(delivery.ID))
+			unnoted = append(unnoted, "notice_failed:"+b.reason)
+			continue
+		}
+		noted = append(noted, b.reason)
+		result.settled = append(result.settled, b.issue.ID)
+	}
+	if len(unnoted) > 0 && now.Before(delivery.DeadlineAt.Time.Add(prWebhookNoticeGrace)) {
+		retry = true
 	}
 	ids := append([]pgtype.UUID{}, delivery.SettledIssueIds...)
 	for _, id := range result.settled {
@@ -258,7 +322,25 @@ func (w *PRWebhookWorker) ProcessNext(ctx context.Context) (bool, error) {
 			ids = append(ids, id)
 		}
 	}
-	reason := pgtype.Text{String: result.reason, Valid: result.reason != ""}
+	// Record every cause, not just the issue that ran last.
+	var reasons []string
+	switch {
+	case result.failed:
+		reasons = []string{result.reason}
+	case retry:
+		reasons = unnoted
+		for _, p := range result.pending {
+			reasons = append(reasons, p.reason)
+		}
+		reasons = append(reasons, result.reason)
+	default:
+		reasons = append(append(unnoted, noted...), result.reason)
+		if len(unnoted) > 0 {
+			slog.Error("pr webhook worker: blocked-completion notice still missing after the retry window", "delivery_id", uuidToString(delivery.ID), "reasons", strings.Join(unnoted, ","))
+		}
+	}
+	joined := joinPRWebhookReasons(reasons)
+	reason := pgtype.Text{String: joined, Valid: joined != ""}
 	if retry {
 		_, err = w.h.Queries.RetryClaimedPRWebhookDelivery(ctx, db.RetryClaimedPRWebhookDeliveryParams{
 			ID: delivery.ID, LeaseToken: delivery.LeaseToken, LastError: reason, SettledIssueIds: ids,
@@ -281,9 +363,22 @@ func (w *PRWebhookWorker) ProcessNext(ctx context.Context) (bool, error) {
 	return true, err
 }
 
-// add records one issue's completion outcome. Success and permanent
-// refusals settle the issue for this event; a transient refusal keeps the
-// delivery queued so the next attempt runs the issue again.
+// joinPRWebhookReasons lists each distinct cause once, in the order seen.
+func joinPRWebhookReasons(reasons []string) string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(reasons))
+	for _, r := range reasons {
+		if r != "" && !seen[r] {
+			seen[r] = true
+			out = append(out, r)
+		}
+	}
+	return strings.Join(out, ",")
+}
+
+// add records one issue's completion outcome. Success settles the issue for
+// this event; a transient refusal keeps the delivery queued so the next
+// attempt runs the issue again; a final refusal leaves a notice.
 func (r *prWebhookResult) add(issue db.Issue, err error) {
 	if err == nil {
 		r.settled = append(r.settled, issue.ID)
@@ -295,11 +390,9 @@ func (r *prWebhookResult) add(issue db.Issue, err error) {
 		if wait > r.retry {
 			r.retry = wait
 		}
-		r.reason = reason
 		return
 	}
 	r.blocked = append(r.blocked, prBlockedIssue{issue: issue, reason: reason})
-	r.reason = reason
 }
 
 // merge folds one workspace's outcome into the delivery's.
@@ -321,22 +414,34 @@ func (r *prWebhookResult) merge(other prWebhookResult) {
 
 // prAdvanceReason is the refusal code recorded for an operator.
 func prAdvanceReason(err error) string {
+	if service.IsDeliveryCompletionBusy(err) {
+		return "delivery_completion_busy"
+	}
 	var refusal service.DeliveryCompletionError
 	if errors.As(err, &refusal) {
 		return refusal.Code
+	}
+	var artifact service.ArtifactError
+	if errors.As(err, &artifact) {
+		return artifact.Code
 	}
 	var postgres *pgconn.PgError
 	if errors.As(err, &postgres) {
 		return "database_" + postgres.Code
 	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "attempt_timeout"
+	}
 	return "completion_error"
 }
 
 // prAdvanceRetry decides whether a completion refusal can succeed later
-// without anyone acting. Throttling, an unavailable check refresh and
-// errors outside the completion contract (lock contention, connection loss,
-// shutdown) retry; a missing row does not. Denials, conflicts (including a changed PR head) and
-// other client errors are final: this event can never complete the issue.
+// without anyone acting. Throttling, an unavailable check refresh, lock
+// contention or a serialization failure inside the completion, and errors
+// outside the completion contract (connection loss, shutdown, the attempt
+// deadline) retry; a missing row does not. Denials, conflicts (including a
+// changed PR head) and other client errors are final: this event can never
+// complete the issue.
 func prAdvanceRetry(err error) (time.Duration, bool) {
 	var limited service.FeatureDeliveryChecksRateLimited
 	if errors.As(err, &limited) {
@@ -346,9 +451,16 @@ func prAdvanceRetry(err error) (time.Duration, bool) {
 	if errors.As(err, &pending) {
 		return 0, true
 	}
+	if service.IsDeliveryCompletionBusy(err) {
+		return 0, true
+	}
 	var refusal service.DeliveryCompletionError
 	if errors.As(err, &refusal) {
 		return 0, refusal.Status >= 500
+	}
+	var artifact service.ArtifactError
+	if errors.As(err, &artifact) {
+		return 0, artifact.Code == "artifact_authority_busy" || artifact.Status >= 500
 	}
 	// A row that vanished (the issue was deleted) will not come back.
 	return 0, !errors.Is(err, pgx.ErrNoRows)
@@ -368,7 +480,7 @@ func prWebhookBackoff(attempts int32, wait time.Duration) time.Duration {
 // notePRAutoCompleteBlocked leaves a durable reason on an issue a merged PR
 // should have completed. Like other platform notices it is a system comment
 // without mentions, so it wakes no agent and notifies no subscriber.
-func (h *Handler) notePRAutoCompleteBlocked(ctx context.Context, issue db.Issue, pr, reason string) {
+func (h *Handler) notePRAutoCompleteBlocked(ctx context.Context, issue db.Issue, pr, reason string) error {
 	content := fmt.Sprintf("A merged pull request (PR `%s`) closes this issue, but automatic completion did not run: `%s`. "+
 		"The issue keeps its current status. Mark it done manually after checking the delivery evidence, or redeliver the webhook after fixing the cause.", pr, reason)
 	created, err := h.Queries.CreateComment(ctx, db.CreateCommentParams{
@@ -381,8 +493,9 @@ func (h *Handler) notePRAutoCompleteBlocked(ctx context.Context, issue db.Issue,
 		Type:        "system",
 	})
 	if err != nil {
-		slog.Warn("pr webhook worker: create blocked-completion notice failed", "error", err, "issue_id", uuidToString(issue.ID))
-		return
+		// CreateComment matches no row while another writer holds the issue
+		// (lock_ordinary_issue_write is NOWAIT); the caller retries.
+		return err
 	}
 	comment := created.Comment()
 	h.publish(protocol.EventCommentCreated, uuidToString(issue.WorkspaceID), "system", "", map[string]any{
@@ -393,4 +506,5 @@ func (h *Handler) notePRAutoCompleteBlocked(ctx context.Context, issue db.Issue,
 		"issue_status":        issue.Status,
 		"issue_revision":      created.IssueRevision,
 	})
+	return nil
 }

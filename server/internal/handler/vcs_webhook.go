@@ -174,14 +174,20 @@ func (h *Handler) HandleVCSWebhook(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) processVCSPullRequestDelivery(ctx context.Context, d db.PrWebhookDelivery, settled map[pgtype.UUID]bool) prWebhookResult {
 	invalid := prWebhookResult{failed: true, reason: prWebhookSignatureError}
 	if !h.isVCSAvailable() || !h.isVCSConfigured() {
-		return invalid
+		// A deployment switch or a missing secret box says nothing about the
+		// event; wait for the integration to come back within the window.
+		var later prWebhookResult
+		later.retryLater("vcs_integration_unavailable")
+		return later
 	}
 	conn, err := h.Queries.GetVCSConnectionByID(ctx, d.ConnectionID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && conn.WorkspaceID != d.WorkspaceID {
 		return invalid
 	}
 	if err != nil {
-		return prWebhookResult{retry: prWebhookFirstBackoff, reason: "connection_lookup_failed"}
+		var later prWebhookResult
+		later.retryLater("connection_lookup_failed")
+		return later
 	}
 	provider, ok := vcs.For(conn.Provider)
 	if !ok {
@@ -189,7 +195,7 @@ func (h *Handler) processVCSPullRequestDelivery(ctx context.Context, d db.PrWebh
 	}
 	secret, err := h.openVCSSecret(conn.WebhookSecretEncrypted)
 	headers, raw := prWebhookHeader(d), d.Body
-	if err != nil || secret == "" || !provider.VerifySignature(secret, headers, raw) {
+	if err != nil || secret == "" || !provider.VerifySignature(prWebhookStoredSecret(conn.Provider, secret), headers, raw) {
 		slog.Warn("vcs: stored pull_request webhook no longer verifies; dropping", "delivery_id", uuidToString(d.ID))
 		return invalid
 	}
@@ -207,7 +213,7 @@ func (h *Handler) processVCSPullRequestDelivery(ctx context.Context, d db.PrWebh
 				return "", false
 			}
 			current, err := h.openVCSSecret(currentEncryptedSecret)
-			return "", err == nil && current != "" && provider.VerifySignature(current, headers, raw)
+			return "", err == nil && current != "" && provider.VerifySignature(prWebhookStoredSecret(conn.Provider, current), headers, raw)
 		},
 	}
 	result := h.mirrorVCSPullRequest(ctx, conn, pr, proof, settled)
@@ -245,7 +251,8 @@ func (h *Handler) mirrorVCSPullRequest(ctx context.Context, conn db.VcsConnectio
 	})
 	if err != nil {
 		slog.Warn("vcs: upsert pr failed", "err", err)
-		return prWebhookResult{retry: prWebhookFirstBackoff, reason: "pull_request_upsert_failed"}
+		result.retryLater("pull_request_upsert_failed")
+		return result
 	}
 	proof.PullRequestID = pr.ID
 
@@ -313,7 +320,10 @@ func (h *Handler) mirrorVCSPullRequest(ctx context.Context, conn db.VcsConnectio
 			LinkedByType:        strToText("system"),
 			LinkedByID:          pgtype.UUID{},
 		}); err != nil {
+			// Without the link row the close aggregate cannot see this PR, so
+			// run the event again rather than lose its completion.
 			slog.Warn("vcs: link failed", "err", err)
+			result.retryLater("pull_request_link_failed")
 			continue
 		}
 		linkedIssueIDs = append(linkedIssueIDs, uuidToString(issue.ID))

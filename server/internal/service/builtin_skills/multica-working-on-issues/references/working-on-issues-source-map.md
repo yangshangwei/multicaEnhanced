@@ -274,19 +274,38 @@ issue reaches `done` a moment after the merge, not inside the webhook request.
 
 `prAdvanceRetry` keeps a delivery queued when completion was throttled
 (`feature_delivery_checks_rate_limited`, never before Retry-After), the check
-refresh was unavailable (503) or the write hit a transient database error.
-Retries back off from 30 seconds to 30 minutes for 24 hours from receipt. A
-denial or conflict (403, 409 such as `feature_delivery_checks_head_changed`,
+refresh was unavailable (503), another write held a row that completion locks
+(`delivery_completion_busy`: lock timeout, deadlock or serialization failure,
+`service.IsDeliveryCompletionBusy`), the artifact authority was busy or failed
+(`artifact_authority_busy`, 5xx) or the write hit a transient database error.
+A PR upsert or link failure, a missing GitHub installation lookup and an
+unavailable or unconfigured VCS integration retry the whole event the same
+way. Retries back off from 30 seconds to 30 minutes for 24 hours from receipt.
+A denial or conflict (403, 409 such as `feature_delivery_checks_head_changed`,
 other 4xx) ends the attempt for that issue. Either way, an issue the merge did
 not complete gets one system comment (`notePRAutoCompleteBlocked`) naming the PR
 and the reason code (`webhook_retry_window_exhausted:<code>` when the window
-ran out), and keeps its current status. A stored event that no longer verifies
-(a rotated secret) is marked `failed` with `webhook_signature_invalid` and
-writes nothing to issues, because its body can no longer be trusted.
-Redelivering a `failed` event from the provider (after fixing the cause)
-re-verifies it and requeues it with a new 24-hour window
-(`AdmitPRWebhookDelivery`); redelivering a queued or `done` event is
-acknowledged without a second run. Finished rows are deleted after 7 days.
+ran out), and keeps its current status. The issue counts as settled only once
+that comment is written: a comment that could not be written keeps the
+delivery queued (`notice_failed:<code>`), for up to one hour past the window,
+so the next attempt either completes the issue or writes the comment.
+`last_error` lists every distinct reason in the attempt, not only the last
+issue's.
+
+Each attempt runs under a 90-second timeout inside a 2-minute lease
+(`prWebhookAttemptTimeout`, `prWebhookLease`), so a reclaimed lease never has
+two workers on the same delivery. A stored event that no longer verifies (a
+rotated secret) is marked `failed` with `webhook_signature_invalid` and writes
+nothing to issues, because its body can no longer be trusted. Gitea stores and
+re-verifies the same `X-Gitea-*` headers as Forgejo. GitLab's `X-Gitlab-Token`
+is a shared secret rather than a signature, so the queue stores only its
+SHA-256 digest and re-verifies that against the digest of the current secret
+(`prWebhookStoredSecret`). Disconnecting a provider (`DeleteVCSConnection`)
+deletes its stored deliveries in the same statement. Redelivering a `failed`
+event from the provider (after fixing the cause) re-verifies it and requeues it
+with a new 24-hour window (`AdmitPRWebhookDelivery`); redelivering a queued or
+`done` event is acknowledged without a second run. Finished rows are deleted
+after 7 days.
 
 ## Status side effects (enqueue contracts)
 

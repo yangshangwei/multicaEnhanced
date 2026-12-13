@@ -45,7 +45,7 @@ WITH candidate AS (
 )
 UPDATE pr_webhook_delivery AS d
 SET lease_token = gen_random_uuid(),
-    lease_expires_at = now() + interval '2 minutes'
+    lease_expires_at = now() + make_interval(secs => @lease_seconds::int)
 FROM candidate
 WHERE d.id = candidate.id
 RETURNING d.*;

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"math"
 	"slices"
 	"strconv"
@@ -31,6 +32,24 @@ func completionInvalid() error {
 }
 func completionDenied() error   { return DeliveryCompletionError{403, "delivery_completion_denied"} }
 func completionConflict() error { return DeliveryCompletionError{409, "delivery_completion_conflict"} }
+
+// deliveryCompletionBusy is the conflict a held lock or a serialization
+// failure produces. Every caller still reads it as completionConflict (same
+// status and code), so no response changes. A background writer that may try
+// again later asks IsDeliveryCompletionBusy, because this conflict clears on
+// its own while a real one does not.
+type deliveryCompletionBusy struct{}
+
+func (deliveryCompletionBusy) Error() string { return completionConflict().Error() }
+func (deliveryCompletionBusy) Unwrap() error { return completionConflict() }
+
+// IsDeliveryCompletionBusy reports whether a completion refusal came from lock
+// contention or a serialization failure rather than a conflicting fact.
+func IsDeliveryCompletionBusy(err error) bool {
+	var busy deliveryCompletionBusy
+	return errors.As(err, &busy)
+}
+
 func completionUnsupported() error {
 	return DeliveryCompletionError{409, "delivery_completion_consumer_unsupported"}
 }

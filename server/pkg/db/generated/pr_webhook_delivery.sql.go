@@ -82,7 +82,7 @@ WITH candidate AS (
 )
 UPDATE pr_webhook_delivery AS d
 SET lease_token = gen_random_uuid(),
-    lease_expires_at = now() + interval '2 minutes'
+    lease_expires_at = now() + make_interval(secs => $1::int)
 FROM candidate
 WHERE d.id = candidate.id
 RETURNING d.id, d.kind, d.installation_id, d.connection_id, d.workspace_id, d.event_id, d.event_digest, d.body, d.headers, d.status, d.attempts, d.available_at, d.deadline_at, d.lease_token, d.lease_expires_at, d.last_error, d.settled_issue_ids, d.created_at, d.finished_at
@@ -92,8 +92,8 @@ RETURNING d.id, d.kind, d.installation_id, d.connection_id, d.workspace_id, d.ev
 // expiring lease makes a crashed claim visible to a later pass. Processing
 // is idempotent (monotonic PR upserts, ON CONFLICT links, done-is-terminal),
 // so a lease that outlives a slow attempt cannot double-complete an issue.
-func (q *Queries) ClaimQueuedPRWebhookDelivery(ctx context.Context) (PrWebhookDelivery, error) {
-	row := q.db.QueryRow(ctx, claimQueuedPRWebhookDelivery)
+func (q *Queries) ClaimQueuedPRWebhookDelivery(ctx context.Context, leaseSeconds int32) (PrWebhookDelivery, error) {
+	row := q.db.QueryRow(ctx, claimQueuedPRWebhookDelivery, leaseSeconds)
 	var i PrWebhookDelivery
 	err := row.Scan(
 		&i.ID,

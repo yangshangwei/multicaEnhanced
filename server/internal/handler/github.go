@@ -1314,7 +1314,9 @@ func (h *Handler) handlePullRequestEvent(ctx context.Context, body []byte, signa
 	insts, err := h.Queries.ListGitHubInstallationsByInstallationID(ctx, p.Installation.ID)
 	if err != nil {
 		slog.Warn("github: lookup installation failed", "err", err)
-		return prWebhookResult{retry: prWebhookFirstBackoff, reason: "installation_lookup_failed"}
+		var later prWebhookResult
+		later.retryLater("installation_lookup_failed")
+		return later
 	}
 	if len(insts) == 0 {
 		// Webhook from an installation we never wired up — nothing we
@@ -1635,7 +1637,8 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 	}
 	if err != nil {
 		slog.Warn("github: upsert pr failed", "err", err)
-		return prWebhookResult{retry: prWebhookFirstBackoff, reason: "pull_request_upsert_failed"}
+		result.retryLater("pull_request_upsert_failed")
+		return result
 	}
 	proof.PullRequestID = pr.ID
 
@@ -1727,7 +1730,10 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 				LinkedByID:          pgtype.UUID{},
 			})
 			if err != nil {
+				// Without the link row the close aggregate cannot see this PR,
+				// so run the event again rather than lose its completion.
 				slog.Warn("github: link failed", "err", err)
+				result.retryLater("pull_request_link_failed")
 				continue
 			}
 			if linked == 0 {
