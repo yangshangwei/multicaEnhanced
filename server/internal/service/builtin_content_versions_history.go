@@ -39,7 +39,7 @@ var builtinContentHistory = map[string][]struct {
 		{1, "83898e51d9150a4d92cec34ecbfc5f2a8b345d4aa8d0fc37498eb971d5c67d6b"}, // d00f69247
 		{2, "28aca8c05416a6d9ebc2ceef386f15351737065ab08ea084922ab9cdda7eec98"}, // df85cc9e1
 		{2, "83898e51d9150a4d92cec34ecbfc5f2a8b345d4aa8d0fc37498eb971d5c67d6b"}, // 089441cb8
-		{3, "25f34cd247fae1fb84ce6fd90bddfafaa6c778484129c1e3245028e80ee1e2b9"}, // d570b23fd
+		{3, "25f34cd247fae1fb84ce6fd90bddfafaa6c778484129c1e3245028e80ee1e2b9"}, // 29789912e
 	},
 	"agent/experience-validation-engineer": {
 		{1, "746f472b6b6b39db0c395c9ee1f868ac8c146dd482b65a0b59ab75d6e78d4dda"}, // 1a7ca5ad2
@@ -68,7 +68,7 @@ var builtinContentHistory = map[string][]struct {
 		{2, "bcf55789f4680e0f086f93f2769a3efb8fb4be3b4db3245d6833cc50ee64d480"}, // df85cc9e1
 		{2, "c63fd6cc24b193ee6c4f774bc1b7b77aaed9425eb3a957ab2d16eb63fb54c0ee"}, // 089441cb8
 		{3, "78d50c440ab1ede60646059eca86f610254b95e905e7bae1086e90bb76cb74da"}, // 29f895cf6
-		{4, "c05b93eed17aeadfc964b37fd530508b8a03ee94f4dd0f576cc077ce2958b965"}, // 81b04e9bd
+		{4, "c05b93eed17aeadfc964b37fd530508b8a03ee94f4dd0f576cc077ce2958b965"}, // 7a9339c14
 	},
 	"agent/migration-reviewer": {
 		{1, "6c1e31df7fc937336c1559cf3729084c960d1cc99c66f26127bd910f4ae60cf3"}, // 1a7ca5ad2
@@ -103,7 +103,7 @@ var builtinContentHistory = map[string][]struct {
 		{2, "c7632a1362ba353542fbb036c80ff698adbaf039f5020d3dfa3b665db95a000f"}, // df85cc9e1
 		{3, "c7632a1362ba353542fbb036c80ff698adbaf039f5020d3dfa3b665db95a000f"}, // d8b3a5adf
 		{4, "4beead46fb079f6a7f57f8f782931e69f0497c5809a62c6ca4c2137b03dc8e96"}, // 68e4c0de4
-		{5, "00773411cbf7c8b7ef85a761e719853903093c30ce02be686f38099608351be4"}, // 3bf5481f4
+		{5, "00773411cbf7c8b7ef85a761e719853903093c30ce02be686f38099608351be4"}, // ecc167f82
 	},
 	"agent/reliability-engineer": {
 		{1, "6c2da20182d72f3b790bb5b4c01b3b0cabbad916c0b3f5e3a6754156890d0deb"}, // d8b3a5adf
@@ -113,7 +113,7 @@ var builtinContentHistory = map[string][]struct {
 		{2, "3b9495d149089b0674fc0bb80afd196fe3410aa6549a5b4c944046fe3d9946e7"}, // df85cc9e1
 		{2, "d4c40140c61ffb936770b23ddf3d29479c246a672d47b5ed6fb125e436319cb4"}, // 089441cb8
 		{3, "29219a66b7fb7d4c77602b24974d2b2d41be76f8ed89d9e07cd0e0839c63101b"}, // 806a4a43d
-		{4, "423d93f6512236551ae196797d26bc1cdf7b1a29f2dafe0f43dc835a1d57ce80"}, // fde2bea3f
+		{4, "423d93f6512236551ae196797d26bc1cdf7b1a29f2dafe0f43dc835a1d57ce80"}, // b71e828f5
 	},
 	"agent/security-remediation-lead": {
 		{1, "f3eabdef6fa998a7080ec092c140f1e0361c84fbd98d1bbbd0ab27aeb51369cd"}, // 16e2cb777
