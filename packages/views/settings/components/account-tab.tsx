@@ -58,6 +58,7 @@ function AccountTabContent({ owner, onLeaveGuardChange, onPendingSave, introduct
   const [profileDescription, setProfileDescription] = useState(
     user?.profile_description ?? "",
   );
+  const nameInputId = useId();
   const nameErrorId = useId();
   const [leaving, setLeaving] = useState(false);
   const leavingRef = useRef(false);
@@ -213,10 +214,13 @@ function AccountTabContent({ owner, onLeaveGuardChange, onPendingSave, introduct
 
           <SettingsRow
             label={t(($) => $.account.name_label)}
+            htmlFor={nameInputId}
+            required
             size="text"
           >
             <div>
               <Input
+                id={nameInputId}
                 type="text"
                 name="profile-name"
                 autoComplete="name"
@@ -230,7 +234,7 @@ function AccountTabContent({ owner, onLeaveGuardChange, onPendingSave, introduct
                 onBlur={autoSave.flush}
               />
               {nameMissing && (
-                <p id={nameErrorId} className="mt-1 text-caption text-destructive">
+                <p id={nameErrorId} role="alert" className="mt-1 text-caption text-destructive">
                   {t(($) => $.account.name_required)}
                 </p>
               )}

@@ -69,7 +69,7 @@ export function AdminCollaborationForm({ scope, snapshot, action, current, refre
       </div>
       {needsSuccessor && <fieldset ref={successorRef} tabIndex={-1} aria-describedby={invalid === "successor" ? `${id}-successor-hint ${id}-successor-error` : `${id}-successor-hint`} aria-invalid={invalid === "successor" || undefined}
         className="min-w-0 space-y-3 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <legend className="mb-1 text-body font-medium">{t($ => $.collaboration.successor)}</legend>
+        <legend data-required="true" className="mb-1 text-body font-medium">{t($ => $.collaboration.successor)}</legend>
         <p id={`${id}-successor-hint`} className="max-w-prose text-caption text-muted-foreground">{t($ => $.collaboration.successorHint)}</p>
         {candidates.isError ? <p role="alert" className="text-body">{t($ => $.collaboration.candidatesUnavailable)}</p>
           : candidates.isPending ? <p role="status" className="text-body text-muted-foreground">{t($ => $.collaboration.candidatesLoading)}</p>
@@ -89,7 +89,7 @@ export function AdminCollaborationForm({ scope, snapshot, action, current, refre
         </div>
       </fieldset>}
       <div className="min-w-0 space-y-1.5">
-        <label htmlFor={`${id}-reason`} className="block text-body">{t($ => $.collaboration.reason)}</label>
+        <label htmlFor={`${id}-reason`} data-required="true" className="block text-body">{t($ => $.collaboration.reason)}</label>
         <Textarea id={`${id}-reason`} ref={reasonRef} value={reason} onChange={event => { setReason(event.target.value); setInvalid(null); }}
           maxLength={1000} required disabled={disabled} aria-invalid={invalid === "reason" || invalid === "reason_invalid" || undefined}
           aria-describedby={invalid === "reason" || invalid === "reason_invalid" ? `${id}-reason-error` : undefined} />

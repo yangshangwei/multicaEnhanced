@@ -1,6 +1,6 @@
 "use client";
 import { IterationCandidate } from "../iterations/iteration-assignment";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ApiError, errorCode } from "@multica/core/api";
 import { useQuery } from "@tanstack/react-query";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
@@ -49,6 +49,7 @@ export function SnoozeInput({
   onChange: (value: string) => void;
 }) {
   const { t, i18n } = useT("triage");
+  const customTimeId = useId();
   const [presets] = useState(() => snoozePresets());
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const format = (d: Date) =>
@@ -86,11 +87,13 @@ export function SnoozeInput({
           </Button>
         ))}
       </div>
-      <TriageField label={t(($) => $.custom_time)}>
+      <TriageField label={t(($) => $.custom_time)} controlId={customTimeId} required>
         <Input
+          id={customTimeId}
           type="datetime-local"
           className={TRIAGE_CONTROL}
           aria-label={t(($) => $.custom_time)}
+          required
           value={localValue}
           onChange={(e) => {
             const d = new Date(e.target.value);
@@ -118,6 +121,7 @@ export function TriageActionDialog(props: TriageActionDialogProps) {
 
 function TriageActionSession({ wsId, item, action, settings, onClose, onSuccess }: TriageActionDialogProps) {
   const { t } = useT("triage");
+  const dialogId = useId();
   const workspace = useCurrentWorkspace();
   const paths = useWorkspacePaths();
   const mutation = useTriageAction(wsId);
@@ -148,7 +152,9 @@ function TriageActionSession({ wsId, item, action, settings, onClose, onSuccess 
   const [submitting, setSubmitting] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const [processed, setProcessed] = useState(false);
-  const [arrangementOpen, setArrangementOpen] = useState(false);
+  const [arrangementOpen, setArrangementOpen] = useState(
+    () => quickConfirm && settings.require_priority && (!item.issue.priority || item.issue.priority === "none"),
+  );
   const [fieldErrors, setFieldErrors] = useState<{ start_date?: string; due_date?: string }>({});
   const [focusField, setFocusField] = useState<{ name: "priority" | "start_date" | "due_date"; requestId: number }>();
   const reasonInput = useRef<HTMLTextAreaElement>(null);
@@ -312,24 +318,31 @@ function TriageActionSession({ wsId, item, action, settings, onClose, onSuccess 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain pr-1">
           {quickConfirm ? (
             <TriageExecuteForm wsId={wsId} fields={fields} source={selection.source} context={execution}
-              originalAssignee={originalAssignee} disabled={locked} iterationAssignment={settings.iteration_assignment}
+              originalAssignee={originalAssignee} disabled={locked} requirePriority={settings.require_priority}
+              iterationAssignment={settings.iteration_assignment}
               onChange={changeArrangement}
               onProjectChange={projectId => { if (!locked && !inFlight.current) setSelection(state => transitionExecutorSelection(state, { type: "project-change", projectId }, originalAssignee)); }}
               onSelectAssignee={assignee => { if (!locked && !inFlight.current) setSelection(state => transitionExecutorSelection(state, { type: "user-select", assignee }, originalAssignee)); }}
               arrangementOpen={arrangementOpen} onArrangementOpenChange={setArrangementOpen} errors={fieldErrors} focusField={focusField} />
           ) : accepts && <>
             <p className="text-body text-muted-foreground">{t(($) => $.accept_hint)}</p>
-            <TriageFieldsEditor wsId={wsId} fields={fields} onChange={changeFields} disabled={locked} errors={fieldErrors} />
+            <TriageFieldsEditor wsId={wsId} fields={fields} onChange={changeFields} requirePriority={settings.require_priority} disabled={locked} errors={fieldErrors} />
             {settings.iteration_assignment === true && <IterationCandidate wsId={wsId} value={fields.current_iteration_id} disabled={locked} onChange={id => changeFields({ ...fields, current_iteration_id: id })} />}
           </>}
           {action === "duplicate" && <>
             <p className="text-body text-muted-foreground">{t(($) => $.duplicate_hint)}</p>
-            <TriageField label={t(($) => $.duplicate_target)}>
+            <TriageField label={t(($) => $.duplicate_target)} required>
               <fieldset disabled={locked} className="min-w-0"><TriageDuplicatePicker wsId={wsId} workspaceSlug={workspace?.slug ?? ""} excludeId={item.issue.id} value={target} onChange={value => { if (!locked) setTarget(value); }} /></fieldset>
             </TriageField>
           </>}
-          {(needsReason || accepts || action === "duplicate") && <TriageField label={quickConfirm ? t(($) => $.triage_note_optional) : `${t(($) => $.reason)}${needsReason ? ` · ${t(($) => $.required)}` : ""}`}>
-            <Textarea ref={reasonInput} aria-label={quickConfirm ? t(($) => $.triage_note_optional) : t(($) => $.reason)}
+          {(needsReason || accepts || action === "duplicate") && <TriageField
+            controlId={`${dialogId}-reason`}
+            label={quickConfirm ? t(($) => $.triage_note_optional) : t(($) => $.reason)}
+            required={needsReason}
+          >
+            <Textarea id={`${dialogId}-reason`} ref={reasonInput} aria-label={quickConfirm ? t(($) => $.triage_note_optional) : t(($) => $.reason)}
+              required={needsReason} aria-required={needsReason || undefined}
+              aria-invalid={needsReason && error === t(($) => $.reason_required) ? true : undefined}
               value={reason} maxLength={2000} rows={quickConfirm ? 2 : undefined} disabled={locked}
               className={quickConfirm ? "min-h-16 resize-y leading-6" : "min-h-64 resize-y leading-6 group-data-[maximized=true]/popup:min-h-[50dvh]"}
               onChange={e => setReason(e.target.value)} autoFocus={needsReason} />

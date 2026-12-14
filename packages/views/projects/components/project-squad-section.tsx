@@ -199,10 +199,16 @@ function ProjectSquadRow({ state, pending, configurationBlocked: prerequisitesBl
       setError(caught instanceof Error && caught.message ? caught.message : t(($) => $.execution_squad.save_failed));
     }
   };
-  const save = (request: ConfigureProjectSquadRequest) => update(() => onSave({
-    ...request,
-    ...(request.template_key ? { language: templateLanguageFor(locale) } : {}),
-  }));
+  const save = (request: ConfigureProjectSquadRequest) => {
+    if (startEditing && !request.template_key?.trim() && !request.squad_id?.trim()) {
+      setError(t(($) => $.execution_squad.choose_required));
+      return Promise.resolve();
+    }
+    return update(() => onSave({
+      ...request,
+      ...(request.template_key ? { language: templateLanguageFor(locale) } : {}),
+    }));
+  };
   const change = () => { setChoice(retainedChoice); setError(null); };
 
   return (
@@ -258,7 +264,7 @@ function ProjectSquadRow({ state, pending, configurationBlocked: prerequisitesBl
       </div>}
 
       {choice !== null && <div className="mt-4 max-w-xl space-y-3">
-        <ProjectSquadPicker value={choice} onChange={setChoice} localDaemonIds={localDaemonIds} disabled={configurationBlocked} />
+        <ProjectSquadPicker value={choice} onChange={(next) => { setChoice(next); setError(null); }} localDaemonIds={localDaemonIds} disabled={configurationBlocked} />
         <p className="text-caption text-muted-foreground">{t(($) => $.execution_squad.future_only)}</p>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" onClick={() => void save(choice)} disabled={configurationBlocked}>

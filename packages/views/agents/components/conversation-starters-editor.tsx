@@ -65,6 +65,8 @@ export function ConversationStartersEditor({
           <div className="flex items-center gap-2">
             <Input
               value={item.label}
+              required
+              aria-invalid={!item.label.trim() || undefined}
               maxLength={AGENT_CONVERSATION_STARTER_LABEL_MAX_LENGTH}
               disabled={disabled}
               aria-label={t(($) => $.conversation_starters.item_label, {
@@ -90,6 +92,8 @@ export function ConversationStartersEditor({
           </div>
           <Textarea
             value={item.prompt}
+            required
+            aria-invalid={!item.prompt.trim() || undefined}
             maxLength={AGENT_CONVERSATION_STARTER_MAX_LENGTH}
             disabled={disabled}
             rows={3}

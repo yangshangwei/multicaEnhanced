@@ -342,10 +342,10 @@ export function TemplateSkillCreatePanel({ workspaceId, workspaceSlug, active = 
           </div>
           <div className="grid gap-4 md:grid-cols-2">
             <div className="space-y-1.5">
-              <Label htmlFor="template-skill-name" className="text-caption text-muted-foreground">{t(($) => $.create.manual.name_label)}</Label>
-              <Input id="template-skill-name" autoFocus value={draft.name} disabled={disabled} aria-invalid={!!nameError || error === "conflict"}
+              <Label htmlFor="template-skill-name" required className="text-caption text-muted-foreground">{t(($) => $.create.manual.name_label)}</Label>
+              <Input id="template-skill-name" autoFocus required value={draft.name} disabled={disabled} aria-invalid={!!nameError || error === "conflict"} aria-describedby="template-skill-name-hint"
                 onChange={(event) => session.updateDraft("name", event.target.value)} />
-              <p className={cn("text-caption", nameError ? "text-destructive" : "text-muted-foreground")}>
+              <p id="template-skill-name-hint" role={nameError ? "alert" : undefined} className={cn("text-caption", nameError ? "text-destructive" : "text-muted-foreground")}>
                 {nameError ? t(($) => $.create.template[nameError]) : t(($) => $.create.template.name_hint)}
               </p>
             </div>
@@ -382,7 +382,7 @@ export function TemplateSkillCreatePanel({ workspaceId, workspaceSlug, active = 
           ) : showError}
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <Label htmlFor="template-skill-body" className="text-caption text-muted-foreground">{t(($) => $.create.template.body_label)}</Label>
+              <Label htmlFor="template-skill-body" required className="text-caption text-muted-foreground">{t(($) => $.create.template.body_label)}</Label>
               <div role="group" aria-label={t(($) => $.create.template.view_label)} className="flex gap-1">
                 <Button variant="ghost" size="sm" aria-pressed={session.contentMode === "edit"} onClick={() => session.setContentMode("edit")}
                   className={cn(session.contentMode === "edit" && "bg-accent font-semibold")}>{t(($) => $.detail.files.mode_edit)}</Button>
@@ -401,10 +401,10 @@ export function TemplateSkillCreatePanel({ workspaceId, workspaceSlug, active = 
             ) : session.contentMode === "preview" ? (
               <div className="min-h-56 rounded-md border p-4"><RichContent content={draft.body} density="document" phase="settled" /></div>
             ) : (
-              <Textarea id="template-skill-body" aria-label={t(($) => $.create.template.body_label)} rows={12} value={draft.body} disabled={disabled}
+              <Textarea id="template-skill-body" required aria-invalid={!draft.body.trim() || undefined} aria-describedby={!draft.body.trim() ? "template-skill-body-error" : undefined} aria-label={t(($) => $.create.template.body_label)} rows={12} value={draft.body} disabled={disabled}
                 onChange={(event) => session.updateDraft("body", event.target.value)} className="min-h-80 resize-y font-mono text-body leading-relaxed group-data-[maximized=true]/popup:min-h-[50dvh]" />
             )}
-            {!draft.body.trim() && <p className="text-caption text-destructive">{t(($) => $.create.template.body_required)}</p>}
+            {!draft.body.trim() && <p id="template-skill-body-error" role="alert" className="text-caption text-destructive">{t(($) => $.create.template.body_required)}</p>}
           </div>
         </div>
       </div>

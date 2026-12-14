@@ -597,12 +597,13 @@ function PersonalWorkCreationFields({ scope, issue, inputsSupported, workspace, 
                 aria-label={t(($) => $.personalWork.issueTitle)}
                 aria-required="true"
                 aria-invalid={!titleReady || undefined}
+                aria-describedby={!titleReady ? `${titleInputId}-error` : undefined}
                 disabled={frozen}
                 value={form.title}
                 onChange={(event) => update({ title: event.target.value })}
                 className="h-10 bg-background"
               />
-              {!titleReady && <p className="text-caption text-destructive">{t(($) => $.personalWork.titleRequiredHint)}</p>}
+              {!titleReady && <p id={`${titleInputId}-error`} aria-live="polite" className="text-caption text-destructive">{t(($) => $.personalWork.titleRequiredHint)}</p>}
             </div>
             <div className="space-y-1.5">
               <FieldHeader
@@ -729,7 +730,7 @@ function PersonalWorkCreationFields({ scope, issue, inputsSupported, workspace, 
                   : "border-warning/40 bg-warning/8",
             )}>
               <label className={cn("flex items-start gap-2.5 text-body text-foreground", (frozen || !projectReady || materialsOpen) ? "cursor-not-allowed" : "cursor-pointer")}>
-                <Checkbox className="mt-0.5" checked={reviewed === inputIdentity} disabled={frozen || !projectReady || materialsOpen} onCheckedChange={(checked) => setReviewed(checked ? inputIdentity : null)} />
+                <Checkbox className="mt-0.5" aria-required="true" checked={reviewed === inputIdentity} disabled={frozen || !projectReady || materialsOpen} onCheckedChange={(checked) => setReviewed(checked ? inputIdentity : null)} />
                 <span>{t(($) => $.personalWork.reviewFinal)}</span>
               </label>
               {!projectReady && <p className="pl-6 text-caption text-warning-foreground">{t(($) => $.personalWork.reviewNeedProject)}</p>}

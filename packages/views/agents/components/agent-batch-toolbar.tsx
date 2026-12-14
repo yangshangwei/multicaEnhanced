@@ -315,8 +315,14 @@ export function AgentBatchToolbar({
             ownerId={currentUserId}
             canEdit
             hideFooter
+            requireExplicitSelection
             onReadyChange={handleAccessReadyChange}
           />
+          {!accessConfirmEnabled ? (
+            <p id="bulk-access-hint" className="text-caption text-muted-foreground">
+              {t(($) => $.row_actions.set_access_pick_hint)}
+            </p>
+          ) : null}
           <DialogFooter>
             <Button
               type="button"
@@ -331,6 +337,7 @@ export function AgentBatchToolbar({
               type="button"
               size="sm"
               disabled={busy || !accessConfirmEnabled}
+              aria-describedby={!accessConfirmEnabled ? "bulk-access-hint" : undefined}
               onClick={async () => {
                 if (!accessChange) return;
                 const change = accessChange;

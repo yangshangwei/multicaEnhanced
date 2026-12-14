@@ -418,12 +418,13 @@ export function WecomAgentBindButton({
 
           <div className="space-y-4">
             <div className="space-y-1.5">
-              <Label htmlFor="wecom-byo-bot-id">
+              <Label htmlFor="wecom-byo-bot-id" required>
                 {t(($) => $.wecom.byo_bot_id_label)}
               </Label>
               <Input
                 id="wecom-byo-bot-id"
                 data-testid="wecom-byo-bot-id"
+                required
                 value={botId}
                 onChange={(e) => setBotId(e.target.value)}
                 placeholder={t(($) => $.wecom.byo_bot_id_placeholder)}
@@ -434,12 +435,13 @@ export function WecomAgentBindButton({
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="wecom-byo-secret">
+              <Label htmlFor="wecom-byo-secret" required>
                 {t(($) => $.wecom.byo_secret_label)}
               </Label>
               <Input
                 id="wecom-byo-secret"
                 data-testid="wecom-byo-secret"
+                required
                 type="password"
                 value={secret}
                 onChange={(e) => setSecret(e.target.value)}

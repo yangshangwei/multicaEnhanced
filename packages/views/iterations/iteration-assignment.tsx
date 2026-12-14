@@ -198,17 +198,43 @@ function Assignment({
             }}
             items={targets.data ?? []}
           />
-          <label className="grid min-w-0 gap-1.5 text-caption text-muted-foreground">
-            {t(($) => $.iterations.reason)}
-            <Input
-              className="text-caption text-foreground md:text-caption pointer-coarse:min-h-11"
-              value={reason}
-              onChange={(e) => {
-                setReason(e.target.value);
-                changed();
-              }}
-            />
-          </label>
+          {(() => {
+            const reasonRequired = Boolean(
+              currentIterationId && selectedTarget !== currentIterationId,
+            );
+            return (
+              <div className="space-y-1">
+                <label className="grid min-w-0 gap-1.5 text-caption text-muted-foreground">
+                  <span
+                    className="block"
+                    data-required={reasonRequired ? "true" : undefined}
+                  >
+                    {t(($) => $.iterations.reason)}
+                  </span>
+                  <Input
+                    className="text-caption text-foreground md:text-caption pointer-coarse:min-h-11"
+                    required={reasonRequired}
+                    aria-describedby={
+                      reasonRequired ? `${allowCompletedId}-reason-hint` : undefined
+                    }
+                    value={reason}
+                    onChange={(e) => {
+                      setReason(e.target.value);
+                      changed();
+                    }}
+                  />
+                </label>
+                {reasonRequired && (
+                  <p
+                    id={`${allowCompletedId}-reason-hint`}
+                    className="text-caption text-muted-foreground"
+                  >
+                    {t(($) => $.iterations.audit.reasonRequiredHint)}
+                  </p>
+                )}
+              </div>
+            );
+          })()}
           <label htmlFor={allowCompletedId} className="flex min-h-8 cursor-pointer items-start gap-2 py-1.5 text-caption text-muted-foreground pointer-coarse:min-h-11">
             <Checkbox
               id={allowCompletedId}

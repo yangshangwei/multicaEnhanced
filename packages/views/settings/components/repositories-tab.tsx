@@ -469,6 +469,7 @@ export function RepositoriesTab({ introduction }: SettingsIntroductionProps = {}
               <Input
                 type="text"
                 name={`repository-${index}-url`}
+                required
                 autoComplete="off"
                 spellCheck={false}
                 aria-label={t(($) => $.repositories.url_placeholder)}
@@ -553,7 +554,7 @@ export function RepositoriesTab({ introduction }: SettingsIntroductionProps = {}
                 ) : null}
               </div>
               {!allUrlsValid ? (
-                <span className="text-caption text-muted-foreground">
+                <span role="alert" className="text-caption text-destructive">
                   {t(($) => $.repositories.url_empty)}
                 </span>
               ) : null}

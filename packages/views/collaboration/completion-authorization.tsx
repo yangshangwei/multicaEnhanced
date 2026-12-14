@@ -73,8 +73,16 @@ export function CollaborationCompletionAuthorization({ scope, sourceChildren, ma
   useLayoutEffect(() => { onChange({ active: effectiveActive, binding: authorizationId && originalOperationId && expectedRevision !== null ? {
     authorization_id: authorizationId, operation_id: originalOperationId, expected_issue_revision: expectedRevision } : null }); }, [effectiveActive, authorizationId, originalOperationId, expectedRevision, onChange]);
   useEffect(() => { onBusyChange?.(mutation.isPending); return () => onBusyChange?.(false); }, [mutation.isPending, onBusyChange]);
+  const authorizationInputValid = completionUUID.safeParse(authorizationInput).success;
+  const authorizationInputInvalid = authorizationInput.trim().length > 0 && !authorizationInputValid;
+  const reasonValid = completionReason.safeParse(reason).success;
+  const reasonInvalid = reason.trim().length > 0 && !reasonValid;
+  const expiresValid = !!current?.max_expires_at && Number.isFinite(Date.parse(expires)) && Date.parse(expires) > now && Date.parse(expires) <= Date.parse(current.max_expires_at);
+  const expiresInvalid = expires.trim().length > 0 && !!current?.max_expires_at && !expiresValid;
+  const revocationReasonValid = completionReason.safeParse(revocationReason).success;
+  const revocationReasonInvalid = revocationReason.trim().length > 0 && !revocationReasonValid;
   const canAuthorize = !disabled && !draft && !storageFailed && !mutation.isPending && !preview.isFetching && current?.authorization_binding !== null && current?.authorization_binding !== undefined &&
-    current.max_expires_at !== null && completionReason.safeParse(reason).success && Number.isFinite(Date.parse(expires)) && Date.parse(expires) > now && Date.parse(expires) <= Date.parse(current.max_expires_at);
+    current.max_expires_at !== null && reasonValid && expiresValid;
   const canRetire = result && (result.outcome === "consumed" || result.outcome === "revoked" || result.outcome === "refused" && result.draft.authorizationId === null);
   const mustShow = effectiveActive || required || storageFailed || mutation.isPending || mutation.isError || result !== undefined;
   const open = !collapsible || expanded || mustShow;
@@ -93,18 +101,19 @@ export function CollaborationCompletionAuthorization({ scope, sourceChildren, ma
         <option value="review">{t(($) => $.completion.review)}</option><option value="existing">{t(($) => $.completion.existing)}</option>
       </select>
       {mode === "existing" && !draft ? <>
-        <label htmlFor={`${id}-authorization`} className="block text-caption">{t(($) => $.completion.authorizationId)}</label>
-        <Input id={`${id}-authorization`} value={authorizationInput} disabled={disabled} onChange={(event) => setAuthorizationInput(event.target.value)} />
-        <Button type="button" variant="outline" disabled={disabled || !completionUUID.safeParse(authorizationInput).success || imported.isFetching} onClick={() => { setLookup(authorizationInput); if (lookupId === authorizationInput) void imported.refetch(); }}>{t(($) => $.completion.lookup)}</Button>
+        <label htmlFor={`${id}-authorization`} data-required="true" className="block text-caption">{t(($) => $.completion.authorizationId)}</label>
+        <Input id={`${id}-authorization`} aria-required="true" value={authorizationInput} disabled={disabled} aria-invalid={authorizationInputInvalid || undefined} aria-describedby={!authorizationInputValid ? `${id}-authorization-hint` : undefined} onChange={(event) => setAuthorizationInput(event.target.value)} />
+        {!authorizationInputValid && <p id={`${id}-authorization-hint`} role={authorizationInputInvalid ? "alert" : undefined} className={authorizationInputInvalid ? "text-caption text-destructive" : "text-caption text-muted-foreground"}>{t(($) => $.completion.authorizationIdInvalid)}</p>}
+        <Button type="button" variant="outline" disabled={disabled || !authorizationInputValid || imported.isFetching} aria-describedby={!authorizationInputValid ? `${id}-authorization-hint` : undefined} onClick={() => { setLookup(authorizationInput); if (lookupId === authorizationInput) void imported.refetch(); }}>{t(($) => $.completion.lookup)}</Button>
         <p className="text-caption text-muted-foreground">{t(($) => $.completion.referenceHint)}</p>
       </> : <>
-        <label htmlFor={`${id}-source`} className="block text-caption">{t(($) => $.completion.source)}</label>
-        {sourceChildren ? <select id={`${id}-source`} value={sourceId} disabled={disabled || !!draft} onChange={(event) => { setSource(event.target.value); setApproval(""); setCursors([undefined]); }} className="min-h-9 w-full rounded-md border border-input bg-background px-3 text-body">
+        <label htmlFor={`${id}-source`} data-required="true" className="block text-caption">{t(($) => $.completion.source)}</label>
+        {sourceChildren ? <select id={`${id}-source`} aria-required="true" value={sourceId} disabled={disabled || !!draft} onChange={(event) => { setSource(event.target.value); setApproval(""); setCursors([undefined]); }} className="min-h-9 w-full rounded-md border border-input bg-background px-3 text-body">
           <option value="">{t(($) => $.completion.chooseSource)}</option>{sourceChildren.filter((child) => child.can_open).map((child) => <option key={child.id} value={child.id}>{child.title} · {child.id}</option>)}</select>
-          : <Input id={`${id}-source`} value={sourceId} disabled={disabled || !!draft} onChange={(event) => { setSource(event.target.value); setApproval(""); setCursors([undefined]); }} />}
+          : <Input id={`${id}-source`} aria-required="true" value={sourceId} disabled={disabled || !!draft} onChange={(event) => { setSource(event.target.value); setApproval(""); setCursors([undefined]); }} />}
         {page && <>
-          <label htmlFor={`${id}-artifact`} className="block text-caption">{t(($) => $.completion.artifact)}</label>
-          <select id={`${id}-artifact`} value={approvalId} disabled={disabled || !!draft} onChange={(event) => setApproval(event.target.value)} className="min-h-9 w-full rounded-md border border-input bg-background px-3 text-body">
+          <label htmlFor={`${id}-artifact`} data-required="true" className="block text-caption">{t(($) => $.completion.artifact)}</label>
+          <select id={`${id}-artifact`} aria-required="true" value={approvalId} disabled={disabled || !!draft} onChange={(event) => setApproval(event.target.value)} className="min-h-9 w-full rounded-md border border-input bg-background px-3 text-body">
             <option value="">{t(($) => $.completion.chooseArtifact)}</option>{page.items.map((item) => <option key={item.approval_id} value={item.approval_id} disabled={!item.selectable || Date.parse(item.expires_at) <= now}>{item.summary || item.approval_id} · {item.approval_id}</option>)}</select>
           {page.items.length === 0 && !page.has_more && <p className="text-caption">{t(($) => $.completion.empty)}</p>}
           <div className="flex gap-2"><Button type="button" variant="outline" disabled={disabled || !!draft || cursors.length < 2 || candidates.isFetching} onClick={() => { setCursors((all) => all.slice(0, -1)); setApproval(""); }}>{t(($) => $.completion.previous)}</Button>
@@ -114,10 +123,12 @@ export function CollaborationCompletionAuthorization({ scope, sourceChildren, ma
           {current.stage_blockers.length > 0 && <StageBlockers blockers={current.stage_blockers} truncated={current.stage_blockers_truncated} />}
           {current.observation && <dl className="space-y-1 text-caption [overflow-wrap:anywhere]"><dt>{t(($) => $.completion.artifactDigest)}</dt><dd>{current.observation.artifact_digest}</dd><dt>{t(($) => $.completion.sourceRevision)}</dt><dd>{current.observation.source_revision}</dd></dl>}
           {current.max_expires_at && <p className="text-caption">{t(($) => $.completion.horizon, { time: current.max_expires_at })}</p>}</>}
-        {!draft && <><label htmlFor={`${id}-reason`} className="block text-caption">{t(($) => $.completion.reason)}</label><Textarea id={`${id}-reason`} value={reason} disabled={disabled || mutation.isPending} onChange={(event) => setReason(event.target.value)} />
-          <label htmlFor={`${id}-expires`} className="block text-caption">{t(($) => $.completion.expires)}</label><Input id={`${id}-expires`} value={expires} placeholder={t(($) => $.completion.expiryExample)} disabled={disabled || mutation.isPending} onChange={(event) => setExpires(event.target.value)} />
+        {!draft && <><label htmlFor={`${id}-reason`} data-required="true" className="block text-caption">{t(($) => $.completion.reason)}</label><Textarea id={`${id}-reason`} aria-required="true" value={reason} disabled={disabled || mutation.isPending} aria-invalid={reasonInvalid || undefined} aria-describedby={!reasonValid ? `${id}-reason-hint` : undefined} onChange={(event) => setReason(event.target.value)} />
+          {!reasonValid && <p id={`${id}-reason-hint`} role={reasonInvalid ? "alert" : undefined} className={reasonInvalid ? "text-caption text-destructive" : "text-caption text-muted-foreground"}>{t(($) => $.completion.reasonRequired)}</p>}
+          <label htmlFor={`${id}-expires`} data-required="true" className="block text-caption">{t(($) => $.completion.expires)}</label><Input id={`${id}-expires`} aria-required="true" value={expires} placeholder={t(($) => $.completion.expiryExample)} disabled={disabled || mutation.isPending} aria-invalid={expiresInvalid || undefined} aria-describedby={current?.max_expires_at && !expiresValid ? `${id}-expires-hint` : undefined} onChange={(event) => setExpires(event.target.value)} />
+          {current?.max_expires_at && !expiresValid && <p id={`${id}-expires-hint`} role={expiresInvalid ? "alert" : undefined} className={expiresInvalid ? "text-caption text-destructive" : "text-caption text-muted-foreground"}>{t(($) => $.completion.expiryInvalid)}</p>}
           {current?.max_expires_at && <Button type="button" variant="outline" disabled={disabled || mutation.isPending} onClick={() => setExpires(current.max_expires_at!)}>{t(($) => $.completion.useExpiry)}</Button>}
-          <Button type="button" disabled={!canAuthorize} onClick={() => mutation.mutate("authorize")}>{t(($) => $.completion.authorize)}</Button></>}
+          <Button type="button" disabled={!canAuthorize} aria-describedby={[!reasonValid && `${id}-reason-hint`, current?.max_expires_at && !expiresValid && `${id}-expires-hint`].filter(Boolean).join(" ") || undefined} onClick={() => mutation.mutate("authorize")}>{t(($) => $.completion.authorize)}</Button></>}
       </>}
       {(candidates.error || preview.error || imported.error || mutation.error || candidates.data?.state === "denied" || candidates.data?.state === "unavailable" || preview.data?.state === "denied" || preview.data?.state === "unavailable") && <p role="status" className="text-caption">{t(($) => $.completion.unavailable)}</p>}
       {result && <p role="status" className="text-caption">{result.outcome === "authorized" ? t(($) => $.completion.authorized) : result.outcome === "consumed" ? t(($) => $.completion.consumed) : result.outcome === "revoked" ? t(($) => $.completion.revoked) : t(($) => $.completion.unknown)}</p>}
@@ -126,8 +137,9 @@ export function CollaborationCompletionAuthorization({ scope, sourceChildren, ma
         <p className="text-caption [overflow-wrap:anywhere]">{t(($) => $.completion.original, { id: draft.request.operation_id })}</p>
         {currentTarget !== null && currentTarget !== originalTarget && <p role="status" className="text-caption">{t(($) => $.completion.changed)}</p>}
         <Button type="button" variant="outline" disabled={mutation.isPending} onClick={() => mutation.mutate("recover")}>{t(($) => $.completion.recover)}</Button>
-        {draft.authorizationId && !draft.revocation && result?.outcome !== "consumed" && <><label htmlFor={`${id}-revoke`} className="block text-caption">{t(($) => $.completion.revocationReason)}</label><Input id={`${id}-revoke`} value={revocationReason} onChange={(event) => setRevocationReason(event.target.value)} />
-          <Button type="button" variant="outline" disabled={disabled || mutation.isPending || !completionReason.safeParse(revocationReason).success} onClick={() => mutation.mutate("revoke")}>{t(($) => $.completion.revoke)}</Button></>}
+        {draft.authorizationId && !draft.revocation && result?.outcome !== "consumed" && <><label htmlFor={`${id}-revoke`} data-required="true" className="block text-caption">{t(($) => $.completion.revocationReason)}</label><Input id={`${id}-revoke`} aria-required="true" value={revocationReason} aria-invalid={revocationReasonInvalid || undefined} aria-describedby={!revocationReasonValid ? `${id}-revoke-hint` : undefined} onChange={(event) => setRevocationReason(event.target.value)} />
+          {!revocationReasonValid && <p id={`${id}-revoke-hint`} role={revocationReasonInvalid ? "alert" : undefined} className={revocationReasonInvalid ? "text-caption text-destructive" : "text-caption text-muted-foreground"}>{t(($) => $.completion.revocationReasonRequired)}</p>}
+          <Button type="button" variant="outline" disabled={disabled || mutation.isPending || !revocationReasonValid} aria-describedby={!revocationReasonValid ? `${id}-revoke-hint` : undefined} onClick={() => mutation.mutate("revoke")}>{t(($) => $.completion.revoke)}</Button></>}
         {canRetire && <Button type="button" variant="outline" disabled={mutation.isPending} onClick={() => { if (result) retireCompletionDraft(scope, result); mutation.reset(); setOperationId(crypto.randomUUID()); setActive(false); }}>{t(($) => $.completion.newReview)}</Button>}
       </>}
     </div>}

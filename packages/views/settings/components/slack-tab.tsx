@@ -407,12 +407,13 @@ export function SlackAgentBindButton({
 
           <div className="space-y-4">
             <div className="space-y-1.5">
-              <Label htmlFor="slack-byo-bot-token">
+              <Label htmlFor="slack-byo-bot-token" required>
                 {t(($) => $.slack.byo_bot_token_label)}
               </Label>
               <Input
                 id="slack-byo-bot-token"
                 data-testid="slack-byo-bot-token"
+                required
                 value={botToken}
                 onChange={(e) => setBotToken(e.target.value)}
                 // Slack token prefix: a format hint, not copy.
@@ -425,12 +426,13 @@ export function SlackAgentBindButton({
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="slack-byo-app-token">
+              <Label htmlFor="slack-byo-app-token" required>
                 {t(($) => $.slack.byo_app_token_label)}
               </Label>
               <Input
                 id="slack-byo-app-token"
                 data-testid="slack-byo-app-token"
+                required
                 value={appToken}
                 onChange={(e) => setAppToken(e.target.value)}
                 // Slack token prefix: a format hint, not copy.

@@ -7,9 +7,9 @@ import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { useT } from "../i18n";
 import { KnowledgeSelect, KnowledgeSourceLabel } from "./knowledge-controls";
 
-export function KnowledgeSourcePicker({ scope, issue, active = true, selected, onChange, disabled, deliveryCandidateId }: {
+export function KnowledgeSourcePicker({ scope, issue, active = true, selected, onChange, disabled, required = false, deliveryCandidateId }: {
   scope: CollaborationScope; issue: CollaborationIssue; selected: KnowledgeSourceSelection[];
-  onChange: (next: KnowledgeSourceSelection[]) => void; disabled: boolean; active?: boolean; deliveryCandidateId?: string;
+  onChange: (next: KnowledgeSourceSelection[]) => void; disabled: boolean; active?: boolean; required?: boolean; deliveryCandidateId?: string;
 }) {
   const { t } = useT("collaboration");
   const client = useQueryClient();
@@ -36,7 +36,7 @@ export function KnowledgeSourcePicker({ scope, issue, active = true, selected, o
     onChange(selectedKeys.has(key) ? selected.filter((item) => knowledgeSourceSelectionKey(item) !== key) : [...selected, source]);
   }
   return <fieldset disabled={disabled} className="min-w-0 space-y-3">
-    <legend className="mb-2 text-body font-medium">{t(($) => $.knowledge.sources)}</legend>
+    <legend data-required={required ? "true" : undefined} className="mb-2 text-body font-medium">{t(($) => $.knowledge.sources)}</legend>
     <p className="text-caption text-muted-foreground">{t(($) => $.knowledge.sourcesHint)}</p>
     <KnowledgeSelect label={t(($) => $.knowledge.sources)} value={kind} onChange={setKind} disabled={disabled}
       items={[...(["memory", "comment"] as const).map((value) => ({ value, label: t(($) => $.knowledge[value]) })),

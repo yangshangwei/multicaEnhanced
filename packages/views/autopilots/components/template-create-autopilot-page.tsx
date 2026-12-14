@@ -532,7 +532,7 @@ function TemplateConfigureStep({
               }
             />
             {assigneeUnavailable && (
-              <p className="mt-2 text-caption text-destructive">
+              <p role="alert" className="mt-2 text-caption text-destructive">
                 {t(($) => $.template_picker.assignee_unavailable)}
               </p>
             )}
@@ -573,7 +573,7 @@ function TemplateConfigureStep({
               }
             />
             {projectUnavailable && (
-              <p className="mt-2 text-caption text-destructive">
+              <p role="alert" className="mt-2 text-caption text-destructive">
                 {t(($) => $.template_picker.project_unavailable)}
               </p>
             )}
@@ -647,13 +647,11 @@ function FieldLabel({
   required?: boolean;
 }) {
   return (
-    <div className="mb-2 text-micro font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+    <div
+      data-required={required === true ? "true" : undefined}
+      className="mb-2 text-micro font-semibold uppercase tracking-[0.08em] text-muted-foreground"
+    >
       {children}
-      {required === true && (
-        <span aria-hidden className="ml-0.5 text-destructive">
-          *
-        </span>
-      )}
     </div>
   );
 }

@@ -186,6 +186,7 @@ function TokenSettings({ userId, introduction }: { userId: string | null } & Set
               <Input
                 type="text"
                 name="token-name"
+                required
                 autoComplete="off"
                 disabled={!canManage || writing}
                 aria-label={t(($) => $.tokens.name_placeholder)}
@@ -371,6 +372,7 @@ function TokenSettings({ userId, introduction }: { userId: string | null } & Set
             <label className="flex items-center gap-2 text-body">
               <Checkbox
                 checked={storedConfirmed}
+                aria-required="true"
                 onCheckedChange={(v) => setStoredConfirmed(v === true)}
               />
               {t(($) => $.tokens.created_dialog.confirm_stored)}

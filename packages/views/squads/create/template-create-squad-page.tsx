@@ -208,7 +208,7 @@ export function TemplateCreateSquadPage() {
               </div>
 
               <div className="space-y-1.5">
-                <Label>{t(($) => $.squad_templates.runtime_label)}</Label>
+                <Label required>{t(($) => $.squad_templates.runtime_label)}</Label>
                 <SquadQueryFeedback query={runtimesQuery} loadingMessage={tSquads(($) => $.recovery.runtimes_loading)} errorMessage={tSquads(($) => $.recovery.runtimes_error)} />
                 <SquadQueryFeedback query={membersQuery} loadingMessage={tSquads(($) => $.recovery.workspace_members_loading)} errorMessage={tSquads(($) => $.recovery.workspace_members_error)} />
                 {!runtimesState.hasData ? null : usableRuntimes.length === 0 ? (

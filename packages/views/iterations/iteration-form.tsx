@@ -71,7 +71,9 @@ export function IterationForm({
   const client = useQueryClient();
   const nameFieldId = useId();
   const nameInput = useRef<HTMLInputElement>(null);
+  const reasonInput = useRef<HTMLInputElement>(null);
   const [nameTouched, setNameTouched] = useState(false);
+  const [reasonTouched, setReasonTouched] = useState(false);
   const [edit, setEdit] = useState(() => {
     const dates = iterationDefaultDates(timezone);
     return {
@@ -113,6 +115,7 @@ export function IterationForm({
     setEdit({ baseline: iteration, values: editFields(iteration) });
   }
   const nameError = nameTouched ? validateIterationName(name) : null;
+  const reasonError = Boolean(iteration && reasonTouched && !reason.trim());
   function adopt(current: Iteration, rebase = false) {
     setEdit((old) => ({
       baseline: current,
@@ -121,7 +124,10 @@ export function IterationForm({
         ...(rebase && old.baseline ? changedFields(old.baseline, old.values, current.status) : {}),
       },
     }));
-    if (!rebase) setReason("");
+    if (!rebase) {
+      setReason("");
+      setReasonTouched(false);
+    }
     setNameTouched(false);
     setResolution(null);
     setConflict(null);
@@ -148,6 +154,11 @@ export function IterationForm({
     if (!pending && validateIterationName(name)) {
       setNameTouched(true);
       nameInput.current?.focus();
+      return;
+    }
+    if (!pending && iteration && !reason.trim()) {
+      setReasonTouched(true);
+      reasonInput.current?.focus();
       return;
     }
     const body = {
@@ -222,7 +233,7 @@ export function IterationForm({
           className="space-y-4"
         >
           <label className="block">
-            {t(($) => $.iterations.name)}
+            <span className="block" data-required="true">{t(($) => $.iterations.name)}</span>
             <Input
               className="pointer-coarse:min-h-11"
               ref={nameInput}
@@ -268,7 +279,7 @@ export function IterationForm({
           </label>
           <div className="grid gap-4 sm:grid-cols-2">
             <label>
-              {t(($) => $.iterations.startDate)}
+              <span className="block" data-required="true">{t(($) => $.iterations.startDate)}</span>
               <Input
                 className="pointer-coarse:min-h-11"
                 type="date"
@@ -279,7 +290,7 @@ export function IterationForm({
               />
             </label>
             <label>
-              {t(($) => $.iterations.endDate)}
+              <span className="block" data-required="true">{t(($) => $.iterations.endDate)}</span>
               <Input
                 className="pointer-coarse:min-h-11"
                 type="date"
@@ -312,18 +323,31 @@ export function IterationForm({
           {iteration && (
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-baseline gap-2">
-                <label htmlFor={`${nameFieldId}-reason`}>{t(($) => $.iterations.reason)}</label>
+                <label htmlFor={`${nameFieldId}-reason`} data-required="true">{t(($) => $.iterations.reason)}</label>
                 <span aria-hidden className="text-caption text-muted-foreground">{t(($) => $.iterations.audit.required)}</span>
               </div>
               <Input
+                ref={reasonInput}
                 id={`${nameFieldId}-reason`}
                 className="pointer-coarse:min-h-11"
                 required
-                aria-describedby={`${nameFieldId}-reason-hint`}
+                aria-invalid={reasonError || undefined}
+                aria-describedby={`${nameFieldId}-reason-hint${reasonError ? ` ${nameFieldId}-reason-error` : ""}`}
+                onInvalid={(event) => {
+                  event.preventDefault();
+                  setReasonTouched(true);
+                  event.currentTarget.focus();
+                }}
+                onBlur={() => setReasonTouched(true)}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
               />
               <p id={`${nameFieldId}-reason-hint`} className="text-caption text-muted-foreground">{t(($) => $.iterations.audit.editReasonHint)}</p>
+              {reasonError && (
+                <p id={`${nameFieldId}-reason-error`} role="alert" className="text-caption text-destructive">
+                  {t(($) => $.iterations.audit.reasonRequiredError)}
+                </p>
+              )}
             </div>
           )}
         </fieldset>

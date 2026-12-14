@@ -307,7 +307,12 @@ export function IterationAddExisting({
         {showsReason && (
           <div className="grid gap-1.5">
             <div className="flex flex-wrap items-baseline gap-2">
-              <label htmlFor={`${fieldId}-reason`}>{t(($) => $.iterations.reason)}</label>
+              <label
+                htmlFor={`${fieldId}-reason`}
+                data-required={needsReason ? "true" : undefined}
+              >
+                {t(($) => $.iterations.reason)}
+              </label>
               <span aria-hidden className="text-caption text-muted-foreground">{t(($) => needsReason ? $.iterations.audit.required : $.iterations.audit.optional)}</span>
             </div>
             <Input
@@ -328,6 +333,7 @@ export function IterationAddExisting({
           <label htmlFor={`${fieldId}-completed`} className="flex min-h-8 cursor-pointer items-start gap-2 py-1.5 text-caption pointer-coarse:min-h-11">
             <Checkbox
               id={`${fieldId}-completed`}
+              aria-required="true"
               className="mt-0.5 pointer-coarse:after:-inset-3.5"
               checked={confirmed}
               onCheckedChange={(checked) => {

@@ -143,12 +143,12 @@ export function DesktopEndpointSetupPage({
           {initialError && <Alert variant="destructive"><XCircle /><AlertDescription>{initialError}</AlertDescription></Alert>}
           {notice && <Alert><AlertDescription>{notice}</AlertDescription></Alert>}
           <div className="max-w-lg space-y-2">
-            <Label htmlFor="runtime-address">{t.address}</Label>
+            <Label htmlFor="runtime-address" required>{t.address}</Label>
             <div className="relative">
               <Server className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground" />
-              <Input id="runtime-address" className="pl-9" value={address} onBlur={() => setError(validate(address, t.required, t.invalid))} disabled={saving} onChange={(e) => editAddress(e.target.value)} placeholder={t.placeholder} aria-invalid={Boolean(error)} aria-describedby={error ? "runtime-address-error" : undefined} />
+              <Input id="runtime-address" required className="pl-9" value={address} onBlur={() => setError(validate(address, t.required, t.invalid))} disabled={saving} onChange={(e) => editAddress(e.target.value)} placeholder={t.placeholder} aria-invalid={Boolean(error)} aria-describedby={error ? "runtime-address-error" : undefined} />
             </div>
-            {error && <p id="runtime-address-error" className="text-caption text-destructive">{error}</p>}
+            {error && <p id="runtime-address-error" role="alert" className="text-caption text-destructive">{error}</p>}
             {needsRetest && !status && !error && <p role="status" className="text-caption text-muted-foreground">{t.changed}</p>}
           </div>
           {status && <Alert className="max-w-lg" variant={status.kind === "failure" ? "destructive" : "default"}>{status.kind === "success" ? <CheckCircle2 className="text-success" /> : <XCircle />}<AlertDescription>{status.message}</AlertDescription></Alert>}
@@ -169,7 +169,7 @@ export function DesktopEndpointSetupPage({
         <div className="mb-8 text-center"><MulticaIcon bordered size="lg" /><h1 className="mt-5 text-title font-semibold">{t.title}</h1><p className="mt-2 text-body text-muted-foreground">{t.description}</p></div>
         {initialError && <Alert variant="destructive" className="mb-5"><XCircle /><AlertDescription>{initialError}</AlertDescription></Alert>}
         {notice && <Alert className="mb-5"><AlertDescription>{notice}</AlertDescription></Alert>}
-        <div className="space-y-2"><Label htmlFor="runtime-address">{t.address}</Label><div className="relative"><Server className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground" /><Input id="runtime-address" className="pl-9" value={address} onBlur={() => setError(validate(address, t.required, t.invalid))} disabled={saving} onChange={(e) => editAddress(e.target.value)} placeholder={t.placeholder} aria-invalid={Boolean(error)} aria-describedby={error ? "runtime-address-error" : undefined} /></div>{error && <p id="runtime-address-error" className="text-caption text-destructive">{error}</p>}</div>
+        <div className="space-y-2"><Label htmlFor="runtime-address" required>{t.address}</Label><div className="relative"><Server className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground" /><Input id="runtime-address" required className="pl-9" value={address} onBlur={() => setError(validate(address, t.required, t.invalid))} disabled={saving} onChange={(e) => editAddress(e.target.value)} placeholder={t.placeholder} aria-invalid={Boolean(error)} aria-describedby={error ? "runtime-address-error" : undefined} /></div>{error && <p id="runtime-address-error" role="alert" className="text-caption text-destructive">{error}</p>}</div>
         {needsRetest && !status && !error && <p role="status" className="mt-2 text-caption text-muted-foreground">{t.changed}</p>}
         {status && <Alert className="mt-4" variant={status.kind === "failure" ? "destructive" : "default"}>{status.kind === "success" ? <CheckCircle2 className="text-success" /> : <XCircle />}<AlertDescription>{status.message}</AlertDescription></Alert>}
         <div className="mt-6 flex flex-wrap gap-2"><Button type="button" variant="outline" className="h-auto min-h-9 min-w-0 flex-1 whitespace-normal py-2" disabled={testing || saving} onClick={() => void onTest()}>{testing && <Loader2 className="motion-safe:animate-spin" />}{testing ? t.testing : t.test}</Button><Button type="button" className="h-auto min-h-9 min-w-0 flex-1 whitespace-normal py-2" disabled={testing || saving || Boolean(error) || Boolean(validate(address, t.required, t.invalid))} onClick={() => void onSave()}>{saving && <Loader2 className="motion-safe:animate-spin" />}{saving ? t.saving : saveLabel ?? t.save}</Button></div>

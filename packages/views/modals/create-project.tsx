@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useLayoutEffect } from "react";
+import { useId, useState, useRef, useLayoutEffect } from "react";
 import { CalendarClock, CalendarDays, FolderGit, FolderOpen, GitBranch, Maximize2, Minimize2, MoreHorizontal, Pencil, Search, X as XIcon, UserMinus } from "lucide-react";
 
 /**
@@ -148,6 +148,7 @@ export function CreateProjectModal({ onClose, data }: {
   data?: Record<string, unknown> | null;
 }) {
   const { t } = useT("modals");
+  const titleLabelId = useId();
   const locale = useLocale();
   // The execution-mode copy lives in the projects namespace alongside the
   // resource panel's, so both entry points describe the choice identically.
@@ -510,7 +511,9 @@ export function CreateProjectModal({ onClose, data }: {
 
         <div className="flex min-h-0 flex-auto flex-col overflow-y-auto px-5 pb-5 [&>div]:shrink-0">
           <div className="mb-4 space-y-2">
-            <p className="text-body font-medium">{t(($) => $.create_project.name_label)}</p>
+            <p id={titleLabelId} data-required="true" className="text-body font-medium">
+              {t(($) => $.create_project.name_label)}
+            </p>
             <div className="flex items-center gap-3 rounded-lg border px-3 py-2 focus-within:border-ring focus-within:ring-1 focus-within:ring-ring">
               <Popover open={iconPickerOpen} onOpenChange={setIconPickerOpen}>
                 <PopoverTrigger
@@ -536,6 +539,8 @@ export function CreateProjectModal({ onClose, data }: {
               </Popover>
               <TitleEditor
                 autoFocus
+                aria-labelledby={titleLabelId}
+                aria-required
                 defaultValue={draft.title}
                 placeholder={t(($) => $.create_project.title_placeholder)}
                 className="min-w-0 flex-1 text-body-lg font-medium"

@@ -166,12 +166,13 @@ export function ManualCreateSquadPage() {
               />
               <div className="flex-1 min-w-0 space-y-3">
                 <div>
-                  <Label htmlFor={`${fieldId}-name`} className="text-caption text-muted-foreground">
+                  <Label htmlFor={`${fieldId}-name`} required className="text-caption text-muted-foreground">
                     {t(($) => $.create_squad.name_label)}
                   </Label>
                   <Input
                     id={`${fieldId}-name`}
                     autoFocus
+                    required
                     type="text"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
@@ -266,6 +267,7 @@ function LeaderPicker({
   onChange: (id: string) => void;
 }) {
   const { t } = useT("modals");
+  const triggerId = useId();
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
 
@@ -292,7 +294,7 @@ function LeaderPicker({
 
   return (
     <div>
-      <Label className="text-caption text-muted-foreground">
+      <Label htmlFor={triggerId} required className="text-caption text-muted-foreground">
         {t(($) => $.create_squad.leader_label)}
       </Label>
       <p className="mt-0.5 mb-1.5 text-caption text-muted-foreground">
@@ -311,7 +313,11 @@ function LeaderPicker({
             if (!v) setFilter("");
           }}
         >
-          <PopoverTrigger className="flex w-full min-w-0 items-center gap-3 rounded-lg border border-border bg-background px-3 py-2.5 text-left text-body transition-colors hover:bg-muted">
+          <PopoverTrigger
+            id={triggerId}
+            aria-required="true"
+            className="flex w-full min-w-0 items-center gap-3 rounded-lg border border-border bg-background px-3 py-2.5 text-left text-body transition-colors hover:bg-muted"
+          >
             {selected ? (
               <ActorAvatar actorType="agent" actorId={selected.id} size="sm" showStatusDot />
             ) : (

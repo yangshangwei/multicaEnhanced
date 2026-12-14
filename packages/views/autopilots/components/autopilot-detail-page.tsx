@@ -581,10 +581,14 @@ function AddTriggerDialog({
           )}
 
           <div>
-            <label className="text-caption font-medium text-muted-foreground">
+            <label
+              htmlFor="add-trigger-label"
+              className="text-caption font-medium text-muted-foreground"
+            >
               {t(($) => $.add_trigger_dialog.label_field)}
             </label>
             <input
+              id="add-trigger-label"
               type="text"
               value={label}
               onChange={(e) => setLabel(e.target.value)}

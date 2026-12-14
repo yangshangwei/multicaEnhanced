@@ -482,7 +482,7 @@ export function McpSetupDialog({
                   }}
                   className="space-y-2"
                 >
-                  <Label htmlFor={`${id}-name`}>
+                  <Label htmlFor={`${id}-name`} required>
                     {t(($) => $.mcp.market.configuration_name)}
                   </Label>
                   <Input
@@ -512,7 +512,7 @@ export function McpSetupDialog({
                   </p>
                   {inputs.map((input) => (
                     <div key={input.key} className="space-y-2 pt-3">
-                      <Label htmlFor={`${id}-input-${input.key}`}>
+                      <Label htmlFor={`${id}-input-${input.key}`} required={input.required}>
                         {input.label}
                         {input.required ? (
                           <span className="text-caption font-normal text-muted-foreground">

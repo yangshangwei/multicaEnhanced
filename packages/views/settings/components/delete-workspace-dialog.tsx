@@ -72,7 +72,7 @@ export function DeleteWorkspaceDialog({
         </DialogHeader>
 
         <div className="space-y-2">
-          <Label htmlFor="delete-workspace-confirm" className="text-caption">
+          <Label htmlFor="delete-workspace-confirm" required className="text-caption">
             {t(($) => $.delete_workspace_dialog.type_to_confirm_prefix)}{" "}
             <code className="rounded bg-muted px-1 py-0.5 font-mono text-caption">
               {workspaceName}
@@ -81,6 +81,7 @@ export function DeleteWorkspaceDialog({
           </Label>
           <Input
             id="delete-workspace-confirm"
+            required
             value={typed}
             onChange={(e) => setTyped(e.target.value)}
             onKeyDown={(e) => {

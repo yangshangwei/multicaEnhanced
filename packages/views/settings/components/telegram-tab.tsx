@@ -370,12 +370,13 @@ export function TelegramAgentBindButton({
           </p>
 
           <div className="space-y-1.5">
-            <Label htmlFor="telegram-bot-token">
+            <Label htmlFor="telegram-bot-token" required>
               {t(($) => $.telegram.bot_token_label)}
             </Label>
             <Input
               id="telegram-bot-token"
               data-testid="telegram-bot-token"
+              required
               type="password"
               value={botToken}
               onChange={(e) => setBotToken(e.target.value)}

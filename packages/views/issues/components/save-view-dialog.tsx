@@ -683,7 +683,7 @@ export function SaveViewDialog({
 
         <div className="space-y-4">
           <div className="flex items-start gap-3">
-            <Label className={`${ROW_LABEL} pt-2`} htmlFor="save-view-name">
+            <Label className={`${ROW_LABEL} pt-2`} htmlFor="save-view-name" required>
               {t(($) => $.save_view.name_label)}
             </Label>
             <div className="min-w-0">
@@ -709,6 +709,7 @@ export function SaveViewDialog({
               {nameError && (
                 <p
                   id="save-view-name-error"
+                  role="alert"
                   className="mt-1 text-caption text-destructive animate-in fade-in-0 slide-in-from-top-1 duration-150"
                 >
                   {t(($) => $.save_view.name_required)}

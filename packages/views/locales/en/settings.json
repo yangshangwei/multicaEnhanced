@@ -666,6 +666,8 @@
       "options": "Options",
       "option_name_placeholder": "Option name",
       "add_option": "Add option",
+      "options_required": "Add at least one non-empty option.",
+      "option_name_aria": "Option {{index}} name",
       "remove_option": "Remove option",
       "cancel": "Cancel",
       "save": "Save property",
@@ -896,7 +898,8 @@
       "confirming": "Confirming the saved timezone...",
       "changed": "The saved timezone changed. Review it before saving again."
     },
-    "name_required": "Enter a workspace name to save these changes."
+    "name_required": "Enter a workspace name to save these changes.",
+    "issue_prefix_required": "Enter an issue prefix to save these changes."
   },
   "delete_workspace_dialog": {
     "title": "Delete workspace",

@@ -328,10 +328,11 @@ function LabelEditorDialog({
         </DialogHeader>
         <div className="space-y-5 py-2">
           <div className="space-y-2">
-            <FieldLabel htmlFor="label-name">{t(($) => $.labels.editor.name)}</FieldLabel>
+            <FieldLabel htmlFor="label-name" required>{t(($) => $.labels.editor.name)}</FieldLabel>
             <Input
               id="label-name"
               autoFocus
+              required
               maxLength={32}
               value={draft.name}
               onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))}

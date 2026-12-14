@@ -251,6 +251,7 @@
     "hint_creating_pending": "Creating {{name}}…",
     "hint_creating_fallback": "your workspace",
     "hint_name_first": "Name your workspace to create it.",
+    "hint_url_first": "Enter a valid workspace URL to create it.",
     "hint_pick": "Pick your workspace or start a new one.",
     "cta_open": "Open {{name}}",
     "cta_create_named": "Create {{name}}",

@@ -974,6 +974,7 @@ export function DingTalkAgentBindButton({
             <div className="space-y-1.5">
               <Label
                 htmlFor="dingtalk-byo-client-id"
+                required
                 className="text-caption text-muted-foreground"
               >
                 {t(($) => $.dingtalk.byo_appkey_label)}
@@ -981,6 +982,7 @@ export function DingTalkAgentBindButton({
               <Input
                 id="dingtalk-byo-client-id"
                 data-testid="dingtalk-byo-client-id"
+                required
                 type="password"
                 value={clientId}
                 onChange={(e) => setClientId(e.target.value)}
@@ -993,6 +995,7 @@ export function DingTalkAgentBindButton({
             <div className="space-y-1.5">
               <Label
                 htmlFor="dingtalk-byo-client-secret"
+                required
                 className="text-caption text-muted-foreground"
               >
                 {t(($) => $.dingtalk.byo_appsecret_label)}
@@ -1000,6 +1003,7 @@ export function DingTalkAgentBindButton({
               <Input
                 id="dingtalk-byo-client-secret"
                 data-testid="dingtalk-byo-client-secret"
+                required
                 type="password"
                 value={clientSecret}
                 onChange={(e) => setClientSecret(e.target.value)}

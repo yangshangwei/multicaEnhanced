@@ -170,7 +170,11 @@ function WorkspaceTriageSettings({ wsId, introduction }: { wsId: string } & Sett
                 />
               </SettingsRow>
               {value.responsibility_mode !== "none" && (
-                <SettingsRow label={t(($) => $.reviewer)} size="select-wide">
+                <SettingsRow
+                  label={t(($) => $.reviewer)}
+                  required
+                  size="select-wide"
+                >
                   <ReviewerSelect
                     wsId={wsId}
                     value={value.responsibility_member_id}
@@ -178,43 +182,63 @@ function WorkspaceTriageSettings({ wsId, introduction }: { wsId: string } & Sett
                       patch({ responsibility_member_id })
                     }
                     disabled={!editable}
+                    required
                   />
                 </SettingsRow>
               )}
             </SettingsCard>
           </SettingsSection>
-          <div className="flex flex-wrap items-center gap-3">
-            <Button
-              className={TRIAGE_CONTROL}
-              disabled={
-                !editable ||
-                !draft ||
-                (value.responsibility_mode !== "none" &&
-                  !value.responsibility_member_id)
-              }
-              onClick={async () => {
-                if (!editable || !draft) return;
-                try {
-                  await mutation.mutateAsync({
-                    enabled: value.enabled,
-                    acceptance_status: value.acceptance_status,
-                    require_priority: value.require_priority,
-                    responsibility_mode: value.responsibility_mode,
-                    responsibility_member_id: value.responsibility_member_id,
-                    expected_revision: value.revision,
-                  });
-                  setDraft(null);
-                } catch {
-                  /* Keep the draft for correction or retry. */
-                }
-              }}
-            >
-              {mutation.isPending ? t(($) => $.saving) : t(($) => $.save)}
-            </Button>
-            {mutation.isSuccess && !draft && (
-              <span role="status">{t(($) => $.saved)}</span>
-            )}
-          </div>
+          {(() => {
+            const reviewerMissing =
+              editable &&
+              value.responsibility_mode !== "none" &&
+              !value.responsibility_member_id;
+            return (
+              <div className="flex flex-wrap items-center gap-3">
+                <Button
+                  className={TRIAGE_CONTROL}
+                  aria-describedby={
+                    reviewerMissing ? "triage-reviewer-required-hint" : undefined
+                  }
+                  disabled={
+                    !editable ||
+                    !draft ||
+                    (value.responsibility_mode !== "none" &&
+                      !value.responsibility_member_id)
+                  }
+                  onClick={async () => {
+                    if (!editable || !draft) return;
+                    try {
+                      await mutation.mutateAsync({
+                        enabled: value.enabled,
+                        acceptance_status: value.acceptance_status,
+                        require_priority: value.require_priority,
+                        responsibility_mode: value.responsibility_mode,
+                        responsibility_member_id: value.responsibility_member_id,
+                        expected_revision: value.revision,
+                      });
+                      setDraft(null);
+                    } catch {
+                      /* Keep the draft for correction or retry. */
+                    }
+                  }}
+                >
+                  {mutation.isPending ? t(($) => $.saving) : t(($) => $.save)}
+                </Button>
+                {reviewerMissing && (
+                  <p
+                    id="triage-reviewer-required-hint"
+                    className="text-caption text-muted-foreground"
+                  >
+                    {t(($) => $.reviewer_required)}
+                  </p>
+                )}
+                {mutation.isSuccess && !draft && (
+                  <span role="status">{t(($) => $.saved)}</span>
+                )}
+              </div>
+            );
+          })()}
           {mutation.isError && (
             <p role="alert" className="text-destructive">
               {mutation.error.message}

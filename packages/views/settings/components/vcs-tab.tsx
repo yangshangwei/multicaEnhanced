@@ -247,9 +247,10 @@ export function VCSTab() {
                   </Select>
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="vcs-url">{t(($) => $.vcs.form_instance_url_label)}</Label>
+                  <Label htmlFor="vcs-url" required>{t(($) => $.vcs.form_instance_url_label)}</Label>
                   <Input
                     id="vcs-url"
+                    required
                     placeholder="https://forgejo.example.com"
                     value={instanceUrl}
                     onChange={(e) => setInstanceUrl(e.target.value)}
@@ -257,9 +258,10 @@ export function VCSTab() {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="vcs-token">{t(($) => $.vcs.form_token_label)}</Label>
+                  <Label htmlFor="vcs-token" required>{t(($) => $.vcs.form_token_label)}</Label>
                   <Input
                     id="vcs-token"
+                    required
                     type="password"
                     placeholder={t(($) => $.vcs.form_token_placeholder)}
                     value={token}

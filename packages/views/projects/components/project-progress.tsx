@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, errorCode } from "@multica/core/api";
 import { projectDetailOptions } from "@multica/core/projects/queries";
@@ -173,6 +173,9 @@ function ProjectUpdateComposer({ project, initial, onClose, onProtectedError }: 
       clearProjectProgressDraft(key, input.request_id); if (unchanged) onClose();
     }, onError: handleConflict });
   };
+  const bodyLabelId = useId();
+  const explanationHintId = useId();
+  const explanationRequired = Boolean(draft.acceptance && draft.acceptance.conclusion !== "failed" && draft.evidence.length === 0);
   const typeLabels = { progress: t(($) => $.management.progress), risk: t(($) => $.management.manual_risk), acceptance: t(($) => $.management.acceptance) };
   const stale = errorCode(error) === "project_update_preview_stale";
   return <div className="space-y-4 rounded-md border p-4" aria-label={t(($) => $.management.new_update)}>
@@ -182,8 +185,8 @@ function ProjectUpdateComposer({ project, initial, onClose, onProtectedError }: 
         const kind = event.target.value as ProjectUpdateDraft["kind"];
         patch({ kind, acceptance: kind === "acceptance" ? { conclusion: "passed", scope: "", explanation: "" } : null, expected_description_revision: kind === "acceptance" ? project.description_revision ?? null : null });
       }}>{Object.entries(typeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-      <label className="block text-caption">{t(($) => $.management.body)}</label>
-      <ContentEditor ref={editor} defaultValue={draft.body} flushPendingOnUnmount onUpdate={(body) => patch({ body })} placeholder={t(($) => $.management.body_hint)} debounceMs={300} />
+      <label id={bodyLabelId} data-required="true" className="block text-caption">{t(($) => $.management.body)}</label>
+      <ContentEditor ref={editor} defaultValue={draft.body} flushPendingOnUnmount onUpdate={(body) => patch({ body })} placeholder={t(($) => $.management.body_hint)} debounceMs={300} aria-labelledby={bodyLabelId} aria-required />
       <label className="flex flex-col gap-1 text-caption">{t(($) => $.management.judgment)}<select className="h-9 rounded-md border bg-background px-2" value={draft.health_judgment ?? ""} onChange={(event) => patch({ health_judgment: event.target.value ? event.target.value as NonNullable<ProjectUpdateDraft["health_judgment"]> : null })}>
         <option value="">{t(($) => $.management.none)}</option><option value="on_track">{t(($) => $.management.on_track)}</option><option value="attention">{t(($) => $.management.attention)}</option><option value="risk">{t(($) => $.management.risk)}</option>
       </select></label>
@@ -191,16 +194,19 @@ function ProjectUpdateComposer({ project, initial, onClose, onProtectedError }: 
         <label className="flex flex-col gap-1 text-caption">{t(($) => $.management.acceptance)}<select className="h-9 rounded-md border bg-background px-2" value={draft.acceptance.conclusion} onChange={(event) => patch({ acceptance: { ...draft.acceptance!, conclusion: event.target.value as "passed" | "partial" | "failed" } })}>
           <option value="passed">{t(($) => $.management.passed)}</option><option value="partial">{t(($) => $.management.partial)}</option><option value="failed">{t(($) => $.management.failed)}</option>
         </select></label>
-        <label className="block space-y-1 text-caption">{t(($) => $.management.scope)}<Textarea value={draft.acceptance.scope} onChange={(event) => patch({ acceptance: { ...draft.acceptance!, scope: event.target.value } })} /></label>
-        <label className="block space-y-1 text-caption">{t(($) => $.management.explanation)}<Textarea value={draft.acceptance.explanation ?? ""} onChange={(event) => patch({ acceptance: { ...draft.acceptance!, explanation: event.target.value } })} /></label>
+        <label className="block space-y-1 text-caption"><span className="block" data-required="true">{t(($) => $.management.scope)}</span><Textarea required value={draft.acceptance.scope} onChange={(event) => patch({ acceptance: { ...draft.acceptance!, scope: event.target.value } })} /></label>
+        <div className="space-y-1">
+          <label className="block space-y-1 text-caption"><span className="block" data-required={explanationRequired ? "true" : undefined}>{t(($) => $.management.explanation)}</span><Textarea required={explanationRequired} aria-describedby={explanationRequired ? explanationHintId : undefined} value={draft.acceptance.explanation ?? ""} onChange={(event) => patch({ acceptance: { ...draft.acceptance!, explanation: event.target.value } })} /></label>
+          {explanationRequired && <p id={explanationHintId} className="text-caption text-muted-foreground">{t(($) => $.management.explanation_required_hint)}</p>}
+        </div>
       </div>}
       <div className="space-y-2"><p className="text-caption">{t(($) => $.management.evidence)}</p><div className="flex flex-wrap gap-2">
         <select aria-label={t(($) => $.management.evidence)} className="h-9 rounded-md border bg-background px-2 text-caption" value={evidenceKind} onChange={(event) => setEvidenceKind(event.target.value as ProjectEvidenceInput["kind"])}><option value="url">{t(($) => $.management.evidence_url)}</option><option value="issue">{t(($) => $.management.evidence_issue)}</option><option value="execution">{t(($) => $.management.evidence_execution)}</option></select>
-        <Input className="min-w-40 flex-1" aria-label={t(($) => $.management.evidence_hint)} value={evidenceValue} onChange={(event) => setEvidenceValue(event.target.value)} />
+        <Input className="min-w-40 flex-1" aria-label={t(($) => $.management.evidence_hint)} placeholder={t(($) => $.management.evidence_hint)} value={evidenceValue} onChange={(event) => setEvidenceValue(event.target.value)} />
         <Button variant="outline" size="sm" disabled={!evidenceValue.trim()} onClick={() => { patch({ evidence: [...draft.evidence, { kind: evidenceKind, id: evidenceKind === "url" ? null : evidenceValue.trim(), url: evidenceKind === "url" ? evidenceValue.trim() : null }] }); setEvidenceValue(""); }}>{t(($) => $.management.add_evidence)}</Button>
       </div>{draft.evidence.map((item, index) => <div key={index} className="flex items-center justify-between gap-2 text-caption"><span className="break-all">{item.url ?? item.id}</span><Button variant="ghost" size="sm" onClick={() => patch({ evidence: draft.evidence.filter((_, i) => i !== index) })}>{t(($) => $.management.remove)}</Button></div>)}</div>
       <label className="flex items-center gap-2 text-caption"><Checkbox checked={draft.include_statistics} onCheckedChange={(checked) => patch({ include_statistics: checked === true })} />{t(($) => $.management.include_statistics)}</label>
-      {draft.operation === "correct" && <label className="block space-y-1 text-caption">{t(($) => $.management.correction_reason)}<Textarea value={draft.correction_reason ?? ""} onChange={(event) => patch({ correction_reason: event.target.value })} /></label>}
+      {draft.operation === "correct" && <label className="block space-y-1 text-caption"><span className="block" data-required="true">{t(($) => $.management.correction_reason)}</span><Textarea required value={draft.correction_reason ?? ""} onChange={(event) => patch({ correction_reason: event.target.value })} /></label>}
     </> : preview.data && <div className="space-y-3 text-caption"><h3 className="font-medium">{t(($) => $.management.preview)}</h3><div className="whitespace-pre-wrap break-words">{preview.data.draft.body}</div>
       {preview.data.draft.acceptance && <p>{preview.data.draft.acceptance.scope} · {t(($) => $.management.description_version, { revision: preview.data.description_revision })}</p>}
       <p className="font-medium">{t(($) => $.management.recipients)}</p>{preview.data.recipients.length ? <ul>{preview.data.recipients.map((member) => <li key={member.id}><HistoricalName member={member} /></li>)}</ul> : <p>{t(($) => $.management.no_recipients)}</p>}

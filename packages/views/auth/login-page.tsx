@@ -481,7 +481,7 @@ function LegacyLoginPage({
           )}
           <form id="login-form" onSubmit={handleSendCode} className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="login-email">{t(($) => $.common.email)}</Label>
+              <Label htmlFor="login-email" required>{t(($) => $.common.email)}</Label>
               <Input
                 id="login-email"
                 type="email"
@@ -490,10 +490,12 @@ function LegacyLoginPage({
                 onChange={(e) => setEmail(e.target.value)}
                 autoFocus
                 required
+                aria-invalid={error ? true : undefined}
+                aria-describedby={error ? "login-email-error" : undefined}
               />
             </div>
             {error && (
-              <p className="text-body text-destructive">{error}</p>
+              <p id="login-email-error" role="alert" className="text-body text-destructive">{error}</p>
             )}
           </form>
         </CardContent>
@@ -503,7 +505,7 @@ function LegacyLoginPage({
             form="login-form"
             className="w-full"
             size="lg"
-            disabled={!email || loading}
+            disabled={!email.trim() || loading}
           >
             {loading
               ? t(($) => $.signin.sending)

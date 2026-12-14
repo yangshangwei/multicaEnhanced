@@ -112,6 +112,8 @@ export type SettingsControlSize = keyof typeof SETTINGS_CONTROL_WIDTHS;
 
 export function SettingsRow({
   label,
+  htmlFor,
+  required,
   description,
   children,
   className,
@@ -119,6 +121,8 @@ export function SettingsRow({
   align = "center",
 }: {
   label: ReactNode;
+  htmlFor?: string;
+  required?: boolean;
   description?: ReactNode;
   children: ReactNode;
   className?: string;
@@ -126,6 +130,7 @@ export function SettingsRow({
   size?: SettingsControlSize;
   align?: "center" | "start";
 }) {
+  const LabelTag = htmlFor ? "label" : "div";
   return (
     <div
       className={cn(
@@ -135,7 +140,13 @@ export function SettingsRow({
       )}
     >
       <div className="min-w-0 flex-1">
-        <div className="text-body font-medium">{label}</div>
+        <LabelTag
+          {...(htmlFor ? { htmlFor } : {})}
+          data-required={required ? "true" : undefined}
+          className="block text-body font-medium"
+        >
+          {label}
+        </LabelTag>
         {description ? (
           <div className="mt-0.5 text-caption leading-5 text-muted-foreground">
             {description}

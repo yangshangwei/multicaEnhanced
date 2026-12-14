@@ -580,6 +580,7 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
               <TitleEditor
                 ref={titleEditorRef}
                 autoFocus={isCreate}
+                aria-required
                 defaultValue={initial.title}
                 placeholder={t(($) => $.dialog.title_placeholder)}
                 className="text-display-sm font-semibold tracking-tight"

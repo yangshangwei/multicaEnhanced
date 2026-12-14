@@ -82,7 +82,10 @@ function MemoryControls({ scope, issueId, detail, refreshing }: ControlsProps) {
     {detail && versions.hasNextPage && <Button type="button" variant="outline" className="pointer-coarse:min-h-11" disabled={busy || versions.isFetching} onClick={() => void versions.fetchNextPage()}>{t(($) => $.collaboration.memory.more)}</Button>}
     {canPurge && selectedItem && !input && <form className="space-y-3 rounded-md border border-destructive/40 p-3" onSubmit={event => { event.preventDefault(); confirm(); }}>
       <h3 className="text-body font-medium">{t(($) => $.collaboration.memory.confirmTitle, { version: selectedItem.version })}</h3><p className="text-caption text-muted-foreground">{t(($) => $.collaboration.memory.confirmNotice)}</p>
-      <Textarea aria-label={t(($) => $.collaboration.memory.reason)} aria-invalid={reasonError || undefined} aria-describedby={reasonError ? feedbackId : undefined} value={reason} disabled={locked} onChange={event => { setReason(event.target.value); setFeedback(null); }} className="min-h-20" />
+      <div className="space-y-1.5">
+        <label htmlFor={`${feedbackId}-reason`} data-required="true" className="block text-caption font-medium">{t(($) => $.collaboration.memory.reason)}</label>
+        <Textarea id={`${feedbackId}-reason`} required aria-invalid={reasonError || undefined} aria-describedby={reasonError ? feedbackId : undefined} value={reason} disabled={locked} onChange={event => { setReason(event.target.value); setFeedback(null); }} className="min-h-20" />
+      </div>
       <div className="flex flex-wrap gap-2"><Button type="submit" variant="destructive" className="pointer-coarse:min-h-11" disabled={locked || reason.trim() === ""}>{t(($) => $.collaboration.memory.confirm)}</Button><Button type="button" variant="ghost" className="pointer-coarse:min-h-11" disabled={busy} onClick={close}>{t(($) => $.collaboration.memory.cancel)}</Button></div>
     </form>}
     {input && <div className="space-y-3">

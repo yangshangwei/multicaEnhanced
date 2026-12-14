@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { personalWorkMaterialSelection, personalWorkMaterialsOptions, previewPersonalWorkMaterials,
   type CollaborationIssue, type CollaborationScope, type PersonalWorkMaterialSelection, type PersonalWorkSourceRef } from "@multica/core/collaboration";
@@ -15,6 +15,7 @@ export function PersonalWorkMaterials({ scope, issue, description, sources, obse
   onConfirm: (description: string, sources: PersonalWorkSourceRef[], observedVersions: string[]) => void; onCancel: () => void;
 }) {
   const { t } = useT("collaboration");
+  const consentHintId = useId();
   const client = useQueryClient();
   const [selected, setSelected] = useState<PersonalWorkMaterialSelection[]>(() => personalWorkMaterialSelection(issue.id, sources));
   const [mode, setMode] = useState<"append" | "replace">("append");
@@ -28,7 +29,7 @@ export function PersonalWorkMaterials({ scope, issue, description, sources, obse
   const conflicting = retained.some((source) => materials?.some((item) => item.reference.kind === source.kind &&
     (source.kind === "memory" || item.reference.kind === "comment" && item.reference.comment_id === source.comment_id)));
   return <section className="min-w-0 space-y-3.5 rounded-lg border border-border bg-muted/35 p-3.5" aria-label={t(($) => $.personalWork.materials)}>
-    <KnowledgeSourcePicker scope={scope} issue={issue} selected={selected} disabled={disabled} onChange={(next) => {
+    <KnowledgeSourcePicker scope={scope} issue={issue} required selected={selected} disabled={disabled} onChange={(next) => {
       setAccepted(null); setSelected(next.filter((source): source is PersonalWorkMaterialSelection => source.kind === "memory" || source.kind === "comment"));
     }} />
     {query.isFetching && <p role="status" className="text-caption text-muted-foreground">{t(($) => $.personalWork.materialsLoading)}</p>}
@@ -44,9 +45,10 @@ export function PersonalWorkMaterials({ scope, issue, description, sources, obse
     {materials && <><p className="text-label font-medium text-foreground">{t(($) => $.personalWork.finalText)}</p>
       <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-background p-2.5 font-sans text-body text-foreground [overflow-wrap:anywhere]">{finalText}</pre>
       {hasNewer && <p role="status" className="text-caption text-warning-foreground">{t(($) => $.personalWork.newerSource)}</p>}
-      <label className="flex cursor-pointer items-start gap-2 text-body text-foreground"><Checkbox className="mt-0.5" checked={accepted === identity} disabled={disabled || query.isFetching} onCheckedChange={(checked) => setAccepted(checked ? identity : null)} /><span>{t(($) => $.personalWork.copyConsent)}</span></label>
+      <label className="flex cursor-pointer items-start gap-2 text-body text-foreground"><Checkbox className="mt-0.5" aria-required="true" checked={accepted === identity} disabled={disabled || query.isFetching} onCheckedChange={(checked) => setAccepted(checked ? identity : null)} /><span>{t(($) => $.personalWork.copyConsent)}</span></label>
+      {accepted !== identity && <p id={consentHintId} className="text-caption text-muted-foreground">{t(($) => $.personalWork.copyConsentRequired)}</p>}
     </>}
-    <div className="flex flex-wrap gap-2"><Button type="button" size="sm" disabled={disabled || conflicting || !materials?.length || query.isFetching || accepted !== identity || retained.length + (materials?.length ?? 0) > 32} onClick={() => {
+    <div className="flex flex-wrap gap-2"><Button type="button" size="sm" aria-describedby={materials?.length && accepted !== identity ? consentHintId : undefined} disabled={disabled || conflicting || !materials?.length || query.isFetching || accepted !== identity || retained.length + (materials?.length ?? 0) > 32} onClick={() => {
       if (materials?.length && !conflicting && !query.isError && !query.isFetching && accepted === identity) onConfirm(finalText, [...retained, ...materials.map((item) => item.reference)],
         [...retained.map((source) => observedVersions[sources.indexOf(source)] ?? source.version), ...materials.map((item) => item.latestVersion)]);
     }}>{t(($) => $.personalWork.copyMaterials)}</Button>

@@ -318,6 +318,7 @@ export function TriageCreateDialog({
           <div className="space-y-1.5">
             <label
               id="triage-create-title-label"
+              data-required="true"
               className="block text-caption font-medium text-muted-foreground"
             >
               {t(($) => $.title_field)}{" "}
@@ -444,6 +445,11 @@ export function TriageCreateDialog({
           </Button>
           <Button
             className={TRIAGE_CONTROL}
+            aria-describedby={
+              !title.trim() && fieldErrors.title
+                ? "triage-create-title-error"
+                : undefined
+            }
             disabled={mutation.isPending || uploading || !title.trim()}
             onClick={() => void submit()}
           >

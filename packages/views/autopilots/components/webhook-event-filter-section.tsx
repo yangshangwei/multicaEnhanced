@@ -105,6 +105,9 @@ export function WebhookEventFilterSection({
       <div className="flex gap-2">
         <input
           type="text"
+          required
+          aria-required="true"
+          aria-label={t(($) => $.dialog.event_filter_event_placeholder)}
           value={newEvent}
           onChange={(e) => setNewEvent(e.target.value)}
           onKeyDown={(e) => {
@@ -118,6 +121,7 @@ export function WebhookEventFilterSection({
         />
         <input
           type="text"
+          aria-label={t(($) => $.dialog.event_filter_actions_placeholder)}
           value={newActions}
           onChange={(e) => setNewActions(e.target.value)}
           onKeyDown={(e) => {

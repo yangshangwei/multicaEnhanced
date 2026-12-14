@@ -138,12 +138,12 @@ export function UseSquadForProjectDialog({ template, onClose }: {
             <p className="text-body text-muted-foreground">{t(($) => $.use_for_project.no_projects)}</p>
           ) : (
             <div className="space-y-2">
-              <Label htmlFor="use-squad-project">{t(($) => $.use_for_project.project_label)}</Label>
+              <Label htmlFor="use-squad-project" required>{t(($) => $.use_for_project.project_label)}</Label>
               <ProjectPicker
                 projectId={project?.id ?? null}
                 disabled={configure.isPending}
                 onUpdate={({ project_id }) => { setProjectId(project_id ?? null); setRuntimeId(null); setError(false); }}
-                triggerRender={<Button id="use-squad-project" type="button" variant="outline" className="max-w-full justify-start" aria-label={t(($) => $.use_for_project.project_label)} />}
+                triggerRender={<Button id="use-squad-project" type="button" variant="outline" className="max-w-full justify-start" aria-label={t(($) => $.use_for_project.project_label)} aria-required="true" />}
               />
             </div>
           )}

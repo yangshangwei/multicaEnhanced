@@ -51,6 +51,7 @@ export function AccessPicker({
   onReadyChange,
   onChange,
   hideFooter = false,
+  requireExplicitSelection = false,
 }: {
   permissionMode: AgentPermissionMode;
   invocationTargets: AgentInvocationTarget[] | undefined;
@@ -69,6 +70,8 @@ export function AccessPicker({
   /** When true, suppress the bottom Save footer — the parent dialog owns
    *  the apply trigger (e.g. the bulk "Set access scope" dialog). */
   hideFooter?: boolean;
+  /** When true, start with no visually checked scope until the user explicitly picks one. */
+  requireExplicitSelection?: boolean;
 }) {
   const { t } = useT("agents");
   const { t: tc } = useT("common");
@@ -243,7 +246,7 @@ export function AccessPicker({
           icon={Lock}
           title={t(($) => $.access.private_title)}
           description={t(($) => $.access.private_desc)}
-          selected={draftScope === "private"}
+          selected={(!requireExplicitSelection || hasInteracted) && draftScope === "private"}
           onSelect={() => selectDraftScope("private")}
         />
         <AccessChoice
@@ -252,7 +255,7 @@ export function AccessPicker({
           icon={Globe}
           title={t(($) => $.access.workspace_title)}
           description={t(($) => $.access.workspace_desc)}
-          selected={draftScope === "workspace"}
+          selected={(!requireExplicitSelection || hasInteracted) && draftScope === "workspace"}
           onSelect={() => selectDraftScope("workspace")}
         />
         <AccessChoice
@@ -261,12 +264,12 @@ export function AccessPicker({
           icon={Users}
           title={t(($) => $.access.members_title)}
           description={t(($) => $.access.members_desc)}
-          selected={draftScope === "members"}
+          selected={(!requireExplicitSelection || hasInteracted) && draftScope === "members"}
           onSelect={() => selectDraftScope("members")}
         />
       </div>
 
-      {draftScope === "members" ? (
+      {(!requireExplicitSelection || hasInteracted) && draftScope === "members" ? (
         <div className="border-t border-surface-border bg-muted/20 px-4 py-5 sm:px-6">
           <div>
             {editableMembers.length === 0 ? (

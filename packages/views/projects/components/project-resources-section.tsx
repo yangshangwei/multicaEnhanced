@@ -842,6 +842,11 @@ function CustomRepoForm({
     <form onSubmit={handle} className="flex items-center gap-1.5 pt-1 border-t">
       <input
         type="text"
+        required
+        aria-label={t(($) => $.resources.url_placeholder, {
+          https: provider.httpsExample,
+          ssh: provider.sshExample,
+        })}
         value={url}
         onChange={(e) => setUrl(e.target.value)}
         placeholder={t(($) => $.resources.url_placeholder, {

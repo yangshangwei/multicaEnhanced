@@ -142,8 +142,8 @@ export function CollaborationCreationPanel({ scope, sourceWorkspaceId, initialIt
     <div className={constrained ? "flex shrink-0 items-start gap-2 px-5 pb-3 pt-3" : undefined}>
       <div className={constrained ? "flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-1.5 text-caption max-sm:min-h-11 pointer-coarse:min-h-11" : "space-y-2"}>
         {sources.data && <>
-          <label htmlFor={selectId} className={constrained ? "sr-only" : "block text-body font-medium"}>{t(($) => $.creation.source)}</label>
-          <select ref={sourceSelect} data-creation-source-empty={!sourceId ? "" : undefined} id={selectId} value={sourceId} disabled={sourceLocked} onChange={(event) => { if (!sourceLocked) setSelection(event.target.value); }}
+          <label htmlFor={selectId} data-required={!constrained ? "true" : undefined} className={constrained ? "sr-only" : "block text-body font-medium"}>{t(($) => $.creation.source)}</label>
+          <select ref={sourceSelect} required data-creation-source-empty={!sourceId ? "" : undefined} id={selectId} value={sourceId} disabled={sourceLocked} onChange={(event) => { if (!sourceLocked) setSelection(event.target.value); }}
             className={`min-w-0 rounded-md bg-background text-body focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${constrained ? "min-h-8 min-w-32 max-w-full flex-1 basis-32 py-1 pr-1 text-caption sm:max-w-64 pointer-coarse:min-h-11" : "min-h-11 w-full border border-input px-3"}`}>
             <option value="">{t(($) => $.creation.chooseSource)}</option>{sources.data.sources.map((source) => <option key={source.id} value={source.id}>{source.name}</option>)}
           </select>
