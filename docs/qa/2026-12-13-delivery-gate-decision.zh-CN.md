@@ -62,13 +62,12 @@
 
 截至 2026 年 12 月 14 日，在基线 `1535e319eca2be428b015652340282c6f32f5459` 上已完成全部既定 10 个阶段的端到端修复与门禁验证（明细见[修复进度](2026-12-13-repair-progress.md)与[579 项逐项台账](2026-12-13-repair-cases.csv)）：
 
-1. **579 项回归矩阵（192 份独立报告汇总）**：
+1. **579 项回归矩阵（194 份独立报告汇总）**：
    - 原 59 项失败：**59 / 59 全部修复并通过，且全部 59 项连续通过 ≥ 3 轮**（含 7 项产品缺陷修复与对应单测补强，其余为测试脚本/夹具契约漂移或时序竞态修复）。
    - 原 454 项通过：**454 / 454 全部实测通过，0 新增回归**。
    - 近期新增功能专项：**21 / 21 全部实测通过**（含 `desktop-ai-assist-center` 故障切换/熔断恢复，耗时 6.2s）。
-   - 原 66 项跳过：**58 / 66 补齐条件实测通过**；剩余 **8 项**按规则不越权执行：
-     - `e2e/collaboration-conversion-compatibility.spec.ts`（2 项）：要求旧版本 `1a97d18fd661001a9ef2cfffb0b33df922994456` 与新候选均为独立干净的已提交源码，待授权提交后验证。
-     - `e2e/collaboration-recovery-extras.spec.ts`（6 项）：要求额外授权的 PAY-241 S3 managed 密码部署分配，未越权模拟。
+   - 原 66 项跳过：**60 / 66 补齐条件实测通过**（含 2026-12-14 补跑通过的 2 项跨版本兼容性测试 `e2e/collaboration-conversion-compatibility.spec.ts`：双干净 worktree 基线 `1a97d18fd661001a9ef2cfffb0b33df922994456` vs 候选 `aa01ae3498d3d29945edd876254ae917cae2bbed`，`new-client-old-server` 4.2s 通过、`old-client-new-server` 4.2s 通过，证据位于 `.artifacts/repair-1213/auth-private/runs/compat-{new-client-old-server,old-client-new-server}-20261214/report.json`）；剩余 **6 项**按规则待单独授权验收：
+     - `e2e/collaboration-recovery-extras.spec.ts`（6 项）：要求额外授权的 PAY-241 S3 managed password 部署分配，未越权模拟。
 2. **代码质量与静态/单元/竞态门禁**：
    - `pnpm lint`、`pnpm typecheck`、`pnpm knip`、60 个变更/新增 E2E 文件严格 `tsc --noEmit`、`go vet ./...`、`git diff --check` 全部 0 错误通过（`.artifacts/repair-1213/gates/20261214-final/`）。
    - `pnpm test` 全绿（1,242 个文件 / 16,009 项测试通过）。
@@ -76,4 +75,4 @@
    - 完整 `make check`（`.artifacts/repair-1213/runs/check1214-final-v3-1797228617/run.log`）：`[1/6]`–`[5/6]` 全绿，`[6/6]` Playwright 431 / 432 通过（此前 8 项失败全绿），仅 1 项 `e2e/global-scope-navigation.spec.ts` Desktop 紧凑抽屉在长跑中偶发 15s 过渡超时，紧接 3 轮连续独立复测均在 16s 稳定通过（`runs/s8-global-check-r1..r3-*`）。
 3. **分层发布决策**：
    - **本地代码修复与自动化回归门禁**：**已达标（建议在正式提交后、合入主分支前由 CI 或单轮 `make check` 复核一次单次 exit 0 绿灯）**。
-   - **生产切版发布（`v0.9.7`）**：**仍维持暂缓直接切版**——需先完成本次修复代码评审与提交，补跑 `collaboration-conversion-compatibility`（2 项）及经授权的 PAY-241 S3 `collaboration-recovery-extras`（6 项），并按上文单项目试点检查表完成真实 Git 平台 Webhook、真实模型/收费智能体与 72 小时试点观察后再放行切版。
+   - **生产切版发布（`v0.9.7`）**：**仍维持暂缓直接切版**——本次修复与 2 项跨版本兼容性补测已闭环（573 / 579 实测通过），仍需完成 PR CI 复核合入、经授权的 PAY-241 S3 `collaboration-recovery-extras`（6 项），并按上文单项目试点检查表完成真实 Git 平台 Webhook、真实模型/收费智能体与 72 小时试点观察后再放行切版。
