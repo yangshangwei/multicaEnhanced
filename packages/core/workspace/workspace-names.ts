@@ -4,7 +4,7 @@ export const WORKSPACE_NAME_SERIES = [
 
 export type WorkspaceNameSeries = (typeof WORKSPACE_NAME_SERIES)[number];
 export type WorkspaceNameSelection = WorkspaceNameSeries | "all";
-export const DEFAULT_WORKSPACE_NAME_SERIES: WorkspaceNameSeries = "workshop";
+export const DEFAULT_WORKSPACE_NAME_SERIES: WorkspaceNameSelection = "all";
 
 export interface WorkspaceName {
   id: string;
