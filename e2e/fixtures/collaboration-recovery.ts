@@ -10,6 +10,7 @@ import { CollaborationActivitySchema, CollaborationCommentReceiptSchema, Collabo
   type CollaborationComment, type CollaborationComments, type CollaborationIssue } from "@multica/core/collaboration";
 import { seedOfflineHandoff, selectHandoffRecipient, type HandoffActor, type OfflineHandoffFixture } from "./collaboration-offline-handoff";
 import { deepLink, nativeScreenshot, openDesktop, type NativeHarness } from "./collaboration-native";
+import { issueDetailButton } from "./issue-detail";
 import { revealCollaborationDisclosure, revealLoadedCollaborationThreads } from "./collaboration-disclosures";
 import { revealCollaborationEditingAction } from "./collaboration-editing";
 
@@ -259,7 +260,17 @@ async function observeSession(session: RecoverySession) {
         session.pages.push({ at: now(), cursor: url.searchParams.get("cursor"), limit: Number(url.searchParams.get("limit")),
           max_bytes: Number(url.searchParams.get("max_bytes")), status: response.status(), response_bytes: bytes.length,
           page: CollaborationCommentsSchema.parse(JSON.parse(bytes.toString())) });
-      } catch (error) { session.read_errors.push(error instanceof Error ? error.name : "comment_page_read_error"); }
+      } catch (error) {
+        let failure = response.request().failure()?.errorText ?? null;
+        if (!failure) {
+          try {
+            await page.waitForEvent("requestfailed", { predicate: (request) => request === response.request(), timeout: 1_000 });
+            failure = response.request().failure()?.errorText ?? null;
+          } catch { /* Keep unconfirmed aborts fatal. */ }
+        }
+        if (failure === "net::ERR_ABORTED") return;
+        session.read_errors.push(error instanceof Error ? error.name : "comment_page_read_error");
+      }
     })();
     session.pendingReads.add(pending);
     void pending.finally(() => session.pendingReads.delete(pending));
@@ -732,7 +743,7 @@ async function ordinaryUIUpdate(session: RecoverySession, child: OrdinaryIssue, 
     await expect(list).toBeVisible();
     select = list.getByRole("option", { name: "Medium", exact: true });
   } else {
-    await page.getByRole("button", { name: "Unassigned", exact: true }).click();
+    await issueDetailButton(page, "Unassigned").click();
     const popup = page.locator('[data-slot="popover-content"]').filter({ has: page.getByRole("textbox", { name: "Filter options", exact: true }) });
     await expect(popup).toBeVisible();
     await popup.getByRole("textbox", { name: "Filter options", exact: true }).fill(session.actor.name);

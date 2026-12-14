@@ -185,10 +185,13 @@ test("every main menu exposes the same contextual topic from its title and accou
       ["usage?tab=errors", "usage"], ["settings?tab=preferences", "settings"],
       ["/account?view=current", "collaboration"],
       ["/account?view=participating", "collaboration"],
-      ["/account?view=notifications&filter=all", "collaboration-notifications"],
+      ["/account?view=notifications&filter=all", "inbox"],
     ] as const;
     for (const [route, id] of cases) {
       await page.goto(route.startsWith("/") ? route : `/${workspace.slug}/${route}`);
+      if (route === "/account?view=notifications&filter=all") {
+        await expect(page).toHaveURL("/account?view=inbox&source=collaboration&filter=all");
+      }
       const entry = page.getByRole("button", { name: /^About / });
       await expect(entry).toHaveCount(1);
       await entry.click();

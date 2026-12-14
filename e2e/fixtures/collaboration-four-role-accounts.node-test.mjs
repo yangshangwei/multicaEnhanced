@@ -29,6 +29,7 @@ function fixture(context, registrationReply = () => null) {
   const credentialsPath = join(directory, "accounts.private.json");
   const readCredentials = () => JSON.parse(fs.readFileSync(credentialsPath, "utf8"));
   const registrations = [], logins = [];
+  let workspace;
   const fetch = async (url, init) => {
     const path = new URL(url).pathname;
     const body = init?.body ? JSON.parse(init.body) : null;
@@ -51,8 +52,12 @@ function fixture(context, registrationReply = () => null) {
       assert(Object.values(readCredentials().accounts).some(account => account.username === username), "credentials must be saved before onboarding");
       return globalThis.Response.json({});
     }
+    if (path === "/api/workspaces" && init?.method === "POST") {
+      workspace = { id: "source", ...body };
+      return globalThis.Response.json(workspace, { status: 201 });
+    }
     if (path === "/api/workspaces") return globalThis.Response.json(
-      /^qa1201(product|project)/.test(username) ? [{ id: "source", slug: "four-role-acceptance-20261201" }] : [],
+      workspace && /^qa1201(product|project)/.test(username) ? [workspace] : [],
     );
     assert.fail(`Unexpected request: ${path}`);
   };
@@ -75,6 +80,7 @@ test("available default names are retained without registration retries", async 
   const f = fixture(context);
   await f.prepare();
   assert.deepEqual(f.registrations.map(account => account.username), ["qa1201product", "qa1201dev", "qa1201project", "qa1201test"]);
+  assert.match(f.readManifest().workspace.slug, /^four-role-acceptance-[a-f0-9]{12}$/);
 });
 
 test("taken names get independent valid suffixes, are saved immediately and reused on rerun", async context => {

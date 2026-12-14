@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join as joinPath } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { InboxItemListSchema } from "../packages/core/api/schemas";
+import { inboxPath } from "../packages/core/paths/account";
 import {
   authenticate, callJSON, join, test, type Actor, type Issue,
 } from "./fixtures/core-journeys";
@@ -36,7 +37,8 @@ test("Inbox pins persist, share menu actions, preserve reading and recover failu
   await page.setViewportSize({ width: 1440, height: 900 });
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(`/${owner.workspace.slug}/inbox`);
+  const workspaceInbox = inboxPath({ source: "workspace", workspaceId: owner.workspace.id });
+  await page.goto(workspaceInbox);
   await row(page, reading).getByRole("button", { name: reading.title, exact: true }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get("issue")).toBe(reading.id);
   const selectedURL = page.url();
@@ -57,7 +59,7 @@ test("Inbox pins persist, share menu actions, preserve reading and recover failu
   const second = await secondContext.newPage();
   await authenticate(second, owner);
   try {
-    await second.goto(`/${owner.workspace.slug}/inbox`);
+    await second.goto(workspaceInbox);
     await expect(row(second, target).getByRole("button", { name: "Unpin", exact: true, includeHidden: true })).toBeAttached();
     await page.reload();
     await expect(row(page, target).getByRole("button", { name: "Unpin", exact: true, includeHidden: true })).toBeAttached();
@@ -184,7 +186,7 @@ test("Long Inbox keeps virtualized pin focus and keyboard navigation", async ({ 
   const newest = issues.at(-1)!;
   await authenticate(page, owner);
   await page.setViewportSize({ width: 1440, height: 700 });
-  await page.goto(`/${owner.workspace.slug}/inbox`);
+  await page.goto(inboxPath({ source: "workspace", workspaceId: owner.workspace.id }));
   const list = page.getByRole("list", { name: "Inbox", exact: true });
   await row(page, newest).getByRole("button", { name: newest.title, exact: true }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get("issue")).toBe(newest.id);

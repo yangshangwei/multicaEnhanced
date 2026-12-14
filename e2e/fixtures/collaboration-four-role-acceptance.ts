@@ -137,7 +137,10 @@ export async function prepareFourRoleActors(): Promise<FourRoleActors> {
   }
   const manifestPath = join(fourRoleDirectory(), "manifest.json");
   const previous = existsSync(manifestPath) ? readFourRoleManifest() : null;
-  const source = previous?.workspace ?? await actors.product.client.ensureWorkspace("四角色协作验收", "four-role-acceptance-20261201");
+  const source = previous?.workspace ?? await actors.product.client.ensureWorkspace(
+    "四角色协作验收",
+    `four-role-acceptance-${randomUUID().replaceAll("-", "").slice(0, 12)}`,
+  );
   actors.product.client.setWorkspaceId(source.id);
   actors.product.client.setWorkspaceSlug(source.slug);
   const memberships = await actors.project.client.getWorkspaces();

@@ -119,11 +119,17 @@ test('recommendations require a click, adoption stays explicit, and changed text
 test('actual Electron renderer adopts suggestions without running a daemon',async({},info)=>{
  test.skip(!provider||!process.env.CHANGELOG_ELECTRON_RENDERER_URL||!process.env.CHANGELOG_E2E_API_URL,'Requires isolated desktop renderer and provider');
  const f=await fixture();const root=resolve(import.meta.dirname,'..');const profile=mkdtempSync(join(tmpdir(),'multica-creator-phase2-'));
- const app=await electron.launch({executablePath:join(root,'apps/desktop/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'),args:[join(root,'e2e/fixtures/changelog-electron.cjs')],env:{...process.env,CHANGELOG_ELECTRON_PROFILE:profile,CHANGELOG_ELECTRON_SYSTEM_LOCALE:'en-US'}});
+ const app=await electron.launch({executablePath:join(root,'apps/desktop/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'),args:['--use-mock-keychain',join(root,'e2e/fixtures/desktop-ai-assist-electron.mjs')],env:{...process.env,CHANGELOG_ELECTRON_PROFILE:profile,CHANGELOG_ELECTRON_SYSTEM_LOCALE:'en-US'}});
  try {
-  const page=await app.firstWindow();await authenticate(page,f.api.getToken()!);await page.reload({waitUntil:'domcontentloaded'});
-  const ui=await open(page);await ui.editor.fill('Diagnose refund failures and verify fixes.');await page.waitForTimeout(200);
-  await ui.dialog.getByRole('button',{name:'Suggest an agent',exact:true}).click();await expect(ui.dialog.getByRole('button',{name:`Use ${f.diagnostic.name}`,exact:true})).toBeVisible();
+  const page=await app.firstWindow();
+  await page.waitForURL(new URL(process.env.CHANGELOG_ELECTRON_RENDERER_URL!).href,{waitUntil:'domcontentloaded'});
+  await authenticate(page,f.api.getToken()!);await page.reload({waitUntil:'domcontentloaded'});
+  const ui=await open(page);await ui.editor.fill('Diagnose refund failures and verify fixes.');
+  await expect(ui.editor).toHaveText('Diagnose refund failures and verify fixes.');
+  const response=page.waitForResponse(result=>new URL(result.url()).pathname===actorPath&&result.request().method()==='POST');
+  await ui.dialog.getByRole('button',{name:'Suggest an agent',exact:true}).click();
+  expect((await response).status()).toBe(200);
+  await expect(ui.dialog.getByRole('button',{name:`Use ${f.diagnostic.name}`,exact:true})).toBeVisible();
   await page.screenshot({path:info.outputPath('recommendations-electron.png'),animations:'disabled'});
   await ui.dialog.getByRole('button',{name:`Use ${f.diagnostic.name}`,exact:true}).click();await expect(ui.creator).toContainText(f.diagnostic.name);
   const services=await app.evaluate(()=> (globalThis as unknown as {changelogAcceptance:{daemonStarts:number}}).changelogAcceptance);

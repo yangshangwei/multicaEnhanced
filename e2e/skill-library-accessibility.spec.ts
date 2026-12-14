@@ -1,6 +1,6 @@
 import { test, expect as baseExpect, type Page, type TestInfo } from "@playwright/test";
-import { readFile } from "node:fs/promises";
 import { TestApiClient } from "./fixtures";
+import catalog from "../packages/views/locales/zh-Hans/skills.json" with { type: "json" };
 
 const expect = baseExpect.configure({ timeout: 20_000 });
 
@@ -25,21 +25,23 @@ test("skill library supports keyboard selection, filter recovery and compact lay
   try {
     await api.markUserOnboarded();
     await api.requestJSON("/api/me", { method: "PATCH", body: { language: "zh-Hans" } });
-    const catalog = JSON.parse(await readFile(new URL("../packages/views/locales/zh-Hans/skills.json", import.meta.url), "utf8"));
+    const longTitle = "发布后与 Canary 验证";
     const definitions = [
       ["multica-code-review", "quality"],
       ["multica-security-review", "quality"],
-      ["multica-rollout-and-canary-verification", "operations"],
+      [longTitle, "operations"],
       ["multica-architecture-decision-record", "design"],
       ["multica-requirement-clarification", "research"],
       ["multica-documentation-change", "writing"],
-    ];
+    ] as const;
     const skills: { id: string; name: string; description: string }[] = [];
     for (const [name, category] of definitions) {
-      const copy = catalog.builtin_role_skills[name!];
+      const description = name === longTitle
+        ? "检查发布后的关键路径，对比 Canary 与稳定版本的错误率和延迟，记录回滚条件。"
+        : catalog.builtin_role_skills[name].description;
       skills.push(await api.requestJSON("/api/skills", { method: "POST", body: {
-        name, description: copy.description, content: `# ${name}\n\n${copy.description}\n`,
-        config: { presentation: { category }, origin: { type: "builtin_role_skill", name, version: 1 } },
+        name, description, content: `# ${name}\n\n${description}\n`,
+        config: { presentation: { category }, ...(name === longTitle ? {} : { origin: { type: "builtin_role_skill", name, version: 1 } }) },
       } }));
     }
     for (const name of ["上线验证", "回滚方案", "关键路径"]) {
@@ -154,7 +156,7 @@ test("skill library supports keyboard selection, filter recovery and compact lay
       await page.getByRole("button", { name: "清空搜索", exact: true }).click();
       await expect(search).toBeFocused();
       expect(await page.evaluate(() => Math.max(document.body.scrollWidth, document.documentElement.scrollWidth) <= innerWidth)).toBe(true);
-      const longCard = cards.filter({ has: page.getByRole("link", { name: "发布后与 Canary 验证", exact: true }) });
+      const longCard = cards.filter({ has: page.getByRole("link", { name: longTitle, exact: true }) });
       await longCard.scrollIntoViewIfNeeded();
       expect(await longCard.evaluate((element) => element.scrollHeight <= element.clientHeight)).toBe(true);
       await cards.first().scrollIntoViewIfNeeded();

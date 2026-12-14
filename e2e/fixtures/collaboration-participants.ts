@@ -15,6 +15,7 @@ interface Retained {
   roster?: { id: string; title: string };
   sessions?: Record<string, Awaited<ReturnType<BrowserContext["storageState"]>>>;
 }
+const authenticatedClients = new Map<string, { client: TestApiClient; userId: string }>();
 export type ParticipantsFixture = Awaited<ReturnType<typeof participantsFixture>>;
 export type Locale = "en" | "zh-Hans";
 export const issuePath = (id: string) => `/api/collaboration/issues/${id}`;
@@ -25,6 +26,19 @@ export function participantsDirectory() {
 }
 function save(path: string, value: unknown) {
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 }); chmodSync(path, 0o600);
+}
+async function authenticatedClient(apiUrl: string, database: string, account: Account) {
+  const key = `${apiUrl}:${database}:${account.username}`;
+  const retained = authenticatedClients.get(key);
+  if (retained) {
+    expect(retained.userId).toBe(account.id);
+    return retained.client;
+  }
+  const client = new TestApiClient();
+  const user = await client.loginPassword(account.username, account.password);
+  expect(user.id).toBe(account.id);
+  authenticatedClients.set(key, { client, userId: user.id });
+  return client;
 }
 export async function participantsFixture() {
   const { apiUrl } = offlineHandoffEnvironment();
@@ -44,11 +58,11 @@ export async function participantsFixture() {
     saved.accounts.push({ id: user.id, username, password, name });
     save(file, saved);
   }
-  const client = new TestApiClient(); const owner = saved.accounts[0]!;
-  expect((await client.loginPassword(owner.username, owner.password)).id).toBe(owner.id);
+  const owner = saved.accounts[0]!;
+  const client = await authenticatedClient(apiUrl, database, owner);
   if (!saved.workspace) { saved.workspace = await client.ensureWorkspace("Participants A acceptance", `participants-${owner.username}`); save(file, saved); }
-  const member = saved.accounts[1]!; const memberClient = new TestApiClient();
-  await memberClient.loginPassword(member.username, member.password);
+  const member = saved.accounts[1]!;
+  const memberClient = await authenticatedClient(apiUrl, database, member);
   if (!(await memberClient.getWorkspaces()).some(workspace => workspace.id === saved.workspace!.id)) {
     const link = await client.requestJSON<{ code: string }>(`/api/workspaces/${saved.workspace.id}/share-links`, { method: "POST", body: { role: "member", expires_in: 1, max_uses: 1 } });
     await memberClient.requestJSON("/api/share-links/join", { method: "POST", body: { code: link.code } });

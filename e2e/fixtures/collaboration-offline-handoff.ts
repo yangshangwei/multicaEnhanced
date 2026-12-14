@@ -3,7 +3,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import type { CollaborationIssue, CollaborationWorkbench, CollaborationOperation } from "@multica/core/collaboration";
 import { TestApiClient } from "../fixtures";
 import { revealCollaborationDisclosure } from "./collaboration-disclosures";
-import { collaborationMessagesTab, openCollaborationNotifications, notificationPath, notificationRow } from "./collaboration-notifications";
+import { collaborationMessagesTab, notificationGroup, notificationPath, openCollaborationNotifications, openNotificationTarget } from "./collaboration-notifications";
 
 interface Notification {
   id: string; issue_id: string; event_seq: string; kind: string; issue_title: string | null;
@@ -172,28 +172,57 @@ export async function uiWorkflow(session: HandoffSession, fixture: OfflineHandof
   return { request_id: key, body, receipt, original_key_replay: replay, current_issue: beforeReplay };
 }
 
-async function archiveTransfer(session: HandoffSession, fixture: OfflineHandoffFixture, notification: Notification) {
-  const page = session.page;
-  await openCollaborationNotifications(page, "all");
-  const row = notificationRow(page, notification.id);
-  await expect(row).toHaveCount(1);
-  await expect(row.getByText("Transferred", { exact: true })).toBeVisible();
-  const link = row.getByRole("link", { name: fixture.title, exact: true });
-  const href = await link.getAttribute("href");
-  if (!href) throw new Error("The transfer notification has no page destination");
-  const destination = new URL(href, fixture.apiUrl);
-  expect(destination.pathname + destination.search + destination.hash).toBe(notificationPath("all", notification.id, fixture.issueId));
-  const before = await issueFor(fixture);
+export async function processOfflineGroup(page: Page, actor: HandoffActor, issueId: string, selectedId: string,
+  notices: { id: string; read_at: string | null; archived_at: string | null }[], verifyBusiness: () => Promise<void>) {
+  const row = notificationGroup(page, selectedId);
+  const ids = notices.map((item) => item.id).sort();
+  expect(notices.every((item) => item.read_at === null && item.archived_at === null)).toBe(true);
+  await expect(row).toHaveAttribute("data-notification-id", selectedId);
+  await expect(row).toHaveAttribute("data-selected", "true");
+  expect((await row.getAttribute("data-notification-ids"))?.split(" ").sort()).toEqual(ids);
   for (const [action, label] of [["read", "Mark read"], ["archive", "Archive"]] as const) {
-    const pending = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/me/collaboration-notifications/${notification.id}/${action}` && response.request().method() === "POST");
-    await row.getByRole("button", { name: label, exact: true }).click();
-    const response = await pending;
+    const [response] = await Promise.all([
+      page.waitForResponse((response) => new URL(response.url()).pathname === `/api/me/collaboration-notifications/issues/${issueId}/${action}` && response.request().method() === "POST"),
+      row.getByRole("button", { name: label, exact: true }).click(),
+    ]);
     expect(response.status()).toBe(200);
-    expect(await response.json()).toMatchObject({ id: notification.id, [action === "read" ? "read_at" : "archived_at"]: expect.any(String) });
-    expect(await issueFor(fixture)).toEqual(before);
-    await assertLists(fixture.recipient, fixture, false, true);
+    expect(await response.json()).toMatchObject({ updated_count: ids.length, unread_count: 0 });
+    const persisted = await handoffNotifications(actor, issueId);
+    expect(persisted.map((item) => item.id).sort()).toEqual(ids);
+    for (const item of persisted) expect(item).toMatchObject({ read_at: expect.any(String), archived_at: action === "read" ? null : expect.any(String) });
+    await verifyBusiness();
+    if (action === "read") await expect(row.getByRole("button", { name: label, exact: true })).toHaveCount(0);
   }
   await expect(row).toHaveCount(0);
+}
+
+async function archiveTransfer(session: HandoffSession, fixture: OfflineHandoffFixture, notices: Notification[], commentId: string) {
+  const page = session.page;
+  await openCollaborationNotifications(page, "all");
+  const notification = notices.find((item) => item.kind === "transferred")!;
+  expect(notices.filter((item) => item.kind === "comment_created")).toHaveLength(1);
+  const comment = notices.find((item) => item.kind === "comment_created")!;
+  expect(comment).toMatchObject({ source_kind: "comment", source_id: commentId });
+  const row = notificationGroup(page, notification.id);
+  await expect(row).toHaveCount(1);
+  await expect(row).toHaveAttribute("data-notification-id", comment.id);
+  await expect(row.getByText("Comment added", { exact: true })).toBeVisible();
+  const link = row.getByRole("link", { name: fixture.title, exact: true });
+  const destination = new URL((await link.getAttribute("href"))!, fixture.apiUrl);
+  expect(destination.pathname + destination.search + destination.hash).toBe(notificationPath("all", comment.id, fixture.issueId, `#comment-${commentId}`));
+  const href = notificationPath("all", notification.id, fixture.issueId);
+  await openNotificationTarget(page, notification.id, href);
+  await expect(page.getByRole("heading", { name: fixture.title, exact: true })).toBeVisible();
+  const activity = await revealCollaborationDisclosure(page, "Activity");
+  const assignment = activity.locator("[data-activity-id]").filter({ hasText: "Offline assignment requires no acceptance step." });
+  await expect(assignment.getByText("Transferred", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(activity).toBeHidden();
+  const before = await issueFor(fixture);
+  await processOfflineGroup(page, fixture.recipient, fixture.issueId, notification.id, notices, async () => {
+    expect(await issueFor(fixture)).toEqual(before);
+    await assertLists(fixture.recipient, fixture, false, true);
+  });
   await session.navigate(fixture.accountPath);
   await expect(page.getByRole("heading", { name: fixture.title, exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Inbox", exact: true })).toHaveCount(0);
@@ -269,7 +298,7 @@ export async function exerciseOfflineHandoff(fixture: OfflineHandoffFixture, cli
   expect(await handoffNotifications(fixture.recipient, fixture.issueId)).toEqual(beforeTransferNotices);
   const transferredRecipientLists = await assertLists(fixture.recipient, fixture, false, true);
   const transferNotification = beforeTransferNotices.find((item) => item.kind === "transferred")!;
-  const archived = await archiveTransfer(active, fixture, transferNotification);
+  const archived = await archiveTransfer(active, fixture, beforeTransferNotices, comment.comment_id);
   await active.close();
   expect(active.page.isClosed()).toBe(true);
   const fresh = await clients.open(fixture.recipient, "/account?view=current");
@@ -278,14 +307,15 @@ export async function exerciseOfflineHandoff(fixture: OfflineHandoffFixture, cli
   await checkVisibleLists(fresh, fixture, fixture.recipient, false);
   const reopenedRecipientLists = await assertLists(fixture.recipient, fixture, false, true);
   await expect(fresh.page.locator(`[id="comment-${comment.comment_id}"]`)).toContainText("Retained discussion available after offline assignment");
-  const notificationsList = await openCollaborationNotifications(fresh.page, "all");
+  const notificationsList = await openCollaborationNotifications(fresh.page, "archived");
   const commentRow = notificationsList.locator("[data-notification-id]").filter({ has: fresh.page.locator(`a[href$="#comment-${comment.comment_id}"]`) });
   await expect(commentRow).toHaveCount(1);
   const commentHref = await commentRow.getByRole("link").getAttribute("href");
   const commentNotificationId = await commentRow.getAttribute("data-notification-id");
   if (!commentHref || !commentNotificationId) throw new Error("The retained comment notification has no exact destination");
   const commentDestination = new URL(commentHref, fixture.apiUrl);
-  expect(commentDestination.pathname + commentDestination.search + commentDestination.hash).toBe(notificationPath("all", commentNotificationId, fixture.issueId, `#comment-${comment.comment_id}`));
+  expect(commentNotificationId).toBe(beforeTransferNotices.find((item) => item.kind === "comment_created")!.id);
+  expect(commentDestination.pathname + commentDestination.search + commentDestination.hash).toBe(notificationPath("archived", commentNotificationId, fixture.issueId, `#comment-${comment.comment_id}`));
   await commentRow.getByRole("link").click();
   await expect(commentRow).toHaveAttribute("data-selected", "true");
   await expect(fresh.page.getByRole("heading", { name: "Inbox", exact: true })).toBeVisible();
@@ -329,7 +359,7 @@ export async function exerciseOfflineHandoff(fixture: OfflineHandoffFixture, cli
   await fresh.navigate(archivedDestination.pathname + archivedDestination.search + archivedDestination.hash);
   await expect(fresh.page.getByRole("heading", { name: "Inbox", exact: true })).toBeVisible();
   await expect(collaborationMessagesTab(fresh.page)).toHaveAttribute("aria-selected", "true");
-  const denial = fresh.page.getByText("You no longer have access to this issue.", { exact: true });
+  const denial = fresh.page.locator('[data-tab-scroll-root="account-detail"]').getByText("You no longer have access to this issue.", { exact: true });
   await expect(denial).toBeVisible();
   // Observe the settled denied view across a bounded interval; the canonical
   // realtime test owns exact subscription counts and access recovery.

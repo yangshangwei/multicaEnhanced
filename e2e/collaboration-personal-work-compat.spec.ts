@@ -80,7 +80,7 @@ for (const platform of ["Web", "Electron"] as const) {
     };
     try {
       const owner = await open(zhou, self), page = owner.page;
-      await page.getByRole("button", { name: "Use my Agent", exact: true }).click();
+      await page.getByRole("button", { name: "Develop with my Agent", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Create my development issue", exact: true });
       await dialog.getByRole("button", { name: "Target workspace", exact: true }).click();
       await page.getByRole("option", { name: `${workspace.name} ${workspace.slug}`, exact: true }).click();
@@ -125,7 +125,7 @@ for (const platform of ["Web", "Electron"] as const) {
         });
         await first.page.reload();
         await expect(first.page.getByRole("heading", { name: chain.title, exact: true })).toBeVisible();
-        await expect(first.page.getByRole("button", { name: "Use my Agent", exact: true })).toHaveCount(0);
+        await expect(first.page.getByRole("button", { name: "Develop with my Agent", exact: true })).toHaveCount(0);
         await expect(first.page.getByRole("button", { name: "Start work", exact: true })).toBeVisible();
         mode = "human-missing"; await first.page.reload();
         await expect(first.page.getByText("Upgrade the server to modify collaboration tasks. Your drafts are saved.", { exact: true })).toBeVisible();

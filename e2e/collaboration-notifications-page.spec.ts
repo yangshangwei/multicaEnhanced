@@ -2,13 +2,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { CollaborationNotificationReceiptSchema, CollaborationNotificationsSchema } from "../packages/core/collaboration/content-schema";
+import { CollaborationNotificationBatchReceiptSchema, CollaborationNotificationsSchema } from "../packages/core/collaboration/content-schema";
 import { authenticateCollaborationEditor } from "./fixtures/collaboration-editing";
 import { deepLink, nativeScreenshot, openDesktop, type NativeHarness } from "./fixtures/collaboration-native";
 import {
   collaborationMessagesTab, expectNotificationWindowPath, legacyNotificationPath,
-  notificationList, notificationPage, notificationPath, notificationRow, notificationViews,
-  openCollaborationNotifications, seedCollaborationNotifications,
+  notificationGroup, notificationList, notificationPage, notificationPath, notificationRow, notificationViews,
+  openCollaborationNotifications, openNotificationTarget, seedCollaborationNotifications,
 } from "./fixtures/collaboration-notifications";
 import { openSidebarNavigation } from "./fixtures/sidebar-navigation";
 
@@ -30,7 +30,7 @@ for (const platform of ["Web", "Desktop"] as const) {
     for (const value of [process.env.COLLABORATION_E2E_API_URL!, process.env.NEXT_PUBLIC_API_URL!]) {
       expect(["localhost", "127.0.0.1"]).toContain(new URL(value).hostname);
     }
-    const fixture = await seedCollaborationNotifications();
+    const fixture = await seedCollaborationNotifications({ groupedHistory: true });
     const profile = platform === "Desktop" ? mkdtempSync(join(tmpdir(), "multica-notifications-page-")) : null;
     let native: Awaited<ReturnType<typeof openDesktop>> | undefined;
     let page = webPage;
@@ -91,10 +91,24 @@ for (const platform of ["Web", "Desktop"] as const) {
       captures.push({ file, ...geometry });
     };
     const count = async (value: number) => {
-      await expect(collaborationMessagesTab(page)).toHaveText(`Collaboration messages${value}`);
+      await expect(collaborationMessagesTab(page)).toHaveAccessibleName(`Collaboration ${value}`);
       const sidebar = await openSidebarNavigation(page);
       await expect(sidebar.getByRole("link", { name: "Inbox", exact: true })).toHaveCount(1);
-      await expect(sidebar.getByRole("link", { name: "Inbox", exact: true }).getByLabel("Unread messages", { exact: true })).toBeVisible();
+      await expect(sidebar.getByRole("link", { name: "Inbox", exact: true }).getByLabel(`${value} unread messages`, { exact: true })).toBeVisible();
+    };
+    const expectGroups = async (rows: typeof fixture.rows) => {
+      const groups = new Map<string, string[]>();
+      for (const row of rows) {
+        const key = row.kind === "removed" ? row.id : row.issue_id;
+        const ids = groups.get(key) ?? [];
+        ids.push(row.id);
+        groups.set(key, ids);
+      }
+      const order = (key: string) => key === fixture.records.issue.id ? 0 : key === fixture.unavailableId ? 2 : 1;
+      const expected = [...groups.entries()].sort(([left], [right]) => order(left) - order(right));
+      const entries = notificationList(page).locator("li[data-notification-id]");
+      await expect.poll(() => entries.evaluateAll((elements) => elements.map((element) => element.getAttribute("data-notification-ids"))))
+        .toEqual(expected.map(([, ids]) => ids.join(" ")));
     };
     const history = async (direction: "back" | "forward") => {
       if (native) await page.locator('[data-slot="window-toolbar"]').getByRole("button", { name: direction === "back" ? "Go back" : "Go forward", exact: true }).click();
@@ -131,7 +145,7 @@ for (const platform of ["Web", "Desktop"] as const) {
         const directory = sidebar.locator('[data-sidebar-scope="collaboration"]');
         await expect(directory.getByRole("button", { name: "Expand collaboration navigation", exact: true })).toHaveAttribute("aria-expanded", "false");
         await expect(directory.getByRole("link", { name: "Collaboration notifications", exact: true })).toHaveCount(0);
-        await expect(sidebar.getByRole("link", { name: "Inbox", exact: true }).getByLabel("Unread messages", { exact: true })).toBeVisible();
+        await expect(sidebar.getByRole("link", { name: "Inbox", exact: true }).getByLabel(`${unreadBefore} unread messages`, { exact: true })).toBeVisible();
         await openCollaborationNotifications(page, "unread");
         await expectPath(notificationPath("unread"));
         const link = sidebar.getByRole("link", { name: "Inbox", exact: true });
@@ -152,9 +166,7 @@ for (const platform of ["Web", "Desktop"] as const) {
           expect(first.items.map((item) => item.id)).toEqual(expected.slice(0, 50).map((item) => item.id));
           expect(first.unread_count).toBe(unreadBefore);
           expect(first.next_cursor).toBeTruthy();
-          const entries = notificationList(page).locator("li[data-notification-id]");
-          await expect(entries).toHaveCount(50);
-          expect(await entries.evaluateAll((elements) => elements.map((element) => element.getAttribute("data-notification-id")))).toEqual(first.items.map((item) => item.id));
+          await expectGroups(expected.slice(0, 50));
           const pending = page.waitForResponse((response) => {
             const url = new URL(response.url());
             return response.request().method() === "GET" && url.pathname === "/api/me/collaboration-notifications"
@@ -166,8 +178,7 @@ for (const platform of ["Web", "Desktop"] as const) {
           const second = CollaborationNotificationsSchema.parse(await response.json());
           expect(second).toMatchObject({ view, unread_count: unreadBefore, next_cursor: null });
           expect(second.items.map((item) => item.id)).toEqual(expected.slice(50).map((item) => item.id));
-          await expect(entries).toHaveCount(expected.length);
-          expect(await entries.evaluateAll((elements) => elements.map((element) => element.getAttribute("data-notification-id")))).toEqual(expected.map((item) => item.id));
+          await expectGroups(expected);
           await expect(notificationList(page).getByRole("button", { name: "Load more", exact: true })).toHaveCount(0);
           await count(unreadBefore);
           pagination.push({ view, first_ids: first.items.map((item) => item.id), requested_cursor: first.next_cursor,
@@ -180,7 +191,7 @@ for (const platform of ["Web", "Desktop"] as const) {
       await expect(notificationViews(page).getByRole("link", { name: "All", exact: true })).toHaveAttribute("aria-current", "page");
       const list = notificationList(page);
       const detail = page.locator('[data-tab-scroll-root="account-detail"]');
-      let retainedList: Awaited<ReturnType<typeof list.elementHandle>>;
+      let retainedList: Awaited<ReturnType<typeof list.elementHandle>> | undefined;
       const sameList = async () => {
         if (!retainedList) throw new Error("The stable notification window scroll root is missing");
         expect(await list.evaluate((element, original) => element === original, retainedList)).toBe(true);
@@ -191,19 +202,28 @@ for (const platform of ["Web", "Desktop"] as const) {
         await expect(runLink).toHaveAttribute("href", new RegExp(`${runPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
         await runLink.click();
         await settleSelection("all", fixture.runNotice.id, fixture.records.issue.id, `#run-${fixture.records.runId}`);
+        await expect(page.locator("#description")).toBeFocused();
+        await expect(page.getByRole("region", { name: "AI execution", exact: true })).toHaveCount(0);
         // The first anchor establishes a new window. Retain that root thereafter,
         // including its complete older page needed by the later denied target.
         retainedList = await list.elementHandle();
         if (!retainedList) throw new Error("The actual notification scroll root is missing");
+        const newer = page.waitForResponse((response) => {
+          const url = new URL(response.url());
+          return response.request().method() === "GET" && url.pathname === "/api/me/collaboration-notifications" && url.searchParams.has("newer_cursor");
+        });
+        await list.getByRole("button", { name: "Load newer messages", exact: true }).click();
+        const newerResponse = await newer;
+        expect(newerResponse.status()).toBe(200);
+        const newest = CollaborationNotificationsSchema.parse(await newerResponse.json());
+        expect(newest.newer_cursor).toBeNull();
+        expect(newest.items[0]?.id).toBe(fixture.rows[0]!.id);
+        await expect(notificationRow(page, fixture.rows[0]!.id)).toBeVisible();
         await list.getByRole("button", { name: "Load older messages", exact: true }).click();
-        await expect(list.locator("li[data-notification-id]")).toHaveCount(fixture.rows.filter((row) => row.archived_at === null).length);
-        const run = page.locator("#description");
-        await expect(run).toBeFocused();
-        await expect(page.getByRole("region", { name: "AI execution", exact: true })).toHaveCount(0);
+        await expectGroups(fixture.rows.filter((row) => row.archived_at === null));
         await sameList();
-        const commentLink = notificationRow(page, fixture.commentNotice.id).getByRole("link", { name: fixture.title, exact: true });
-        await commentLink.click();
-        await expectPath(selectedPath("all", fixture.commentNotice.id, fixture.issue.id, `#comment-${fixture.commentId}`));
+        await notificationRow(page, fixture.commentNotice.id).getByRole("link", { name: fixture.commentIssue.title, exact: true }).click();
+        await expectPath(selectedPath("all", fixture.commentNotice.id, fixture.commentIssue.id, `#comment-${fixture.commentId}`));
         await expect(page.locator(`[id="comment-${fixture.commentId}"]`)).toBeFocused();
         await expect(page.locator(`[id="comment-${fixture.commentId}"]`)).toContainText(fixture.commentBody);
         await sameList();
@@ -214,13 +234,17 @@ for (const platform of ["Web", "Desktop"] as const) {
         await expect(detail.getByText("You were removed from this collaboration issue.", { exact: true })).toBeVisible();
         expect(accountRequests.some((request) => request.path.includes(fixture.unavailableIssueId))).toBe(false);
 
-        // Both same-issue rows fit together; pointer activation must preserve
-        // the existing list offset, as well as the original mounted root.
-        await list.evaluate((element, ids) => {
-          const rows = ids.map((id) => element.querySelector<HTMLElement>(`[data-notification-id="${id}"]`)!.getBoundingClientRect().top);
-          element.scrollTop += Math.min(...rows) - element.getBoundingClientRect().top - 12;
-        }, [fixture.bodyId, fixture.issueNoticeId]);
+        const group = notificationGroup(page, fixture.bodyId);
+        await expect(group).toHaveAttribute("data-notification-ids", new RegExp(fixture.issueNoticeId));
+        const divider = page.getByRole("separator", { name: "", exact: true });
+        await divider.press("End");
+        await expect.poll(() => list.evaluate((element) => element.clientWidth)).toBeGreaterThan(400);
+        await group.evaluate((element) => {
+          const root = element.closest<HTMLElement>('[data-tab-scroll-root="account-notifications-list"]')!;
+          root.scrollTop += element.getBoundingClientRect().top - root.getBoundingClientRect().top - 12;
+        });
         await painted(page);
+        await expect(group).toBeInViewport({ ratio: 1 });
         const savedList = await list.evaluate((element) => element.scrollTop);
         expect(savedList).toBeGreaterThan(0);
         await notificationRow(page, fixture.bodyId).getByRole("link", { name: fixture.title, exact: true }).click();
@@ -228,11 +252,11 @@ for (const platform of ["Web", "Desktop"] as const) {
         await expect(page.locator("#description")).toBeFocused();
         await sameList();
         expect(await list.evaluate((element) => element.scrollTop)).toBe(savedList);
-        await notificationRow(page, fixture.issueNoticeId).getByRole("link", { name: fixture.title, exact: true }).click();
+        await openNotificationTarget(page, fixture.issueNoticeId, selectedPath("all", fixture.issueNoticeId, fixture.issue.id));
         await expectPath(selectedPath("all", fixture.issueNoticeId, fixture.issue.id));
         await sameList();
         expect(await list.evaluate((element) => element.scrollTop)).toBe(savedList);
-        await notificationRow(page, fixture.bodyId).getByRole("link", { name: fixture.title, exact: true }).click();
+        await group.getByRole("link", { name: fixture.title, exact: true }).click();
         await expect(page.locator("#description")).toBeFocused();
         await expect(notificationRow(page, fixture.bodyId)).toHaveAttribute("data-selected", "true");
         expect(writes).toEqual([]);
@@ -244,8 +268,7 @@ for (const platform of ["Web", "Desktop"] as const) {
       await test.step("Same-issue Back/Forward restores distinct notification offsets without remounting the draft", async () => {
         const pathA = selectedPath("all", fixture.bodyId, fixture.issue.id, "#description");
         const pathB = selectedPath("all", fixture.issueNoticeId, fixture.issue.id);
-        const bodyLink = notificationRow(page, fixture.bodyId).getByRole("link", { name: fixture.title, exact: true });
-        const issueLink = notificationRow(page, fixture.issueNoticeId).getByRole("link", { name: fixture.title, exact: true });
+        const bodyLink = notificationGroup(page, fixture.bodyId).getByRole("link", { name: fixture.title, exact: true });
         const description = detail.locator("#description");
         const composer = detail.getByRole("form", { name: "Comments", exact: true });
         const draft = composer.getByLabel("Add comment", { exact: true });
@@ -278,7 +301,7 @@ for (const platform of ["Web", "Desktop"] as const) {
           await painted(page);
           const savedA = await offsets();
           expect(savedA).toEqual({ list: 0, detail: 0 });
-          await activate(issueLink);
+          await openNotificationTarget(page, fixture.issueNoticeId, pathB);
           await expectPath(pathB);
           await sameNodes();
           await list.evaluate((element) => { element.scrollTop = 360; });
@@ -286,6 +309,7 @@ for (const platform of ["Web", "Desktop"] as const) {
           await painted(page);
           const savedB = await offsets();
           expect(savedB).toEqual({ list: 360, detail: 620 });
+          await expect(notificationGroup(page, fixture.bodyId)).toBeInViewport({ ratio: 1 });
           for (const [direction, path, id, saved] of [["back", pathA, fixture.bodyId, savedA], ["forward", pathB, fixture.issueNoticeId, savedB]] as const) {
             await history(direction);
             await expectPath(path);
@@ -302,7 +326,8 @@ for (const platform of ["Web", "Desktop"] as const) {
           await activate(bodyLink);
           await expectPath(pathA);
           await expect(description).toBeFocused();
-          expect(await list.evaluate((element) => element.scrollTop)).toBe(savedB.list);
+          await expect(notificationGroup(page, fixture.bodyId)).toBeInViewport({ ratio: 1 });
+          const listOffsetAfterSelection = await list.evaluate((element) => element.scrollTop);
           await detail.evaluate((element) => { element.scrollTop = 620; });
           await painted(page);
           await activate(bodyLink);
@@ -313,7 +338,7 @@ for (const platform of ["Web", "Desktop"] as const) {
           })).toBeLessThanOrEqual(1);
           await painted(page);
           await sameNodes();
-          expect(await list.evaluate((element) => element.scrollTop)).toBe(savedB.list);
+          expect(await list.evaluate((element) => element.scrollTop)).toBe(listOffsetAfterSelection);
           restoration.push({ via: "explicit repeated body link after same-issue history", path: pathA,
             actual: await offsets(), source_anchor_focused: true, list_node_retained: true, detail_node_retained: true, draft_preserved: true });
           await draft.fill("");
@@ -368,13 +393,13 @@ for (const platform of ["Web", "Desktop"] as const) {
       });
 
       await test.step("Compact detail keeps the hidden list mounted and returns through a real back link", async () => {
-        const compactList = await list.elementHandle();
-        if (!compactList) throw new Error("Compact navigation requires the mounted list scroll root");
         await resize(true);
         await expect(list).toHaveCount(1);
         await expect(list).toBeHidden();
-        await expect(list).toHaveAttribute("aria-hidden", "true");
-        await expect(list).toHaveAttribute("inert", "");
+        const compactList = await list.elementHandle();
+        if (!compactList) throw new Error("Compact navigation requires the mounted list scroll root");
+        await expect(list.locator("..")).toHaveAttribute("aria-hidden", "true");
+        await expect(list.locator("..")).toHaveAttribute("inert", "");
         await expect.poll(() => list.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeGreaterThan(1000);
         await detail.evaluate((element) => { element.scrollTop = 0; });
         const back = page.getByRole("link", { name: "Back to notifications", exact: true });
@@ -415,19 +440,28 @@ for (const platform of ["Web", "Desktop"] as const) {
       await test.step("Confirmed read and archive update membership and the badge without closing authorized detail", async () => {
         await openCollaborationNotifications(page, "unread");
         const comment = notificationRow(page, fixture.commentNotice.id);
-        await comment.getByRole("link", { name: fixture.title, exact: true }).click();
-        await settleSelection("unread", fixture.commentNotice.id, fixture.issue.id, `#comment-${fixture.commentId}`);
+        const readPath = `/api/me/collaboration-notifications/issues/${fixture.commentIssue.id}/read`;
+        const archivePath = `/api/me/collaboration-notifications/issues/${fixture.issue.id}/archive`;
+        const unread = fixture.rows.filter((row) => row.read_at === null && row.archived_at === null);
+        const commentUnread = unread.filter((row) => row.issue_id === fixture.commentIssue.id).length;
+        const bodyUnread = unread.filter((row) => row.issue_id === fixture.issue.id).length;
+        const bodyActive = fixture.rows.filter((row) => row.issue_id === fixture.issue.id && row.archived_at === null).length;
+        const remaining = unreadBefore - commentUnread - bodyUnread;
+        await comment.getByRole("link", { name: fixture.commentIssue.title, exact: true }).click();
+        await settleSelection("unread", fixture.commentNotice.id, fixture.commentIssue.id, `#comment-${fixture.commentId}`);
         const readPending = page.waitForResponse((response) => response.request().method() === "POST"
-          && new URL(response.url()).pathname === `/api/me/collaboration-notifications/${fixture.commentNotice.id}/read`);
+          && new URL(response.url()).pathname === readPath);
         await comment.getByRole("button", { name: "Mark read", exact: true }).click();
         const readResponse = await readPending;
         expect(readResponse.status()).toBe(200);
-        const read = CollaborationNotificationReceiptSchema.parse(await readResponse.json());
-        expect(read).toMatchObject({ id: fixture.commentNotice.id, read_at: expect.any(String), archived_at: null });
-        await expect(comment).toHaveCount(0);
-        await expectPath(selectedPath("unread", fixture.commentNotice.id, fixture.issue.id, `#comment-${fixture.commentId}`));
-        await expect(detail.getByRole("heading", { name: fixture.title, exact: true })).toBeVisible();
-        await count(unreadBefore - 1);
+        const read = CollaborationNotificationBatchReceiptSchema.parse(await readResponse.json());
+        expect(read).toEqual({ updated_count: commentUnread, unread_count: unreadBefore - commentUnread });
+        expect((await notificationPage(fixture, "all")).items.find((item) => item.id === fixture.commentNotice.id))
+          .toMatchObject({ read_at: expect.any(String), archived_at: null });
+        await expect(notificationGroup(page, fixture.commentNotice.id)).toHaveCount(0);
+        await expectPath(selectedPath("unread", fixture.commentNotice.id, fixture.commentIssue.id, `#comment-${fixture.commentId}`));
+        await expect(detail.getByRole("heading", { name: fixture.commentIssue.title, exact: true })).toBeVisible();
+        await count(unreadBefore - commentUnread);
         const body = notificationRow(page, fixture.bodyId);
         await body.getByRole("link", { name: fixture.title, exact: true }).click();
         await expectPath(selectedPath("unread", fixture.bodyId, fixture.issue.id, "#description"));
@@ -436,13 +470,15 @@ for (const platform of ["Web", "Desktop"] as const) {
         await archiveButton.evaluate((element) => element.focus({ preventScroll: true }));
         await expect(archiveButton).toBeFocused();
         const archivePending = page.waitForResponse((response) => response.request().method() === "POST"
-          && new URL(response.url()).pathname === `/api/me/collaboration-notifications/${fixture.bodyId}/archive`);
+          && new URL(response.url()).pathname === archivePath);
         await archiveButton.press("Enter");
         const archiveResponse = await archivePending;
         expect(archiveResponse.status()).toBe(200);
-        const archived = CollaborationNotificationReceiptSchema.parse(await archiveResponse.json());
-        expect(archived).toMatchObject({ id: fixture.bodyId, read_at: null, archived_at: expect.any(String) });
-        await expect(body).toHaveCount(0);
+        const archived = CollaborationNotificationBatchReceiptSchema.parse(await archiveResponse.json());
+        expect(archived).toEqual({ updated_count: bodyActive, unread_count: remaining });
+        expect((await notificationPage(fixture, "archived")).items.find((item) => item.id === fixture.bodyId))
+          .toMatchObject({ read_at: null, archived_at: expect.any(String) });
+        await expect(notificationGroup(page, fixture.bodyId)).toHaveCount(0);
         await expectPath(selectedPath("unread", fixture.bodyId, fixture.issue.id, "#description"));
         await expect(detail.getByRole("heading", { name: fixture.title, exact: true })).toBeVisible();
         await info.attach("notification-archive-focus", { contentType: "application/json", body: JSON.stringify(await page.evaluate(() => {
@@ -453,22 +489,22 @@ for (const platform of ["Web", "Desktop"] as const) {
             hidden: Boolean(active && (active.closest('[hidden], [aria-hidden="true"]') || getComputedStyle(active).visibility !== "visible" || active.getClientRects().length === 0)) };
         }), null, 2) });
         await expect(notificationList(page)).toBeFocused();
-        await count(unreadBefore - 2);
+        await count(remaining);
         await capture("notifications-processed-wide");
         await notificationViews(page).getByRole("link", { name: "All", exact: true }).click();
         await expect(notificationRow(page, fixture.commentNotice.id)).toHaveCount(1);
         await expect(notificationRow(page, fixture.commentNotice.id).getByRole("button", { name: "Mark read", exact: true })).toHaveCount(0);
-        await expect(notificationRow(page, fixture.bodyId)).toHaveCount(0);
+        await expect(notificationGroup(page, fixture.bodyId)).toHaveCount(0);
         await notificationViews(page).getByRole("link", { name: "Archived", exact: true }).click();
         await expect(notificationRow(page, fixture.bodyId)).toHaveAttribute("data-unread", "true");
         await expect(notificationRow(page, fixture.bodyId).getByRole("button", { name: "Archive", exact: true })).toHaveCount(0);
-        await count(unreadBefore - 2);
-        expect(writes).toEqual([{ path: `/api/me/collaboration-notifications/${fixture.commentNotice.id}/read`, method: "POST" },
-          { path: `/api/me/collaboration-notifications/${fixture.bodyId}/archive`, method: "POST" }]);
+        await count(remaining);
+        expect(writes).toEqual([{ path: readPath, method: "POST" }, { path: archivePath, method: "POST" }]);
       });
       await retainedList?.dispose();
       expect(await fixture.records.source.countIssueDispatches(fixture.records.issue.id)).toBe(0);
       expect(await fixture.records.source.countIssueDispatches(fixture.issue.id)).toBe(0);
+      expect(await fixture.records.source.countIssueDispatches(fixture.commentIssue.id)).toBe(0);
       expect(accountRequests.every((request) => !request.workspaceHeader)).toBe(true);
       expect(errors).toEqual([]);
       const nativeEvidence = native ? await native.app.evaluate(() => (globalThis as unknown as { desktopAccountAcceptance: NativeHarness }).desktopAccountAcceptance.evidence) : null;

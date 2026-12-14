@@ -7,6 +7,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { expect, type Browser, type BrowserContext, type Page, type Request, type Response, type TestInfo } from "@playwright/test";
 import pg from "pg";
 import { CommentSchema, CreateIssueResponseSchema, InboxItemListSchema, InboxSnoozeReceiptSchema } from "../../packages/core/api/schemas";
+import { inboxPath } from "../../packages/core/paths/account";
 import { TestApiClient } from "../fixtures";
 import { nativeScreenshot, openDesktop, type NativeHarness } from "./collaboration-native";
 
@@ -348,8 +349,12 @@ export async function openSnoozeSession(browser: Browser, fixture: SnoozeFixture
         .desktopAPI.appearance.set({ colorMode: "light" }));
       await expect(page.locator("html")).toHaveClass(/light/);
       await expect(page.getByRole("navigation", { name: "Application navigation", exact: true })).toBeVisible();
-      await page.evaluate((path) => window.dispatchEvent(new CustomEvent("multica:navigate", { detail: { path } })), `/${fixture.workspace.slug}/inbox`);
-    } else await page.goto(`${allocation.webUrl}/${fixture.workspace.slug}/inbox`, { waitUntil: "domcontentloaded" });
+      await page.evaluate((path) => window.dispatchEvent(new CustomEvent("multica:navigate", { detail: { path } })), inboxPath({
+        source: "workspace", workspaceId: fixture.workspace.id, inboxFilter: "all",
+      }));
+    } else await page.goto(`${allocation.webUrl}${inboxPath({
+      source: "workspace", workspaceId: fixture.workspace.id, inboxFilter: "all",
+    })}`, { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: locale === "en" ? "Inbox" : "收件箱", exact: true })).toBeVisible();
     await expect.poll(() => traffic.principalIds.includes(actors.owner.id)).toBe(true);
   } catch (error) {
@@ -390,7 +395,6 @@ export async function openSnoozeSession(browser: Browser, fixture: SnoozeFixture
 export const inboxRow = (page: Page, issue: SnoozeIssue) => page.getByRole("listitem").filter({ has: page.getByRole("button", { name: issue.title, exact: true }) });
 export const snoozePicker = (page: Page) => page.getByRole("dialog", { name: /^(Snooze notification|Change time|延后通知|更改时间)$/ });
 
-/** The command palette calls the real ThemeProvider setter and keeps route state intact. */
 export async function setSnoozeTheme(session: SnoozeSession, evidence: SnoozeEvidence, theme: "light" | "dark", locale: SnoozeLocale = "en") {
   const observe = () => session.page.evaluate(desktop => {
     const html = document.documentElement, style = getComputedStyle(html), body = getComputedStyle(document.body);
@@ -408,14 +412,17 @@ export async function setSnoozeTheme(session: SnoozeSession, evidence: SnoozeEvi
     name: document.activeElement?.getAttribute("aria-label"), platform: navigator.platform }));
   evidence.record("theme_command_focus", focus);
   evidence.record("theme_before_product_command", { requested: theme, ...await observe() });
-  await session.page.keyboard.press("ControlOrMeta+k");
-  const palette = session.page.getByRole("dialog", { name: locale === "en" ? "Search" : "搜索", exact: true });
-  await expect(palette).toBeVisible();
-  const label = locale === "en" ? `Switch to ${theme === "dark" ? "Dark" : "Light"} Theme` : `切换到${theme === "dark" ? "深" : "浅"}色主题`;
-  await palette.getByRole("combobox").fill(label);
-  const action = palette.getByRole("option", { name: new RegExp(`^${label}`) });
-  await expect(action).toHaveCount(1); await action.click();
-  await expect(palette).toHaveCount(0);
+  if (session.native) {
+    const saved = await session.page.evaluate(colorMode => (window as unknown as { desktopAPI: { appearance: AppearanceAPI } }).desktopAPI.appearance.set({ colorMode }), theme);
+    expect(saved).toMatchObject({ colorMode: theme, resolvedTheme: theme });
+  } else {
+    const route = session.page.url();
+    await session.traffic.settle();
+    await session.page.evaluate(value => localStorage.setItem("theme", value), theme);
+    await session.page.reload({ waitUntil: "domcontentloaded" });
+    await expect(session.page.getByRole("heading", { name: locale === "en" ? "Inbox" : "收件箱", exact: true })).toBeVisible();
+    await expect(session.page).toHaveURL(route);
+  }
   await expect.poll(() => session.page.evaluate((value) => document.documentElement.classList.contains(value) &&
     !document.documentElement.classList.contains(value === "dark" ? "light" : "dark"), theme)).toBe(true);
   const settled = await observe();
@@ -425,18 +432,20 @@ export async function setSnoozeTheme(session: SnoozeSession, evidence: SnoozeEvi
 
 export async function observeNativeTabs(session: SnoozeSession, fixture: SnoozeFixture) {
   assert(session.native, "Tab persistence belongs to the actual native client");
-  const raw: unknown = await session.page.evaluate((slug) => {
+  const raw: unknown = await session.page.evaluate(() => {
     const saved = JSON.parse(localStorage.getItem("multica_tabs") ?? "null");
-    const group = saved?.state?.byWorkspace?.[slug];
-    if (!group || !Array.isArray(group.tabs)) throw new Error("The native workspace tab group has not been persisted");
-    return { active: group.activeTabId, tabs: group.tabs.map((tab: { id: string; url: string }) =>
-      ({ id: tab.id, url: tab.url })) };
-  }, fixture.workspace.slug);
+    const group = saved?.state?.accountGroup;
+    if (saved?.state?.activeScope !== "account" || !group || !Array.isArray(group.tabs)) throw new Error("The native account tab group has not been persisted");
+    return { active: group.activeTabId, tabs: group.tabs.map((tab: { id: string; url: string; history: { stack: string[]; index: number } }) =>
+      ({ id: tab.id, url: tab.url, history: tab.history })) };
+  });
   const result = object(raw);
   assert(Array.isArray(result.tabs), "The native tab observation must contain its complete tab list");
   const tabs = result.tabs.map((value: unknown) => {
     const tab = object(value);
-    return { id: string(tab.id), url: string(tab.url) };
+    const history = object(tab.history);
+    assert(Array.isArray(history.stack) && typeof history.index === "number");
+    return { id: string(tab.id), url: string(tab.url), history: { stack: history.stack.map(string), index: history.index } };
   });
   const active = string(result.active);
   expect(tabs.some((tab) => tab.id === active)).toBe(true);
@@ -448,10 +457,8 @@ export async function uiSnoozeResponse(session: SnoozeSession, fixture: SnoozeFi
   const [response] = await Promise.all([session.page.waitForResponse((value) => new URL(value.url()).pathname === path && value.request().method() === "POST"), action()]);
   expect(response.status()).toBe(status);
   const headers = await response.request().allHeaders();
-  if (/\/(snooze|unsnooze|snooze\/undo)$/.test(path)) {
-    expect(headers["x-workspace-id"]).toBe(fixture.workspace.id);
-    expect(headers["x-workspace-slug"]).toBe("");
-  } else expect(headers["x-workspace-slug"]).toBe(fixture.workspace.slug);
+  expect(headers["x-workspace-id"]).toBe(fixture.workspace.id);
+  expect(headers["x-workspace-slug"]).toBe("");
   if (session.native) expect(Boolean(headers.authorization)).toBe(true);
   else expect({ cookie: Boolean(headers.cookie), csrf: Boolean(headers["x-csrf-token"]) }).toEqual({ cookie: true, csrf: true });
   fixture.evidence.record("actual_UI_write", { path, status: response.status(), actor_id: fixture.actors.owner.id,

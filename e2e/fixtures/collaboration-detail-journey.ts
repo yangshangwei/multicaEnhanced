@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import pg from "pg";
 import {
-  expect, test, type APIResponse, type Browser, type Frame, type Locator, type Page, type Request, type Route, type TestInfo,
+  expect, test, type APIResponse, type Browser, type Frame, type Locator, type Page, type Request, type Response, type Route, type TestInfo,
 } from "@playwright/test";
 import {
   CollaborationCommentReceiptSchema, CollaborationCommentSchema, CollaborationDeliveryHistorySchema,
@@ -487,12 +487,13 @@ export async function refreshJourneyIssue(session: DetailJourneySession, id: str
     const fetched = page.waitForResponse((response) => requests.has(response.request()) && response.status() === 200);
     await page.reload();
     const response = await fetched;
-    const current = session.native ? await page.evaluate(async (url) => {
+    const readInPage = () => page.evaluate(async (url) => {
       const token = localStorage.getItem("multica_token");
       const result = await fetch(url, { credentials: "include", headers: token ? { Authorization: `Bearer ${token}` } : {} });
       if (!result.ok) throw new Error(`Refreshed issue read failed: ${result.status}`);
       return result.json();
-    }, response.url()) : await response.json();
+    }, response.url());
+    const current = session.native ? await readInPage() : await response.json().catch(readInPage);
     const issue = CollaborationIssueSchema.parse(current);
     expect(issue.id).toBe(id);
     await expect(page.getByRole("heading", { name: issue.title, exact: true })).toBeVisible();
@@ -543,6 +544,7 @@ export interface JourneyActionForm {
   label: string;
   options: ReturnType<typeof CollaborationStatusOptionsSchema.parse>;
   opener: Locator;
+  quickStartResponse?: Response;
 }
 
 /** Upload through the real result form; these exact IDs become formal evidence. */
@@ -570,13 +572,14 @@ export async function uploadJourneyEvidence(opened: JourneyActionForm) {
 
 export async function openJourneyAction(session: DetailJourneySession, id: string, action: JourneyAction,
   settings: { self?: boolean; commentId?: string } = {}): Promise<JourneyActionForm> {
+  const optionsPending = session.page.waitForResponse((response) => new URL(response.url()).pathname === `${issuePath(id)}/status-options`
+    && new URL(response.url()).searchParams.get("action") === action && response.request().method() === "GET");
   const baseline = await refreshJourneyIssue(session, id);
   const copy = journeyCopy(session.locale);
   const label = settings.self ? copy.selfComplete : copy.actions[action];
   const workflow = session.page.getByRole("region", { name: copy.workflow, exact: true });
   let opener: Locator;
-  const optionsPending = session.page.waitForResponse((response) => new URL(response.url()).pathname === `${issuePath(id)}/status-options`
-    && new URL(response.url()).searchParams.get("action") === action && response.request().method() === "GET");
+  let quickStartResponse: Response | undefined;
   if (settings.commentId) {
     const more = session.page.locator(`#comment-${settings.commentId}`).getByRole("button", { name: copy.commentMore, exact: true });
     opener = more;
@@ -597,13 +600,26 @@ export async function openJourneyAction(session: DetailJourneySession, id: strin
     await expect(trigger).toHaveCount(1);
     await trigger.focus();
     await expect(trigger).toBeFocused();
-    await trigger.press("Enter");
+    if (action === "change_status") {
+      const prefetched = await optionsPending;
+      expect(prefetched.status()).toBe(200);
+      const pending = session.page.waitForResponse((response) => new URL(response.url()).pathname === issuePath(id) && response.request().method() === "PATCH");
+      await trigger.press("Enter");
+      quickStartResponse = await pending;
+    } else {
+      await trigger.press("Enter");
+    }
   }
   const optionsResponse = await optionsPending;
   expect(optionsResponse.status()).toBe(200);
   const options = CollaborationStatusOptionsSchema.parse(await optionsResponse.json());
   expect(options.action).toBe(action);
   const form = session.page.getByRole("form", { name: label, exact: true });
+  if (quickStartResponse) {
+    const inProgressOptions = options.options.filter((option) => option.category === "in_progress");
+    expect(inProgressOptions).toHaveLength(1);
+    return { session, baseline, form, action, label, options, opener, quickStartResponse };
+  }
   await expect(form).toBeVisible();
   const selected = action === "change_status" ? options.options.find((option) => option.category === "in_progress")?.key : options.default_status;
   if (!selected) throw new Error("Journey action has no offered status");
@@ -646,6 +662,23 @@ export async function submitJourneyAction(opened: JourneyActionForm) {
   const copy = journeyCopy(session.locale);
   const endpoint = actionEndpoint(baseline.id, action);
   const method = action === "change_status" ? "PATCH" : "POST";
+  if (opened.quickStartResponse) {
+    const response = opened.quickStartResponse;
+    expect(response.status()).toBe(200);
+    const receipt = CollaborationOperationSchema.parse(await response.json());
+    const input: Record<string, unknown> = response.request().postDataJSON();
+    const requestId = response.request().headers()["idempotency-key"];
+    if (!requestId) throw new Error("The quick-start workflow omitted its original request identity");
+    expect(requestId).toMatch(/^[a-f0-9-]{36}$/i);
+    expect(input).toMatchObject({ ...gapWorkflowObservations(baseline), status: opened.options.options.find((option) => option.category === "in_progress")?.key,
+      status_options_version: opened.options.status_options_version });
+    expect(receipt.code).toBe("status_changed");
+    const current = await refreshJourneyIssue(session, baseline.id);
+    expect(current.status_category).toBe("in_progress");
+    expect(BigInt(current.collaboration_revision)).toBe(BigInt(receipt.collaboration_revision));
+    await expect(form).toHaveCount(0);
+    return { receipt, input, requestId, status: response.status(), authentication: journeyAuthentication(response.request(), session) };
+  }
   const responsePending = session.page.waitForResponse((response) => new URL(response.url()).pathname === endpoint && response.request().method() === method);
   const label = action === "request_information" ? copy.sendInformation
     : action === "return_information" ? copy.submitInformation
@@ -908,8 +941,15 @@ export async function switchJourneyLocale(session: DetailJourneySession, actor: 
   // Wait for Web's comment focus before capture chooses its own scroll position.
   if (destination?.commentId) await expect(session.page.locator(`[id="comment-${destination.commentId}"]`)).toBeFocused();
   const copy = journeyCopy(locale);
-  await expect(session.page.locator("#delivery").getByRole("heading", { level: 3 })).toHaveText(
-    issue.delivery?.current ? copy.currentDelivery : issue.delivery?.latest ? copy.latestDelivery : copy.delivery);
+  const heading = issue.delivery?.current ? copy.currentDelivery : issue.delivery?.latest ? copy.latestDelivery : copy.delivery;
+  const delivery = session.page.locator("#delivery");
+  await expect(delivery).toHaveAttribute("aria-label", heading);
+  if (issue.delivery?.current || issue.delivery?.latest) {
+    await expect(delivery.getByRole("heading", { level: 3, name: heading, exact: true })).toBeVisible();
+  } else {
+    await expect(delivery).toBeEmpty();
+    await expect(delivery).toBeHidden();
+  }
   await expect(session.page.locator("[data-comment-total]")).toHaveCount(1);
   await session.page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 }

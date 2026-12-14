@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
 import { authenticate, test, type Issue } from "./fixtures/core-journeys";
+import { issueDetailButton } from "./fixtures/issue-detail";
 
 test.use({ locale: "en-US", viewport: { width: 1440, height: 1000 }, trace: "retain-on-failure", screenshot: "only-on-failure" });
 
@@ -22,7 +23,7 @@ test("canonical issue URLs preserve a status picker opened before normalization 
     await page.goto(`/${owner.workspace.slug}/issues`, { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("button", { name: "Board", exact: true })).toBeVisible();
     await page.goto(`/${owner.workspace.slug}/issues/${issue.id}${queryAndHash}`, { waitUntil: "domcontentloaded" });
-    const status = page.getByRole("button", { name: "Todo", exact: true });
+    const status = issueDetailButton(page, "Todo");
     await expect(status).toBeVisible();
     const originalTrigger = await status.elementHandle();
     await status.click();
@@ -41,7 +42,7 @@ test("canonical issue URLs preserve a status picker opened before normalization 
     const updated = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/issues/${issue.id}` && response.request().method() === "PUT");
     await choice.click();
     expect((await updated).status()).toBe(200);
-    await expect(page.getByRole("button", { name: "In Progress", exact: true })).toBeVisible();
+    await expect(issueDetailButton(page, "In Progress")).toBeVisible();
     expect(await owner.api.requestJSON<Issue>(`/api/issues/${issue.id}`)).toMatchObject({ id: issue.id, status: "in_progress" });
     expect(writes).toBe(1);
     // Exercise the retained UUID tree's history before any document reload.
@@ -50,7 +51,7 @@ test("canonical issue URLs preserve a status picker opened before normalization 
     await page.goForward({ waitUntil: "domcontentloaded" });
     await expect.poll(() => new URL(page.url()).pathname).toBe(canonicalPath);
     await expect(page.getByRole("button", { name: issue.title, exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "In Progress", exact: true })).toBeVisible();
+    await expect(issueDetailButton(page, "In Progress")).toBeVisible();
 
     // Ordinary AppLink navigation still changes resource identity after alias
     // normalization, and returning through history restores the original issue.
@@ -64,11 +65,11 @@ test("canonical issue URLs preserve a status picker opened before normalization 
     await page.goBack({ waitUntil: "domcontentloaded" });
     await expect.poll(() => new URL(page.url()).pathname).toBe(canonicalPath);
     await expect(page.getByRole("button", { name: issue.title, exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "In Progress", exact: true })).toBeVisible();
+    await expect(issueDetailButton(page, "In Progress")).toBeVisible();
     expect(await owner.api.requestJSON<Issue>(`/api/issues/${other.id}`)).toMatchObject({ id: other.id, status: "todo" });
     await page.reload({ waitUntil: "domcontentloaded" });
     await expect(page.getByRole("button", { name: issue.title, exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "In Progress", exact: true })).toBeVisible();
+    await expect(issueDetailButton(page, "In Progress")).toBeVisible();
     expect(writes).toBe(1);
   } finally {
     releaseNormalization();

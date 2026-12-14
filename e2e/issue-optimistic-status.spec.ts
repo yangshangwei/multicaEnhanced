@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Request, type Route } from "@playwright/test";
 import { p1Session } from "./fixtures/project-p1";
+import { issueDetailButton } from "./fixtures/issue-detail";
 
 // Core's mutations.test.tsx owns the delayed-read and cache-identity matrix.
 // These journeys keep the real ordinary detail control and server retry contract.
@@ -13,7 +14,7 @@ test.use({
 });
 
 async function chooseStatus(page: Page) {
-  await page.getByRole("button", { name: "Todo", exact: true }).click();
+  await issueDetailButton(page, "Todo").click();
   const option = page.locator("button[data-picker-item]").filter({ hasText: /^In Progress$/ });
   await option.click();
   await expect(option).toBeHidden();
@@ -34,7 +35,7 @@ for (const entry of ["UUID", "identifier"] as const) {
         waitUntil: "domcontentloaded",
       });
       await expect(page.getByRole("button", { name: issue.title, exact: true })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Todo", exact: true })).toBeVisible();
+      await expect(issueDetailButton(page, "Todo")).toBeVisible();
 
       const requests: Request[] = [];
       const isWrite = (request: Request) => new URL(request.url()).pathname === path && request.method() === "PUT";
@@ -60,12 +61,12 @@ for (const entry of ["UUID", "identifier"] as const) {
       await chooseStatus(page);
       await expect.poll(() => requests.length).toBe(1);
       expect(requests[0]!.postDataJSON()).toMatchObject({ status: "in_progress" });
-      await expect(page.getByRole("button", { name: "In Progress", exact: true })).toBeVisible();
+      await expect(issueDetailButton(page, "In Progress")).toBeVisible();
       expect(await api.requestJSON<Issue>(path)).toMatchObject({ id: issue.id, status: "todo" });
 
       release();
       await expect(page.getByText("Status update unavailable", { exact: true })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Todo", exact: true })).toBeVisible();
+      await expect(issueDetailButton(page, "Todo")).toBeVisible();
       expect(await api.requestJSON<Issue>(path)).toMatchObject({ id: issue.id, status: "todo" });
       await firstRoute;
       await page.unroute(pattern, handler);
@@ -77,7 +78,7 @@ for (const entry of ["UUID", "identifier"] as const) {
       expect(retried.ok()).toBe(true);
       expect(await api.requestJSON<Issue>(path)).toMatchObject({ id: issue.id, status: "in_progress" });
       await page.reload({ waitUntil: "domcontentloaded" });
-      await expect(page.getByRole("button", { name: "In Progress", exact: true })).toBeVisible();
+      await expect(issueDetailButton(page, "In Progress")).toBeVisible();
       await expect(page.getByRole("button", { name: issue.title, exact: true })).toBeVisible();
       expect(requests).toHaveLength(2);
       for (const request of requests) {
@@ -111,6 +112,13 @@ for (const entry of ["UUID", "identifier"] as const) {
     const events: unknown[] = [];
     let pattern: ((url: URL) => boolean) | undefined;
     let handler: ((route: Route) => Promise<void>) | undefined;
+    const settledReads = new Set<Request>();
+    const recordSettledRead = (request: Request) => {
+      const index = backgroundReads.findIndex((read) => read.request === request);
+      if (index < 0) return;
+      settledReads.add(request);
+      events.push({ stage: "background GET settled", index, failure: request.failure()?.errorText ?? null });
+    };
     try {
       const issue = await api.createIssue(`Background read status from ${entry}`, { status: "todo" }) as Issue;
       const path = `/api/issues/${issue.id}`;
@@ -176,42 +184,57 @@ for (const entry of ["UUID", "identifier"] as const) {
         }
         await route.continue();
       };
+      page.on("requestfinished", recordSettledRead);
+      page.on("requestfailed", recordSettledRead);
       await page.route(pattern, handler);
       await page.goto(`/${workspace.slug}/issues/${entry === "UUID" ? issue.id : issue.identifier}`, {
         waitUntil: "domcontentloaded",
       });
       await expect(page.getByRole("button", { name: issue.title, exact: true })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Todo", exact: true })).toBeVisible();
+      await expect(issueDetailButton(page, "Todo")).toBeVisible();
       await expect(page).toHaveURL(new RegExp(`/${workspace.slug}/issues/${issue.identifier}$`));
       await expect.poll(() => backgroundReads.some((read) => read.captured), { message: "Natural background UUID reads must follow the successful cold entry" }).toBe(true);
       expect(writes).toHaveLength(0);
+      expect(settledReads.size).toBe(0);
 
       await chooseStatus(page);
       await expect.poll(() => writes.length).toBe(1);
       expect(writes[0]!.postDataJSON()).toMatchObject({ status: "in_progress" });
-      await expect(page.getByRole("button", { name: "In Progress", exact: true })).toBeVisible();
+      await expect(issueDetailButton(page, "In Progress")).toBeVisible();
       expect(await api.requestJSON<Issue>(path)).toMatchObject({ id: issue.id, status: "todo" });
       events.push({ stage: "closed picker shows In Progress with PUT pending" });
 
       await expect.poll(() => backgroundReads.every((read) => read.captured)).toBe(true);
-      const oldReadResponses = backgroundReads.map((read) => page.waitForResponse((response) => response.request() === read.request));
       releaseRead();
-      for (const response of oldReadResponses) expect(await (await response).finished()).toBeNull();
       await Promise.all(backgroundReads.map((read) => read.handled));
+      await expect.poll(() => settledReads.size, { timeout: 15_000 }).toBe(backgroundReads.length);
+      let completedReads = 0;
+      for (const { request } of backgroundReads) {
+        const failure = request.failure();
+        if (failure) {
+          expect(failure.errorText).toBe("net::ERR_ABORTED");
+          continue;
+        }
+        const response = await request.response();
+        expect(response?.status()).toBe(200);
+        expect(await response?.finished()).toBeNull();
+        completedReads++;
+      }
+      expect(completedReads).toBeGreaterThan(0);
       // Wait for the completed response to reach a native paint before reading
       // the real control; an immediate assertion could beat Query publication.
       await page.evaluate(() => new Promise<void>((done) => {
         requestAnimationFrame(() => requestAnimationFrame(() => done()));
       }));
-      events.push({ stage: "old GET body finished and painted", visibleStatus: await page.getByRole("button", { name: /^(Todo|In Progress)$/, exact: true }).innerText() });
+      events.push({ stage: "old GET body finished and painted", visibleStatus: await issueDetailButton(page, /^(Todo|In Progress)$/).innerText() });
       await expect(page.locator("button[data-picker-item]").filter({ hasText: /^In Progress$/ })).toBeHidden();
-      await expect(page.getByRole("button", { name: "In Progress", exact: true })).toBeVisible();
+      await expect(issueDetailButton(page, "In Progress")).toBeVisible();
       expect(writes).toHaveLength(1);
       expect(await api.requestJSON<Issue>(path)).toMatchObject({ id: issue.id, status: "todo" });
 
       releaseWrite();
       await expect(page.getByText("Status update unavailable", { exact: true })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Todo", exact: true })).toBeVisible();
+      await expect(issueDetailButton(page, "Todo")).toBeVisible();
       expect(await api.requestJSON<Issue>(path)).toMatchObject({ id: issue.id, status: "todo" });
       await firstWriteRoute;
       await page.unroute(pattern, handler);
@@ -222,7 +245,7 @@ for (const entry of ["UUID", "identifier"] as const) {
       expect(retried.ok()).toBe(true);
       expect(await api.requestJSON<Issue>(path)).toMatchObject({ id: issue.id, status: "in_progress" });
       await page.reload({ waitUntil: "domcontentloaded" });
-      await expect(page.getByRole("button", { name: "In Progress", exact: true })).toBeVisible();
+      await expect(issueDetailButton(page, "In Progress")).toBeVisible();
       expect(writes).toHaveLength(2);
     } finally {
       releaseRead();
@@ -235,6 +258,8 @@ for (const entry of ["UUID", "identifier"] as const) {
         await Promise.all([...backgroundReads.map((read) => read.handled), firstWriteRoute]);
       } finally {
         try {
+          page.off("requestfinished", recordSettledRead);
+          page.off("requestfailed", recordSettledRead);
           if (pattern && handler) await page.unroute(pattern, handler);
         } finally {
           await api.deleteFeatureWorkspace(workspace.id);

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { inboxPath } from "../packages/core/paths/account";
 import { authenticate, call, callJSON, join, openAs, sql, test, type Actor, type InboxItem, type Issue } from "./fixtures/core-journeys";
 import { boardCard, cardColumns, dragBoard, statusColumn } from "./fixtures/collaboration-source-surface";
 
@@ -152,9 +153,8 @@ test.describe("G-D bulk edits and board moves", () => {
     expect(await cardColumns(page, issue.title)).toEqual(["board:status:in_progress"]);
   });
 });
-/** The sidebar Inbox row; its unread count renders only when it is above zero. */
-const inboxNav = (page: Page) => page.locator('a[data-sidebar="menu-button"][title="Inbox"]');
-const inboxBadge = (page: Page): Locator => inboxNav(page).locator("number-flow-react");
+/** The unified Inbox link carries its unread count as an accessible description. */
+const inboxNav = (page: Page) => page.getByRole("link", { name: "Inbox", exact: true });
 
 test("G-E1 assigning a teammate notifies them live; inbox bulk read/archive clear the badge until they are reassigned away", async ({ browser, owner, member }) => {
   test.setTimeout(150_000);
@@ -179,7 +179,7 @@ test("G-E1 assigning a teammate notifies them live; inbox bulk read/archive clea
     await expect(memberSide.page.getByText(first.title, { exact: true }).first()).toBeVisible();
     await expect.poll(() => memberSocket, { message: "the member's workspace socket must authenticate first" }).toBe(true);
     await expect(inboxNav(memberSide.page)).toBeVisible();
-    await expect(inboxBadge(memberSide.page)).toHaveCount(0);
+    await expect(inboxNav(memberSide.page)).toHaveAccessibleDescription("");
     expect(await memberInbox()).toEqual([]);
 
     // Member assignment applies directly; only agent/squad assignment asks for
@@ -203,13 +203,13 @@ test("G-E1 assigning a teammate notifies them live; inbox bulk read/archive clea
       .toEqual([["issue_assigned", first.id, false]]);
     expect(await unread()).toBe(1);
     // Without a reload, the inbox:new event lights the member's badge.
-    await expect(inboxBadge(memberSide.page)).toHaveAttribute("aria-label", "1");
+    await expect(inboxNav(memberSide.page)).toHaveAccessibleDescription("1 unread message");
 
     await assign(second);
     await expect.poll(async () => (await memberInbox()).filter((item) => item.type === "issue_assigned").map((item) => item.issue_id).sort())
       .toEqual([first.id, second.id].sort());
     expect(await unread()).toBe(2);
-    await expect(inboxBadge(memberSide.page)).toHaveAttribute("aria-label", "2");
+    await expect(inboxNav(memberSide.page)).toHaveAccessibleDescription("2 unread messages");
     // The actor is never notified of their own assignment.
     expect((await callJSON<InboxItem[]>(owner, "/api/inbox")).filter((item) => item.type === "issue_assigned")).toEqual([]);
 
@@ -219,7 +219,8 @@ test("G-E1 assigning a teammate notifies them live; inbox bulk read/archive clea
 
     // The inbox lists one row per issue; bulk actions live in the header menu.
     const inbox = memberSide.page;
-    await inbox.goto(`/${owner.workspace.slug}/inbox`, { waitUntil: "domcontentloaded" });
+    const workspaceInbox = inboxPath({ source: "workspace", workspaceId: owner.workspace.id });
+    await inbox.goto(workspaceInbox, { waitUntil: "domcontentloaded" });
     const row = (issue: Issue) => inbox.getByRole("listitem").filter({ has: inbox.getByRole("button", { name: issue.title, exact: true }) });
     await expect(row(first)).toHaveCount(1, { timeout: 30_000 });
     await expect(row(second)).toHaveCount(1);
@@ -235,12 +236,12 @@ test("G-E1 assigning a teammate notifies them live; inbox bulk read/archive clea
     };
 
     expect(await bulk("Mark as read (2)", "/api/inbox/mark-all-read")).toEqual({ count: 2 });
-    await expect(inboxBadge(inbox)).toHaveCount(0);
+    await expect(inboxNav(inbox)).toHaveAccessibleDescription("");
     expect(await unread()).toBe(0);
     expect((await memberInbox()).map((item) => item.read)).toEqual([true, true]);
     await inbox.reload({ waitUntil: "domcontentloaded" });
     await expect(row(first)).toHaveCount(1, { timeout: 30_000 });
-    await expect(inboxBadge(inbox)).toHaveCount(0);
+    await expect(inboxNav(inbox)).toHaveAccessibleDescription("");
 
     expect(await bulk("Archive all (2)", "/api/inbox/archive-all")).toEqual({
       count: 2,
@@ -250,7 +251,8 @@ test("G-E1 assigning a teammate notifies them live; inbox bulk read/archive clea
     expect(await memberInbox()).toEqual([]);
     const archived = () => callJSON<InboxItem[]>(member, "/api/inbox/archived", "GET", undefined, owner.workspace.id);
     expect((await archived()).map((item) => item.issue_id).sort()).toEqual([first.id, second.id].sort());
-    await inbox.getByRole("button", { name: /^Archived/ }).click();
+    await inbox.getByRole("button", { name: "Archived 2", exact: true }).click();
+    await expect(inbox.getByRole("button", { name: "Archived", exact: true, pressed: true })).toBeVisible();
     await expect(row(first)).toHaveCount(1);
     await expect(row(second)).toHaveCount(1);
 
@@ -268,10 +270,10 @@ test("G-E1 assigning a teammate notifies them live; inbox bulk read/archive clea
     await expect.poll(async () => (await memberInbox()).map((item) => [item.type, item.issue_id, item.read]))
       .toEqual([["unassigned", first.id, false]]);
     expect(await unread()).toBe(1);
-    await expect(inboxBadge(inbox)).toHaveAttribute("aria-label", "1");
+    await expect(inboxNav(inbox)).toHaveAccessibleDescription("1 unread message");
     // Active and archived lists stay mutually exclusive per issue.
     expect((await archived()).map((item) => item.issue_id)).toEqual([second.id]);
-    await inbox.goto(`/${owner.workspace.slug}/inbox`, { waitUntil: "domcontentloaded" });
+    await inbox.goto(workspaceInbox, { waitUntil: "domcontentloaded" });
     await expect(row(first)).toHaveCount(1, { timeout: 30_000 });
     await expect(row(first)).toContainText("Removed assignee");
     await expect(row(second)).toHaveCount(0);
@@ -301,7 +303,7 @@ test("G-E2 clearing a teammate's assignment to nobody notifies them and records 
   const memberSide = await openAs(browser, member);
   try {
     await openIssues(memberSide.page, member, owner.workspace.slug);
-    await expect(inboxBadge(memberSide.page)).toHaveCount(0);
+    await expect(inboxNav(memberSide.page)).toHaveAccessibleDescription("");
     await ownerSide.page.goto(`/${owner.workspace.slug}/issues/${issue.id}`, { waitUntil: "domcontentloaded" });
     await expect(ownerSide.page.getByRole("button", { name: issue.title, exact: true })).toBeVisible({ timeout: 30_000 });
     const cleared = ownerSide.page.waitForResponse((r) => pathOf(r.url()) === `/api/issues/${issue.id}` && r.request().method() === "PUT");
@@ -319,7 +321,7 @@ test("G-E2 clearing a teammate's assignment to nobody notifies them and records 
       activity: (await sql<{ action: string; from_id: string | null }>(
         "SELECT action, details->>'from_id' AS from_id FROM activity_log WHERE issue_id = $1 AND action = 'assignee_changed'", [issue.id])),
     })).toEqual({ inbox: [["unassigned", false], ["issue_assigned", true]], activity: [{ action: "assignee_changed", from_id: member.userId }] });
-    await expect(inboxBadge(memberSide.page)).toHaveAttribute("aria-label", "1");
+    await expect(inboxNav(memberSide.page)).toHaveAccessibleDescription("1 unread message");
   } finally {
     await ownerSide.context.close();
     await memberSide.context.close();

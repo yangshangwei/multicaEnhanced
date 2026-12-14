@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, type Page } from "@playwright/test";
+import { issueDetailButton } from "./fixtures/issue-detail";
 import {
   authenticate, call, callJSON, createAgent, executionLog, issueTasks, join, openAs, openIssue, SimulatedDaemon, sql, test,
   type InboxItem, type Issue,
@@ -116,15 +117,15 @@ test("G2 a teammate's status change and mention reach the owner's open page and 
   try {
     await openIssue(ownerSide.page, owner.workspace, issue);
     await openIssue(memberSide.page, owner.workspace, issue);
-    await expect(ownerSide.page.getByRole("button", { name: "Todo", exact: true })).toBeVisible();
+    await expect(issueDetailButton(ownerSide.page, "Todo")).toBeVisible();
 
     // Let initial requests settle so this case isolates cross-user realtime.
     // canonical-issue-interaction.spec.ts separately verifies that immediate
     // picker interaction survives UUID-to-identifier normalization.
     await memberSide.page.waitForLoadState("networkidle");
-    await memberSide.page.getByRole("button", { name: "Todo", exact: true }).click();
+    await issueDetailButton(memberSide.page, "Todo").click();
     await memberSide.page.locator("button[data-picker-item]").filter({ hasText: /^In Progress$/ }).click();
-    await expect(ownerSide.page.getByRole("button", { name: "In Progress", exact: true })).toBeVisible();
+    await expect(issueDetailButton(ownerSide.page, "In Progress")).toBeVisible();
 
     const body = `Please review ${randomUUID().slice(0, 6)}`;
     await callJSON(member, `/api/issues/${issue.id}/comments`, "POST",
@@ -138,18 +139,20 @@ test("G2 a teammate's status change and mention reach the owner's open page and 
     expect((await callJSON<InboxItem[]>(member, "/api/inbox", "GET", undefined, owner.workspace.id))
       .filter((item) => item.issue_id === issue.id)).toEqual([]);
 
-    // The owner's inbox lists the items; selecting the mention marks it read.
-    await ownerSide.page.goto(`/${owner.workspace.slug}/inbox`, { waitUntil: "domcontentloaded" });
+    // The owner's inbox lists the items; selecting (or auto-opening) the mention marks it read.
     const mention = (await callJSON<InboxItem[]>(owner, "/api/inbox"))
       .find((item) => item.issue_id === issue.id && item.type === "mentioned")!;
     expect(mention.read).toBe(false);
+    // Register before entering Inbox because wide viewports auto-open and mark the first unread row read on entry.
+    const marked = ownerSide.page.waitForResponse((r) =>
+      r.request().method() === "POST" && new URL(r.url()).pathname === `/api/inbox/${mention.id}/read`);
+    await ownerSide.page.goto(`/${owner.workspace.slug}/inbox`, { waitUntil: "domcontentloaded" });
     // The list keeps one row per issue: its newest notification, the mention.
     const rows = ownerSide.page.getByRole("listitem").filter({
       has: ownerSide.page.getByRole("button", { name: issue.title, exact: true }),
     });
     await expect(rows).toHaveCount(1, { timeout: 30_000 });
     await expect(rows).toContainText("Mentioned");
-    const marked = ownerSide.page.waitForResponse((r) => new URL(r.url()).pathname === `/api/inbox/${mention.id}/read`);
     await rows.getByRole("button", { name: issue.title, exact: true }).click();
     expect((await marked).ok()).toBe(true);
     await ownerSide.page.reload();

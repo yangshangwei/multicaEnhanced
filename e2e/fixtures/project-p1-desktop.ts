@@ -80,14 +80,9 @@ export const test = base.extend<{ native: NativeSession }>({
       upstream.end();
     });
     try {
-      const configuredPort = process.env.DESKTOP_RENDERER_PORT;
-      const rendererPort = configuredPort === undefined ? 0 : Number(configuredPort);
-      if (configuredPort !== undefined && (!/^[1-9]\d*$/.test(configuredPort) || !Number.isSafeInteger(rendererPort) || rendererPort > 65535)) {
-        throw new Error("Invalid task-owned Desktop renderer port");
-      }
       await new Promise<void>((done, reject) => {
         server.once("error", reject);
-        server.listen(rendererPort, "127.0.0.1", done);
+        server.listen(0, "127.0.0.1", done);
       });
       const address = server.address();
       if (!address || typeof address === "string") throw new Error("Missing native fixture address");

@@ -226,14 +226,25 @@ export async function exerciseDurableMentionNotifications(page: Page, humanPage:
   await adapter.capture?.("durable-mention-comment", humanPage, comment);
   const notification = addedNotifications(offline.before.notifications, offline.after.notifications, fixture.handlerId)[0]!;
   const row = await locatedNotificationRow(humanPage, hash);
+  const group = offline.after.notifications[fixture.handlerId]!.filter((item) => !item.archived_at);
+  expect((await row.getAttribute("data-notification-ids"))?.split(" ").sort()).toEqual(group.map((item) => item.id).sort());
+  await expect(row).toHaveAttribute("data-notification-id", notification.id);
   for (const [action, label] of [["read", "Mark read"], ["archive", "Archive"]] as const) {
-    const responsePending = humanPage.waitForResponse((response) => new URL(response.url()).pathname === `/api/me/collaboration-notifications/${notification.id}/${action}`
+    const responsePending = humanPage.waitForResponse((response) => new URL(response.url()).pathname === `/api/me/collaboration-notifications/issues/${fixture.issueId}/${action}`
       && response.request().method() === "POST");
     await row.getByRole("button", { name: label, exact: true }).click();
     const response = await responsePending;
     expect(response.status()).toBe(200);
-    expect(await response.json()).toMatchObject({ id: notification.id, [action === "read" ? "read_at" : "archived_at"]: expect.any(String) });
+    expect(await response.json()).toMatchObject({ updated_count: action === "read" ? group.filter((item) => !item.read_at).length : group.length, unread_count: 0 });
     const current = await readJourneyState(fixture);
+    for (const [, actorId] of actors(fixture)) {
+      if (actorId !== fixture.handlerId) expect(current.notifications[actorId]).toEqual(offline.after.notifications[actorId]);
+    }
+    const persisted = current.notifications[fixture.handlerId]!;
+    expect(persisted.map((item) => item.id).sort()).toEqual(group.map((item) => item.id).sort());
+    for (const item of persisted) {
+      expect(item).toMatchObject({ read_at: expect.any(String), archived_at: action === "read" ? null : expect.any(String) });
+    }
     assertHumanState(offline.after, current);
     expect(current.issue.capabilities).toMatchObject({ control_ai: false, submit_command: false });
     if (action === "read") await expect(row.getByRole("button", { name: "Mark read", exact: true })).toHaveCount(0);

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { expect, test, type Page } from "@playwright/test";
 import { TestApiClient } from "../fixtures";
+import { issueDetailButton } from "./issue-detail";
 import { CollaborationRunRecordsSchema } from "../../packages/core/collaboration/run-records-schema";
 
 type IssueReference = { id: string; title: string; identifier: string };
@@ -134,7 +135,7 @@ export function recordedAccountPath(fixture: CollaborationRecordFixture, withRun
 }
 
 export async function detachRecordedChild(page: Page) {
-  await page.getByRole("button", { name: "Issue actions", exact: true }).click();
+  await issueDetailButton(page, "Issue actions").click();
   const relations = page.getByRole("menuitem", { name: "Relations", exact: true });
   // Use the configured submenu pointer trigger, then verify its actual state.
   await relations.hover();
@@ -145,7 +146,7 @@ export async function detachRecordedChild(page: Page) {
 }
 
 export async function attachRecordedChild(page: Page, fixture: CollaborationRecordFixture) {
-  await page.getByRole("button", { name: "Issue actions", exact: true }).click();
+  await issueDetailButton(page, "Issue actions").click();
   const relations = page.getByRole("menuitem", { name: "Relations", exact: true });
   await relations.hover();
   await expect(relations).toHaveAttribute("aria-expanded", "true");

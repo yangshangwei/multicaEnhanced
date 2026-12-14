@@ -1,6 +1,6 @@
 import { test, expect, type BrowserContext, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { TestApiClient } from "./fixtures";
@@ -9,9 +9,7 @@ import { openHelpMenu } from "./fixtures/sidebar-navigation";
 const root = resolve(import.meta.dirname, "..");
 const fixtureApi = process.env.CHANGELOG_E2E_API_URL;
 const fixtureFeed = process.env.CHANGELOG_E2E_FEED;
-const artifactDir = resolve(root, ".omx/state/desktop-changelog");
-
-test.beforeEach(() => { mkdirSync(artifactDir, { recursive: true }); });
+const liveFeedRoot = resolve(root, ".omx/state/desktop-changelog/live");
 
 // This relay sends requests to the actual isolated Go server. It changes no
 // response data and lets acceptance reuse the running web renderer without
@@ -55,7 +53,8 @@ async function openAuthenticated(page: Page, api: TestApiClient, slug: string) {
   await expect(page.getByRole("heading", { name: "变更说明", exact: true })).toBeVisible();
 }
 
-test("Help opens this deployment's attributed changelog", async ({ page }) => {
+test("Help opens this deployment's attributed changelog", async ({ page }, testInfo) => {
+  const artifactDir = testInfo.outputPath();
   await useLocalApi(page.context());
   const api = new TestApiClient();
   await api.login(`changelog-read-${Date.now()}@example.invalid`, "Changelog acceptance");
@@ -101,7 +100,7 @@ test("Help opens this deployment's attributed changelog", async ({ page }) => {
 test("generated publication reaches an open reader and a fresh client without restart", async ({ page, browser }, testInfo) => {
   test.skip(!fixtureApi || !fixtureFeed, "Requires a task-owned CHANGELOG_E2E_API_URL and CHANGELOG_E2E_FEED");
   test.setTimeout(150_000);
-  if (!resolve(fixtureFeed!).startsWith(`${artifactDir}/live/`)) {
+  if (!resolve(fixtureFeed!).startsWith(`${liveFeedRoot}/`)) {
     throw new Error("Refusing to replace a feed outside the task-owned acceptance directory");
   }
   await useLocalApi(page.context());
@@ -189,7 +188,7 @@ test("generated publication reaches an open reader and a fresh client without re
     await page.getByRole("button", { name: "刷新", exact: true }).click();
     await expect(page.getByText("暂时无法刷新，仍显示此前加载的变更内容。", { exact: true })).toHaveCount(0);
     const evidence = JSON.stringify({ observedAfterMs, serverPid: initialHealth.pid, unchangedTimeOrigin: timeOrigin, generatedVersions: ["v0.0.1", "v0.0.2"], externalNetworkBlocked: true }, null, 2);
-    writeFileSync(join(artifactDir, "live-publication-evidence.json"), `${evidence}\n`);
+    writeFileSync(testInfo.outputPath("live-publication-evidence.json"), `${evidence}\n`);
     await testInfo.attach("live-publication-evidence", {
       body: evidence,
       contentType: "application/json",

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { authenticateCollaborationEditor } from "./fixtures/collaboration-editing";
 import { deepLink, nativeScreenshot, openDesktop } from "./fixtures/collaboration-native";
-import { notificationList, notificationRow } from "./fixtures/collaboration-notifications";
+import { collaborationMessagesTab, notificationList, notificationRow } from "./fixtures/collaboration-notifications";
 import { openSidebarNavigation } from "./fixtures/sidebar-navigation";
 import { clearUnifiedCollaborationUnread, readUnifiedEntry, seedUnifiedInbox } from "./fixtures/unified-inbox";
 import { inboxPath, parseAccountPath } from "../packages/core/paths/account";
@@ -187,6 +187,7 @@ for (const platform of ["Web", "Desktop"] as const) {
         await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
       };
       await resize(1440);
+      if (native) await openSidebarNavigation(page);
       await navigate(`/${fixture.workspace.slug}/issues/${fixture.ordinary.id}`);
       await expect(page.getByRole("button", { name: fixture.ordinary.title, exact: true })).toBeVisible();
       await test.step("One sidebar entry locates the true oldest of 120 collaboration rows", async () => {
@@ -195,7 +196,8 @@ for (const platform of ["Web", "Desktop"] as const) {
         await expect(sidebar.getByRole("link", { name: "Inbox", exact: true })).toHaveCount(1);
         await sidebar.getByRole("link", { name: "Inbox", exact: true }).click();
         await selected("collaboration", fixture.oldestId);
-        await expect(page.getByRole("tab", { name: /Collaboration messages/ })).toHaveAttribute("aria-selected", "true");
+        await expect(collaborationMessagesTab(page)).toHaveAttribute("aria-selected", "true");
+        await expect(collaborationMessagesTab(page)).toHaveAccessibleName("Collaboration 120");
         await retain("oldest-collaboration-geometry", await notificationGeometry(page, fixture.oldestId));
         await expect(notificationRow(page, fixture.oldestId)).toBeInViewport();
         await expect(notificationRow(page, fixture.oldestId)).toHaveAttribute("data-selected", "true");
@@ -210,10 +212,15 @@ for (const platform of ["Web", "Desktop"] as const) {
       const anchoredPath = await currentPath();
       await test.step("Explicit read, archive and refresh keep the processed target without repeated anchor failures", async () => {
         const row = notificationRow(page, fixture.oldestId);
-        await row.getByRole("button", { name: "Mark read", exact: true }).click();
+        const [read] = await Promise.all([
+          page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/me/collaboration-notifications/issues/${fixture.issue.id}/read`),
+          row.getByRole("button", { name: "Mark read", exact: true }).click(),
+        ]);
+        expect(read.status()).toBe(200);
+        expect(await read.json()).toMatchObject({ updated_count: 120, unread_count: 0 });
         await expect(row).toHaveCount(0);
         await selected("collaboration", fixture.oldestId);
-        await expect.poll(async () => (await readUnifiedEntry(fixture.records.viewer, fixture.workspace.id)).collaboration.unread_count).toBe(119);
+        await expect.poll(async () => (await readUnifiedEntry(fixture.records.viewer, fixture.workspace.id)).collaboration.unread_count).toBe(0);
         const current = await fixture.records.source.requestJSON<{ lifecycle_epoch: string; write_context: { participant_epoch: string; account_epoch: string } }>(`/api/collaboration/issues/${fixture.issue.id}`);
         const frameStart = frames.length;
         await fixture.records.source.requestJSON(`/api/collaboration/issues/${fixture.issue.id}/comments`, { method: "POST", headers: { "Idempotency-Key": randomUUID() }, body: {
@@ -222,9 +229,9 @@ for (const platform of ["Web", "Desktop"] as const) {
           expected_participant_epoch: current.write_context.participant_epoch, expected_account_epoch: current.write_context.account_epoch,
         } });
         await expect.poll(() => frames.slice(frameStart).some((frame) => frame.type === "collaboration:workbench_changed")).toBe(true);
-        await expect(page.getByRole("tab", { name: /Collaboration messages/ })).toContainText("120");
+        await expect(collaborationMessagesTab(page)).toHaveAccessibleName("Collaboration 1");
         await selected("collaboration", fixture.oldestId);
-        await page.getByRole("button", { name: "Refresh notifications", exact: true }).click();
+        await page.getByRole("button", { name: "Retry", exact: true }).click();
         await selected("collaboration", fixture.oldestId);
         await fixture.records.viewer.requestJSON(`/api/me/collaboration-notifications/${fixture.oldestId}/archive`, { method: "POST" });
         await page.reload();
@@ -235,10 +242,10 @@ for (const platform of ["Web", "Desktop"] as const) {
       });
       await test.step("Processed collaboration selection survives source switches and history with its stable position", async () => {
         const anchorReads = requests.filter((request) => request.path.includes(`anchor=${fixture.oldestId}`)).length;
-        await page.getByRole("tab", { name: /Workspace messages/ }).click();
+        await page.getByRole("tab", { name: /^Workspace\s/ }).click();
         await expect.poll(destination).toMatchObject({ source: "workspace", workspaceId: fixture.workspace.id });
         const workspacePath = await currentPath();
-        await page.getByRole("tab", { name: /Collaboration messages/ }).click();
+        await collaborationMessagesTab(page).click();
         await selected("collaboration", fixture.oldestId);
         expect(await currentPath()).toBe(anchoredPath);
         await expect(page.locator(`#comment-${fixture.commentId}`)).toContainText(fixture.commentBody);
@@ -296,10 +303,10 @@ for (const platform of ["Web", "Desktop"] as const) {
         try {
           await navigate(inboxPath({ workspaceId: fixture.workspace.id }));
           await entered;
-          await page.getByRole("tab", { name: /Workspace messages/ }).click();
+          await page.getByRole("tab", { name: /^Workspace\s/ }).click();
         } finally { release(); }
         await expect.poll(destination).toMatchObject({ source: "workspace", workspaceId: fixture.workspace.id });
-        await expect(page.getByRole("tab", { name: /Workspace messages/ })).toHaveAttribute("aria-selected", "true");
+        await expect(page.getByRole("tab", { name: /^Workspace\s/ })).toHaveAttribute("aria-selected", "true");
       });
       await navigate(anchoredPath);
       await selected("collaboration", fixture.oldestId);
@@ -325,7 +332,7 @@ for (const platform of ["Web", "Desktop"] as const) {
         await page.locator("[data-inbox-page]").getByRole("button", { name: "Inbox", exact: true }).click();
         await expect(page.locator(`[data-inbox-selection="${fixture.siblingNotice}"]`)).toBeInViewport();
         await expect(page.locator('[data-slot="sidebar-trigger"]:visible')).toHaveCount(1);
-        const filters = page.locator("[data-inbox-page]").getByRole("button", { name: /^(All|Unread|Snoozed|Archived)$/ });
+        const filters = page.locator("[data-inbox-page] button[aria-pressed]").and(page.getByRole("button", { name: /^(All|Unread|Snoozed|Archived)$/ }));
         await expect(filters).toHaveCount(4);
         for (const filter of await filters.all()) await expect(filter).toBeInViewport();
         for (const name of ["Filter inbox", "Inbox bulk actions"]) {
@@ -344,13 +351,13 @@ for (const platform of ["Web", "Desktop"] as const) {
         const current = await fixture.records.source.requestJSON<{ collaboration_revision: string; lifecycle_epoch: string;
           write_context: { participant_epoch: string; account_epoch: string } }>(`/api/collaboration/issues/${fixture.issue.id}`);
         const frameStart = frames.length;
+        const revokeStartedAt = performance.now();
         await fixture.records.source.requestJSON(`/api/collaboration/issues/${fixture.issue.id}/participants/${fixture.records.viewerId}/remove`, {
           method: "POST", headers: { "Idempotency-Key": randomUUID() }, body: {
             expected_collaboration_revision: current.collaboration_revision, expected_lifecycle_epoch: current.lifecycle_epoch,
             expected_participant_epoch: current.write_context.participant_epoch, expected_account_epoch: current.write_context.account_epoch,
           },
         });
-        const revokedAt = performance.now();
         await expect.poll(() => frames.slice(frameStart).some((frame) => frame.type === "collaboration:access_changed" && frame.issueId === fixture.issue.id)).toBe(true);
         await expect(page.locator(`#comment-${fixture.commentId}`)).toHaveCount(0);
         await expect(page.getByRole("heading", { name: fixture.title, exact: true })).toHaveCount(0);
@@ -364,14 +371,14 @@ for (const platform of ["Web", "Desktop"] as const) {
         expect(redactedEntry.collaboration.oldest_unread?.notification).not.toHaveProperty("information_preview");
         const accessChangedAt = frames.slice(frameStart).find((frame) =>
           frame.type === "collaboration:access_changed" && frame.issueId === fixture.issue.id)?.at;
-        expect(accessChangedAt).toBeGreaterThanOrEqual(revokedAt);
+        expect(accessChangedAt).toBeGreaterThanOrEqual(revokeStartedAt);
         await expect.poll(() => collaborationPrivateResponses.some((response) =>
           response.path === `/api/collaboration/issues/${fixture.issue.id}` && response.status === 404 &&
-          response.at >= accessChangedAt!)).toBe(true);
+          response.at >= revokeStartedAt)).toBe(true);
         await page.waitForTimeout(300);
         const deniedAt = Math.min(...collaborationPrivateResponses.filter((response) =>
           response.path === `/api/collaboration/issues/${fixture.issue.id}` && response.status === 404 &&
-          response.at >= accessChangedAt!).map((response) => response.at));
+          response.at >= revokeStartedAt).map((response) => response.at));
         expect(requests.filter((request) => request.at > deniedAt && request.method === "GET" &&
           (request.path.split("?")[0] === `/api/collaboration/issues/${fixture.issue.id}` ||
             request.path.split("?")[0]?.startsWith(`/api/collaboration/issues/${fixture.issue.id}/`)))).toEqual([]);
@@ -380,7 +387,7 @@ for (const platform of ["Web", "Desktop"] as const) {
             response.path.startsWith(`/api/collaboration/issues/${fixture.issue.id}/`)) &&
           response.status < 400)).toEqual([]);
         expect(issueSubscriptionFrames.filter((frame) =>
-          frame.at >= accessChangedAt! && frame.type === "subscribe" && frame.issueId === fixture.issue.id)).toEqual([]);
+          frame.at >= Math.min(deniedAt, accessChangedAt!) && frame.type === "subscribe" && frame.issueId === fixture.issue.id)).toEqual([]);
       });
       await test.step("Workspace-only fresh entry ignores this fixture's processed collaboration history", async () => {
         expect(await clearUnifiedCollaborationUnread(fixture)).toBeGreaterThan(0);
@@ -392,12 +399,12 @@ for (const platform of ["Web", "Desktop"] as const) {
         const sidebar = await openSidebarNavigation(page);
         await sidebar.getByRole("link", { name: "Inbox", exact: true }).click();
         await selected("workspace", fixture.nextIssue.id);
+        await resize(1440);
         // Opening the sole unread workspace item auto-reads it, settling the tab counter to 0.
-        await expect(page.getByRole("tab", { name: /Workspace messages/ })).toContainText("0");
-        await expect(page.getByRole("tab", { name: /Collaboration messages/ })).toContainText("0");
+        await expect(page.getByRole("tab", { name: /^Workspace\s/ })).toHaveAccessibleName("Workspace 0");
+        await expect(collaborationMessagesTab(page)).toHaveAccessibleName("Collaboration 0");
       });
       await test.step("Fresh entry temporarily bypasses advanced filters and restores the saved preference on request", async () => {
-        await resize(1440);
         // Step 9 auto-read nextNotice when opening it; mark it unread again via the real API
         // so fresh entry exercises unread filter-bypass and restore.
         fixture.records.viewer.setWorkspaceId(fixture.workspace.id);
@@ -439,12 +446,12 @@ for (const platform of ["Web", "Desktop"] as const) {
               document.cookie = `multica-locale=${language}; path=/; SameSite=Lax`;
             }, locale);
             await page.reload();
-            await expect(page.getByRole("tab", { name: /工作空间消息/ })).toBeVisible();
+            await expect(page.getByRole("tab", { name: /^工作空间\s/ })).toBeVisible();
             await expect.poll(destination).toMatchObject({ source: "workspace" });
           }
           const labels = locale === "en"
-            ? { workspace: "Workspace messages", collaboration: "Collaboration messages", search: "Search", bulk: "Inbox bulk actions", light: "Switch to Light Theme", dark: "Switch to Dark Theme" }
-            : { workspace: "工作空间消息", collaboration: "协作消息", search: "搜索", bulk: "收件箱批量操作", light: "切换到浅色主题", dark: "切换到深色主题" };
+            ? { workspace: "Workspace", collaboration: "Collaboration", search: "Search", bulk: "Inbox bulk actions", light: "Switch to Light Theme", dark: "Switch to Dark Theme" }
+            : { workspace: "工作空间", collaboration: "协作", search: "搜索", bulk: "收件箱批量操作", light: "切换到浅色主题", dark: "切换到深色主题" };
           for (const theme of ["light", "dark"] as const) {
             await resize(1440);
             // Theme is an application preference owned by the workspace shell's
@@ -475,6 +482,17 @@ for (const platform of ["Web", "Desktop"] as const) {
             await capture(`${locale}-${theme}-compact-workspace`);
             const collaborationTab = page.getByRole("tab", { name: new RegExp(labels.collaboration) });
             await collaborationTab.focus(); await page.keyboard.press("Enter");
+            await expect.poll(destination).toMatchObject({ view: "inbox", source: "collaboration" });
+            const restored = await destination();
+            if (restored?.view === "inbox" && restored.notificationId) {
+              expect(restored.notificationId).toBe(fixture.oldestId);
+              await expect(notificationList(page)).toBeHidden();
+              await expect(page.locator(`#comment-${fixture.commentId}`)).toHaveCount(0);
+              const back = page.getByRole("link", { name: locale === "en" ? "Back to notifications" : "返回通知列表", exact: true });
+              await expect(back).toBeInViewport();
+              await back.focus(); await page.keyboard.press("Enter");
+              await expect(notificationList(page)).toBeFocused();
+            }
             await expect(collaborationTab).toHaveAttribute("aria-selected", "true");
             await capture(`${locale}-${theme}-compact-collaboration`);
             await workspaceTab.focus(); await page.keyboard.press("Enter");

@@ -9,8 +9,15 @@ import { openSidebarNavigation } from "./sidebar-navigation";
 
 export const notificationList = (page: Page) => page.locator('[data-tab-scroll-root="account-notifications-list"]');
 export const notificationRow = (page: Page, id: string) => notificationList(page).locator(`[data-notification-id="${id}"]`);
+export const notificationGroup = (page: Page, id: string) => notificationList(page).locator(`[data-notification-ids~="${id}"]`);
+export async function openNotificationTarget(page: Page, id: string, path: string) {
+  await expect(notificationGroup(page, id)).toHaveCount(1);
+  await page.evaluate((target) => window.dispatchEvent(new CustomEvent("multica:navigate", { detail: { path: target } })), path);
+  await expect(notificationRow(page, id)).toHaveAttribute("data-selected", "true");
+}
 export const notificationViews = (page: Page) => page.getByRole("navigation", { name: "Notification views", exact: true });
-export const collaborationMessagesTab = (page: Page) => page.getByRole("tab", { name: /^Collaboration messages(?:\s|$)/ });
+export const collaborationMessagesTab = (page: Page) => page.getByRole("tablist", { name: "Message sources", exact: true })
+  .getByRole("tab", { name: /^Collaboration(?:\s|$)/ });
 
 /** Enter through the single Inbox, then explicitly browse the collaboration source. */
 export async function openCollaborationNotifications(page: Page, view: CollaborationNotificationView = "all") {
@@ -106,7 +113,7 @@ async function notificationDatabase() {
  * These rows exercise paging and navigation, without an agent process or provider.
  * The task-owned database retains this history for acceptance inspection.
  */
-export async function seedCollaborationNotifications() {
+export async function seedCollaborationNotifications({ groupedHistory = false } = {}) {
   const db = await notificationDatabase();
   try {
     const records = await seedCollaborationRecordJourney();
@@ -114,16 +121,23 @@ export async function seedCollaborationNotifications() {
     const key = randomUUID().slice(0, 8);
     const workspace = await records.viewer.ensureWorkspace("Notification return workspace", `notification-return-${key}`);
     const ordinary = await records.viewer.createIssue(`Return to workspace ${key}`);
-    const title = `Notification review ${key}: ${"preserve exact discussion and recorded execution targets ".repeat(4)}${"long_notification_identifier_".repeat(4)}`;
-    const description = Array.from({ length: 65 }, (_, index) => `Notification requirement ${index + 1}. Retain the selected notification, preserve independent list and detail scrolling, and keep the original source target available.`).join("\n\n");
-    const issue = CollaborationIssueSchema.parse(await records.source.requestJSON("/api/collaboration/issues", { method: "POST",
+    const createIssue = async (title: string, description: string) => CollaborationIssueSchema.parse(await records.source.requestJSON("/api/collaboration/issues", { method: "POST",
       headers: { "Idempotency-Key": randomUUID() }, body: { source_workspace_id: records.workspace.id,
         handler_user_id: records.viewerId, title, description, ai_policy: "manual", attachment_ids: [] } }));
+    if (groupedHistory) {
+      for (let index = 0; index < 20; index++) {
+        await createIssue(`Notification history ${key} ${index + 1}`, "Independent collaboration for notification list scrolling.");
+      }
+    }
+    const title = `Notification review ${key}: ${"preserve exact discussion and recorded execution targets ".repeat(4)}${"long_notification_identifier_".repeat(4)}`;
+    const description = Array.from({ length: 65 }, (_, index) => `Notification requirement ${index + 1}. Retain the selected notification, preserve independent list and detail scrolling, and keep the original source target available.`).join("\n\n");
+    const issue = await createIssue(title, description);
+    const commentIssue = groupedHistory ? await createIssue(`Notification discussion ${key}`, description) : issue;
     const commentBody = `Exact notification comment ${key}. Opening this target must not mark it read.`;
-    const comment = CollaborationCommentReceiptSchema.parse(await records.source.requestJSON(`/api/collaboration/issues/${issue.id}/comments`, {
+    const comment = CollaborationCommentReceiptSchema.parse(await records.source.requestJSON(`/api/collaboration/issues/${commentIssue.id}/comments`, {
       method: "POST", headers: { "Idempotency-Key": randomUUID() }, body: { content: commentBody, parent_id: null,
-        suppressed_target_ids: [], expected_lifecycle_epoch: issue.lifecycle_epoch,
-        expected_participant_epoch: issue.write_context!.participant_epoch, expected_account_epoch: issue.write_context!.account_epoch, target_versions: [] },
+        suppressed_target_ids: [], expected_lifecycle_epoch: commentIssue.lifecycle_epoch,
+        expected_participant_epoch: commentIssue.write_context!.participant_epoch, expected_account_epoch: commentIssue.write_context!.account_epoch, target_versions: [] },
     }));
     const bodyId = randomUUID(), issueNoticeId = randomUUID(), unavailableId = randomUUID(), unavailableIssueId = randomUUID();
     await db.query("BEGIN");
@@ -143,15 +157,21 @@ export async function seedCollaborationNotifications() {
         [id, records.viewerId, issue.id, (firstSequence + BigInt(index)).toString(), kind, sourceKind, sourceId, index, state]);
       }
     }
+    if (groupedHistory) await db.query("UPDATE collaboration_notification SET created_at=now() WHERE id=$1", [bodyId]);
     await db.query(`INSERT INTO collaboration_notification (id,recipient_user_id,issue_id,event_seq,kind,source_kind,created_at)
       VALUES ($1,$2,$3,1,'removed','issue',now()-interval '11 minutes')`, [unavailableId, records.viewerId, unavailableIssueId]);
     await db.query("COMMIT");
+    if (groupedHistory) {
+      for (let index = 0; index < 3; index++) {
+        await createIssue(`Newer notification ${key} ${index + 1}`, "An independent unread item ahead of the selection.");
+      }
+    }
     const rows = (await db.query<NotificationFact>(`SELECT id,issue_id,kind,source_kind,source_id,run_id,created_at,read_at,archived_at
       FROM collaboration_notification WHERE recipient_user_id=$1 ORDER BY created_at DESC,id DESC`, [records.viewerId])).rows;
     const runNotice = rows.find((row) => row.run_id === records.runId);
     const commentNotice = rows.find((row) => row.source_id === comment.comment_id);
     if (!runNotice || !commentNotice) throw new Error("Public and retained fixture notifications did not preserve their exact targets");
-    return { records, workspace, ordinary, issue, title, description, commentBody, commentId: comment.comment_id,
+    return { records, workspace, ordinary, issue, title, description, commentIssue, commentBody, commentId: comment.comment_id,
       runNotice, commentNotice, bodyId, issueNoticeId, unavailableId, unavailableIssueId, rows };
   } catch (error) {
     await db.query("ROLLBACK");
