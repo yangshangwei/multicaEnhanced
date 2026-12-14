@@ -22,8 +22,10 @@ func collaborationCreationHTTPFixture(t *testing.T) (*Handler, *testutil.Fixture
 	workspace := fx.Workspace(t, "Creation source", "create-"+uuid.NewString())
 	fx.Member(t, workspace, actor, "owner")
 	fx.UserID, fx.WorkspaceID = actor, workspace
+	var prevCreationEnabled bool
+	fx.QueryRow(t, `SELECT creation_enabled FROM collaboration_execution_gate WHERE id=1`).Scan(&prevCreationEnabled)
 	fx.Exec(t, `UPDATE collaboration_execution_gate SET creation_enabled=true WHERE id=1`)
-	fx.Cleanup(t, `UPDATE collaboration_execution_gate SET creation_enabled=false WHERE id=1`)
+	fx.Cleanup(t, `UPDATE collaboration_execution_gate SET creation_enabled=$1 WHERE id=1`, prevCreationEnabled)
 	fx.Cleanup(t, `DELETE FROM issue WHERE workspace_id=$1`, workspace)
 	for _, table := range []string{"issue_collaboration", "issue_participant", "collaboration_session", "collaboration_event", "collaboration_notification"} {
 		fx.Cleanup(t, `DELETE FROM `+table+` WHERE issue_id IN (SELECT id FROM issue WHERE workspace_id=$1)`, workspace)

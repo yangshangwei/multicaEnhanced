@@ -81,10 +81,15 @@ func TestCollaborationRoutesUseAuthenticatedAccountWithoutSourceMembership(t *te
 		t.Fatal("account read fabricated source membership")
 	}
 	call(outsiderJWT, http.MethodGet, path).Want(http.StatusNotFound)
+	var prevCreationEnabled bool
+	fx.QueryRow(t, `SELECT creation_enabled FROM collaboration_execution_gate WHERE id=1`).Scan(&prevCreationEnabled)
+	fx.Cleanup(t, `UPDATE collaboration_execution_gate SET creation_enabled=$1 WHERE id=1`, prevCreationEnabled)
+	fx.Exec(t, `UPDATE collaboration_execution_gate SET creation_enabled=false WHERE id=1`)
 	closedCreate := testutil.JSONRequest(http.MethodPost, "/api/collaboration/issues", map[string]string{"source_workspace_id": testWorkspaceID, "title": "Creation remains gated"})
 	closedCreate.Header.Set("Authorization", "Bearer "+testToken)
 	closedCreate.Header.Set("Idempotency-Key", uuid.NewString())
 	testutil.Call(t, testServer.Config.Handler.ServeHTTP, closedCreate).Want(http.StatusServiceUnavailable)
+	fx.Exec(t, `UPDATE collaboration_execution_gate SET creation_enabled=$1 WHERE id=1`, prevCreationEnabled)
 
 	// This machine owns a real running task and carries the source owner's ID.
 	// Neither that attribution nor its forged human headers grants content.

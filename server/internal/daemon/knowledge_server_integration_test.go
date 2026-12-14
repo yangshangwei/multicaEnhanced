@@ -116,8 +116,10 @@ func newKnowledgeServerFixture(t *testing.T, surface string, ttl ...time.Duratio
 	f.human = auth.WithAuthenticatedPrincipal(context.Background(), auth.AuthenticatedPrincipal{UserID: f.user, Kind: auth.CredentialJWT})
 	q := db.New(f.pool)
 	f.svc = service.NewCollaborationService(q, f.pool, service.NewIssueService(q, f.pool, nil, nil, nil))
+	var prevCreationEnabled bool
+	f.fx.QueryRow(t, `SELECT creation_enabled FROM collaboration_execution_gate WHERE id=1`).Scan(&prevCreationEnabled)
 	f.fx.Exec(t, `UPDATE collaboration_execution_gate SET creation_enabled=true WHERE id=1`)
-	f.fx.Cleanup(t, `UPDATE collaboration_execution_gate SET creation_enabled=false WHERE id=1`)
+	f.fx.Cleanup(t, `UPDATE collaboration_execution_gate SET creation_enabled=$1 WHERE id=1`, prevCreationEnabled)
 	for _, table := range []string{"issue", "issue_collaboration", "issue_participant", "collaboration_session", "collaboration_event", "collaboration_notification", "collaboration_memory_version"} {
 		if table == "issue" {
 			f.fx.Cleanup(t, `DELETE FROM issue WHERE workspace_id=$1`, f.workspace)

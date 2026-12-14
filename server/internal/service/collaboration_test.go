@@ -51,8 +51,10 @@ func newCollaborationFixture(t *testing.T) *collaborationFixture {
 	q := db.New(pool)
 	f := &collaborationFixture{pool: pool, fx: fx, creator: creator, handler: handler, outsider: outsider, workspace: workspace,
 		svc: NewCollaborationService(q, pool, NewIssueService(q, pool, nil, nil, nil)), ctx: collaborationContext(creator)}
+	var prevCreationEnabled bool
+	fx.QueryRow(t, `SELECT creation_enabled FROM collaboration_execution_gate WHERE id=1`).Scan(&prevCreationEnabled)
 	fx.Exec(t, `UPDATE collaboration_execution_gate SET creation_enabled=true WHERE id=1`)
-	fx.Cleanup(t, `UPDATE collaboration_execution_gate SET creation_enabled=false WHERE id=1`)
+	fx.Cleanup(t, `UPDATE collaboration_execution_gate SET creation_enabled=$1 WHERE id=1`, prevCreationEnabled)
 	// Services own the rows created below. Test cleanup stays scoped to these
 	// fixture accounts/workspace and runs before their parent fixture cleanup.
 	fx.Cleanup(t, `DELETE FROM collaboration_account_fence WHERE user_id=ANY($1::uuid[])`, []string{creator, handler, outsider})
