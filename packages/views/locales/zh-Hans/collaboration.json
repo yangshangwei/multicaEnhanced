@@ -1408,7 +1408,28 @@
     "reviewFinal": "我已核对目标项目和最终任务文字。",
     "sealedRefused": "原创建请求已被拒绝，文字已保留。请重新核对项目和来源，再发起新请求。",
     "cleanupFailed": "原请求结果已确认，但本地恢复记录未能清除。请重新查询原结果，不要另建任务。",
-    "replaceVersion": "此来源已复制过其他版本。请选择替换并核对新文字，不要同时带入同一来源的多个版本。"
+    "replaceVersion": "此来源已复制过其他版本。请选择替换并核对新文字，不要同时带入同一来源的多个版本。",
+    "requiredBadge": "必填",
+    "optionalBadge": "选填",
+    "readinessProgress": "必填 {{done}}/{{total}}",
+    "readinessComplete": "已就绪",
+    "missingRequiredPrefix": "待完成必填项：",
+    "sectionRouting": "派发目标",
+    "sectionContent": "任务内容",
+    "previewBadgeWaiting": "待配置",
+    "previewBadgeChecking": "检测中",
+    "previewBadgeAuto": "将触发智能体",
+    "previewBadgeManual": "仅创建任务",
+    "previewBadgeBlocked": "触发已阻止",
+    "previewBadgeError": "检测失败",
+    "reviewPending": "待核对",
+    "reviewDone": "已核对",
+    "reviewNeedProject": "请先在左侧选择目标项目（或选择暂不归入项目），再核对确认。",
+    "reviewNeedMaterials": "请先完成或关闭左侧来源资料选择，再核对确认。",
+    "titleRequiredHint": "请填写任务标题。",
+    "emptyDescription": "暂未填写需求说明。",
+    "charCount_other": "{{count}} 字",
+    "workspaceUnselectedHint": "请先选择目标工作空间，以加载可用的项目、智能体与初始状态。"
   },
   "welcome": {
     "guide": {
@@ -1593,6 +1614,7 @@
       "urgent": "紧急"
     },
     "reasons": {
+      "collaboration_unavailable": "平台尚未开启协作任务创建功能。",
       "invalid_request": "请核对所选字段。",
       "revision_conflict": "任务或来源设置已变化，请核对当前值。",
       "preparation_stale": "共享资料已变化，请重新核对。",
@@ -1609,6 +1631,45 @@
       "conversion_unavailable": "当前任务不可转换。",
       "recipient_unavailable": "请选择仍然有效的接收人。",
       "authorization_changed": "你的权限已变化，目前仅可恢复原结果。"
+    },
+    "blockedTitle": "当前无法转为协作任务",
+    "reasonLabel": "原因",
+    "suggestionLabel": "建议",
+    "recheck": "重新核对",
+    "rechecking": "核对中...",
+    "blockerDetails": {
+      "stateDone": "任务当前处于\"已完成\"状态，已结束的任务不支持转为协作。",
+      "stateCancelled": "任务当前处于\"已取消\"状态，已取消的任务不支持转为协作。",
+      "stateTriageAcceptanceInvalid": "当前工作空间的分拣默认接纳状态无效，仅支持\"待规划\"或\"待办\"类别的状态。",
+      "triageRejected": "该任务在分拣中已被拒绝，无法直接转为协作。",
+      "triageDuplicate": "该任务在分拣中已标记为重复任务，无法直接转为协作。",
+      "personalWorkDerived": "该任务是由协作任务派生的个人开发任务，不支持再次转为协作。"
+    },
+    "blockerSuggestions": {
+      "collaboration_unavailable": "请联系平台管理员在协作管理中开启创建开关后重试；在此之前，可继续在当前工作空间按普通任务推进。",
+      "issue_already_collaboration": "无需再次转换。如需更换处理人或查看进展，请直接打开该协作任务并进行转交。",
+      "conversion_execution_pending": "该任务仍有排队中、等待中或运行中的普通智能体执行。请等待执行完成，或在任务详情中取消运行中的执行后点击\"重新核对\"。",
+      "stateDone": "如需继续协作处理，请先将任务状态改为\"待规划\"、\"待办\"或\"进行中\"等未结束状态，再点击\"重新核对\"。",
+      "stateCancelled": "如需恢复并派为协作，请先将任务状态改为未结束状态，再点击\"重新核对\"。",
+      "stateTriageAcceptanceInvalid": "请工作空间管理员在分拣设置中将默认接纳状态调整为\"待规划\"或\"待办\"类别，或先在分拣中接纳任务后再转换。",
+      "stateGeneric": "请先将任务调整为未结束的有效工作流状态，再点击\"重新核对\"。",
+      "triageRejected": "请先在分拣中重新接纳该任务，或新建正式任务后再发起协作。",
+      "triageDuplicate": "请改用对应的主任务发起协作，或先在分拣中更新该任务的分拣状态后重试。",
+      "triageGeneric": "请先在分拣中完成审核接纳，再点击\"重新核对\"。",
+      "conversion_unavailable": "如需转交或跨空间协作，请返回原协作任务中处理；如需本地跟进，可继续按普通任务使用。",
+      "attachment_unavailable": "任务或评论中的部分附件可能已缺失、损坏或超出大小限制。请检查并处理异常附件后点击\"重新核对\"。"
+    },
+    "errorDetails": {
+      "denied": "你对该工作空间或任务的访问权限可能已变更。请联系工作空间管理员确认成员权限；若此前已提交过转换请求，仍可查询该请求的最终结果。",
+      "unsupported": "当前服务端暂不支持协作转换功能，或返回了不兼容的协议版本。请联系管理员确认服务端版本；期间可继续使用普通任务操作。",
+      "service_unavailable": "协作转换服务暂时不可用。请稍后点击\"重新核对资料\"，期间可继续使用普通任务操作。",
+      "network": "未能获取当前任务的转换资格，可能是网络波动或服务暂时异常。请检查网络连接后重试。"
+    },
+    "preparationBlocked": {
+      "attachment_unavailable": "部分必需附件无法打包共享。请检查任务及评论中的附件是否有效可访问，随后刷新资料并重新准备。",
+      "preparation_expired": "已准备的共享资料包已过期。请刷新当前资料并重新准备。",
+      "preparation_stale": "准备期间任务资料或来源设置发生了变化。请刷新以核对最新内容并重新准备。",
+      "generic": "共享资料准备过程受阻。请刷新当前资料后重试。"
     },
     "originalAuthor": "原创建人：{{name}}",
     "openTransfer": "打开协作并转交",

@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState, type Ref } from "react";
-import { ChevronDown } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 import type { Workspace } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { cn } from "@multica/ui/lib/utils";
@@ -20,6 +20,7 @@ export function PersonalWorkWorkspacePicker({
   hasData,
   onRetry,
   triggerRef,
+  required = false,
 }: {
   workspaces: Workspace[];
   selectedId: string;
@@ -31,6 +32,7 @@ export function PersonalWorkWorkspacePicker({
   onRetry: () => void;
   /** Restore focus when the owning workspace form replaces this trigger. */
   triggerRef?: Ref<HTMLButtonElement>;
+  required?: boolean;
 }) {
   const { t } = useT("collaboration");
   const listboxId = useId();
@@ -44,22 +46,33 @@ export function PersonalWorkWorkspacePicker({
     workspace.name.toLowerCase().includes(search) || workspace.slug.toLowerCase().includes(search) ||
     matchesPinyin(workspace.name, search)) : [];
   const unavailable = Boolean(selectedId) && !selected && hasData && !pending && !error;
+  const needsSelection = required && !selected;
 
-  return <div className="min-w-0 space-y-2 text-body">
-    <span className="block">{t(($) => $.personalWork.workspace)}</span>
+  return <div className="min-w-0 space-y-1.5 text-body">
+    <div className="flex items-center justify-between gap-2">
+      <div className="flex min-w-0 items-center gap-1">
+        <span className="text-label font-medium text-foreground">{t(($) => $.personalWork.workspace)}</span>
+        {required && <span aria-hidden="true" className="text-label font-semibold text-destructive">*</span>}
+      </div>
+      {required && (
+        selected
+          ? <span aria-hidden="true" className="inline-flex items-center gap-1 text-micro font-medium text-success-foreground"><Check className="size-3" /></span>
+          : <span aria-hidden="true" className="inline-flex items-center rounded-4xl border border-warning/35 bg-warning/10 px-1.5 py-0.5 text-micro font-medium text-warning-foreground">{t(($) => $.personalWork.requiredBadge)}</span>
+      )}
+    </div>
     <PropertyPicker
       open={open && !disabled}
       onOpenChange={(next) => { if (!disabled) setOpen(next); }}
       triggerAriaLabel={t(($) => $.personalWork.workspace)}
       triggerAriaDescription={selected ? `${selected.name} ${selected.slug}` : t(($) => $.personalWork.chooseWorkspace)}
-      triggerRender={<Button ref={triggerRef} type="button" variant="outline" disabled={disabled} className="h-auto min-h-11 w-full min-w-0 justify-start gap-3 py-2 text-left" />}
+      triggerRender={<Button ref={triggerRef} type="button" variant="outline" disabled={disabled} aria-required={required || undefined} aria-invalid={unavailable || undefined} className={cn("h-auto min-h-11 w-full min-w-0 justify-start gap-3 py-2 text-left transition-colors motion-reduce:transition-none", needsSelection && "border-warning/50 bg-background hover:border-warning/70", unavailable && "border-destructive/60")} />}
       trigger={<>
         {selected && <span aria-hidden="true" className="shrink-0"><WorkspaceAvatar name={selected.name} avatarUrl={selected.avatar_url} size="md" /></span>}
         <span className="min-w-0 flex-1">
-          <span className="block truncate">{selected?.name ?? t(($) => $.personalWork.chooseWorkspace)}</span>
-          {selected && <span className="block truncate text-caption font-normal text-muted-foreground">{selected.slug}</span>}
+          <span className={cn("block truncate", selected ? "font-medium text-foreground" : "font-normal text-muted-foreground")}>{selected?.name ?? t(($) => $.personalWork.chooseWorkspace)}</span>
+          {selected && <span className="block truncate font-mono text-caption font-normal text-muted-foreground">{selected.slug}</span>}
         </span>
-        <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+        <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-faint-foreground" />
       </>}
       align="start"
       width="w-(--anchor-width) max-w-[calc(100vw-2rem)]"
@@ -84,7 +97,7 @@ export function PersonalWorkWorkspacePicker({
         ariaLabel={`${workspace.name} ${workspace.slug}`}
         selected={workspace.id === selectedId}
         disabled={disabled}
-        className={cn("min-h-11 py-2", workspace.id === selectedId && "bg-accent/50 font-medium")}
+        className={cn("min-h-11 py-2", workspace.id === selectedId && "bg-surface-selected font-medium")}
         onClick={() => {
           if (disabled) return;
           onSelect(workspace.id);
@@ -94,7 +107,7 @@ export function PersonalWorkWorkspacePicker({
         <span aria-hidden="true" className="shrink-0"><WorkspaceAvatar name={workspace.name} avatarUrl={workspace.avatar_url} size="md" /></span>
         <span className="min-w-0 flex-1">
           <span className="block truncate">{workspace.name}</span>
-          <span className="block truncate text-caption font-normal text-muted-foreground">{workspace.slug}</span>
+          <span className="block truncate font-mono text-caption font-normal text-muted-foreground">{workspace.slug}</span>
         </span>
       </PickerItem>)}
     </PropertyPicker>

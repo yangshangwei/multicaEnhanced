@@ -10,7 +10,8 @@ import { renderWithI18n } from "../test/i18n";
 import { CollaborationConversionEntry } from "./conversion-form";
 import { CollaborationConversionOverlayHost } from "./conversion-overlay-host";
 import { FeedbackModalHost } from "../modals/registry";
-// Pure wire, persistence, original-key and identity matrices live in core conversion*.test.ts.
+// Pure wire, persistence, original-key and identity matrices live in core conversion*.test.ts;
+// pure blocker/error resolution matrices live in conversion-blockers.test.ts.
 const actor = "00000000-0000-4000-8000-000000000001", source = "00000000-0000-4000-8000-000000000002", issue = "00000000-0000-4000-8000-000000000003", prep = "00000000-0000-4000-8000-000000000005";
 vi.mock("@multica/core/auth", () => ({ useAuthStore: Object.assign((selector: (state: { user: { id: string } }) => unknown) => selector({ user: { id: "00000000-0000-4000-8000-000000000001" } }), { getState: () => ({ user: { id: "00000000-0000-4000-8000-000000000001" } }) }) }));
 vi.mock("./account-picker", () => ({ CollaborationAccountPicker: ({ label }: { label: string }) => <button>{label}</button> }));
@@ -488,4 +489,94 @@ it("disables the priority picker while preparation is pending and preserves its 
   await act(async () => { resolvePreparation(); });
   await waitFor(() => expect(priority).toBeEnabled());
   expect(priority).toHaveTextContent("High");
+});
+
+it("explains collaboration_unavailable with reason and suggestion and allows rechecking into eligible state", async () => {
+  let enabled = false;
+  const base = backend();
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/options") && !enabled) {
+      return json({
+        ...options,
+        eligible: false,
+        blockers: ["collaboration_unavailable"],
+        snapshot_token: null,
+        snapshot_expires_at: null,
+        material_totals: null,
+      });
+    }
+    return base(url, init);
+  }));
+  const user = userEvent.setup();
+  mount("zh-Hans");
+  await screen.findByRole("heading", { name: "当前无法转为协作任务" });
+  expect(screen.getByText("平台尚未开启协作任务创建功能。")).toBeInTheDocument();
+  expect(screen.getByText(/请联系平台管理员在协作管理中开启创建开关后重试/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "准备共享资料" })).not.toBeInTheDocument();
+  enabled = true;
+  await user.click(screen.getByRole("button", { name: "重新核对" }));
+  await screen.findByText("Whole original description");
+  expect(screen.getByRole("button", { name: "准备共享资料" })).toBeInTheDocument();
+});
+
+it("renders context-specific details and suggestions for multiple blockers including done state and derived personal work", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => json({
+    ...options,
+    status: "done",
+    status_category: "done",
+    eligible: false,
+    blockers: ["conversion_state_unsupported", "conversion_unavailable"],
+    snapshot_token: null,
+    snapshot_expires_at: null,
+    material_totals: null,
+  })));
+  mount("zh-Hans");
+  await screen.findByText("当前任务状态不支持转换。");
+  expect(screen.getByText(/任务当前处于"已完成"状态/)).toBeInTheDocument();
+  expect(screen.getByText(/请先将任务状态改为"待规划"、"待办"或"进行中"等未结束状态/)).toBeInTheDocument();
+  expect(screen.getByText("当前任务不可转换。")).toBeInTheDocument();
+  expect(screen.getByText(/该任务是由协作任务派生的个人开发任务/)).toBeInTheDocument();
+  expect(screen.getByText(/请返回原协作任务中处理/)).toBeInTheDocument();
+});
+
+it("explains already-collaborative tasks with suggestion and opens transfer directly", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => json({
+    ...options,
+    eligible: false,
+    blockers: ["issue_already_collaboration"],
+    snapshot_token: null,
+    snapshot_expires_at: null,
+    material_totals: null,
+  })));
+  const user = userEvent.setup();
+  const { navigate } = mount();
+  await screen.findByText("This task is already a collaboration. Open it to transfer responsibility.");
+  expect(screen.getByText(/No conversion is needed/)).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Open collaboration to transfer" }));
+  expect(navigate).toHaveBeenCalled();
+});
+
+it("explains blocked preparation with attachment-specific recovery advice", async () => {
+  const base = backend();
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith(`/preparations/${prep}`)) {
+      return json({
+        ...prepared,
+        state: "blocked",
+        confirmed_snapshot_token: null,
+        material_totals: { ...totals, files: 1 },
+        blocked_files: 1,
+        reason_code: "attachment_unavailable",
+      });
+    }
+    return base(url, init);
+  }));
+  const user = userEvent.setup();
+  mount();
+  await screen.findByText("Whole original description");
+  const prepareButton = screen.getByRole("button", { name: "Prepare shared materials" });
+  await waitFor(() => expect(prepareButton).toBeEnabled());
+  await user.click(prepareButton);
+  await screen.findByText("Unable to load the complete materials. Retry before confirming.");
+  expect(screen.getByText(/One or more required attachments could not be packaged for sharing/)).toBeInTheDocument();
 });

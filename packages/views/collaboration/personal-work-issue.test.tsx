@@ -461,3 +461,27 @@ it.each([false, true])("syncs a todo collaboration issue to in_progress after cr
   expect(patchCalls).toHaveLength(1);
   expect(JSON.parse(String(patchCalls[0]?.[1]?.body))).toMatchObject({ status: "in_progress", status_options_version: statusVersion });
 });
+
+it("marks required fields explicitly and guides the user through remaining required items", async () => {
+  const { user, create } = await openSavedForm({ currentIssue: { ...issue, personal_work_inputs_version: 1 }, inputsSupported: true, status: "backlog", catalog: [] });
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Target project" })).toBeEnabled());
+  expect(screen.getByRole("button", { name: "Target workspace" })).toHaveAttribute("aria-required", "true");
+  expect(screen.getByRole("combobox", { name: "Target project" })).toHaveAttribute("aria-required", "true");
+  expect(screen.getByRole("button", { name: "Agent" })).toHaveAttribute("aria-required", "true");
+  expect(screen.getByRole("button", { name: "Initial status" })).toHaveAttribute("aria-required", "true");
+  expect(screen.getByLabelText("Issue title", { exact: true })).toHaveAttribute("aria-required", "true");
+  expect(screen.getByText("4/6 required")).toBeVisible();
+  expect(screen.getByText("Select a target project (or choose no project) before confirming.")).toBeVisible();
+  expect(screen.getByText(/Remaining required:.*Target project.*Final text for the development issue/)).toBeVisible();
+  expect(create).toBeDisabled();
+
+  await user.click(screen.getByRole("combobox", { name: "Target project" }));
+  await user.click(await screen.findByRole("option", { name: "No project for now" }));
+  expect(screen.getByText("5/6 required")).toBeVisible();
+  expect(screen.queryByText("Select a target project (or choose no project) before confirming.")).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("checkbox", { name: "I reviewed the target project and final task text." }));
+  expect(screen.getByText("Ready to create")).toBeVisible();
+  expect(screen.queryByText(/Remaining required:/)).not.toBeInTheDocument();
+  expect(create).toBeEnabled();
+});
