@@ -286,3 +286,88 @@ it("keeps account administration on dedicated metadata reads and administration 
   expect(ordinaryFetch).not.toHaveBeenCalled();
   expect(screen.queryByRole("region", { name: "Collaboration issues" })).not.toBeInTheDocument();
 });
+
+it("renders telemetry metadata, filters by status category, and focuses search on slash shortcut", async () => {
+  const reviewItem = {
+    ...issue,
+    id: "00000000-0000-4000-8000-000000000011",
+    title: "Pending acceptance task",
+    status: "in_review",
+    status_category: "in_review",
+    priority: "high",
+    source_workspace: { id, name: "Collab Lab", identifier: "COOP-104" },
+    handler: { ...account, name: "Yang", external: true },
+    updated_at: "2026-12-14T15:00:00Z",
+  };
+  const progressItem = {
+    ...issue,
+    id: "00000000-0000-4000-8000-000000000012",
+    title: "Active implementation task",
+    status: "in_progress",
+    status_category: "in_progress",
+    priority: "medium",
+    source_workspace: { id, name: "Design Bench", identifier: "DES-08" },
+    handler: { ...account, name: "Yang", external: false },
+    updated_at: "2026-12-14T14:00:00Z",
+  };
+  vi.stubGlobal("fetch", withHumanDeliveryContract(vi.fn(async (url: string) => new Response(JSON.stringify(
+    url.includes("/api/me/workbench")
+      ? { items: [reviewItem, progressItem], total: 2, next_cursor: null }
+      : { items: [], unread_count: 0, next_cursor: null },
+  )))));
+
+  mount("current", "zh-Hans", null, { get: () => undefined }, true);
+  const list = screen.getByRole("region", { name: "协作任务" });
+  expect(await within(list).findByText("COOP-104")).toBeInTheDocument();
+  expect(within(list).getByText("DES-08")).toBeInTheDocument();
+  expect(within(list).getByText("外部协作者")).toBeInTheDocument();
+
+  const filterGroup = within(list).getByRole("group", { name: "按状态筛选" });
+  await userEvent.click(within(filterGroup).getByRole("button", { name: /审核中/ }));
+  expect(within(list).getByRole("link", { name: /Pending acceptance task/ })).toBeInTheDocument();
+  expect(within(list).queryByRole("link", { name: /Active implementation task/ })).not.toBeInTheDocument();
+  expect(within(list).getByText("匹配结果：1")).toBeInTheDocument();
+
+  await userEvent.click(within(filterGroup).getByRole("button", { name: /全部/ }));
+  expect(within(list).getByRole("link", { name: /Active implementation task/ })).toBeInTheDocument();
+
+  const search = within(list).getByRole("textbox", { name: "搜索已加载的任务" });
+  expect(search).not.toHaveFocus();
+  await userEvent.keyboard("/");
+  expect(search).toHaveFocus();
+});
+
+it("highlights issues currently handled by the signed-in user in the participating list", async () => {
+  const mine = {
+    ...issue,
+    id: "00000000-0000-4000-8000-000000000021",
+    title: "My turn participating issue",
+    status: "in_review",
+    status_category: "in_review",
+    source_workspace: { id, name: "Core", identifier: "CORE-12" },
+    handler: { ...account, user_id: id, name: "Viewer", external: false },
+    updated_at: "2026-12-14T15:00:00Z",
+  };
+  const others = {
+    ...issue,
+    id: "00000000-0000-4000-8000-000000000022",
+    title: "Waiting on teammate issue",
+    status: "in_progress",
+    status_category: "in_progress",
+    source_workspace: { id, name: "Core", identifier: "CORE-13" },
+    handler: { ...account, user_id: "00000000-0000-4000-8000-000000000099", name: "Alice", external: false },
+    updated_at: "2026-12-14T14:00:00Z",
+  };
+  vi.stubGlobal("fetch", withHumanDeliveryContract(vi.fn(async (url: string) => new Response(JSON.stringify(
+    url.includes("/api/me/workbench")
+      ? { items: [mine, others], total: 2, next_cursor: null }
+      : { items: [], unread_count: 0, next_cursor: null },
+  )))));
+
+  mount("participating", "zh-Hans", null, { get: () => undefined }, true);
+  const list = screen.getByRole("region", { name: "协作任务" });
+  const myLink = await within(list).findByRole("link", { name: /My turn participating issue/ });
+  const otherLink = within(list).getByRole("link", { name: /Waiting on teammate issue/ });
+  expect(within(myLink).getByText("待我处理")).toBeInTheDocument();
+  expect(within(otherLink).queryByText("待我处理")).not.toBeInTheDocument();
+});

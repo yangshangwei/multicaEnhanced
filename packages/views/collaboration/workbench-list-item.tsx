@@ -1,0 +1,329 @@
+"use client";
+
+import { ChevronRight, ExternalLink } from "lucide-react";
+import { statusCategoryOfKey } from "@multica/core/issues";
+import type { CollaborationWorkbench } from "@multica/core/collaboration";
+import type { AccountView } from "@multica/core/paths";
+import { accountPath } from "@multica/core/paths";
+import type { IssueStatusCategory } from "@multica/core/types";
+import { ActorAvatar } from "@multica/ui/components/common/actor-avatar";
+import { cn } from "@multica/ui/lib/utils";
+import { StatusIcon } from "../issues/components/status-icon";
+import { PriorityIcon } from "../issues/components/priority-icon";
+import { AppLink } from "../navigation";
+import { useT } from "../i18n";
+import type { useCollaborationLabels } from "./labels";
+
+export type CollaborationWorkbenchItem = CollaborationWorkbench["items"][number];
+
+const STATUS_CATEGORIES: readonly IssueStatusCategory[] = [
+  "blocked",
+  "in_review",
+  "in_progress",
+  "todo",
+  "backlog",
+  "done",
+  "cancelled",
+];
+
+export function resolveWorkbenchStatusCategory(
+  status: string,
+  statusCategory?: string,
+): IssueStatusCategory {
+  if (
+    statusCategory &&
+    (STATUS_CATEGORIES as readonly string[]).includes(statusCategory)
+  ) {
+    return statusCategory as IssueStatusCategory;
+  }
+  return statusCategoryOfKey(status);
+}
+
+/** Semantic chip tone strictly following Multica DESIGN.md AA text tokens. */
+const STATUS_CHIP_TONE: Record<IssueStatusCategory, string> = {
+  in_review:
+    "bg-warning/15 text-warning-foreground border-warning/35 dark:bg-warning/15 dark:border-warning/35",
+  in_progress:
+    "bg-info/10 text-info-foreground border-info/25 dark:bg-info/15 dark:border-info/35",
+  blocked:
+    "bg-destructive/10 text-destructive-foreground border-destructive/25 dark:bg-destructive/15 dark:border-destructive/35",
+  done:
+    "bg-success/10 text-success-foreground border-success/25 dark:bg-success/15 dark:border-success/35",
+  todo:
+    "bg-secondary text-muted-foreground border-surface-border",
+  backlog:
+    "bg-secondary text-muted-foreground border-surface-border",
+  cancelled:
+    "bg-secondary text-muted-foreground border-surface-border",
+};
+
+const STATUS_DOT_TONE: Record<IssueStatusCategory, string> = {
+  in_review: "bg-warning",
+  in_progress: "bg-brand",
+  blocked: "bg-destructive",
+  done: "bg-success",
+  todo: "bg-faint-foreground",
+  backlog: "bg-faint-foreground",
+  cancelled: "bg-faint-foreground",
+};
+
+function getInitial(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return "?";
+  return Array.from(trimmed)[0]?.toLocaleUpperCase() ?? "?";
+}
+
+function useCompactRelativeTime() {
+  const { t, i18n } = useT("collaboration");
+  const locale = i18n?.language ?? "en";
+  return (iso: string): { short: string; full: string } => {
+    const date = new Date(iso);
+    const ms = date.getTime();
+    if (Number.isNaN(ms)) return { short: "", full: "" };
+    const full = date.toLocaleString(locale, {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    const diffMinutes = Math.max(0, Math.floor((Date.now() - ms) / 60_000));
+    if (diffMinutes < 1) return { short: t(($) => $.page.timeJustNow), full };
+    if (diffMinutes < 60) return { short: t(($) => $.page.timeMinutes, { count: diffMinutes }), full };
+    const diffHours = Math.floor(diffMinutes / 60);
+    if (diffHours < 24) return { short: t(($) => $.page.timeHours, { count: diffHours }), full };
+    const diffDays = Math.floor(diffHours / 24);
+    if (diffDays < 30) return { short: t(($) => $.page.timeDays, { count: diffDays }), full };
+    return {
+      short: date.toLocaleDateString(locale, { month: "numeric", day: "numeric" }),
+      full,
+    };
+  };
+}
+
+export interface StatusFilterBucket {
+  category: IssueStatusCategory;
+  count: number;
+}
+
+export function buildStatusFilterBuckets(
+  items: readonly CollaborationWorkbenchItem[],
+): StatusFilterBucket[] {
+  const counts = new Map<IssueStatusCategory, number>();
+  for (const item of items) {
+    const category = resolveWorkbenchStatusCategory(item.status, item.status_category);
+    counts.set(category, (counts.get(category) ?? 0) + 1);
+  }
+  return STATUS_CATEGORIES.flatMap((category) => {
+    const count = counts.get(category);
+    return count ? [{ category, count }] : [];
+  });
+}
+
+export function WorkbenchStatusFilterBar({
+  totalCount,
+  buckets,
+  activeCategory,
+  onSelect,
+  labels,
+}: {
+  totalCount: number;
+  buckets: readonly StatusFilterBucket[];
+  activeCategory: IssueStatusCategory | "all";
+  onSelect: (category: IssueStatusCategory | "all") => void;
+  labels: ReturnType<typeof useCollaborationLabels>;
+}) {
+  const { t } = useT("collaboration");
+  if (buckets.length < 2 && activeCategory === "all") return null;
+
+  return (
+    <div
+      role="group"
+      aria-label={t(($) => $.page.statusFilter)}
+      className="flex items-center gap-1 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+    >
+      <button
+        type="button"
+        aria-pressed={activeCategory === "all"}
+        onClick={() => onSelect("all")}
+        className={cn(
+          "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-sm border px-2 text-micro font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-9",
+          activeCategory === "all"
+            ? "border-primary bg-primary text-primary-foreground"
+            : "border-transparent bg-transparent text-muted-foreground hover:border-surface-border hover:bg-surface-hover hover:text-foreground",
+        )}
+      >
+        <span>{t(($) => $.page.allStatuses)}</span>
+        <span className="font-mono tabular-nums">{totalCount}</span>
+      </button>
+      {buckets.map(({ category, count }) => {
+        const active = activeCategory === category;
+        return (
+          <button
+            key={category}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onSelect(active ? "all" : category)}
+            className={cn(
+              "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-sm border px-2 text-micro font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-9",
+              active
+                ? "border-brand/40 bg-brand/10 text-info-foreground dark:border-brand/50 dark:bg-brand/20 dark:text-foreground"
+                : "border-transparent bg-transparent text-muted-foreground hover:border-surface-border hover:bg-surface-hover hover:text-foreground",
+            )}
+          >
+            <span
+              aria-hidden="true"
+              className={cn("size-1.5 shrink-0 rounded-full", STATUS_DOT_TONE[category])}
+            />
+            <span>{labels.status(category)}</span>
+            <span className="font-mono tabular-nums">{count}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export function WorkbenchListItem({
+  item,
+  view,
+  selected,
+  isCurrentUserHandler = false,
+  labels,
+}: {
+  item: CollaborationWorkbenchItem;
+  view: AccountView;
+  selected: boolean;
+  isCurrentUserHandler?: boolean;
+  labels: ReturnType<typeof useCollaborationLabels>;
+}) {
+  const { t } = useT("collaboration");
+  const formatRelativeTime = useCompactRelativeTime();
+  const category = resolveWorkbenchStatusCategory(item.status, item.status_category);
+  const statusLabel = labels.status(item.status);
+  const identifier = item.source_workspace.identifier.trim();
+  const workspaceName = item.source_workspace.name.trim();
+  const showPriority = item.priority !== "" && item.priority !== "none";
+  const showMyTurnSignal = view === "participating" && isCurrentUserHandler;
+  const time = formatRelativeTime(item.updated_at);
+
+  return (
+    <li>
+      <AppLink
+        href={accountPath({ view, issueId: item.id })}
+        aria-current={selected ? "true" : undefined}
+        className={cn(
+          "group relative flex min-w-0 flex-col gap-1.5 rounded-lg border px-2.5 py-2.5 transition-[background-color,border-color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-3",
+          selected
+            ? "border-brand/30 bg-brand/8 shadow-[0_1px_2px_rgb(15_23_42/0.04)] dark:border-brand/45 dark:bg-brand/14 dark:shadow-[0_1px_2px_rgb(0_0_0/0.24)]"
+            : "border-transparent bg-transparent hover:border-surface-border hover:bg-surface-hover dark:hover:bg-surface/80",
+        )}
+      >
+        {/* Row 1: Telemetry Header (Identifier + Status Chip | Priority + Time) */}
+        <span className="flex min-w-0 items-center justify-between gap-2">
+          <span className="flex min-w-0 items-center gap-1.5">
+            {identifier !== "" && (
+              <span
+                className={cn(
+                  "shrink-0 font-mono text-micro font-medium tabular-nums tracking-tight",
+                  selected ? "text-info-foreground dark:text-brand" : "text-muted-foreground",
+                )}
+              >
+                {identifier}
+              </span>
+            )}
+            <span
+              data-status-category={category}
+              className={cn(
+                "inline-flex h-5 max-w-full shrink-0 items-center gap-1 rounded-full border px-1.5 text-micro font-medium leading-none",
+                STATUS_CHIP_TONE[category],
+              )}
+            >
+              <StatusIcon
+                status={item.status}
+                category={category}
+                inheritColor
+                className="size-3 shrink-0"
+              />
+              <span className="truncate">{statusLabel}</span>
+            </span>
+          </span>
+          <span className="flex shrink-0 items-center gap-1.5">
+            {showPriority && (
+              <PriorityIcon priority={item.priority} className="size-3.5" />
+            )}
+            {time.short !== "" && (
+              <time
+                dateTime={item.updated_at}
+                title={time.full}
+                className="font-mono text-micro tabular-nums text-muted-foreground"
+              >
+                {time.short}
+              </time>
+            )}
+            {selected && (
+              <ChevronRight
+                aria-hidden="true"
+                className="size-3.5 shrink-0 text-brand"
+              />
+            )}
+          </span>
+        </span>
+
+        {/* Row 2: Issue Title */}
+        <span
+          className={cn(
+            "line-clamp-2 text-body leading-5 text-foreground [overflow-wrap:anywhere]",
+            selected ? "font-semibold" : "font-medium",
+          )}
+        >
+          {item.title}
+        </span>
+
+        {/* Row 3: Source Workspace + Handler & External Signal */}
+        <span className="flex min-w-0 items-center justify-between gap-2 text-caption text-muted-foreground">
+          <span className="flex min-w-0 items-center gap-1.5">
+            {workspaceName !== "" && (
+              <span
+                aria-hidden="true"
+                className="inline-flex size-4 shrink-0 items-center justify-center rounded-sm border border-surface-border bg-app-shell font-mono text-micro font-semibold text-foreground"
+              >
+                {getInitial(workspaceName)}
+              </span>
+            )}
+            <span className="truncate">{workspaceName}</span>
+          </span>
+
+          <span className="flex shrink-0 items-center gap-1.5">
+            {showMyTurnSignal && (
+              <span className="inline-flex h-4 items-center gap-1 rounded-sm border border-brand/30 bg-brand/8 px-1 text-micro font-medium text-info-foreground dark:border-brand/45 dark:bg-brand/15 dark:text-brand">
+                <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-brand" />
+                <span>{t(($) => $.page.handlingByMe)}</span>
+              </span>
+            )}
+            {item.handler.external === true && (
+              <span className="inline-flex h-4 items-center gap-0.5 rounded-sm border border-info/25 bg-info/10 px-1 text-micro font-medium text-info-foreground dark:border-info/35 dark:bg-info/15">
+                <ExternalLink aria-hidden="true" className="size-2.5 shrink-0" />
+                <span>{t(($) => $.detail.external)}</span>
+              </span>
+            )}
+            <ActorAvatar
+              name={item.handler.name}
+              initials={getInitial(item.handler.name)}
+              avatarUrl={item.handler.avatar_url || null}
+              size="xs"
+            />
+            <span
+              className={cn(
+                "max-w-24 truncate text-caption",
+                showMyTurnSignal ? "font-medium text-foreground" : "text-muted-foreground",
+              )}
+            >
+              {item.handler.name}
+            </span>
+          </span>
+        </span>
+      </AppLink>
+    </li>
+  );
+}
