@@ -60,7 +60,6 @@ vi.mock("@/platform/navigation", () => ({
     <>{children}</>
   ),
   routeContentLinkPath: vi.fn(),
-  resumeDesktopScope: vi.fn(),
 }));
 
 vi.mock("@multica/core/paths", () => ({

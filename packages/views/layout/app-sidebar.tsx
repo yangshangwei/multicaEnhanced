@@ -28,7 +28,6 @@ import { Layers,
   Inbox,
   RefreshCw,
   MoreHorizontal,
-  Undo2,
 } from "lucide-react";
 import { WorkspaceAvatar } from "../workspace/workspace-avatar";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
@@ -455,13 +454,12 @@ interface AppSidebarProps {
   /** A navigation preview only; never installs a workspace route/provider. */
   navigationWorkspace?: Workspace | null;
   onWorkspaceSelect?: (slug: string) => void;
-  onAccountResume?: () => void;
   workspaceListUnavailable?: boolean;
   onRetryWorkspaces?: () => void;
 }
 
 export function AppSidebar({ topSlot, searchSlot, versionSlot, personalAppearanceSlot, headerClassName, headerStyle,
-  navigationWorkspace, onWorkspaceSelect, onAccountResume, workspaceListUnavailable = false, onRetryWorkspaces, pageGuideSettingsTabs }: AppSidebarProps = {}) {
+  navigationWorkspace, onWorkspaceSelect, workspaceListUnavailable = false, onRetryWorkspaces, pageGuideSettingsTabs }: AppSidebarProps = {}) {
   const { t } = useT("layout");
   const { t: ui } = useT("ui");
   const preferences = useSidebarNavigationPreferences();
@@ -577,7 +575,7 @@ export function AppSidebar({ topSlot, searchSlot, versionSlot, personalAppearanc
       </div>
     </SidebarHeader>
   );
-  const collaborationNavigation = <CollaborationNavigation key="collaboration" simple={simple} onAccountResume={onAccountResume} onStartCollaboration={onStartCollaboration} collaborationTrigger={collaborationTrigger} />;
+  const collaborationNavigation = <CollaborationNavigation key="collaboration" simple={simple} onStartCollaboration={onStartCollaboration} collaborationTrigger={collaborationTrigger} />;
   const directory = <>
     <UnifiedInboxNavigation workspace={workspace} workspaceActive={activeWorkspace} />
     {!workspace && simple && collaborationNavigation}
@@ -641,7 +639,7 @@ export function AppSidebar({ topSlot, searchSlot, versionSlot, personalAppearanc
   </Sidebar>
     <NavigationSurfaces workspace={workspace} panel={panel} setPanel={setPanel} editorOpen={editorOpen} setEditorOpen={setEditorOpen}
       preferences={preferences} compact={isCompact} anchor={navigationOpener} finalFocus={collaborationOpen ? false : () => visibleFocusTarget(navigationOpener.current)}
-      onStartCollaboration={onStartCollaboration} onAccountResume={onAccountResume} editorFinalFocus={() => visibleFocusTarget(accountTrigger.current)} />
+      onStartCollaboration={onStartCollaboration} editorFinalFocus={() => visibleFocusTarget(accountTrigger.current)} />
     {guideRequest && <PageGuideSheet context={pageGuide ?? guideRequest} open onClose={() => setGuideRequest(null)} finalFocus={personalReturnFocus} />}
     {/* The host retains ownership of unresolved saves even after its Sheet closes. */}
     <PersonalSettingsPanel section={personalSection} onClose={() => setPersonalSection(null)} appearanceSlot={personalAppearanceSlot} finalFocus={personalReturnFocus} />
@@ -821,9 +819,8 @@ function WorkspaceNotificationRealtime({ scope }: { scope: CollaborationScope })
   return null;
 }
 
-function CollaborationNavigation({ simple, onAccountResume, onStartCollaboration, collaborationTrigger }: {
+function CollaborationNavigation({ simple, onStartCollaboration, collaborationTrigger }: {
   simple: boolean;
-  onAccountResume?: () => void;
   onStartCollaboration: () => void;
   collaborationTrigger: React.RefObject<HTMLButtonElement | null>;
 }) {
@@ -862,13 +859,6 @@ function CollaborationNavigation({ simple, onAccountResume, onStartCollaboration
           <Icon aria-hidden /><span>{view === "current" ? collaboration(($) => $.page.current) : collaboration(($) => $.page.participating)}</span>
         </SidebarMenuButton></SidebarMenuItem>;
       })}
-      {onAccountResume && <SidebarMenuItem>
-        <SidebarMenuButton onClick={() => onAccountResume()} disabled={destination !== null}
-          aria-label={collaboration(($) => $.page.resume)}
-          className="text-muted-foreground [@media(any-pointer:coarse)]:min-h-11">
-          <Undo2 aria-hidden /><span>{collaboration(($) => $.page.resume)}</span>
-        </SidebarMenuButton>
-      </SidebarMenuItem>}
       </SidebarMenu></SidebarGroupContent></CollapsibleContent>}
     </Collapsible>
   </SidebarGroup>;
@@ -1335,7 +1325,6 @@ type NavigationSurfacesProps = {
   finalFocus: false | (() => HTMLElement | null);
   editorFinalFocus: () => HTMLElement | null;
   onStartCollaboration: () => void;
-  onAccountResume?: () => void;
 };
 
 function NavigationSurfaces(props: NavigationSurfacesProps) {
@@ -1351,7 +1340,7 @@ function WorkspaceNavigationSurfaces(props: NavigationSurfacesProps & { workspac
     triageEnabled: triage ? triage.enabled === true : undefined }} />;
 }
 function NavigationSurfacesContent({ workspace, panel, setPanel, editorOpen, setEditorOpen, preferences, compact, anchor, finalFocus, editorFinalFocus,
-  onStartCollaboration, onAccountResume, capabilities }: NavigationSurfacesProps & { capabilities: SidebarCapabilitySnapshot }) {
+  onStartCollaboration, capabilities }: NavigationSurfacesProps & { capabilities: SidebarCapabilitySnapshot }) {
   const { t } = useT("layout");
   const { t: collaboration } = useT("collaboration");
   const navigation = useNavigation();
@@ -1379,8 +1368,6 @@ function NavigationSurfacesContent({ workspace, panel, setPanel, editorOpen, set
     group: t(($) => $.sidebar.cross_workspace), href: accountPath({ view }), active: destination !== null && !destination.administration && destination.view === view,
     keywords: ["collaboration", view], icon: <UsersRound aria-hidden className="size-4 shrink-0" /> })),
     { id: "startCollaboration", label: t(($) => $.sidebar.start_collaboration), group: t(($) => $.sidebar.cross_workspace), onSelect: onStartCollaboration, keywords: ["collaboration", "create"], icon: <Plus aria-hidden className="size-4 shrink-0" /> });
-  if (onAccountResume) entries.push({ id: "resumeCollaboration", label: collaboration(($) => $.page.resume), group: t(($) => $.sidebar.cross_workspace),
-    onSelect: onAccountResume, disabled: destination !== null, keywords: ["collaboration", "resume"], icon: <Undo2 aria-hidden className="size-4 shrink-0" /> });
   return <>
     <SidebarNavigationPanel open={panel !== null} onOpenChange={(open) => { if (!open) setPanel(null); }} entries={entries} compact={compact} anchor={anchor}
       title={panel === "collaboration" ? t(($) => $.nav.collaboration) : undefined} finalFocus={finalFocus} />

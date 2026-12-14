@@ -383,7 +383,9 @@ for (const platform of ["Web", "Desktop"] as const) {
         await expect(page.getByRole("button", { name: fixture.ordinary.title, exact: true })).toBeVisible();
         if (native) {
           if (await expand.count()) await expand.click();
-          await sidebar.getByRole("button", { name: "Resume last view", exact: true }).click();
+          await sidebar.getByRole("link", { name: "Participating", exact: true }).click();
+          await expectPath("/account?view=participating");
+          await history("back");
         } else {
           await history("back");
         }

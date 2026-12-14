@@ -1678,33 +1678,24 @@ it("lists triage last in the work group", () => {
   expect(rendered.filter((href) => workHrefs.includes(href ?? ""))).toEqual(workHrefs);
 });
 
-it.each(["expanded", "collapsed"] as const)("shows collaboration resume only inside the open group in %s navigation", (state) => {
-  sidebarState.state = state;
-  const resume = vi.fn();
-  renderWithI18n(<AppSidebar onAccountResume={resume} />);
-  expect(screen.queryByRole("button", { name: "Resume last view" })).not.toBeInTheDocument();
-  if (state === "collapsed") return;
-
+it("does not render a collaboration resume shortcut in full or simple navigation", async () => {
+  menuState.real = true;
+  sidebarState.state = "expanded";
+  const view = renderWithI18n(<AppSidebar />);
   fireEvent.click(screen.getByRole("button", { name: "Expand collaboration navigation" }));
-  expect(resume).not.toHaveBeenCalled();
-  expect(screen.getAllByRole("button", { name: "Resume last view" })).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", { name: "Resume last view" }));
-  expect(resume).toHaveBeenCalledOnce();
-  expect(resume).toHaveBeenCalledWith();
-  fireEvent.click(screen.getByRole("button", { name: "Collapse collaboration navigation" }));
   expect(screen.queryByRole("button", { name: "Resume last view" })).not.toBeInTheDocument();
-  expect(resume).toHaveBeenCalledOnce();
-  expect(navigationPush).not.toHaveBeenCalled();
-});
 
-it("keeps the Chinese resume action inert in the current account view", () => {
+  const owner = JSON.stringify(["http://127.0.0.1:8080", "user-1"]);
+  act(() => useSidebarPreferences.getState().setNavigationMode(owner, "simple"));
+  fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: "More" }));
+  await screen.findByRole("textbox", { name: "Search features" });
+  expect(screen.queryByRole("button", { name: "Resume last view" })).not.toBeInTheDocument();
+  view.unmount();
+
   navigation.current = { pathname: "/account", search: "?view=participating" };
-  const resume = vi.fn();
-  renderWithI18n(<AppSidebar onAccountResume={resume} />, { locale: "zh-Hans" });
-  const button = screen.getByRole("button", { name: "恢复上次浏览" });
-  expect(button).toBeDisabled();
-  fireEvent.click(button);
-  expect(resume).not.toHaveBeenCalled();
+  act(() => useSidebarPreferences.getState().setNavigationMode(owner, "full"));
+  renderWithI18n(<AppSidebar />, { locale: "zh-Hans" });
+  expect(screen.queryByRole("button", { name: "恢复上次浏览" })).not.toBeInTheDocument();
 });
 
 // Core normalization/owner matrices live in core/navigation/sidebar-navigation.test.ts.
@@ -1783,7 +1774,7 @@ describe("simple navigation presentation", () => {
     navigation.current = { pathname: "/account", search: "view=participating" };
     setCurrentWorkspace(null, null);
     enabledQueryLog.length = 0;
-    renderWithI18n(<AppSidebar navigationWorkspace={preview ? workspace : null} onAccountResume={vi.fn()} />);
+    renderWithI18n(<AppSidebar navigationWorkspace={preview ? workspace : null} />);
     fireEvent.click(screen.getByRole("button", { name: "Alex" }));
     await openSidebarSettings();
     fireEvent.click(await screen.findByRole("menuitemradio", { name: "Simple" }));

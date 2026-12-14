@@ -37,7 +37,6 @@ import { useT } from "@multica/views/i18n";
 import {
   DesktopNavigationProvider,
   routeContentLinkPath,
-  resumeDesktopScope,
 } from "@/platform/navigation";
 import { useWindowOverlayStore } from "@/stores/window-overlay-store";
 import { TabBar } from "./tab-bar";
@@ -378,7 +377,6 @@ export function DesktopShell({ onRetryWorkspaceList = () => {} }: { onRetryWorks
             <AppSidebar
               pageGuideSettingsTabs={pageGuideSettingsTabs}
               navigationWorkspace={navigationWorkspace}
-              onAccountResume={() => { resumeDesktopScope("account"); }}
               onWorkspaceSelect={(targetSlug) => {
                 const store = useTabStore.getState();
                 if (store.activeScope === "workspace" && store.activeWorkspaceSlug === targetSlug) return;
