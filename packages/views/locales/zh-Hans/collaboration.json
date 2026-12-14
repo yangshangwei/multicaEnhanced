@@ -346,7 +346,15 @@
     "matchCount": "匹配结果：{{count}}",
     "clearSearch": "清空搜索",
     "partialSearch": "仅搜索已加载的任务，加载更多以纳入其余任务。",
-    "upgradeRequired": "升级服务器后才能修改协作任务，草稿已保留。"
+    "upgradeRequired": "升级服务器后才能修改协作任务，草稿已保留。",
+    "statusFilter": "按状态筛选",
+    "allStatuses": "全部",
+    "clearStatusFilter": "显示全部状态",
+    "handlingByMe": "待我处理",
+    "timeJustNow": "刚刚",
+    "timeMinutes": "{{count}}m",
+    "timeHours": "{{count}}h",
+    "timeDays": "{{count}}d"
   },
   "detail": {
     "title": "任务详情",

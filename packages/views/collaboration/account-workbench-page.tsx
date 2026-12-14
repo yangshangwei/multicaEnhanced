@@ -1,11 +1,12 @@
 "use client";
 import { PageGuideEntry } from "../help/page-guide-entry";
 import { useEffect, useRef, useState } from "react";
-import { Plus, UsersRound, X } from "lucide-react";
+import { ArrowUpDown, ChevronDown, Plus, Search, UsersRound, X } from "lucide-react";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { collaborationWorkbenchOptions, useCollaborationScope } from "@multica/core/collaboration";
 import { useCollaborationRealtime } from "@multica/core/realtime";
 import { accountPath, accountRouteKey, type AccountDestination, type AccountWorkbenchDestination } from "@multica/core/paths";
+import type { IssueStatusCategory } from "@multica/core/types";
 import { Button, buttonVariants } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { AppLink } from "../navigation";
@@ -19,6 +20,12 @@ import { CollaborationNotificationsPage } from "./notifications-page";
 import { UnifiedInboxPage } from "../inbox/unified-inbox-page";
 import { CollaborationCreationEntry } from "./creation-form";
 import { CollaborationWelcome } from "./collaboration-welcome";
+import {
+  WorkbenchListItem,
+  WorkbenchStatusFilterBar,
+  buildStatusFilterBuckets,
+  resolveWorkbenchStatusCategory,
+} from "./workbench-list-item";
 import { recoverFocus } from "./focus";
 import { cn } from "@multica/ui/lib/utils";
 import { useRestoredScrollRef, useRestoredViewState, useViewStateWriter } from "../platform";
@@ -47,23 +54,33 @@ function CollaborationWorkbenchPage({ destination, administrationHref, navigatio
   const scope = useCollaborationScope();
   useCollaborationRealtime(scope, destination.issueId);
   return <main className="relative flex h-full min-h-0 min-w-0 flex-col bg-background text-foreground">
-    <header className="flex shrink-0 flex-wrap items-center gap-x-8 gap-y-2 px-4 py-3 md:gap-y-3 md:px-6 md:py-4">
-      <div className="flex min-w-0 items-center gap-2"><h1 className="text-title font-semibold">{navigationInSidebar ? destination.view === "current" ? t(($) => $.page.current) : t(($) => $.page.participating) : t(($) => $.page.title)}</h1>
-        <PageGuideEntry context={{ id: "collaboration", variant: destination.view }} />
+    <header className="flex shrink-0 flex-col border-b border-border bg-background">
+      <div className="flex min-h-12 flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <h1 className="truncate text-title-sm font-semibold tracking-tight text-foreground">
+            {navigationInSidebar ? destination.view === "current" ? t(($) => $.page.current) : t(($) => $.page.participating) : t(($) => $.page.title)}
+          </h1>
+          <span className="inline-flex h-5 shrink-0 items-center rounded-full border border-brand/30 bg-brand/8 px-1.5 font-mono text-micro font-medium uppercase tracking-wide text-info-foreground dark:border-brand/45 dark:bg-brand/15 dark:text-brand">
+            {t(($) => $.beta.label)}
+          </span>
+          <PageGuideEntry context={{ id: "collaboration", variant: destination.view }} />
+        </div>
+        {!navigationInSidebar && <nav aria-label={t(($) => $.page.title)} className="inline-flex w-full min-w-0 items-center gap-0.5 rounded-md bg-muted p-0.5 text-label md:w-auto">
+          {(["current", "participating"] as const).map((view) => <AppLink key={view} href={accountPath({ ...destination, view })}
+            aria-current={destination.view === view ? "page" : undefined}
+            className="inline-flex h-7 items-center rounded-sm px-2.5 text-muted-foreground transition-colors duration-150 hover:text-foreground aria-[current=page]:bg-surface aria-[current=page]:font-medium aria-[current=page]:text-foreground aria-[current=page]:shadow-[0_1px_2px_rgb(15_23_42/0.05)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11">
+            {view === "current" ? t(($) => $.page.current) : t(($) => $.page.participating)}
+          </AppLink>)}
+        </nav>}
+        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-x-2 gap-y-2 [&>button]:h-auto [&>button]:min-h-8 [&>button]:whitespace-normal pointer-coarse:[&>button]:min-h-11">
+          {!navigationInSidebar && <CollaborationCreationEntry key={`create:${scope.apiScope}:${scope.userId}`} scope={scope} />}
+          {administrationHref && <AdminCollaborationEntry href={administrationHref} />}
+          {!navigationInSidebar && <CollaborationNotifications key={`${scope.apiScope}:${scope.userId}`} scope={scope} />}
+        </div>
       </div>
-      {!navigationInSidebar && <nav aria-label={t(($) => $.page.title)} className="flex w-full min-w-0 flex-wrap gap-2 text-body md:w-auto">
-        {(["current", "participating"] as const).map((view) => <AppLink key={view} href={accountPath({ ...destination, view })}
-          aria-current={destination.view === view ? "page" : undefined}
-          className="inline-flex items-center rounded-md px-3 py-2 text-muted-foreground hover:bg-accent hover:text-foreground aria-[current=page]:bg-accent aria-[current=page]:font-semibold aria-[current=page]:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11">
-          {view === "current" ? t(($) => $.page.current) : t(($) => $.page.participating)}
-        </AppLink>)}
-      </nav>}
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2 md:gap-x-8 [&>button]:h-auto [&>button]:min-h-8 [&>button]:whitespace-normal pointer-coarse:[&>button]:min-h-11">
-        {!navigationInSidebar && <CollaborationCreationEntry key={`create:${scope.apiScope}:${scope.userId}`} scope={scope} />}
-        {administrationHref && <AdminCollaborationEntry href={administrationHref} />}
-        {!navigationInSidebar && <CollaborationNotifications key={`${scope.apiScope}:${scope.userId}`} scope={scope} />}
-      </div>
-      <p className="w-full text-caption text-muted-foreground">{t(($) => $.beta.description)}</p>
+      <p className="border-t border-border/70 bg-app-shell/60 px-4 py-1.5 text-caption text-muted-foreground dark:bg-app-shell/40">
+        {t(($) => $.beta.description)}
+      </p>
     </header>
     <CollaborationSelectionHost scope={scope} issueId={destination.issueId}>
       <WorkbenchBody key={`${scope.apiScope}:${scope.userId}:${accountRouteKey(accountPath(destination))}`} scope={scope} destination={destination} />
@@ -79,6 +96,7 @@ function WorkbenchBody({ scope, destination }: { scope: ReturnType<typeof useCol
   const savedSearch = useRestoredViewState("account-search");
   const savedSort = useRestoredViewState("account-sort");
   const [search, setSearch] = useState(savedSearch ?? "");
+  const [statusFilter, setStatusFilter] = useState<IssueStatusCategory | "all">("all");
   const searchInput = useRef<HTMLInputElement>(null);
   const welcomeAction = useRef<HTMLElement>(null);
   const [creationOpen, setCreationOpen] = useState(false);
@@ -93,11 +111,29 @@ function WorkbenchBody({ scope, destination }: { scope: ReturnType<typeof useCol
     restoreList(listRoot.current);
     listRestored.current = true;
   }, [list.data, restoreList]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
+      if (!searchInput.current) return;
+      event.preventDefault();
+      searchInput.current.focus();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
   const rows = [...new Map((list.data?.pages.flatMap((page) => page.items) ?? []).map((item) => [item.id, item])).values()];
   const searchTerm = search.trim().toLocaleLowerCase();
-  const visible = rows.filter((item) => `${item.title} ${item.handler.name} ${item.source_workspace.name}`.toLocaleLowerCase().includes(searchTerm))
+  const searchMatched = rows.filter((item) =>
+    `${item.title} ${item.handler.name} ${item.source_workspace.name} ${item.source_workspace.identifier}`.toLocaleLowerCase().includes(searchTerm),
+  );
+  const statusBuckets = buildStatusFilterBuckets(searchMatched);
+  const visible = searchMatched
+    .filter((item) => statusFilter === "all" || resolveWorkbenchStatusCategory(item.status, item.status_category) === statusFilter)
     .sort((a, b) => sort === "title" ? a.title.localeCompare(b.title) : b.updated_at.localeCompare(a.updated_at));
   const total = list.data?.pages[0]?.total;
+  const hasActiveFilter = searchTerm !== "" || statusFilter !== "all";
   const selectedOutside = list.isSuccess && !list.hasNextPage && destination.issueId !== null && !rows.some((item) => item.id === destination.issueId);
   const showWelcome = list.isSuccess && !list.hasNextPage && rows.length === 0 && total === 0 && destination.issueId === null && searchTerm === "";
   return <>
@@ -110,48 +146,176 @@ function WorkbenchBody({ scope, destination }: { scope: ReturnType<typeof useCol
         <UsersRound aria-hidden="true" className="size-4" />{t(($) => $.page.openParticipating)}
       </AppLink>
       : <Button ref={(node) => { welcomeAction.current = node; }} type="button" className="h-auto min-h-11 gap-2 whitespace-normal px-4" onClick={() => setCreationOpen(true)}><Plus aria-hidden="true" className="size-4" />{t(($) => $.creation.entry)}</Button>} />
-    : <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]">
-    <section aria-label={t(($) => $.page.list)} className={`${destination.issueId ? "hidden md:flex" : "flex"} min-h-0 min-w-0 flex-col border-r border-border`}>
-      <div className="space-y-3 px-4 pb-4">
-        <div className="flex min-w-0 items-center gap-2">
-          <Input ref={searchInput} aria-label={t(($) => $.page.search)} placeholder={t(($) => $.page.search)} value={search} onChange={(event) => { setSearch(event.target.value); writeView("account-search", event.target.value); }} className="min-w-0 pointer-coarse:min-h-11" />
-          {search !== "" && <Button type="button" size="icon" variant="ghost" aria-label={t(($) => $.page.clearSearch)} title={t(($) => $.page.clearSearch)}
-            className="shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11" onClick={() => { setSearch(""); writeView("account-search", ""); searchInput.current?.focus(); recoverFocus(() => searchInput.current, () => welcomeAction.current); }}><X aria-hidden="true" /></Button>}
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 text-caption text-muted-foreground">
-          <div role="status" className="min-w-0 space-y-1 tabular-nums">
-            {total !== undefined && <p>{list.hasNextPage || rows.length !== total
-              ? t(($) => $.page.loadedCount, { loaded: rows.length, total }) : t(($) => $.page.count, { count: total })}</p>}
-            {total !== undefined && searchTerm !== "" && <p>{t(($) => $.page.matchCount, { count: visible.length })}</p>}
+    : <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[minmax(17rem,23rem)_minmax(0,1fr)]">
+    <section aria-label={t(($) => $.page.list)} className={`${destination.issueId ? "hidden md:flex" : "flex"} min-h-0 min-w-0 flex-col border-r border-border bg-background`}>
+      {/* Precision Dispatch Control Deck */}
+      <div className="space-y-2.5 border-b border-border bg-app-shell/50 px-3 py-3 dark:bg-app-shell/40">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <div className="relative flex min-w-0 flex-1 items-center">
+            <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground" />
+            <Input
+              ref={searchInput}
+              aria-label={t(($) => $.page.search)}
+              placeholder={t(($) => $.page.search)}
+              value={search}
+              onChange={(event) => { setSearch(event.target.value); writeView("account-search", event.target.value); }}
+              className="h-8 min-w-0 bg-surface pl-8 pr-8 text-label shadow-[0_1px_2px_rgb(15_23_42/0.03)] dark:bg-surface/80 pointer-coarse:min-h-11"
+            />
+            {search === "" ? (
+              <kbd
+                aria-hidden="true"
+                className="pointer-events-none absolute right-2 inline-flex h-4 min-w-4 items-center justify-center rounded-sm border border-surface-border bg-app-shell px-1 font-mono text-micro font-medium text-muted-foreground"
+              >
+                /
+              </kbd>
+            ) : (
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                aria-label={t(($) => $.page.clearSearch)}
+                title={t(($) => $.page.clearSearch)}
+                className="absolute right-1 shrink-0 text-muted-foreground hover:text-foreground pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+                onClick={() => {
+                  setSearch("");
+                  writeView("account-search", "");
+                  searchInput.current?.focus();
+                  recoverFocus(() => searchInput.current, () => welcomeAction.current);
+                }}
+              >
+                <X aria-hidden="true" className="size-3.5" />
+              </Button>
+            )}
           </div>
-          <select aria-label={t(($) => $.page.sort)} value={sort} onChange={(event) => { setSort(event.target.value); writeView("account-sort", event.target.value); }} className="min-h-8 max-w-full rounded-md border border-input bg-background px-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11">
-            <option value="updated">{t(($) => $.page.updated)}</option><option value="title">{t(($) => $.page.titleSort)}</option>
-          </select>
+          <div className="relative shrink-0">
+            <ArrowUpDown aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-3 -translate-y-1/2 text-muted-foreground" />
+            <select
+              aria-label={t(($) => $.page.sort)}
+              value={sort}
+              onChange={(event) => { setSort(event.target.value); writeView("account-sort", event.target.value); }}
+              className="h-8 max-w-full cursor-pointer appearance-none rounded-md border border-surface-border bg-surface pl-7 pr-6 text-caption font-medium text-foreground shadow-[0_1px_2px_rgb(15_23_42/0.03)] transition-colors duration-150 hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:bg-surface/80 pointer-coarse:min-h-11"
+            >
+              <option value="updated">{t(($) => $.page.updated)}</option>
+              <option value="title">{t(($) => $.page.titleSort)}</option>
+            </select>
+            <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2 top-1/2 size-3 -translate-y-1/2 text-muted-foreground" />
+          </div>
         </div>
-        {searchTerm !== "" && list.hasNextPage && <p className="text-caption text-muted-foreground">{t(($) => $.page.partialSearch)}</p>}
+
+        <WorkbenchStatusFilterBar
+          totalCount={searchMatched.length}
+          buckets={statusBuckets}
+          activeCategory={statusFilter}
+          onSelect={setStatusFilter}
+          labels={labels}
+        />
+
+        {(total !== undefined || (searchTerm !== "" && list.hasNextPage)) && (
+          <div className="space-y-1 text-caption text-muted-foreground">
+            <div role="status" className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 tabular-nums">
+              {total !== undefined && (
+                <p className="font-mono text-micro font-medium text-muted-foreground">
+                  {list.hasNextPage || rows.length !== total
+                    ? t(($) => $.page.loadedCount, { loaded: rows.length, total })
+                    : t(($) => $.page.count, { count: total })}
+                </p>
+              )}
+              {total !== undefined && hasActiveFilter && (
+                <p className="font-mono text-micro font-medium text-info-foreground dark:text-brand">
+                  {t(($) => $.page.matchCount, { count: visible.length })}
+                </p>
+              )}
+            </div>
+            {searchTerm !== "" && list.hasNextPage && (
+              <p className="text-micro text-muted-foreground">{t(($) => $.page.partialSearch)}</p>
+            )}
+          </div>
+        )}
       </div>
-      <div ref={listRoot} data-tab-scroll-root="account-list" className="min-h-0 overflow-y-auto px-2 pb-6">
-        {list.isPending && <p role="status" className="px-2 py-6 text-body text-muted-foreground">{t(($) => $.page.loading)}</p>}
+
+      {/* Telemetry Task List */}
+      <div ref={listRoot} data-tab-scroll-root="account-list" className="min-h-0 flex-1 overflow-y-auto px-2 py-2 pb-6">
+        {list.isPending && (
+          <div className="space-y-2 px-1 py-2">
+            <p role="status" className="px-1 text-caption text-muted-foreground">{t(($) => $.page.loading)}</p>
+            {[0, 1, 2, 3].map((slot) => (
+              <div key={slot} aria-hidden="true" className="space-y-2 rounded-lg border border-border/70 bg-surface/60 p-2.5 motion-safe:animate-pulse">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="h-3.5 w-24 rounded-sm bg-muted" />
+                  <div className="h-3 w-10 rounded-sm bg-muted" />
+                </div>
+                <div className="h-4 w-5/6 rounded-sm bg-muted" />
+                <div className="flex items-center justify-between gap-2">
+                  <div className="h-3 w-28 rounded-sm bg-muted" />
+                  <div className="h-3 w-14 rounded-sm bg-muted" />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
         {list.error && <CollaborationQueryState error={list.error} retry={() => void list.refetch()} />}
-        {list.isSuccess && !list.hasNextPage && rows.length === 0 && <div className="space-y-2 px-2 py-8 text-body text-muted-foreground">
-          <p>{destination.view === "current" ? t(($) => $.page.emptyCurrent) : t(($) => $.page.emptyParticipating)}</p>
-          {destination.view === "current" && <AppLink href={accountPath({ ...destination, view: "participating" })}
-            className="inline-flex min-h-11 items-center rounded-md text-foreground underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t(($) => $.page.openParticipating)}</AppLink>}
-        </div>}
-        {list.isSuccess && rows.length > 0 && visible.length === 0 && <p className="px-2 py-6 text-body text-muted-foreground">{t(($) => $.page.noMatches)}</p>}
-        <ul className="space-y-1">{visible.map((item) => <li key={item.id}>
-          <AppLink href={accountPath({ view: destination.view, issueId: item.id })} aria-current={item.id === destination.issueId ? "true" : undefined}
-            className="block min-w-0 space-y-1 rounded-md px-3 py-2 hover:bg-accent aria-[current=true]:bg-accent aria-[current=true]:font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            <span className="block text-body [overflow-wrap:anywhere]">{item.title}</span>
-            <span className="flex min-w-0 flex-wrap gap-x-2 gap-y-0.5 text-caption text-muted-foreground [overflow-wrap:anywhere]">
-              <span>{item.source_workspace.name}</span>
-              <span>{labels.status(item.status)}</span>
-              <span>{item.handler.name}{item.handler.external === true && <span> · {t(($) => $.detail.external)}</span>}</span>
-            </span>
-          </AppLink>
-        </li>)}</ul>
-        {list.hasNextPage && <Button variant="ghost" className="mt-4 h-auto min-h-8 w-full whitespace-normal pointer-coarse:min-h-11" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>{list.isFetchingNextPage ? t(($) => $.page.loading) : t(($) => $.page.more)}</Button>}
+        {list.isSuccess && !list.hasNextPage && rows.length === 0 && (
+          <div className="space-y-2 rounded-lg border border-dashed border-surface-border bg-app-shell/40 px-3 py-6 text-body text-muted-foreground">
+            <p>{destination.view === "current" ? t(($) => $.page.emptyCurrent) : t(($) => $.page.emptyParticipating)}</p>
+            {destination.view === "current" && (
+              <AppLink
+                href={accountPath({ ...destination, view: "participating" })}
+                className="inline-flex min-h-11 items-center rounded-md text-label font-medium text-foreground underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {t(($) => $.page.openParticipating)}
+              </AppLink>
+            )}
+          </div>
+        )}
+        {list.isSuccess && rows.length > 0 && visible.length === 0 && (
+          <div className="space-y-2 rounded-lg border border-dashed border-surface-border bg-app-shell/40 px-3 py-6 text-caption text-muted-foreground">
+            <p>{t(($) => $.page.noMatches)}</p>
+            {statusFilter !== "all" && (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => setStatusFilter("all")}
+              >
+                {t(($) => $.page.clearStatusFilter)}
+              </Button>
+            )}
+          </div>
+        )}
+        {visible.length > 0 && (
+          <ul className="space-y-1">
+            {visible.map((item) => (
+              <WorkbenchListItem
+                key={item.id}
+                item={item}
+                view={destination.view}
+                selected={item.id === destination.issueId}
+                isCurrentUserHandler={scope.userId !== "" && item.handler.user_id.toLowerCase() === scope.userId.toLowerCase()}
+                labels={labels}
+              />
+            ))}
+          </ul>
+        )}
+        {list.hasNextPage && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="mt-3 h-auto min-h-8 w-full whitespace-normal bg-surface text-caption font-medium pointer-coarse:min-h-11"
+            disabled={list.isFetchingNextPage}
+            onClick={() => void list.fetchNextPage()}
+          >
+            {list.isFetchingNextPage ? t(($) => $.page.loading) : t(($) => $.page.more)}
+          </Button>
+        )}
       </div>
+
+      {/* Compact Telemetry Footer */}
+      {total !== undefined && rows.length > 0 && (
+        <div className="flex shrink-0 items-center justify-between border-t border-border bg-app-shell/40 px-3 py-1.5 font-mono text-micro tabular-nums text-muted-foreground dark:bg-app-shell/30">
+          <span>{destination.view === "current" ? t(($) => $.page.current) : t(($) => $.page.participating)}</span>
+          <span>{rows.length} / {total}</span>
+        </div>
+      )}
     </section>
     {/* This root restores an explicit offset; late query banners must not re-anchor it. */}
     <section ref={restoreDetail} data-tab-scroll-root="account-detail" aria-label={t(($) => $.detail.title)} className={`${destination.issueId ? "flex" : "hidden md:flex"} min-h-0 min-w-0 flex-col overflow-y-auto [overflow-anchor:none] px-4 pb-10 md:px-8`}>

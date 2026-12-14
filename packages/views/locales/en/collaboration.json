@@ -349,7 +349,15 @@
     "matchCount": "Matches: {{count}}",
     "clearSearch": "Clear search",
     "partialSearch": "Search covers loaded issues. Load more to include the rest.",
-    "upgradeRequired": "Upgrade the server to modify collaboration tasks. Your drafts are saved."
+    "upgradeRequired": "Upgrade the server to modify collaboration tasks. Your drafts are saved.",
+    "statusFilter": "Filter by status",
+    "allStatuses": "All",
+    "clearStatusFilter": "Show all statuses",
+    "handlingByMe": "Your turn",
+    "timeJustNow": "now",
+    "timeMinutes": "{{count}}m",
+    "timeHours": "{{count}}h",
+    "timeDays": "{{count}}d"
   },
   "detail": {
     "title": "Issue detail",
