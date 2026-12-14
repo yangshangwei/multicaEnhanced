@@ -115,10 +115,10 @@ function KnowledgeDecision({ scope, candidate, protocolVersion, active, locked, 
   };
   return <div className="space-y-3">
     {canApprove && <div key="approval" className="space-y-3"><p className="max-w-prose text-caption text-muted-foreground">{t(($) => $.knowledge.approvalHint)}</p>
-      <label className="flex cursor-pointer items-start gap-3 text-body pointer-coarse:min-h-11"><Checkbox checked={reviewed} onCheckedChange={setReviewed} disabled={locked} />{t(($) => $.knowledge.reviewed)}</label>
+      <label className="flex cursor-pointer items-start gap-3 text-body pointer-coarse:min-h-11"><Checkbox checked={reviewed} aria-required="true" onCheckedChange={setReviewed} disabled={locked} />{t(($) => $.knowledge.reviewed)}</label>
       <Button type="button" disabled={!reviewed || locked} onClick={() => submit("approve")}>{t(($) => $.knowledge.approve)}</Button></div>}
-    {showReason && <div key="reason" className="space-y-3"><label htmlFor={id} className="block text-body font-medium">{t(($) => $.knowledge.reason)}</label>
-      <Textarea id={id} value={reason} onChange={(event) => setReason(event.target.value)} onFocus={() => { reasonFocused.current = true; }} onBlur={() => { reasonFocused.current = false; }} disabled={locked} rows={2}
+    {showReason && <div key="reason" className="space-y-3"><label htmlFor={id} data-required="true" className="block text-body font-medium">{t(($) => $.knowledge.reason)}</label>
+      <Textarea id={id} required value={reason} onChange={(event) => setReason(event.target.value)} onFocus={() => { reasonFocused.current = true; }} onBlur={() => { reasonFocused.current = false; }} disabled={locked} rows={2}
         aria-invalid={reasonOver || undefined} aria-describedby={reasonOver ? `${id}-limit` : undefined} />
       <KnowledgeByteLimit id={`${id}-limit`} value={reason} max={KNOWLEDGE_REASON_MAX_BYTES} />
       {(canReject || canWithdraw) && <div className="flex flex-wrap gap-2">{canReject && <Button type="button" variant="outline" disabled={locked || reasonOver || !reason.trim()} onClick={() => submit("reject")}>{t(($) => $.knowledge.reject)}</Button>}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type CSSProperties } from "react";
+import { useId, useState, type CSSProperties } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { personalWorkSourceOptions, personalWorkPlainText, preparePersonalWorkTransfer, useCollaborationScope, type CollaborationScope, type PersonalWorkSource } from "@multica/core/collaboration";
 import { issueTimelineOptions } from "@multica/core/issues/queries";
@@ -43,6 +43,7 @@ function PersonalWorkSourceContent({ scope, source, workspaceId, issueId }: { sc
 
 function PersonalWorkSelection({ workspaceId, issueId, close, onTransfer }: { workspaceId: string; issueId: string; close: () => void; onTransfer: (result: string, basis: string) => Promise<void> }) {
   const { t } = useT("collaboration");
+  const hintId = useId();
   const comments = useQuery(issueTimelineOptions(issueId, workspaceId));
   const pullRequests = useQuery(issuePullRequestsOptions(issueId, workspaceId));
   const [selectedText, setSelectedText] = useState("");
@@ -64,8 +65,9 @@ function PersonalWorkSelection({ workspaceId, issueId, close, onTransfer }: { wo
     <label className="block space-y-2 text-body">{t(($) => $.personalWork.result)}<Textarea aria-label={t(($) => $.personalWork.result)} value={result} onChange={(event) => setResult(event.target.value)} className="min-h-60 group-data-[maximized=true]/popup:min-h-[45dvh]" /></label>
     <label className="block space-y-2 text-body">{t(($) => $.personalWork.basis)}<Textarea aria-label={t(($) => $.personalWork.basis)} value={basis} onChange={(event) => setBasis(event.target.value)} className="min-h-40 group-data-[maximized=true]/popup:min-h-60" /></label>
     <p className="text-caption text-muted-foreground">{t(($) => $.personalWork.deliveryAudience)}</p>
+    {!result.trim() && !basis.trim() && <p id={hintId} className="text-caption text-muted-foreground">{t(($) => $.personalWork.contentRequired)}</p>}
     {(failed || comments.error || pullRequests.error) && <p role="alert">{t(($) => $.personalWork.failed)}</p>}
     </div>
-    <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-border pt-4"><Button variant="outline" disabled={busy} onClick={close}>{t(($) => $.personalWork.cancel)}</Button><Button disabled={busy || (!result.trim() && !basis.trim())} onClick={async () => { setBusy(true); setFailed(false); try { await onTransfer(result, basis); } catch { setFailed(true); } finally { setBusy(false); } }}>{t(($) => $.personalWork.bringBack)}</Button></div>
+    <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-border pt-4"><Button variant="outline" disabled={busy} onClick={close}>{t(($) => $.personalWork.cancel)}</Button><Button aria-describedby={!result.trim() && !basis.trim() ? hintId : undefined} disabled={busy || (!result.trim() && !basis.trim())} onClick={async () => { setBusy(true); setFailed(false); try { await onTransfer(result, basis); } catch { setFailed(true); } finally { setBusy(false); } }}>{t(($) => $.personalWork.bringBack)}</Button></div>
   </DialogContent>;
 }

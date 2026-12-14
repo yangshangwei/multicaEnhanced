@@ -394,6 +394,7 @@ function PropertyEditorDialog({
   const [draft, setDraft] = useState<PropertyDraft>(EMPTY_DRAFT);
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const typeLabelId = useId();
+  const optionsHintId = useId();
 
   useEffect(() => {
     if (!open) return;
@@ -525,12 +526,13 @@ function PropertyEditorDialog({
               </Popover>
             </div>
             <div className="space-y-2">
-              <FieldLabel htmlFor="property-name">
+              <FieldLabel htmlFor="property-name" required>
                 {t(($) => $.properties.editor.name)}
               </FieldLabel>
               <Input
                 id="property-name"
                 autoFocus
+                required
                 maxLength={32}
                 value={draft.name}
                 onChange={(event) =>
@@ -594,7 +596,7 @@ function PropertyEditorDialog({
           </div>
           {showOptions && (
             <div className="space-y-2">
-              <FieldLabel>{t(($) => $.properties.editor.options)}</FieldLabel>
+              <FieldLabel required>{t(($) => $.properties.editor.options)}</FieldLabel>
               <div className="space-y-2">
                 {draft.options.map((option, index) => (
                   <div key={option.id ?? index} className="flex items-center gap-2">
@@ -614,6 +616,7 @@ function PropertyEditorDialog({
                     <Input
                       value={option.name}
                       maxLength={32}
+                      aria-label={t(($) => $.properties.editor.option_name_aria, { index: index + 1 })}
                       onChange={(event) => setOption(index, { name: event.target.value })}
                       placeholder={t(($) => $.properties.editor.option_name_placeholder)}
                       className="h-8"
@@ -635,6 +638,11 @@ function PropertyEditorDialog({
                   </div>
                 ))}
               </div>
+              {validOptions.length === 0 ? (
+                <p id={optionsHintId} className="text-caption text-muted-foreground">
+                  {t(($) => $.properties.editor.options_required)}
+                </p>
+              ) : null}
               <Button
                 variant="ghost"
                 size="sm"
@@ -665,6 +673,7 @@ function PropertyEditorDialog({
           <Button
             onClick={submit}
             disabled={!canSubmit || create.isPending || update.isPending}
+            aria-describedby={showOptions && validOptions.length === 0 ? optionsHintId : undefined}
           >
             {create.isPending || update.isPending
               ? t(($) => $.properties.editor.saving)

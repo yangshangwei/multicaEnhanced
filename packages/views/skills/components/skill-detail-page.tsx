@@ -410,16 +410,19 @@ function SkillIdentity({
 function PropertyRow({
   label,
   htmlFor,
+  required,
   children,
 }: {
   label: string;
   htmlFor?: string;
+  required?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <div className="grid gap-1.5 py-2.5 sm:grid-cols-[128px_minmax(0,1fr)] sm:gap-4">
       <label
         htmlFor={htmlFor}
+        data-required={required ? "true" : undefined}
         className="pt-1.5 text-caption text-muted-foreground sm:text-body"
       >
         {label}
@@ -498,9 +501,11 @@ function OverviewTab({
           {t(($) => $.detail.overview.properties_hint)}
         </p>
         <div className="mt-4 divide-y">
-          <PropertyRow label={t(($) => $.detail.overview.name)} htmlFor="skill-name">
+          <PropertyRow label={t(($) => $.detail.overview.name)} htmlFor="skill-name" required>
             <Input
               id="skill-name"
+              required
+              aria-invalid={!name.trim() || undefined}
               value={name}
               readOnly={!canEdit}
               onChange={(e) => onNameChange(e.target.value)}

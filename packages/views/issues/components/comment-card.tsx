@@ -382,8 +382,10 @@ function useEditAttachmentState(
     retainedStandaloneIds?.has(a.id),
   );
 
+  const [emptyError, setEmptyError] = useState(false);
   const resetState = () => {
     setEditing(false);
+    setEmptyError(false);
     setRevisionConflict(false);
     setContent(entry.content ?? "");
     setSuppressedAgentIds(new Set());
@@ -394,6 +396,7 @@ function useEditAttachmentState(
 
   const startEdit = () => {
     cancelledRef.current = false;
+    setEmptyError(false);
     const draft = getDraft(draftKey) ?? entry.content ?? "";
     setInitialValue(draft);
     setInitialContentBase(entry.content ?? "");
@@ -437,7 +440,7 @@ function useEditAttachmentState(
   }, []);
   const submittedEntryRef = useRef<unknown>(null);
 
-  const { submitting: saving, submit: saveEdit } = useComposerSubmit({
+  const { submitting: saving, submit: submitEdit } = useComposerSubmit({
     editorRef,
     uploadGate: gate,
     onSubmit: async (trimmed) => {
@@ -505,9 +508,22 @@ function useEditAttachmentState(
     },
   });
 
+  const saveEdit = () => {
+    const latest = (editorRef.current?.getMarkdown() ?? content).trim();
+    if (!latest) {
+      setEmptyError(true);
+      editorRef.current?.focus();
+      return;
+    }
+    setEmptyError(false);
+    return submitEdit();
+  };
+
   return {
     editing,
     saving,
+    emptyError,
+    setEmptyError,
     uploading: gate.uploading,
     onUploadingChange: gate.onUploadingChange,
     uploadingLabel: tEditor(($) => $.upload.in_progress),
@@ -746,12 +762,19 @@ function CommentRow({
             <ContentEditor
               mentionPicker="categorized"
               ref={edit.editorRef}
+              aria-label={t(($) => $.comment.edit_placeholder)}
+              aria-required
+              aria-invalid={edit.emptyError || undefined}
               defaultValue={edit.initialValue}
               placeholder={t(($) => $.comment.edit_placeholder)}
               onUpdate={(md) => {
                 edit.setContent(md);
-                if (md.trim().length > 0) edit.setDraft(edit.draftKey, md);
-                else edit.clearDraft(edit.draftKey);
+                if (md.trim().length > 0) {
+                  edit.setEmptyError(false);
+                  edit.setDraft(edit.draftKey, md);
+                } else {
+                  edit.clearDraft(edit.draftKey);
+                }
               }}
               onSubmit={edit.saveEdit}
               onUploadFile={edit.handleUpload}
@@ -761,6 +784,11 @@ function CommentRow({
               attachments={edit.editorAttachments}
             />
           </div>
+          {edit.emptyError ? (
+            <p role="alert" className="mt-1 text-caption text-destructive">
+              {t(($) => $.comment.content_required)}
+            </p>
+          ) : null}
           {edit.revisionConflict ? (
             <CommentRevisionConflict
               serverContent={entry.content ?? ""}
@@ -1085,14 +1113,21 @@ function CommentCardImpl({
               >
                 <div className="text-body leading-relaxed">
                   <ContentEditor
-              mentionPicker="categorized"
+                    mentionPicker="categorized"
                     ref={edit.editorRef}
+                    aria-label={t(($) => $.comment.edit_placeholder)}
+                    aria-required
+                    aria-invalid={edit.emptyError || undefined}
                     defaultValue={edit.initialValue}
                     placeholder={t(($) => $.comment.edit_placeholder)}
                     onUpdate={(md) => {
                       edit.setContent(md);
-                      if (md.trim().length > 0) edit.setDraft(edit.draftKey, md);
-                      else edit.clearDraft(edit.draftKey);
+                      if (md.trim().length > 0) {
+                        edit.setEmptyError(false);
+                        edit.setDraft(edit.draftKey, md);
+                      } else {
+                        edit.clearDraft(edit.draftKey);
+                      }
                     }}
                     onSubmit={edit.saveEdit}
                     onUploadFile={edit.handleUpload}
@@ -1102,6 +1137,11 @@ function CommentCardImpl({
                     attachments={edit.editorAttachments}
                   />
                 </div>
+                {edit.emptyError ? (
+                  <p role="alert" className="mt-1 text-caption text-destructive">
+                    {t(($) => $.comment.content_required)}
+                  </p>
+                ) : null}
                 {edit.revisionConflict ? (
                   <CommentRevisionConflict
                     serverContent={entry.content ?? ""}

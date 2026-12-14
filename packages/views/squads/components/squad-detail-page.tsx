@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
@@ -478,6 +478,8 @@ function InlineEditPopover({
           <p className="text-caption font-medium">{title}</p>
           <Input
             autoFocus
+            aria-label={title}
+            aria-invalid={!!error || undefined}
             value={draft}
             onChange={(e) => {
               setDraft(e.target.value);
@@ -497,7 +499,7 @@ function InlineEditPopover({
             }}
             className="h-8"
           />
-          {error && <p className="text-caption text-destructive">{error}</p>}
+          {error && <p role="alert" className="text-caption text-destructive">{error}</p>}
           <div className="flex items-center justify-end gap-2">
             <Button variant="ghost" size="sm" onClick={() => setOpen(false)} disabled={saving}>
               {t(($) => $.name_editor.cancel)}
@@ -534,6 +536,7 @@ function AddMemberDialog({
   onSubmit: (input: { type: "agent" | "member"; id: string; role?: string }) => Promise<void>;
 }) {
   const { t } = useT("squads");
+  const dialogId = useId();
   const [target, setTarget] = useState<{ type: "agent" | "member"; id: string; name: string } | null>(null);
   const [role, setRole] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -568,9 +571,9 @@ function AddMemberDialog({
         <div className="space-y-4 min-w-0">
           {feedback}
           <div>
-            <Label className="text-caption text-muted-foreground">{t(($) => $.add_member_dialog.label_member)}</Label>
+            <Label htmlFor={`${dialogId}-member`} required className="text-caption text-muted-foreground">{t(($) => $.add_member_dialog.label_member)}</Label>
             <Popover open={pickerOpen} onOpenChange={(v) => { setPickerOpen(v); if (!v) setPickerFilter(""); }}>
-              <PopoverTrigger className="flex w-full min-w-0 items-center gap-3 rounded-lg border border-border bg-background px-3 py-2.5 mt-1 text-left text-body transition-colors hover:bg-muted">
+              <PopoverTrigger id={`${dialogId}-member`} aria-required="true" className="flex w-full min-w-0 items-center gap-3 rounded-lg border border-border bg-background px-3 py-2.5 mt-1 text-left text-body transition-colors hover:bg-muted">
                 {target ? (
                   <ActorAvatar actorType={target.type} actorId={target.id} size="sm" />
                 ) : (
@@ -643,11 +646,12 @@ function AddMemberDialog({
           </div>
 
           <div>
-            <Label className="text-caption text-muted-foreground">
+            <Label htmlFor={`${dialogId}-role`} className="text-caption text-muted-foreground">
               {t(($) => $.add_member_dialog.label_role)}{" "}
               <span className="text-muted-foreground">{t(($) => $.add_member_dialog.label_optional)}</span>
             </Label>
             <Input
+              id={`${dialogId}-role`}
               type="text"
               value={role}
               onChange={(e) => setRole(e.target.value)}

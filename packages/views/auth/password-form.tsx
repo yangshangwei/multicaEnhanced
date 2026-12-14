@@ -137,26 +137,26 @@ export function PasswordForm({ mode = "login", onSuccess, footer, logo, title: l
       <CardContent className="space-y-3 px-6">
         <form id="password-form" onSubmit={submit} className="space-y-4" aria-busy={loading}>
           {mode !== "change" && <div className="space-y-2">
-            <Label htmlFor="password-username">{t(($) => $.password.username)}</Label>
+            <Label htmlFor="password-username" required>{t(($) => $.password.username)}</Label>
             <Input id="password-username" className="h-11 border-muted-foreground/75 focus-visible:border-foreground" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required autoCapitalize="none" spellCheck={false} aria-describedby={creating ? "username-help" : undefined} disabled={loading} />
             {creating && <p id="username-help" className="text-caption text-muted-foreground">{t(($) => $.password.username_help)}</p>}
           </div>}
           {creating && <div className="space-y-2">
-            <Label htmlFor="password-name">{t(($) => $.password.name)}</Label>
+            <Label htmlFor="password-name" required>{t(($) => $.password.name)}</Label>
             <Input id="password-name" className="h-11 border-muted-foreground/75 focus-visible:border-foreground" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} required disabled={loading} aria-describedby="name-help" />
             <p id="name-help" className="text-caption text-muted-foreground">{t(($) => $.password.name_help)}</p>
           </div>}
           {mode === "change" && <div className="space-y-2">
-            <Label id="password-current-label" htmlFor="password-current">{t(($) => $.password.current)}</Label>
+            <Label id="password-current-label" htmlFor="password-current" required>{t(($) => $.password.current)}</Label>
             <PasswordInput id="password-current" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} required disabled={loading} />
           </div>}
           <div className="space-y-2">
-            <Label id="password-value-label" htmlFor="password-value">{mode === "change" ? t(($) => $.password.new_password) : t(($) => $.password.password)}</Label>
+            <Label id="password-value-label" htmlFor="password-value" required>{mode === "change" ? t(($) => $.password.new_password) : t(($) => $.password.password)}</Label>
             <PasswordInput key={register ? "register" : mode} id="password-value" autoComplete={creating || mode === "change" ? "new-password" : "current-password"} value={password} onChange={(e) => setPassword(e.target.value)} required disabled={loading} aria-describedby={[creating || mode === "change" ? "password-help" : "", error ? "password-error" : ""].filter(Boolean).join(" ") || undefined} />
             {(creating || mode === "change") && <p id="password-help" className="text-caption text-muted-foreground">{t(($) => $.password.password_help)}</p>}
           </div>
           {register && <div className="space-y-2">
-            <Label id="password-confirm-label" htmlFor="password-confirm">{t(($) => $.password.confirm_password)}</Label>
+            <Label id="password-confirm-label" htmlFor="password-confirm" required>{t(($) => $.password.confirm_password)}</Label>
             <PasswordInput
               ref={confirmationRef}
               id="password-confirm"

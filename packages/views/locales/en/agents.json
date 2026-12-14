@@ -163,6 +163,7 @@
     "set_access_applies_to": "Applies to {{count}} agents.",
     "set_access_skipped": "{{count}} skipped (not owned by you).",
     "set_access_dialog_confirm": "Apply",
+    "set_access_pick_hint": "Choose an access scope to apply.",
     "set_access_bulk_partial": "Applied to {{succeeded}}; {{failed}} failed (kept in current state).",
     "agent_archived_toast": "Agent archived",
     "archive_failed_toast": "Failed to archive agent",

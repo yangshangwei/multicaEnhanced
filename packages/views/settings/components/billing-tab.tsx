@@ -1528,31 +1528,55 @@ function BillingTabContent({ introduction }: SettingsIntroductionProps) {
           </DialogHeader>
           <div className="space-y-4">
             <div className="space-y-2">
-              <label
-                className="text-body font-medium"
-                htmlFor="workspace-additional-seats"
-              >
-                {t(($) => $.workspace.seat_purchase.additional_label)}
-              </label>
-              <Input
-                id="workspace-additional-seats"
-                className="h-11"
-                type="number"
-                inputMode="numeric"
-                min={1}
-                step={1}
-                value={additionalSeatsInput}
-                disabled={purchaseSeatsMutation.isPending}
-                onChange={(event) => {
-                  seatPreviewCapacityRetryRef.current = null;
-                  setSeatPreviewRefreshing(false);
-                  setAdditionalSeatsInput(event.currentTarget.value);
-                  setSeatPurchaseError(null);
-                }}
-              />
-              <p className="text-caption text-muted-foreground">
-                {t(($) => $.workspace.seat_purchase.additional_hint)}
-              </p>
+              {(() => {
+                const trimmedSeats = additionalSeatsInput.trim();
+                const parsedSeats = /^\d+$/.test(trimmedSeats)
+                  ? Number(trimmedSeats)
+                  : 0;
+                const seatsInvalid =
+                  !Number.isSafeInteger(parsedSeats) || parsedSeats < 1;
+                return (
+                  <>
+                    <label
+                      className="text-body font-medium"
+                      htmlFor="workspace-additional-seats"
+                      data-required="true"
+                    >
+                      {t(($) => $.workspace.seat_purchase.additional_label)}
+                    </label>
+                    <Input
+                      id="workspace-additional-seats"
+                      className="h-11"
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      step={1}
+                      required
+                      aria-invalid={seatsInvalid || undefined}
+                      aria-describedby="workspace-additional-seats-hint"
+                      value={additionalSeatsInput}
+                      disabled={purchaseSeatsMutation.isPending}
+                      onChange={(event) => {
+                        seatPreviewCapacityRetryRef.current = null;
+                        setSeatPreviewRefreshing(false);
+                        setAdditionalSeatsInput(event.currentTarget.value);
+                        setSeatPurchaseError(null);
+                      }}
+                    />
+                    <p
+                      id="workspace-additional-seats-hint"
+                      role={seatsInvalid ? "alert" : undefined}
+                      className={
+                        seatsInvalid
+                          ? "text-caption text-destructive"
+                          : "text-caption text-muted-foreground"
+                      }
+                    >
+                      {t(($) => $.workspace.seat_purchase.additional_hint)}
+                    </p>
+                  </>
+                );
+              })()}
             </div>
             {previewSeatPurchaseMutation.isPending ||
             seatPreviewRefreshing ? (

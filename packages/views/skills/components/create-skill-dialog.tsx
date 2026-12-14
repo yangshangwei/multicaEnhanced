@@ -177,6 +177,7 @@ function ManualForm({
         <div className="space-y-1.5">
           <Label
             htmlFor="create-skill-name"
+            required
             className="text-caption text-muted-foreground"
           >
             {t(($) => $.create.manual.name_label)}
@@ -184,6 +185,7 @@ function ManualForm({
           <Input
             id="create-skill-name"
             autoFocus
+            required
             value={name}
             onChange={(e) => {
               setName(e.target.value);
@@ -373,12 +375,13 @@ function UrlForm({
         className="flex-1 min-h-0 space-y-4 overflow-y-auto px-5 py-4"
       >
         <div className="space-y-1.5">
-          <Label htmlFor="import-url" className="text-caption text-muted-foreground">
+          <Label htmlFor="import-url" required className="text-caption text-muted-foreground">
             {t(($) => $.create.url.url_label)}
           </Label>
           <Input
             id="import-url"
             autoFocus
+            required
             value={url}
             onChange={(e) => {
               setUrl(e.target.value);

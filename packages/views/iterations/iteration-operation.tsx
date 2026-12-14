@@ -210,7 +210,12 @@ export function IterationOperation({
           >
             <div className="grid gap-1.5">
               <div className="flex flex-wrap items-baseline gap-2">
-                <label htmlFor={`${fieldId}-reason`}>{t(($) => $.iterations.reason)}</label>
+                <label
+                  htmlFor={`${fieldId}-reason`}
+                  data-required={reasonRequired ? "true" : undefined}
+                >
+                  {t(($) => $.iterations.reason)}
+                </label>
                 <span aria-hidden className="text-caption text-muted-foreground">{t(($) => reasonRequired ? $.iterations.audit.required : $.iterations.audit.optional)}</span>
               </div>
               <Input

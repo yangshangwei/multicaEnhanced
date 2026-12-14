@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { ChevronDown, Cloud, Loader2, Lock, Search } from "lucide-react";
 import { ProviderLogo } from "../../runtimes/components/provider-logo";
 import { ActorAvatar } from "../../common/actor-avatar";
@@ -37,6 +37,7 @@ export function RuntimePicker({
   selectedRuntimeId,
   onSelect,
   disabled = false,
+  required = true,
 }: {
   runtimes: RuntimeDevice[];
   runtimesLoading?: boolean;
@@ -47,8 +48,10 @@ export function RuntimePicker({
   /** Blocks opening the picker while the selection cannot be honoured yet
    *  (e.g. a builder reply or a runtime rebind is in flight). */
   disabled?: boolean;
+  required?: boolean;
 }) {
   const { t } = useT("agents");
+  const triggerId = useId();
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<RuntimeFilter>("mine");
   const [search, setSearch] = useState("");
@@ -112,7 +115,7 @@ export function RuntimePicker({
   return (
     <div className="flex flex-col min-w-0">
       <div className="flex h-6 items-center justify-between">
-        <Label className="text-caption text-muted-foreground">
+        <Label htmlFor={triggerId} required={required} className="text-caption text-muted-foreground">
           {t(($) => $.create_dialog.runtime_label)}
         </Label>
         {hasOtherRuntimes && (
@@ -156,6 +159,8 @@ export function RuntimePicker({
         }}
       >
         <PopoverTrigger
+          id={triggerId}
+          aria-required={required || undefined}
           disabled={disabled || (runtimes.length === 0 && !runtimesLoading)}
           className="flex w-full min-w-0 items-center gap-3 rounded-lg border border-border bg-background px-3 py-2.5 mt-1.5 text-left text-body transition-colors hover:bg-muted disabled:pointer-events-none disabled:opacity-50"
         >

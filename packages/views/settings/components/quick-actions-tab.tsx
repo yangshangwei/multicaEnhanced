@@ -502,9 +502,10 @@ function QuickActionDialog({
             control, or the four groups read as one continuous block of text. */}
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain pr-1">
           <div className="space-y-1.5">
-            <FieldLabel htmlFor="qa-name">{t(($) => $.quick_actions.field_name)}</FieldLabel>
+            <FieldLabel htmlFor="qa-name" required>{t(($) => $.quick_actions.field_name)}</FieldLabel>
             <Input
               id="qa-name"
+              required
               value={form.name}
               maxLength={32}
               placeholder={t(($) => $.quick_actions.field_name_placeholder)}
@@ -554,7 +555,7 @@ function QuickActionDialog({
           </div>
 
           <div className="space-y-1.5">
-            <FieldLabel>{t(($) => $.quick_actions.field_target)}</FieldLabel>
+            <FieldLabel required>{t(($) => $.quick_actions.field_target)}</FieldLabel>
             <AgentPicker
               assignee={form.assigneeId ? { type: form.assigneeType, id: form.assigneeId } : null}
               onChange={(next) =>
@@ -572,9 +573,12 @@ function QuickActionDialog({
           </div>
 
           <div className="space-y-1.5">
-            <FieldLabel htmlFor="qa-prompt">{t(($) => $.quick_actions.field_prompt)}</FieldLabel>
+            <FieldLabel htmlFor="qa-prompt" required>{t(($) => $.quick_actions.field_prompt)}</FieldLabel>
             <Textarea
               id="qa-prompt"
+              required
+              aria-invalid={templateToken !== null || undefined}
+              aria-describedby={templateToken !== null ? "qa-prompt-error" : undefined}
               className="min-h-64 resize-y leading-6 group-data-[maximized=true]/popup:min-h-[50dvh]"
               value={form.prompt}
               rows={5}
@@ -582,7 +586,7 @@ function QuickActionDialog({
               onChange={(e) => setForm((f) => ({ ...f, prompt: e.target.value }))}
             />
             {templateToken !== null ? (
-              <p className="text-caption text-destructive">
+              <p id="qa-prompt-error" role="alert" className="text-caption text-destructive">
                 {t(($) => $.quick_actions.template_not_supported, { token: templateToken })}
               </p>
             ) : (

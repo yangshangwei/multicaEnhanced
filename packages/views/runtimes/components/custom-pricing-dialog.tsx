@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { Button } from "@multica/ui/components/ui/button";
 import {
@@ -211,10 +211,12 @@ function PriceField({
   value: string;
   onChange: (v: string) => void;
 }) {
+  const id = useId();
   return (
     <div className="space-y-1">
-      <Label className="text-micro text-muted-foreground">{label}</Label>
+      <Label htmlFor={id} className="text-micro text-muted-foreground">{label}</Label>
       <Input
+        id={id}
         type="number"
         inputMode="decimal"
         min="0"

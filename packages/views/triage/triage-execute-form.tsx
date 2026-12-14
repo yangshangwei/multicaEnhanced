@@ -29,6 +29,7 @@ export function TriageExecuteForm({
   source,
   context,
   disabled = false,
+  requirePriority = false,
   iterationAssignment = false,
   arrangementOpen,
   onArrangementOpenChange,
@@ -44,6 +45,7 @@ export function TriageExecuteForm({
   source: SelectionSource;
   context: TriageExecutionContext;
   disabled?: boolean;
+  requirePriority?: boolean;
   iterationAssignment?: boolean;
   arrangementOpen: boolean;
   onArrangementOpenChange: (open: boolean) => void;
@@ -140,6 +142,7 @@ export function TriageExecuteForm({
           onChange={onChange}
           showProject={false}
           showAssignee={false}
+          requirePriority={requirePriority}
           disabled={disabled}
           pickerAffordance
           idPrefix={id}

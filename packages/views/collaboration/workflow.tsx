@@ -548,8 +548,9 @@ function WorkflowForm({ scope, issue, action, opening, initialStatus, restoredAc
   const sourceReady = !needsSource || sourceOptions !== undefined && !fields.error && !fields.isFetching && !fields.isPlaceholderData && (sourceSelection.stage === null || Number.isInteger(sourceSelection.stage) && sourceSelection.stage >= 1 && sourceSelection.stage <= 2147483647);
   // The answer goes to the open request the form observed, so show that one.
   const informationRequest = action === "return_information" && baseline.current_information_request?.id === informationRequestId ? baseline.current_information_request : null;
+  const needsIterationReason = action === "change_iteration" && Boolean(baseline.source_structure?.iteration && baseline.source_structure.iteration.id !== iterationId);
   const needsCompletedConfirmation = baseline.status_category === "done" && iterationId !== null && iterationId !== baseline.source_structure?.iteration?.id;
-  const iterationReady = action !== "change_iteration" || sourceOptions?.iterations_enabled === true && (!iterationId || iterationRevision !== undefined && sourceOptions.iterations.some((item) => item.id === iterationId)) && (!baseline.source_structure?.iteration || baseline.source_structure.iteration.id === iterationId || iterationReason.trim() !== "") && (!needsCompletedConfirmation || allowCompleted);
+  const iterationReady = action !== "change_iteration" || sourceOptions?.iterations_enabled === true && (!iterationId || iterationRevision !== undefined && sourceOptions.iterations.some((item) => item.id === iterationId)) && (!needsIterationReason || iterationReason.trim() !== "") && (!needsCompletedConfirmation || allowCompleted);
   const resultTooLong = needsResult && !collaborationCommentWithinByteLimit(result.form.content);
   const basisTooLong = needsResult && !collaborationCommentWithinByteLimit(result.form.basis ?? "");
   const reasonTooLong = action === "return_acceptance" && !collaborationCommentWithinByteLimit(note);
@@ -589,7 +590,7 @@ function WorkflowForm({ scope, issue, action, opening, initialStatus, restoredAc
     ...(fullInformationFields && !collaborationInformationTextValid(unblockCondition) ? [t(($) => $.information.metadata.condition)] : []),
     ...(needsInformationMetadata && (estimateIncomplete || !CollaborationInformationEstimateSchema.safeParse(estimatedResolutionAt).success) ? [simpleInformation ? t(($) => $.information.metadata.replyTime) : t(($) => $.information.metadata.estimate)] : []),
   ] : [];
-  const requiredMark = <span aria-hidden="true" className="ml-1 text-caption text-muted-foreground">{t(($) => $.information.metadata.required)}</span>;
+  const requiredMark = <span aria-hidden="true" className="ml-0.5 text-destructive">*</span>;
   const formLabel = action === "complete" ? deciding ? t(($) => $.delivery.accept) : t(($) => $.delivery.selfComplete)
     : startWork ? t(($) => $.delivery.start) : labels.action(action);
   const evidence = () => ({ deliveryDraftId: result.form.draftId, attachmentIds: [...result.form.selectedAttachmentIds],
@@ -618,7 +619,7 @@ function WorkflowForm({ scope, issue, action, opening, initialStatus, restoredAc
       default: throw new Error("Unsupported collaboration action");
     }
   }
-  const resultField = needsResult && <div className="space-y-2"><label htmlFor={`${fieldId}-result`} className="text-body">{selfComplete ? t(($) => $.delivery.completionNote) : t(($) => $.delivery.result)}</label>{selfComplete && requiredMark}
+  const resultField = needsResult && <div className="space-y-2"><label htmlFor={`${fieldId}-result`} className="text-body">{selfComplete ? t(($) => $.delivery.completionNote) : t(($) => $.delivery.result)}</label>{requiredMark}
     <Textarea ref={resultInput} id={`${fieldId}-result`} value={result.form.content} required disabled={resultLocked} aria-invalid={showMissingNote || resultTooLong || undefined}
       aria-describedby={[!selfComplete && `${fieldId}-result-hint`, showMissingNote && `${fieldId}-result-required`, resultTooLong && `${fieldId}-result-limit`].filter(Boolean).join(" ") || undefined}
       onChange={(event) => result.update({ content: event.target.value })} className="min-h-60 group-data-[maximized=true]/popup:min-h-[45dvh]" />
@@ -672,7 +673,7 @@ function WorkflowForm({ scope, issue, action, opening, initialStatus, restoredAc
           { status: statusLabel(informationRequest.return_status) })}</p>}
       </div>}
       {action === "transfer" && <CollaborationHandoffPreview scope={scope} issue={issue} />}
-      {needsRecipient && <div className="space-y-2"><label className="text-body">{t(($) => $.workflow.recipient)}</label>{action === "request_information" && requiredMark}
+      {needsRecipient && <div className="space-y-2"><label className="text-body">{t(($) => $.workflow.recipient)}</label>{requiredMark}
         <CollaborationAccountPicker scope={scope} context={{ kind: "issue", issueId: issue.id }} selected={recipient} label={t(($) => $.workflow.recipient)} disabled={locked}
           onSelect={(person) => { if (action === "request_information") onInput(); recipientWasChosen.current = true; setRecipient(person); }} />
         {recipient && <p role="status" className="text-body [overflow-wrap:anywhere]">{action === "request_information" ? t(($) => $.workflow.informationRecipient, { name: recipient.name }) : t(($) => $.workflow.confirmRecipient, { name: recipient.name })}</p>}
@@ -720,7 +721,7 @@ function WorkflowForm({ scope, issue, action, opening, initialStatus, restoredAc
         {options.isFetching ? <p role="status" className="text-body text-muted-foreground">{t(($) => $.page.loading)}</p>
           : options.error && <CollaborationQueryState error={options.error} retry={() => void options.refetch()} />}
       </div>}
-      {["transfer", "request_information", "return_information", "repair_information", "return_acceptance"].includes(action) && <div className="space-y-2"><label htmlFor={`${fieldId}-note`} className="text-body">{action === "return_acceptance" ? t(($) => $.delivery.revisionReason) : action === "repair_information" ? t(($) => $.information.repair.reason) : simpleInformation ? t(($) => $.information.metadata.requestNote) : informationReasonRequired ? t(($) => $.information.metadata.reason) : t(($) => $.workflow.note)}</label>{action === "request_information" && informationReasonRequired && requiredMark}
+      {["transfer", "request_information", "return_information", "repair_information", "return_acceptance"].includes(action) && <div className="space-y-2"><label htmlFor={`${fieldId}-note`} className="text-body">{action === "return_acceptance" ? t(($) => $.delivery.revisionReason) : action === "repair_information" ? t(($) => $.information.repair.reason) : simpleInformation ? t(($) => $.information.metadata.requestNote) : informationReasonRequired ? t(($) => $.information.metadata.reason) : t(($) => $.workflow.note)}</label>{(action === "return_acceptance" || informationReasonRequired) && requiredMark}
         <Textarea id={`${fieldId}-note`} required={action === "return_acceptance" || informationReasonRequired} aria-invalid={reasonTooLong || informationReasonInvalid || undefined}
           aria-describedby={[simpleInformation ? `${fieldId}-information-note-hint` : "", informationRequest ? `${fieldId}-request` : "", reasonTooLong ? `${fieldId}-note-limit` : "", informationReasonInvalid ? `${fieldId}-note-invalid` : ""].filter(Boolean).join(" ") || undefined} value={note} onChange={(event) => setNote(event.target.value)} className="min-h-60 group-data-[maximized=true]/popup:min-h-[45dvh]" />
         {simpleInformation && <p id={`${fieldId}-information-note-hint`} className="text-caption text-muted-foreground">{t(($) => $.information.metadata.requestNoteHint)}</p>}
@@ -734,7 +735,7 @@ function WorkflowForm({ scope, issue, action, opening, initialStatus, restoredAc
         {resultFromWork && resultFromWork.scope.issueId === issue.id && <PersonalWorkResultMerge proposal={resultFromWork} form={result.form} locked={resultLocked} done={() => onResultPrepared?.()} />}
         {!selfComplete && <p id={`${fieldId}-result-hint`} className="text-caption text-muted-foreground">{t(($) => $.delivery.hint)}</p>}
         {!selfComplete && resultField}
-        {(!selfComplete || hasRestoredBasis || result.form.basis) && <div className="space-y-2"><label htmlFor={`${fieldId}-basis`} className="text-body">{t(($) => $.delivery.basis)}</label>
+        {(!selfComplete || hasRestoredBasis || result.form.basis) && <div className="space-y-2"><label htmlFor={`${fieldId}-basis`} className="text-body">{t(($) => $.delivery.basis)}</label>{!selfComplete && requiredMark}
           <Textarea id={`${fieldId}-basis`} value={result.form.basis ?? ""} required={!selfComplete} disabled={resultLocked} aria-invalid={basisTooLong || undefined} aria-describedby={basisTooLong ? `${fieldId}-basis-limit` : undefined}
             onChange={(event) => result.update({ basis: event.target.value })} className="min-h-40 group-data-[maximized=true]/popup:min-h-60" />
           {basisTooLong && <p id={`${fieldId}-basis-limit`} role="alert" className="text-caption text-destructive">{t(($) => $.delivery.tooLong)}</p>}
@@ -753,7 +754,7 @@ function WorkflowForm({ scope, issue, action, opening, initialStatus, restoredAc
         {Boolean(result.error) && <p role="alert" className="text-body">{t(($) => $.workflow.storageError)}</p>}
       </>}
       {action === "edit" && <>
-        <div className="space-y-2"><label htmlFor={`${fieldId}-title`} className="text-body">{t(($) => $.workflow.titleLabel)}</label><Input id={`${fieldId}-title`} value={title} onChange={(event) => setTitle(event.target.value)} className="pointer-coarse:min-h-11" /></div>
+        <div className="space-y-2"><label htmlFor={`${fieldId}-title`} className="text-body">{t(($) => $.workflow.titleLabel)}</label>{requiredMark}<Input id={`${fieldId}-title`} required value={title} aria-invalid={!title.trim() || undefined} onChange={(event) => setTitle(event.target.value)} className="pointer-coarse:min-h-11" /></div>
         <div className="space-y-2"><label htmlFor={`${fieldId}-body`} className="text-body">{t(($) => $.workflow.descriptionLabel)}</label><Textarea id={`${fieldId}-body`} value={description} onChange={(event) => setDescription(event.target.value)} className="min-h-60 group-data-[maximized=true]/popup:min-h-[45dvh]" /></div>
         <div className="flex flex-wrap gap-4"><div className="space-y-2"><label htmlFor={`${fieldId}-start`} className="text-body">{t(($) => $.workflow.startDate)}</label><Input type="date" id={`${fieldId}-start`} value={startDate} onChange={(event) => setStartDate(event.target.value)} className="pointer-coarse:min-h-11" /></div><div className="space-y-2"><label htmlFor={`${fieldId}-due`} className="text-body">{t(($) => $.workflow.dueDate)}</label><Input type="date" id={`${fieldId}-due`} value={dueDate} onChange={(event) => setDueDate(event.target.value)} className="pointer-coarse:min-h-11" /></div></div>
         <div className="space-y-2"><label htmlFor={`${fieldId}-priority`} className="text-body">{t(($) => $.workflow.priority)}</label><select id={`${fieldId}-priority`} value={priority} onChange={(event) => setPriority(event.target.value)} className="block min-h-11 max-w-full rounded-md border border-input bg-background px-3 text-body focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -771,10 +772,11 @@ function WorkflowForm({ scope, issue, action, opening, initialStatus, restoredAc
       {action === "change_iteration" && sourceOptions && <>
         <CollaborationIterationInput options={sourceOptions} selectedId={iterationId} current={baseline.source_structure?.iteration} disabled={locked || fields.isFetching} statusCategory={baseline.status_category}
           onChange={(id) => { setIterationId(id); setIterationRevision(sourceOptions.iterations.find((item) => item.id === id)?.revision); setAllowCompleted(false); }} />
-        <div className="space-y-2"><label htmlFor={`${fieldId}-iteration-reason`} className="text-body">{t(($) => $.fields.iterationReason)}</label>
-          <Textarea id={`${fieldId}-iteration-reason`} maxLength={2000} value={iterationReason} onChange={(event) => setIterationReason(event.target.value)} />
+        <div className="space-y-2"><label htmlFor={`${fieldId}-iteration-reason`} className="text-body">{t(($) => $.fields.iterationReason)}</label>{needsIterationReason && requiredMark}
+          <Textarea id={`${fieldId}-iteration-reason`} required={needsIterationReason} aria-required={needsIterationReason || undefined} aria-describedby={needsIterationReason && !iterationReason.trim() ? `${fieldId}-iteration-reason-hint` : undefined} maxLength={2000} value={iterationReason} onChange={(event) => setIterationReason(event.target.value)} />
+          {needsIterationReason && !iterationReason.trim() && <p id={`${fieldId}-iteration-reason-hint`} className="text-caption text-muted-foreground">{t(($) => $.fields.iterationReasonRequired)}</p>}
         </div>
-        {needsCompletedConfirmation && <label htmlFor={`${fieldId}-allow-completed`} className="flex min-h-11 items-center gap-2 text-body"><Checkbox id={`${fieldId}-allow-completed`} checked={allowCompleted} onCheckedChange={(checked) => setAllowCompleted(checked === true)} />{t(($) => $.fields.allowCompleted)}</label>}
+        {needsCompletedConfirmation && <label htmlFor={`${fieldId}-allow-completed`} className="flex min-h-11 items-center gap-2 text-body"><Checkbox id={`${fieldId}-allow-completed`} aria-required="true" checked={allowCompleted} onCheckedChange={(checked) => setAllowCompleted(checked === true)} /><span>{t(($) => $.fields.allowCompleted)}{requiredMark}</span></label>}
       </>}
       {needsFields && fields.error && <CollaborationQueryState error={fields.error} retry={() => void fields.refetch()} />}
       {needsSource && !fields.isPending && !fields.error && !sourceOptions && <p role="status">{t(($) => $.fields.optionsUnavailable)}</p>}

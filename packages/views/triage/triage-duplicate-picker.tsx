@@ -105,7 +105,7 @@ export function TriageDuplicatePicker({
         }}
       >
         {/* cmdk hardcodes expanded=true; the slotted input owns popup state. */}
-        <input ref={input} aria-expanded={open}
+        <input ref={input} required aria-required="true" aria-expanded={open}
           {...(!open ? { "aria-controls": undefined, "aria-activedescendant": undefined } : {})} />
       </CommandInput>
       {open && (

@@ -357,7 +357,7 @@ export function AgentConfigurationPanel({
                 );
               })}
               {draft.memberIds.size === 0 ? (
-                <p className="px-2 py-1 text-caption text-destructive">
+                <p role="alert" className="px-2 py-1 text-caption text-destructive">
                   {t(($) => $.creation_studio.access.members.required)}
                 </p>
               ) : null}
@@ -395,6 +395,7 @@ export function AgentNameField({
       compact={compact}
       label={t(($) => $.create_dialog.name_label)}
       htmlFor="agent-create-name"
+      required
     >
       <div className="space-y-1.5">
         <Input
@@ -402,6 +403,7 @@ export function AgentNameField({
           id="agent-create-name"
           name="agent-name"
           autoComplete="off"
+          required
           aria-label={t(($) => $.create_dialog.name_label)}
           aria-invalid={!!error}
           aria-describedby={error ? errorId : undefined}
@@ -410,7 +412,7 @@ export function AgentNameField({
           placeholder={t(($) => $.create_dialog.name_placeholder)}
         />
         {error ? (
-          <p id={errorId} className="text-caption text-destructive">
+          <p id={errorId} role="alert" className="text-caption text-destructive">
             {error}
           </p>
         ) : null}
@@ -472,12 +474,14 @@ function DraftFieldRow({
   compact = false,
   align = "center",
   htmlFor,
+  required,
 }: {
   label: string;
   children: ReactNode;
   compact?: boolean;
   align?: "center" | "start";
   htmlFor?: string;
+  required?: boolean;
 }) {
   return (
     <div
@@ -490,7 +494,11 @@ function DraftFieldRow({
       )}
     >
       {htmlFor ? (
-        <label htmlFor={htmlFor} className="text-body font-medium">
+        <label
+          htmlFor={htmlFor}
+          data-required={required ? "true" : undefined}
+          className="text-body font-medium"
+        >
           {label}
         </label>
       ) : (

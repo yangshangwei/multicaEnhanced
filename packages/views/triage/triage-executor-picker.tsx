@@ -103,7 +103,7 @@ export function TriageExecutorPicker({
 
   return <div className="min-w-0 space-y-2">
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption">
-      <span className="font-medium">{t(($) => $.quick_confirm.executor)}</span>
+      <span className="font-medium" data-required="true">{t(($) => $.quick_confirm.executor)}</span>
       <span className="text-muted-foreground">{t(($) => $.quick_confirm.executor_types)}</span>
     </div>
     <PropertyPicker
@@ -111,7 +111,7 @@ export function TriageExecutorPicker({
       onOpenChange={(next) => setOpen(!disabled && next)}
       triggerAriaLabel={t(($) => $.quick_confirm.executor)}
       triggerAriaDescription={selectedName}
-      triggerRender={<Button disabled={disabled} variant="outline" className={`h-auto min-h-12 w-full min-w-0 justify-start gap-3 whitespace-normal px-3 py-3 text-left ${TRIAGE_CONTROL}`} />}
+      triggerRender={<Button disabled={disabled} aria-required="true" variant="outline" className={`h-auto min-h-12 w-full min-w-0 justify-start gap-3 whitespace-normal px-3 py-3 text-left ${TRIAGE_CONTROL}`} />}
       trigger={<>
         <Bot aria-hidden className="size-4 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1 space-y-1">

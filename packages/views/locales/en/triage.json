@@ -118,6 +118,8 @@
   "reason": "Reason",
   "reason_required": "Enter a reason (1–2,000 characters).",
   "priority_required": "Choose a priority before accepting.",
+  "reviewer_required": "Choose a reviewer before saving.",
+  "select_valid_task_hint": "Select at least one valid task to confirm.",
   "accept_hint": "These fields are saved together with acceptance. Accept does not start an agent.",
   "execute_hint": "After acceptance, submit execution to the selected agent or squad leader. The server rechecks before queuing.",
   "create_hint": "This task stays pending. Candidate project and assignee are not applied, and mentions do not start execution.",

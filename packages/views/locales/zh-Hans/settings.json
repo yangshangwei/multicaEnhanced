@@ -664,6 +664,8 @@
       "options": "选项",
       "option_name_placeholder": "选项名称",
       "add_option": "添加选项",
+      "options_required": "请至少填写一个选项名称。",
+      "option_name_aria": "第 {{index}} 个选项名称",
       "remove_option": "移除选项",
       "cancel": "取消",
       "save": "保存属性",
@@ -894,7 +896,8 @@
       "confirming": "正在确认已保存的时区...",
       "changed": "已保存的时区发生变化，请检查后重新保存。"
     },
-    "name_required": "请填写工作空间名称后保存修改。"
+    "name_required": "请填写工作空间名称后保存修改。",
+    "issue_prefix_required": "请填写任务前缀后保存修改。"
   },
   "delete_workspace_dialog": {
     "title": "删除工作空间",

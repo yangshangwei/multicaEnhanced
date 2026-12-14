@@ -39,7 +39,7 @@ function OtherTarget({ disabled, onChange }: { disabled: boolean; onChange: (tar
     else onChange(projectId ? { kind: "project", workspace_id: workspaceId, project_id: projectId } : { kind: "workspace", workspace_id: workspaceId });
   }, [workspaceId, visible, projectId, projectVisible, onChange]);
   return <div className="space-y-3">
-    <KnowledgeSelect label={t(($) => $.knowledge.workspace)} value={visible ? workspaceId : ""} disabled={disabled || !workspaces.isSuccess}
+    <KnowledgeSelect label={t(($) => $.knowledge.workspace)} required value={visible ? workspaceId : ""} disabled={disabled || !workspaces.isSuccess}
       items={[{ value: "", label: t(($) => $.knowledge.chooseWorkspace) }, ...(workspaces.isSuccess ? workspaces.data : []).map((workspace) => ({ value: workspace.id, label: workspace.name }))]}
       onChange={(value) => { setWorkspaceId(value); setProjectId(""); }} />
     {workspaces.isPending && <p role="status" className="text-caption text-muted-foreground">{t(($) => $.knowledge.workspacesLoading)}</p>}
@@ -114,17 +114,17 @@ export function KnowledgeProposalForm({ scope, issue, active = true, view, refre
   }}>
     {(mode.supersedesId || mode.derivedId) && <p className="text-caption text-muted-foreground">{t(($) => $.knowledge.blankRevision)}</p>}
     {mode.surfaces?.includes("collaboration") && <p className="text-caption text-muted-foreground">{t(($) => $.knowledge.retiredSurfaceHint)}</p>}
-    <div className="space-y-2"><label htmlFor={`${id}-summary`} className="text-body font-medium">{t(($) => $.knowledge.summary)}</label>
+    <div className="space-y-2"><label htmlFor={`${id}-summary`} data-required="true" className="text-body font-medium">{t(($) => $.knowledge.summary)}</label>
       <Input id={`${id}-summary`} autoFocus={active} value={summary} onChange={(event) => setSummary(event.target.value)} disabled={disabled} required className="pointer-coarse:min-h-11"
         aria-invalid={summaryOver || undefined} aria-describedby={summaryOver ? `${id}-summary-limit` : undefined} />
       <KnowledgeByteLimit id={`${id}-summary-limit`} value={summary} max={KNOWLEDGE_SUMMARY_MAX_BYTES} /></div>
-    <div className="space-y-2"><label htmlFor={`${id}-content`} className="text-body font-medium">{t(($) => $.knowledge.content)}</label>
+    <div className="space-y-2"><label htmlFor={`${id}-content`} data-required="true" className="text-body font-medium">{t(($) => $.knowledge.content)}</label>
       <Textarea id={`${id}-content`} value={content} onChange={(event) => setContent(event.target.value)} disabled={disabled} required rows={7}
         aria-invalid={contentOver || undefined} aria-describedby={contentOver ? `${id}-content-limit` : undefined} />
       <KnowledgeByteLimit id={`${id}-content-limit`} value={content} max={KNOWLEDGE_CONTENT_MAX_BYTES} /></div>
-    <div className="space-y-2"><p className="text-body font-medium">{t(($) => $.knowledge.target)}</p>
+    <div className="space-y-2"><p data-required={!mode.target ? "true" : undefined} className="text-body font-medium">{t(($) => $.knowledge.target)}</p>
       {mode.target ? <p className="text-body">{t(($) => $.knowledge[mode.target!.kind])}</p> : <>
-        <KnowledgeSelect label={t(($) => $.knowledge.target)} value={projectChanged ? "" : destination} onChange={(value) => { setDestination(value); setOtherTarget(null); }} disabled={disabled}
+        <KnowledgeSelect label={t(($) => $.knowledge.target)} required value={projectChanged ? "" : destination} onChange={(value) => { setDestination(value); setOtherTarget(null); }} disabled={disabled}
           items={[{ value: "workspace", label: t(($) => $.knowledge.sourceWorkspace, { name: issue.source_workspace.name }) },
             ...(project ? [{ value: project.id, label: t(($) => $.knowledge.sourceProject, { name: project.name || t(($) => $.knowledge.currentProject) }) }] : []),
             { value: "other", label: t(($) => $.knowledge.otherTarget) }]} />
@@ -132,7 +132,7 @@ export function KnowledgeProposalForm({ scope, issue, active = true, view, refre
         {destination === "other" && <OtherTarget disabled={disabled} onChange={setOtherTarget} />}
       </>}
     </div>
-    <KnowledgeSourcePicker scope={scope} issue={issue} active={active} selected={selected} onChange={setSelected} disabled={disabled} deliveryCandidateId={mode.deliveryCandidateId} />
+    <KnowledgeSourcePicker scope={scope} issue={issue} active={active} required selected={selected} onChange={setSelected} disabled={disabled} deliveryCandidateId={mode.deliveryCandidateId} />
     <div className="space-y-2"><label htmlFor={`${id}-evidence`} className="text-body font-medium">{t(($) => $.knowledge.evidence)}</label>
       <Textarea id={`${id}-evidence`} value={evidence} onChange={(event) => setEvidence(event.target.value)} disabled={disabled} rows={2}
         aria-invalid={evidenceOver || undefined} aria-describedby={evidenceOver ? `${id}-evidence-limit` : undefined} />
@@ -145,7 +145,7 @@ export function KnowledgeProposalForm({ scope, issue, active = true, view, refre
         items={(["unverified", "observed", "verified"] as const).map((value) => ({ value, label: t(($) => $.knowledge[value]) }))}
         onChange={(value) => { if (value === "unverified" || value === "observed" || value === "verified") setVerification(value); }} /></>}
     </div>
-    <fieldset disabled={disabled} className="space-y-2"><legend className="mb-2 text-body font-medium">{t(($) => $.knowledge.applies)}</legend>
+    <fieldset disabled={disabled} className="space-y-2"><legend data-required="true" className="mb-2 text-body font-medium">{t(($) => $.knowledge.applies)}</legend>
       <div className="flex flex-wrap gap-x-6 gap-y-3">{(["issue", "chat", "quick_create", "autopilot"] as const).map((surface) => <label key={surface} className="flex cursor-pointer items-center gap-2 text-body pointer-coarse:min-h-11">
         <Checkbox checked={surfaces.includes(surface)} onCheckedChange={(checked) => setSurfaces((current) => checked ? [...current, surface] : current.filter((value) => value !== surface))} />{t(($) => $.knowledge.surfaces[surface])}
       </label>)}</div>

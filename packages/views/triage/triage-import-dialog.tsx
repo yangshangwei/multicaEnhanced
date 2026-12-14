@@ -318,7 +318,7 @@ export function TriageImportDialog({
                   <summary className="cursor-pointer font-medium">
                     {t(($) => $.mapping)}
                   </summary>
-                  <p className="my-3 text-caption text-muted-foreground">
+                  <p id="triage-csv-mapping-hint" className="my-3 text-caption text-muted-foreground">
                     {t(($) => $.mapping_hint)}
                   </p>
                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -357,7 +357,7 @@ export function TriageImportDialog({
               )}
               <section className="space-y-3">
                 <h3 className="font-medium">{t(($) => $.rows)}</h3>
-                <p className="text-caption text-muted-foreground">
+                <p id="triage-csv-confirm-hint" className="text-caption text-muted-foreground">
                   {t(($) => $.csv_confirm_hint)}
                 </p>
                 <div className="flex flex-wrap gap-2">
@@ -559,6 +559,15 @@ export function TriageImportDialog({
               </Button>
               <Button
                 className={TRIAGE_CONTROL}
+                aria-describedby={
+                  mappingDirty
+                    ? "triage-csv-mapping-hint"
+                    : !rows.some(
+                          (row) => selected.has(row.row_number) && canSelect(row),
+                        )
+                      ? "triage-csv-confirm-hint"
+                      : undefined
+                }
                 disabled={
                   busy ||
                   mappingDirty ||

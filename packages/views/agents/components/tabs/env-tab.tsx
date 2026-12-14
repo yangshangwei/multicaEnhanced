@@ -421,7 +421,7 @@ export function EnvTab({
             className="min-h-48 font-mono text-caption"
           />
           {bulkError ? (
-            <p className="text-caption text-destructive">
+            <p role="alert" className="text-caption text-destructive">
               {describeParseError(bulkError)}
             </p>
           ) : (
@@ -438,6 +438,7 @@ export function EnvTab({
                 value={entry.key}
                 onChange={(e) => updateEnvEntry(index, "key", e.target.value)}
                 onPaste={(event) => handleEnvPaste(index, event)}
+                aria-label={t(($) => $.tab_body.env.key_placeholder)}
                 placeholder={t(($) => $.tab_body.env.key_placeholder)}
                 className="w-[40%] font-mono text-caption"
               />
@@ -451,6 +452,7 @@ export function EnvTab({
                   // Deliberately no paste interception here: a value is
                   // arbitrary text, and `foo=bar` pasted as a value is a value,
                   // not an assignment. Bulk edit is the entry point for files.
+                  aria-label={t(($) => $.tab_body.env.value_placeholder)}
                   placeholder={t(($) => $.tab_body.env.value_placeholder)}
                   className="pr-8 font-mono text-caption"
                 />

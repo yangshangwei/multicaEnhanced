@@ -5,6 +5,7 @@ import { api, type AIAssistServerPolicyResponse } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
+import { Label } from "@multica/ui/components/ui/label";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "@multica/views/i18n";
 import {
@@ -572,17 +573,24 @@ export function AIServicesSettingsTab({ introduction }: SettingsIntroductionProp
                   : t(($) => $.desktop.ai_services.form_add_title)}
               </h4>
               <div className="grid gap-3 sm:grid-cols-2">
-                <label className="space-y-1 text-caption">
-                  <span className="text-muted-foreground">{t(($) => $.desktop.ai_services.field_name)}</span>
+                <div className="space-y-1 text-caption">
+                  <Label htmlFor={`${id}-provider-name`} required className="text-caption text-muted-foreground">
+                    {t(($) => $.desktop.ai_services.field_name)}
+                  </Label>
                   <Input
+                    id={`${id}-provider-name`}
+                    required
                     value={form.name}
                     onChange={(e) => setForm({ ...form, name: e.target.value })}
                     placeholder="Internal Gateway"
                   />
-                </label>
-                <label className="space-y-1 text-caption">
-                  <span className="text-muted-foreground">{t(($) => $.desktop.ai_services.field_kind)}</span>
+                </div>
+                <div className="space-y-1 text-caption">
+                  <Label htmlFor={`${id}-provider-kind`} className="text-caption text-muted-foreground">
+                    {t(($) => $.desktop.ai_services.field_kind)}
+                  </Label>
                   <select
+                    id={`${id}-provider-kind`}
                     value={form.kind}
                     onChange={(e) => setForm({ ...form, kind: e.target.value as AIAssistProviderKind })}
                     className="h-9 w-full rounded-md border border-input bg-background px-3 text-body text-foreground"
@@ -591,19 +599,26 @@ export function AIServicesSettingsTab({ introduction }: SettingsIntroductionProp
                     <option value="ollama">{t(($) => $.desktop.ai_services.kind_ollama)}</option>
                     <option value="lm_studio">{t(($) => $.desktop.ai_services.kind_lmstudio)}</option>
                   </select>
-                </label>
-                <label className="space-y-1 text-caption sm:col-span-2">
-                  <span className="text-muted-foreground">{t(($) => $.desktop.ai_services.field_base_url)}</span>
+                </div>
+                <div className="space-y-1 text-caption sm:col-span-2">
+                  <Label htmlFor={`${id}-provider-base-url`} required className="text-caption text-muted-foreground">
+                    {t(($) => $.desktop.ai_services.field_base_url)}
+                  </Label>
                   <Input
+                    id={`${id}-provider-base-url`}
+                    required
                     value={form.baseUrl}
                     onChange={(e) => setForm({ ...form, baseUrl: e.target.value })}
                     placeholder="http://127.0.0.1:11434/v1"
                   />
-                </label>
+                </div>
                 <div className="space-y-1 text-caption sm:col-span-2">
-                  <span className="text-muted-foreground">{t(($) => $.desktop.ai_services.field_api_key)}</span>
+                  <Label htmlFor={`${id}-provider-api-key`} className="text-caption text-muted-foreground">
+                    {t(($) => $.desktop.ai_services.field_api_key)}
+                  </Label>
                   <div className="flex gap-2">
                     <Input
+                      id={`${id}-provider-api-key`}
                       type="password"
                       autoComplete="off"
                       value={form.apiKey}
@@ -627,9 +642,13 @@ export function AIServicesSettingsTab({ introduction }: SettingsIntroductionProp
                   </div>
                 </div>
                 <div className="space-y-1 text-caption sm:col-span-2">
-                  <span className="text-muted-foreground">{t(($) => $.desktop.ai_services.field_model)}</span>
+                  <Label htmlFor={`${id}-provider-model`} required className="text-caption text-muted-foreground">
+                    {t(($) => $.desktop.ai_services.field_model)}
+                  </Label>
                   <div className="flex gap-2">
                     <Input
+                      id={`${id}-provider-model`}
+                      required
                       value={form.model}
                       onChange={(e) => setForm({ ...form, model: e.target.value })}
                       placeholder="qwen2.5:14b"
@@ -654,26 +673,32 @@ export function AIServicesSettingsTab({ introduction }: SettingsIntroductionProp
                     </Button>
                   </div>
                 </div>
-                <label className="space-y-1 text-caption">
-                  <span className="text-muted-foreground">{t(($) => $.desktop.ai_services.field_timeout)}</span>
+                <div className="space-y-1 text-caption">
+                  <Label htmlFor={`${id}-provider-timeout`} className="text-caption text-muted-foreground">
+                    {t(($) => $.desktop.ai_services.field_timeout)}
+                  </Label>
                   <Input
+                    id={`${id}-provider-timeout`}
                     type="number"
                     min={5}
                     max={180}
                     value={form.timeoutSec}
                     onChange={(e) => setForm({ ...form, timeoutSec: Number(e.target.value) || 45 })}
                   />
-                </label>
-                <label className="space-y-1 text-caption">
-                  <span className="text-muted-foreground">{t(($) => $.desktop.ai_services.field_retries)}</span>
+                </div>
+                <div className="space-y-1 text-caption">
+                  <Label htmlFor={`${id}-provider-retries`} className="text-caption text-muted-foreground">
+                    {t(($) => $.desktop.ai_services.field_retries)}
+                  </Label>
                   <Input
+                    id={`${id}-provider-retries`}
                     type="number"
                     min={0}
                     max={3}
                     value={form.maxRetries}
                     onChange={(e) => setForm({ ...form, maxRetries: Number(e.target.value) || 0 })}
                   />
-                </label>
+                </div>
               </div>
               <label className="flex items-center gap-2 text-caption text-foreground">
                 <input

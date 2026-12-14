@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import {
   createTriageRequestId,
   usePreviewTriageBatch,
@@ -21,7 +21,7 @@ import {
 import { Button } from "@multica/ui/components/ui/button";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
-import { TriageSelect, ReviewerSelect } from "./triage-fields";
+import { TriageField, TriageSelect, ReviewerSelect } from "./triage-fields";
 import { SnoozeInput } from "./triage-action-dialog";
 import { TRIAGE_CONTROL } from "./triage-ui";
 import { useT } from "../i18n";
@@ -49,12 +49,15 @@ export function TriageBatchDialog({
   const [preview, setPreview] = useState<TriageBatchPreview | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [results, setResults] = useState<TriageBatchRowResult[]>([]);
+  const id = useId();
+  const reasonRef = useRef<HTMLTextAreaElement>(null);
   const requests = useRef<TriageBatchInput | null>(null);
   const [error, setError] = useState("");
   const busy = previewMutation.isPending || commit.isPending;
   const previewSelected = async () => {
     if (action === "reject" && !reason.trim()) {
       setError(t(($) => $.reason_required));
+      reasonRef.current?.focus();
       return;
     }
     if (
@@ -166,13 +169,27 @@ export function TriageBatchDialog({
               ).map((v) => ({ value: v, label: t(($) => $[v]) }))}
             />
             {action === "reject" && (
-              <Textarea
-                aria-label={t(($) => $.reason)}
-                value={reason}
-                maxLength={2000}
-                className="min-h-64 resize-y leading-6 group-data-[maximized=true]/popup:min-h-[50dvh]"
-                onChange={(e) => setReason(e.target.value)}
-              />
+              <TriageField
+                label={t(($) => $.reason)}
+                controlId={`${id}-reason`}
+                required
+              >
+                <Textarea
+                  ref={reasonRef}
+                  id={`${id}-reason`}
+                  required
+                  aria-invalid={
+                    error === t(($) => $.reason_required) || undefined
+                  }
+                  value={reason}
+                  maxLength={2000}
+                  className="min-h-64 resize-y leading-6 group-data-[maximized=true]/popup:min-h-[50dvh]"
+                  onChange={(e) => {
+                    setReason(e.target.value);
+                    if (error) setError("");
+                  }}
+                />
+              </TriageField>
             )}
             {action === "snooze" && (
               <SnoozeInput value={until} onChange={setUntil} />
@@ -268,27 +285,40 @@ export function TriageBatchDialog({
             >
               {busy ? t(($) => $.processing) : t(($) => $.preview)}
             </Button>
-          ) : (
-            <Button
-              className={TRIAGE_CONTROL}
-              disabled={
-                busy ||
-                ![...selected].some(
-                  (id) =>
-                    !results.some(
-                      (r) => r.issue_id === id && r.status === "success",
-                    ),
-                )
-              }
-              onClick={() => void submit()}
-            >
-              {busy
-                ? t(($) => $.processing)
-                : results.length
-                  ? t(($) => $.retry_unfinished)
-                  : t(($) => $.commit_selected)}
-            </Button>
-          )}
+          ) : (() => {
+            const hasPendingSelected = [...selected].some(
+              (itemId) =>
+                !results.some(
+                  (r) => r.issue_id === itemId && r.status === "success",
+                ),
+            );
+            return (
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {!busy && !hasPendingSelected && (
+                  <p
+                    id={`${id}-commit-hint`}
+                    className="text-caption text-muted-foreground"
+                  >
+                    {t(($) => $.select_valid_task_hint)}
+                  </p>
+                )}
+                <Button
+                  className={TRIAGE_CONTROL}
+                  aria-describedby={
+                    !busy && !hasPendingSelected ? `${id}-commit-hint` : undefined
+                  }
+                  disabled={busy || !hasPendingSelected}
+                  onClick={() => void submit()}
+                >
+                  {busy
+                    ? t(($) => $.processing)
+                    : results.length
+                      ? t(($) => $.retry_unfinished)
+                      : t(($) => $.commit_selected)}
+                </Button>
+              </div>
+            );
+          })()}
         </DialogFooter>
       </DialogContent>
     </Dialog>

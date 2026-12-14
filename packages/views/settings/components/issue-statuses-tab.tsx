@@ -636,12 +636,13 @@ function StatusEditorDialog({
         </DialogHeader>
         <div className="space-y-5 py-2">
           <div className="space-y-2">
-            <FieldLabel htmlFor="status-name">
+            <FieldLabel htmlFor="status-name" required>
               {t(($) => $.issue_statuses.editor.name)}
             </FieldLabel>
             <Input
               id="status-name"
               autoFocus
+              required
               maxLength={64}
               value={draft.name}
               onChange={(event) =>

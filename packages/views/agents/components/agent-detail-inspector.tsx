@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type {
   Agent,
@@ -80,6 +80,7 @@ export function AgentDetailInspector({
 }: InspectorProps) {
   const { t } = useT("agents");
   const { t: ts } = useT("settings");
+  const nameFieldId = useId();
   const update = useCallback(
     (data: Record<string, unknown>) => onUpdate(agent.id, data),
     [agent.id, onUpdate],
@@ -216,22 +217,31 @@ export function AgentDetailInspector({
 
           <SettingsRow
             label={t(($) => $.inspector.name_label)}
+            htmlFor={nameFieldId}
+            required={canEdit}
             size="text"
           >
             <div>
               <Input
+                id={nameFieldId}
                 type="text"
                 name="agent-name"
                 autoComplete="off"
                 aria-label={t(($) => $.inspector.name_label)}
+                required={canEdit}
                 value={name}
                 onChange={(event) => setName(event.target.value)}
                 onBlur={profileAutoSave.flush}
                 disabled={!canEdit}
                 aria-invalid={nameInvalid || undefined}
+                aria-describedby={nameInvalid ? `${nameFieldId}-error` : undefined}
               />
               {nameInvalid ? (
-                <p className="mt-1 text-caption text-destructive">
+                <p
+                  id={`${nameFieldId}-error`}
+                  aria-live="polite"
+                  className="mt-1 text-caption text-destructive"
+                >
                   {t(($) => $.inspector.rename_required)}
                 </p>
               ) : null}

@@ -876,6 +876,7 @@ export function MembersTab({ introduction }: SettingsIntroductionProps = {}) {
                 <Input
                   type="email"
                   name="invite-email"
+                  required
                   autoComplete="email"
                   spellCheck={false}
                   aria-label={t(($) => $.members.invite_email_placeholder)}

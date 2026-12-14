@@ -109,9 +109,12 @@ function CompletionAuthorization({ data: d, onClose }: { data: IssueCompletionAu
   const candidatePage = candidates.isError ? undefined : candidates.data;
   const defaultExpiry = preview?.max_expires_at ? new Date(Math.min(Date.parse(preview.max_expires_at), Date.parse(preview.checked_at) + 15 * 60_000)).toISOString() : "";
   const expiresAt = expiryInput || defaultExpiry;
-  const reasonValid = reason.trim().length > 0 && [...reason.trim()].length <= 1000;
+  const reasonTooLong = [...reason.trim()].length > 1000;
+  const reasonValid = reason.trim().length > 0 && !reasonTooLong;
   const expiryValid = !!preview?.max_expires_at && expiresAt.endsWith("Z") && Number.isFinite(Date.parse(expiresAt)) &&
     Date.parse(expiresAt) > Date.now() && Date.parse(expiresAt) <= Date.parse(preview.max_expires_at);
+  const revocationReasonTooLong = [...revocationReason.trim()].length > 1000;
+  const revocationReasonValid = revocationReason.trim().length > 0 && !revocationReasonTooLong;
   const canAuthorize = current && !retained.failed && !draft && !previewQuery.isFetching && preview?.authorization_binding != null &&
     preview.observation?.verdict === "pass" && preview.target_status === d.targetStatus && reasonValid && expiryValid;
   const canSubmit = current && result?.outcome === "authorized" && draft && !draft.submissionDispatched && !draft.revocation?.dispatched;
@@ -174,7 +177,10 @@ function CompletionAuthorization({ data: d, onClose }: { data: IssueCompletionAu
         {failure ? <p role="alert" className="text-destructive [overflow-wrap:anywhere]">{failure}</p> : null}
         {!draft ? <>
           <fieldset disabled={pending} className="space-y-2">
-            <legend className="mb-2 font-medium">{t($ => $.detail.completion_authorization.evidence)}</legend>
+            <legend className="mb-2 font-medium">
+              {t($ => $.detail.completion_authorization.evidence)}
+              <span aria-hidden="true" className="ml-0.5 text-destructive">*</span>
+            </legend>
             {candidates.isLoading ? <p role="status"><Spinner className="mr-2 inline size-4" />{t($ => $.detail.completion_authorization.loading)}</p> : null}
             {candidatePage?.items.length === 0 ? <p>{t($ => $.detail.completion_authorization.no_evidence)}</p> : null}
             {candidatePage?.items.map(item => <label key={item.approval_id} className="flex cursor-pointer items-start gap-3 rounded-md border p-3 has-checked:border-ring">
@@ -212,11 +218,15 @@ function CompletionAuthorization({ data: d, onClose }: { data: IssueCompletionAu
               </dl>
             </details>
             {preview.authorization_binding ? <div className="space-y-3">
-              <div className="space-y-1"><Label htmlFor="completion-reason">{t($ => $.detail.completion_authorization.reason)}</Label>
-                <Textarea id="completion-reason" value={reason} disabled={pending} onChange={event => setReason(event.target.value)} /></div>
-              <div className="space-y-1"><Label htmlFor="completion-expiry">{t($ => $.detail.completion_authorization.expires_at)}</Label>
-                <Input id="completion-expiry" value={expiresAt} disabled={pending} onChange={event => setExpiryInput(event.target.value)} aria-describedby="completion-expiry-format" />
-                <p id="completion-expiry-format" className="text-caption text-muted-foreground">{t($ => $.detail.completion_authorization.expiry_format)}</p></div>
+              <div className="space-y-1"><Label htmlFor="completion-reason" required>{t($ => $.detail.completion_authorization.reason)}</Label>
+                <Textarea id="completion-reason" required value={reason} disabled={pending} aria-invalid={reasonTooLong || undefined} aria-describedby={!reasonValid ? "completion-reason-hint" : undefined} onChange={event => setReason(event.target.value)} />
+                {!reasonValid ? <p id="completion-reason-hint" role={reasonTooLong ? "alert" : undefined} className={reasonTooLong ? "text-caption text-destructive" : "text-caption text-muted-foreground"}>{t($ => $.detail.completion_authorization.reason_required)}</p> : null}
+              </div>
+              <div className="space-y-1"><Label htmlFor="completion-expiry" required>{t($ => $.detail.completion_authorization.expires_at)}</Label>
+                <Input id="completion-expiry" required value={expiresAt} disabled={pending} aria-invalid={!expiryValid || undefined} aria-describedby={!expiryValid ? "completion-expiry-format completion-expiry-error" : "completion-expiry-format"} onChange={event => setExpiryInput(event.target.value)} />
+                <p id="completion-expiry-format" className="text-caption text-muted-foreground">{t($ => $.detail.completion_authorization.expiry_format)}</p>
+                {!expiryValid ? <p id="completion-expiry-error" role="alert" className="text-caption text-destructive">{t($ => $.detail.completion_authorization.expiry_invalid)}</p> : null}
+              </div>
             </div> : <p>{t($ => $.detail.completion_authorization.cannot_authorize)}</p>}
           </> : null}
         </> : <>
@@ -242,18 +252,20 @@ function CompletionAuthorization({ data: d, onClose }: { data: IssueCompletionAu
               {result?.reason ? <><dt>{t($ => $.detail.completion_authorization.result_reason)}</dt><dd>{result.reason}</dd></> : null}
             </dl>
           </details>
-          {canRevoke ? <div className="space-y-1"><Label htmlFor="completion-revoke-reason">{t($ => $.detail.completion_authorization.revocation_reason)}</Label>
-            <Textarea id="completion-revoke-reason" value={revocationReason} disabled={pending} onChange={event => setRevocationReason(event.target.value)} /></div> : null}
+          {canRevoke ? <div className="space-y-1"><Label htmlFor="completion-revoke-reason" required>{t($ => $.detail.completion_authorization.revocation_reason)}</Label>
+            <Textarea id="completion-revoke-reason" required value={revocationReason} disabled={pending} aria-invalid={revocationReasonTooLong || undefined} aria-describedby={!revocationReasonValid ? "completion-revoke-reason-hint" : undefined} onChange={event => setRevocationReason(event.target.value)} />
+            {!revocationReasonValid ? <p id="completion-revoke-reason-hint" role={revocationReasonTooLong ? "alert" : undefined} className={revocationReasonTooLong ? "text-caption text-destructive" : "text-caption text-muted-foreground"}>{t($ => $.detail.completion_authorization.revocation_reason_required)}</p> : null}
+          </div> : null}
         </>}
       </div>
       <DialogFooter className="flex-wrap gap-2">
         <Button type="button" variant="outline" onClick={close}>{t($ => $.detail.completion_authorization.close)}</Button>
         {!draft && d.onRefresh ? <Button type="button" variant="outline" disabled={pending} onClick={() => void refresh()}>{t($ => $.detail.completion_authorization.refresh)}</Button> : null}
         {draft ? <Button type="button" variant="outline" disabled={pending || retained.failed} onClick={() => void dispatch({ kind: "recover", draft })}>{t($ => $.detail.completion_authorization.query)}</Button> : null}
-        {canRevoke && draft ? <Button type="button" variant="outline" disabled={pending || !revocationReason.trim() || [...revocationReason.trim()].length > 1000} onClick={() => void dispatch({ kind: "revoke", draft, reason: revocationReason.trim() })}>{t($ => $.detail.completion_authorization.revoke)}</Button> : null}
+        {canRevoke && draft ? <Button type="button" variant="outline" disabled={pending || !revocationReasonValid} aria-describedby={!revocationReasonValid ? "completion-revoke-reason-hint" : undefined} onClick={() => void dispatch({ kind: "revoke", draft, reason: revocationReason.trim() })}>{t($ => $.detail.completion_authorization.revoke)}</Button> : null}
         {canRetire && d.onRefresh ? <Button type="button" variant="outline" disabled={pending} onClick={() => void refresh()}>{t($ => $.detail.completion_authorization.new_review)}</Button> : null}
         {canSubmit && draft ? <Button type="button" disabled={pending} onClick={() => void dispatch({ kind: "submit", draft })}>{pending ? <Spinner className="size-4" /> : null}{t($ => $.detail.completion_authorization.submit)}</Button> : null}
-        {!draft && preview?.authorization_binding ? <Button type="button" disabled={pending || !canAuthorize} onClick={() => { if (canAuthorize) void dispatch({ kind: "authorize", preview, reason: reason.trim(), expiresAt }); }}>{pending ? <Spinner className="size-4" /> : null}{t($ => $.detail.completion_authorization.authorize)}</Button> : null}
+        {!draft && preview?.authorization_binding ? <Button type="button" disabled={pending || !canAuthorize} aria-describedby={[!reasonValid && "completion-reason-hint", !expiryValid && "completion-expiry-error"].filter(Boolean).join(" ") || undefined} onClick={() => { if (canAuthorize) void dispatch({ kind: "authorize", preview, reason: reason.trim(), expiresAt }); }}>{pending ? <Spinner className="size-4" /> : null}{t($ => $.detail.completion_authorization.authorize)}</Button> : null}
       </DialogFooter>
     </DialogContent>
   </Dialog>;

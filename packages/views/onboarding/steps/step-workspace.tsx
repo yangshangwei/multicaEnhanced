@@ -295,7 +295,9 @@ export function StepWorkspace({
       continueDisabled = false;
       onContinue = handleCreate;
     } else {
-      hint = t(($) => $.step_workspace.hint_name_first);
+      hint = name.trim()
+        ? t(($) => $.step_workspace.hint_url_first)
+        : t(($) => $.step_workspace.hint_name_first);
       continueLabel = t(($) => $.step_workspace.cta_create_workspace);
       continueDisabled = true;
       onContinue = () => {};
@@ -315,13 +317,14 @@ export function StepWorkspace({
   const createFields = (
     <FieldGroup>
       <Field>
-        <FieldLabel htmlFor="ws-name">
+        <FieldLabel htmlFor="ws-name" required>
           {t(($) => $.step_workspace.name_label)}
         </FieldLabel>
         <div className="flex flex-col items-start gap-2 sm:flex-row">
           <Input
             id="ws-name"
             autoFocus
+            required
             type="text"
             value={name}
             onChange={(e) => handleNameChange(e.target.value)}
@@ -344,7 +347,7 @@ export function StepWorkspace({
         </div>
       </Field>
       <Field data-invalid={slugError ? true : undefined}>
-        <FieldLabel htmlFor="ws-slug">
+        <FieldLabel htmlFor="ws-slug" required>
           {t(($) => $.step_workspace.url_label)}
         </FieldLabel>
         <div className="flex items-center rounded-md border bg-muted transition-colors focus-within:border-foreground aria-invalid:border-destructive">
@@ -354,6 +357,8 @@ export function StepWorkspace({
           <Input
             id="ws-slug"
             type="text"
+            required
+            aria-invalid={slugError ? true : undefined}
             value={slug}
             onChange={(e) => handleSlugChange(e.target.value)}
             placeholder={t(($) => $.step_workspace.slug_placeholder)}

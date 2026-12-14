@@ -27,12 +27,14 @@ export function TriageSelect({
   onChange,
   options,
   disabled = false,
+  required = false,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   options: { value: string; label: string }[];
   disabled?: boolean;
+  required?: boolean;
 }) {
   return (
     <Select
@@ -45,6 +47,7 @@ export function TriageSelect({
     >
       <SelectTrigger
         aria-label={label}
+        aria-required={required || undefined}
         className={`w-full min-w-0 ${TRIAGE_CONTROL}`}
       >
         <SelectValue>
@@ -67,12 +70,14 @@ export function TriageField({
   children,
   id,
   controlId,
+  required,
   error,
 }: {
   id?: string;
   label: string;
   children: ReactNode;
   controlId?: string;
+  required?: boolean;
   error?: string;
 }) {
   const labelId = id ? `${id}-label` : undefined;
@@ -83,6 +88,7 @@ export function TriageField({
       <Label
         id={labelId}
         {...(controlId ? { htmlFor: controlId } : {})}
+        data-required={required ? "true" : undefined}
         className="block text-caption font-medium text-muted-foreground"
       >
         {label}
@@ -102,11 +108,13 @@ export function ReviewerSelect({
   value,
   onChange,
   disabled,
+  required,
 }: {
   wsId: string;
   value: string | null;
   onChange: (id: string | null) => void;
   disabled?: boolean;
+  required?: boolean;
 }) {
   const { t } = useT("triage");
   const { data: members = [] } = useQuery(memberListOptions(wsId));
@@ -116,6 +124,7 @@ export function ReviewerSelect({
       value={value ?? "none"}
       onChange={(id) => onChange(id === "none" ? null : id)}
       disabled={disabled}
+      required={required}
       options={[
         { value: "none", label: t(($) => $.unassigned) },
         ...members.map((m) => ({
@@ -160,6 +169,7 @@ export function TriageFieldsEditor({
   showStatus = true,
   showProject = true,
   showAssignee = true,
+  requirePriority = false,
   disabled = false,
   candidateMode = false,
   errors,
@@ -172,6 +182,7 @@ export function TriageFieldsEditor({
   showStatus?: boolean;
   showProject?: boolean;
   showAssignee?: boolean;
+  requirePriority?: boolean;
   disabled?: boolean;
   /** Use candidate wording when editing the pending intake form. */
   candidateMode?: boolean;
@@ -197,6 +208,13 @@ export function TriageFieldsEditor({
   const pickerTrigger = pickerAffordance
     ? <Button disabled={disabled} variant="outline" className={`h-auto w-full min-w-0 flex-wrap justify-start py-1 ${TRIAGE_CONTROL}`} />
     : disabled ? <button type="button" disabled className="flex min-w-0 items-center gap-1.5 text-left" /> : undefined;
+  const priorityTrigger = pickerAffordance
+    ? <Button disabled={disabled} variant="outline" aria-required={requirePriority || undefined} className={`h-auto w-full min-w-0 flex-wrap justify-start py-1 ${TRIAGE_CONTROL}`} />
+    : disabled
+      ? <button type="button" disabled aria-required={requirePriority || undefined} className="flex min-w-0 items-center gap-1.5 text-left" />
+      : requirePriority
+        ? <button type="button" aria-required="true" className="flex min-w-0 items-center gap-1.5 text-left" />
+        : undefined;
   return (
     <div className={`grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 [&_button]:min-h-11 md:[&_button]:min-h-8 [@media(pointer:coarse)]:[&_button]:min-h-11 ${pickerAffordance ? "[&>div>div]:w-full" : ""}`}>
       {showStatus && (
@@ -215,12 +233,13 @@ export function TriageFieldsEditor({
       <TriageField
         id={`${idPrefix}-priority-field`}
         label={t(($) => $.priority)}
+        required={requirePriority}
       >
         <PriorityPicker
           priority={fields.priority ?? "none"}
           open={!disabled && openPicker === "priority"}
           onOpenChange={(open) => setOpenPicker(!disabled && open ? "priority" : null)}
-          triggerRender={pickerTrigger}
+          triggerRender={priorityTrigger}
           triggerAriaLabel={t(($) => $.priority)}
           onUpdate={(v) => patch({ priority: v.priority })}
         />

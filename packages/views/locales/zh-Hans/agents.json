@@ -158,6 +158,7 @@
     "set_access_applies_to": "将应用于 {{count}} 个智能体。",
     "set_access_skipped": "{{count}} 个已跳过(不是你所有)。",
     "set_access_dialog_confirm": "应用",
+    "set_access_pick_hint": "请先选择要应用的访问范围。",
     "set_access_bulk_partial": "已应用 {{succeeded}} 个;{{failed}} 个失败(保持当前状态)。",
     "agent_archived_toast": "已归档智能体",
     "archive_failed_toast": "归档智能体失败",

@@ -438,7 +438,7 @@ export function McpServerDialog({
                 <FieldGroup className="gap-8">
                   {!nameHidden ? (
                     <Field>
-                      <FieldLabel htmlFor="mcp-server-name">
+                      <FieldLabel htmlFor="mcp-server-name" required={!lockName}>
                         {t(($) => $.tab_body.mcp_config.dialog_name_label)}
                       </FieldLabel>
                       <Input
@@ -455,11 +455,7 @@ export function McpServerDialog({
                         aria-describedby={nameErrorMessage ? nameErrorId : nameHintId}
                         readOnly={lockName}
                         aria-readonly={lockName || undefined}
-                        className={
-                          lockName
-                            ? "text-muted-foreground aria-invalid:border-input aria-invalid:ring-0"
-                            : "aria-invalid:border-input aria-invalid:ring-0"
-                        }
+                        className={lockName ? "text-muted-foreground" : undefined}
                       />
                       {nameErrorMessage ? (
                         <FieldError id={nameErrorId} className="text-caption">
@@ -540,7 +536,7 @@ export function McpServerDialog({
                       {form.transport === "stdio" ? (
                         <FieldGroup className="gap-7">
                           <Field>
-                            <FieldLabel htmlFor="mcp-server-command">
+                            <FieldLabel htmlFor="mcp-server-command" required>
                               {t(($) => $.tab_body.mcp_config.dialog_command_label)}
                             </FieldLabel>
                             <Input
@@ -564,7 +560,6 @@ export function McpServerDialog({
                               aria-describedby={
                                 formErrorMessage ? commandErrorId : undefined
                               }
-                              className="aria-invalid:border-input aria-invalid:ring-0"
                             />
                             {formErrorMessage ? (
                               <FieldError id={commandErrorId} className="text-caption">
@@ -598,7 +593,7 @@ export function McpServerDialog({
                       ) : (
                         <FieldGroup className="gap-7">
                           <Field>
-                            <FieldLabel htmlFor="mcp-server-url">
+                            <FieldLabel htmlFor="mcp-server-url" required>
                               {t(($) => $.tab_body.mcp_config.dialog_url_label)}
                             </FieldLabel>
                             <Input
@@ -620,7 +615,6 @@ export function McpServerDialog({
                               }}
                               aria-invalid={formErrorMessage ? true : undefined}
                               aria-describedby={formErrorMessage ? urlErrorId : undefined}
-                              className="aria-invalid:border-input aria-invalid:ring-0"
                             />
                             {formErrorMessage ? (
                               <FieldError id={urlErrorId} className="text-caption">
@@ -646,7 +640,7 @@ export function McpServerDialog({
 
                     <TabsContent value="json">
                       <Field>
-                        <FieldLabel htmlFor="mcp-server-json">
+                        <FieldLabel htmlFor="mcp-server-json" required>
                           {t(($) => $.tab_body.mcp_config.dialog_json_label)}
                         </FieldLabel>
                         {server?.container === "mcp" ? (
@@ -658,10 +652,11 @@ export function McpServerDialog({
                           ref={jsonInputRef}
                           id="mcp-server-json"
                           name="mcp-server-json"
+                          required
                           autoComplete="off"
                           spellCheck={false}
                           rows={14}
-                          className="min-h-80 resize-y font-mono text-body leading-6 group-data-[maximized=true]/popup:min-h-[50dvh] aria-invalid:border-input aria-invalid:ring-0"
+                          className="min-h-80 resize-y font-mono text-body leading-6 group-data-[maximized=true]/popup:min-h-[50dvh]"
                           value={jsonText}
                           onChange={(event) => setJsonText(event.target.value)}
                           aria-invalid={jsonErrorMessage ? true : undefined}

@@ -143,7 +143,10 @@ export function WorkspaceTab({ introduction }: SettingsIntroductionProps = {}) {
   const actionPendingRef = useRef(false);
   const [confirmPending, setConfirmPending] = useState(false);
   const confirmPendingRef = useRef(false);
+  const nameInputId = useId();
   const nameErrorId = useId();
+  const prefixInputId = useId();
+  const prefixErrorId = useId();
   const [confirmAction, setConfirmAction] = useState<{
     kind: "prefix" | "leave";
     title: string;
@@ -424,10 +427,13 @@ export function WorkspaceTab({ introduction }: SettingsIntroductionProps = {}) {
 
           <SettingsRow
             label={t(($) => $.workspace.name_label)}
+            htmlFor={nameInputId}
+            required
             size="text"
           >
             <div>
             <Input
+              id={nameInputId}
               type="text"
               name="workspace-name"
               autoComplete="organization"
@@ -441,7 +447,7 @@ export function WorkspaceTab({ introduction }: SettingsIntroductionProps = {}) {
               disabled={!canManageWorkspace}
             />
             {nameMissing && (
-              <p id={nameErrorId} className="mt-1 text-caption text-destructive">
+              <p id={nameErrorId} aria-live="polite" className="mt-1 text-caption text-destructive">
                 {t(($) => $.workspace.name_required)}
               </p>
             )}
@@ -504,18 +510,23 @@ export function WorkspaceTab({ introduction }: SettingsIntroductionProps = {}) {
 
           <SettingsRow
             label={t(($) => $.workspace.issue_prefix_label)}
+            htmlFor={prefixInputId}
+            required
             description={t(($) => $.workspace.issue_prefix_hint, {
               example: `${normalizedPrefix || workspace.issue_prefix}-123`,
             })}
             size="code"
           >
+            <div>
               <Input
+                id={prefixInputId}
                 type="text"
                 name="workspace-issue-prefix"
                 autoComplete="off"
                 autoCapitalize="characters"
                 spellCheck={false}
                 aria-label={t(($) => $.workspace.issue_prefix_label)}
+                required
                 value={issuePrefix}
                 onChange={(event) => {
                   setPrefixSaveStatus("idle");
@@ -525,9 +536,16 @@ export function WorkspaceTab({ introduction }: SettingsIntroductionProps = {}) {
                 disabled={!canManageWorkspace || confirmPending}
                 maxLength={10}
                 aria-invalid={prefixInvalid}
+                aria-describedby={prefixInvalid ? prefixErrorId : undefined}
                 className="font-mono uppercase"
                 placeholder={workspace.issue_prefix}
               />
+              {prefixInvalid && (
+                <p id={prefixErrorId} aria-live="polite" className="mt-1 text-caption text-destructive">
+                  {t(($) => $.workspace.issue_prefix_required)}
+                </p>
+              )}
+            </div>
           </SettingsRow>
 
             {currentMember?.role === "member" && (

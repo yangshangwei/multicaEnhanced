@@ -264,6 +264,7 @@
     "cancel": "取消",
     "open_squad": "查看AI小队",
     "future_only": "此修改仅影响后续任务的默认选择，不会更改已有任务的负责人。",
+    "choose_required": "请先选择一个AI小队再保存。",
     "save_failed": "无法保存AI小队选择，请重试。",
     "errors": {
       "agent_name_conflict": "角色名称已被占用。请重命名冲突的智能体，或选择已有AI小队。",
@@ -373,6 +374,7 @@
     "on_track": "进展正常",
     "scope": "验收范围",
     "explanation": "可复核说明",
+    "explanation_required_hint": "未添加证据时需填写可复核说明。",
     "evidence": "证据",
     "evidence_hint": "每行填写一个 HTTP/HTTPS 链接、任务 UUID 或执行 UUID。",
     "evidence_issue": "任务 UUID",
@@ -909,6 +911,7 @@
       "optional": "选填",
       "reasonRequiredHint": "请填写原因后预览变更。",
       "editReasonHint": "保存变更需要填写原因。",
+      "reasonRequiredError": "保存变更前请填写原因。",
       "startMode": "开始方式",
       "handoffTargetHint": "请先选择下一迭代，再预览移交。",
       "taskDestination": "{{task}}的去向",

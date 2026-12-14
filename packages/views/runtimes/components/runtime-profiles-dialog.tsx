@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
   ChevronDown,
@@ -749,6 +749,8 @@ function ProfileDetailsForm({
 }) {
   const { t } = useT("runtimes");
   const idPrefix = `runtime-profile-${useId().replace(/:/g, "")}`;
+  const displayNameRef = useRef<HTMLInputElement>(null);
+  const commandRef = useRef<HTMLInputElement>(null);
   const createProfile = useCreateRuntimeProfile(wsId);
   const updateProfile = useUpdateRuntimeProfile(wsId);
 
@@ -784,7 +786,14 @@ function ProfileDetailsForm({
       validationErrors.push("commandLine");
     }
     setErrors(validationErrors);
-    if (validationErrors.length > 0) return;
+    if (validationErrors.length > 0) {
+      if (validationErrors.includes("displayName")) {
+        displayNameRef.current?.focus();
+      } else if (validationErrors.includes("commandLine")) {
+        commandRef.current?.focus();
+      }
+      return;
+    }
     if (!parsedCommand.ok) return;
 
     const description = values.description.trim();
@@ -884,13 +893,16 @@ function ProfileDetailsForm({
         <div className="space-y-1.5">
           <Label
             htmlFor={`${idPrefix}-display-name`}
+            required
             className="text-caption text-muted-foreground"
           >
             {t(($) => $.profiles.form.display_name_label)}
           </Label>
           <Input
+            ref={displayNameRef}
             id={`${idPrefix}-display-name`}
             name="displayName"
+            required
             autoComplete="off"
             value={values.displayName}
             onChange={(e) => setField("displayName", e.target.value)}
@@ -906,6 +918,7 @@ function ProfileDetailsForm({
           {hasError("displayName") && (
             <p
               id={`${idPrefix}-display-name-error`}
+              role="alert"
               className="text-caption text-destructive"
             >
               {t(($) => $.profiles.form.error_display_name_required)}
@@ -914,6 +927,7 @@ function ProfileDetailsForm({
           {duplicateName && !hasError("displayName") && (
             <p
               id={`${idPrefix}-display-name-error`}
+              role="alert"
               className="text-caption text-destructive"
             >
               {t(($) => $.profiles.form.error_duplicate_name)}
@@ -924,13 +938,16 @@ function ProfileDetailsForm({
         <div className="space-y-1.5">
           <Label
             htmlFor={`${idPrefix}-command`}
+            required
             className="text-caption text-muted-foreground"
           >
             {t(($) => $.profiles.form.command_name_label)}
           </Label>
           <Input
+            ref={commandRef}
             id={`${idPrefix}-command`}
             name="command"
+            required
             autoComplete="off"
             spellCheck={false}
             value={values.commandLine}
@@ -943,7 +960,7 @@ function ProfileDetailsForm({
             className="h-9 font-mono text-body"
           />
           {commandError && (
-            <p id={`${idPrefix}-command-error`} className="text-caption text-destructive">
+            <p id={`${idPrefix}-command-error`} role="alert" className="text-caption text-destructive">
               {commandError}
             </p>
           )}

@@ -730,6 +730,8 @@ export function InlineTitle({
       {editing ? (
         <Input
           autoFocus
+          required
+          aria-label={renameLabel}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onBlur={commit}

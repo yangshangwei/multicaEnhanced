@@ -251,6 +251,7 @@
     "hint_creating_pending": "正在创建 {{name}}...",
     "hint_creating_fallback": "你的工作空间",
     "hint_name_first": "填好工作空间名称就能创建。",
+    "hint_url_first": "填好有效的工作空间 URL 就能创建。",
     "hint_pick": "选择你的工作空间或开一个新的。",
     "cta_open": "打开 {{name}}",
     "cta_create_named": "创建 {{name}}",

@@ -781,3 +781,17 @@ html[data-dnd-dragging="true"] * {
   background-color: var(--find-match-active);
   color: var(--find-match-foreground);
 }
+
+/* Required field indicator: rendered via ::after with empty alt text so it
+ * stays purely visual and never alters a label's accessible name or textContent. */
+[data-required="true"]::after {
+  content: "*";
+  content: "*" / "";
+  margin-inline-start: 0.125rem;
+  color: var(--destructive);
+}
+
+[data-slot="label"][data-required="true"]::after,
+[data-slot="field-label"][data-required="true"]::after {
+  margin-inline-start: -0.375rem;
+}

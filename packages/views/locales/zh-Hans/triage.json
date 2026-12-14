@@ -118,6 +118,8 @@
   "reason": "原因",
   "reason_required": "请填写原因（1–2,000 个字符）。",
   "priority_required": "请先指定优先级再接受。",
+  "reviewer_required": "请先选择分拣责任人再保存。",
+  "select_valid_task_hint": "请至少选择一条有效任务后再确认。",
   "accept_hint": "以下字段与审核结果一并保存。普通接受不会启动智能体。",
   "execute_hint": "接受后，向所选智能体或小队负责人提交执行。服务器会在排队前再次检查。",
   "create_hint": "创建后任务保持待分拣。候选项目和候选执行负责人不会正式关联，提及也不会启动执行。",

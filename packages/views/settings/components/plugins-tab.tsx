@@ -1,7 +1,7 @@
 "use client";
 
 import type { SettingsIntroductionProps } from "./settings-layout";
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AlertCircle, CalendarClock, Loader2, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
@@ -229,12 +229,16 @@ function ConfigField({
   onSecretChange: (value: string) => void;
 }) {
   const { t } = useT("settings");
+  const controlId = useId();
   const label = (
     <div className="min-w-0">
-      <div className="text-caption font-medium">
+      <label
+        htmlFor={controlId}
+        data-required={field.required ? "true" : undefined}
+        className="block text-caption font-medium"
+      >
         {field.label}
-        {field.required ? <span className="ml-1 text-destructive">*</span> : null}
-      </div>
+      </label>
       {field.description ? (
         <p className="mt-0.5 text-caption text-muted-foreground">{field.description}</p>
       ) : null}
@@ -247,8 +251,10 @@ function ConfigField({
       <div className="w-full sm:w-96">
         {field.type === "secret" ? (
           <Input
+            id={controlId}
             type="password"
             autoComplete="off"
+            required={field.required && !secretConfigured}
             disabled={disabled}
             value={secretValue}
             placeholder={secretConfigured
@@ -258,6 +264,7 @@ function ConfigField({
           />
         ) : field.type === "bool" ? (
           <Switch
+            id={controlId}
             disabled={disabled}
             checked={value === true}
             onCheckedChange={(checked) => onValueChange(checked === true)}
@@ -268,7 +275,7 @@ function ConfigField({
             value={typeof value === "string" ? value : ""}
             onValueChange={(next) => next && onValueChange(next)}
           >
-            <SelectTrigger disabled={disabled}><SelectValue /></SelectTrigger>
+            <SelectTrigger id={controlId} aria-required={field.required || undefined} disabled={disabled}><SelectValue /></SelectTrigger>
             <SelectContent>
               {(field.options ?? []).map((option) => (
                 <SelectItem key={option} value={option}>{option}</SelectItem>
@@ -277,7 +284,9 @@ function ConfigField({
           </Select>
         ) : field.type === "number" ? (
           <Input
+            id={controlId}
             type="number"
+            required={field.required}
             disabled={disabled}
             value={typeof value === "number" ? String(value) : ""}
             placeholder={field.placeholder ?? ""}
@@ -291,7 +300,9 @@ function ConfigField({
           // single-line input — and the generated form is the one piece of
           // plugin UI the host owns, so getting it wrong is our bug.
           <Textarea
+            id={controlId}
             rows={4}
+            required={field.required}
             disabled={disabled}
             value={typeof value === "string" ? value : ""}
             placeholder={field.placeholder ?? ""}
@@ -299,6 +310,8 @@ function ConfigField({
           />
         ) : (
           <Input
+            id={controlId}
+            required={field.required}
             disabled={disabled}
             value={typeof value === "string" ? value : ""}
             placeholder={field.placeholder ?? ""}
