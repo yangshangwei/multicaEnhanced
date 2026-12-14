@@ -11,7 +11,7 @@ import { workspaceKeys } from "@multica/core/workspace/queries";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { collaborationIssueFixture } from "@multica/core/collaboration/test-fixtures";
 import { renderWithI18n } from "../test/i18n";
-import { PersonalWorkIssueEntry } from "./personal-work-issue";
+import { PersonalWorkIssueEntry, PersonalWorkIssueLayout } from "./personal-work-issue";
 const navigation = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock("../navigation", () => ({ useNavigation: () => navigation }));
 // Avatar rendering has its own suite; assert this caller supplies its workspace.
@@ -49,6 +49,29 @@ it("preserves ordinary human actions by hiding the optional entry on an older se
   renderWithI18n(<QueryClientProvider client={client}><PersonalWorkIssueEntry scope={collaborationScope(id)} issue={{ ...issue, personal_work_issue_version: undefined }} /></QueryClientProvider>);
   expect(screen.queryByRole("button", { name: "Develop with my Agent" })).toBeNull();
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("keeps the participant opener mounted when responsibility returns to the creator", async () => {
+  setApiInstance(new ApiClient("https://personal.example"));
+  const fetcher = vi.fn(async () => new Response(JSON.stringify({ personal_work_issue_version: 1, state: "create" })));
+  vi.stubGlobal("fetch", fetcher);
+  const otherHandler = { ...issue, handler: { ...issue.handler, user_id: requestId } };
+  const layout = (current: CollaborationIssue) => <QueryClientProvider client={client}>
+    <PersonalWorkIssueLayout scope={collaborationScope(id)} issue={current}>
+      {({ toolbarAction }) => <><button>Participants</button>{toolbarAction}</>}
+    </PersonalWorkIssueLayout>
+  </QueryClientProvider>;
+  const { rerender } = renderWithI18n(layout(otherHandler));
+  const opener = screen.getByRole("button", { name: "Participants" });
+  opener.focus();
+  expect(fetcher).not.toHaveBeenCalled();
+  rerender(layout(issue));
+  expect(await screen.findByRole("button", { name: "Develop with my Agent" })).toBeVisible();
+  expect(opener).toHaveFocus();
+  rerender(layout(otherHandler));
+  expect(screen.queryByRole("button", { name: "Develop with my Agent" })).toBeNull();
+  expect(opener).toHaveFocus();
+  expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
 it("searches eligible agents by responsibility, keeps coordination individual, and restores each workspace draft", async () => {

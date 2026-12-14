@@ -90,19 +90,19 @@ export function MarketplaceWelcome({ category }: { category: MarketplaceCategory
   const { t } = useT("layout");
 
   return (
-    <div className={cn("flex min-h-11 shrink-0 items-center justify-between gap-2 border-b border-surface-border bg-background", PAGE_GUTTER)}>
+    <div className={cn("@container/market flex shrink-0 flex-wrap items-center justify-end gap-x-2 border-b border-surface-border bg-background", PAGE_GUTTER)}>
       <TabsList
         variant="line"
         activateOnFocus={false}
         aria-label={t(($) => $.marketplace.type_label)}
-        className="h-11 min-w-0 flex-1 justify-start gap-1 overflow-x-auto p-0 data-[orientation=horizontal]:h-11"
+        className="grid w-full min-w-0 grid-cols-2 justify-start gap-1 p-0 data-[orientation=horizontal]:h-auto @min-[40rem]/market:flex @min-[40rem]/market:flex-1"
       >
         {MARKETPLACE_CATEGORIES.map(({ value, icon: Icon, copyKey }) => (
           <TabsTrigger
             key={value}
             value={value}
             title={t(($) => $.marketplace[copyKey].purpose)}
-            className="h-full flex-none gap-1.5 rounded-none px-2.5 text-label font-medium text-muted-foreground hover:text-foreground data-active:font-semibold data-active:text-foreground data-[orientation=horizontal]:after:bottom-0 data-[orientation=horizontal]:after:h-0.5 after:bg-brand pointer-coarse:min-h-11"
+            className="min-h-11 flex-none gap-1.5 rounded-none px-1 py-1 text-label font-medium whitespace-normal text-muted-foreground hover:text-foreground data-active:font-semibold data-active:text-foreground data-[orientation=horizontal]:after:bottom-0 data-[orientation=horizontal]:after:h-0.5 after:bg-brand @min-[40rem]/market:px-2.5"
           >
             <Icon className="size-3.5 shrink-0" aria-hidden="true" />
             <span>{t(($) => $.marketplace[copyKey].label)}</span>

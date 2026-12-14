@@ -557,6 +557,20 @@ describe("commitScrollMemento", () => {
     });
   });
 
+  it("preserves explicit top:0 positions so route history can restore the top", () => {
+    const store = useTabStore.getState();
+    store.switchWorkspace("acme");
+    const tabId = useTabStore.getState().byWorkspace.acme.tabs[0].id;
+
+    store.commitScrollMemento(tabId, "/acme/account", {
+      "account-notifications-list": { top: 0, height: 2400 },
+    });
+
+    expect(useTabStore.getState().byWorkspace.acme.tabs[0].memento.scroll).toEqual({
+      "/acme/account::account-notifications-list": { top: 0, height: 2400 },
+    });
+  });
+
   it("keeps other routes' entries when one route commits", () => {
     const store = useTabStore.getState();
     store.switchWorkspace("acme");

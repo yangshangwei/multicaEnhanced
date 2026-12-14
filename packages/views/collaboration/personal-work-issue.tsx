@@ -38,9 +38,6 @@ export interface PersonalWorkIssueSlots {
 }
 
 export function PersonalWorkIssueLayout({ scope, issue, children }: { scope: CollaborationScope; issue: CollaborationIssue; children: (slots: PersonalWorkIssueSlots) => ReactNode }) {
-  if (issue.personal_work_issue_version !== 1 || issue.human_delivery_version !== 1 || issue.handler.user_id !== scope.userId) {
-    return <>{children({ toolbarAction: null, statusPanel: null })}</>;
-  }
   return <PersonalWorkIssueContent key={`${scope.apiScope}:${scope.userId}:${issue.id}`} scope={scope} issue={issue}>{children}</PersonalWorkIssueContent>;
 }
 
@@ -54,13 +51,23 @@ function PersonalWorkIssueContent({ scope, issue, children }: { scope: Collabora
   const { t } = useT("collaboration");
   const navigation = useNavigation();
   const client = useQueryClient();
-  const query = useQuery(personalWorkIssueOptions(client, scope, issue.id));
+  const eligible = issue.personal_work_issue_version === 1 && issue.human_delivery_version === 1 && issue.handler.user_id === scope.userId;
+  const options = personalWorkIssueOptions(client, scope, issue.id);
+  const query = useQuery({ ...options, enabled: eligible && options.enabled });
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [refused, setRefused] = useState(false);
   useSyncExternalStore(subscribePersonalWorkDrafts, personalWorkDraftRevision, () => 0);
+  useEffect(() => {
+    if (eligible) return;
+    setOpen(false);
+    setFailed(false);
+    setConflict(false);
+    setRefused(false);
+  }, [eligible]);
+  if (!eligible) return <>{children({ toolbarAction: null, statusPanel: null })}</>;
   let retained: PersonalWorkCreationDraft[] = [];
   try { retained = readPersonalWorkCreations({ ...scope, issueId: issue.id }); } catch { /* The creation dialog shows storage failure. */ }
   const decision = issue.delivery?.latest?.decision;

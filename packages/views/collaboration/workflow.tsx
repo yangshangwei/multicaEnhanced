@@ -125,7 +125,16 @@ export function CollaborationWorkflow({ scope, issue, initialAction, initialStat
     mutationFn: ({ draft, recovery }: { draft: CollaborationDraft; recovery: boolean }) => executeCollaborationAction(client, scope, draft, recovery),
     onSuccess: (result, { draft, recovery }) => {
       if (removalSelection?.draft.requestId === draft.requestId && result.code !== "participant_removed") return;
-      if (successful.has(result.code) && (result.status === undefined || result.status < 400)) { onApplied?.(); dismiss(); return; }
+      if (successful.has(result.code) && (result.status === undefined || result.status < 400)) {
+        const restoreRemovalFocus = result.code === "participant_removed" && removalSelection?.owner === informationOwner
+          ? removalOpener.current : null;
+        onApplied?.();
+        dismiss();
+        if (restoreRemovalFocus) recoverFocus(() => visible && restoreRemovalFocus.isConnected &&
+          !restoreRemovalFocus.matches(':disabled, [aria-disabled="true"]') && !restoreRemovalFocus.closest("[hidden], [inert]")
+          ? restoreRemovalFocus : null);
+        return;
+      }
       if (recovery) {
         const original = parseCollaborationActionDraft(draft);
         if (original.action !== "remove") {

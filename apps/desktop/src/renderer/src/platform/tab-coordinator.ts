@@ -207,7 +207,6 @@ function captureScrollEntries(
       "[data-tab-scroll-root]",
     );
     els.forEach((el) => {
-      if (el.scrollTop <= 0) return;
       const key = el.getAttribute("data-tab-scroll-root") || "main";
       entries[key] = { top: el.scrollTop, height: el.scrollHeight };
     });

@@ -224,12 +224,9 @@ interface TabStore {
   /**
    * Persist captured scroll offsets for one route of a tab (Coordinator, on
    * deactivate / before in-tab navigation). REPLACE semantics per route: all
-   * of the route's previous entries are dropped and the given ones written —
-   * so a container scrolled back to 0 (captured as "no entry") clears its
-   * stale offset instead of resurrecting it on the next visit. External
-   * sources (iframe documents) always write an entry, including top:0, so a
-   * contentKey change can replace a stale positive offset rather than leave
-   * it behind.
+   * of the route's previous entries are dropped and the given ones written.
+   * DOM roots retain explicit top:0 entries so history can distinguish a
+   * visited route at the top from a route with no saved position.
    */
   commitScrollMemento: (
     tabId: string,
