@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { loginAsDefault, waitForPageText } from "./helpers";
+import { inboxPath, parseAccountPath } from "../packages/core/paths/account";
 
 const ROUTE_CHANGE_TIMEOUT = 30000;
 
@@ -10,8 +11,11 @@ test.describe("Navigation", () => {
   });
 
   test("sidebar navigation works", async ({ page }) => {
-    await page.getByRole("link", { name: "Inbox" }).click();
-    await expect(page).toHaveURL(/\/inbox/, { timeout: ROUTE_CHANGE_TIMEOUT });
+    const inbox = page.getByRole("link", { name: "Inbox", exact: true });
+    const destination = parseAccountPath(await inbox.getAttribute("href") ?? "");
+    if (destination?.view !== "inbox" || !destination.workspaceId) throw new Error("Expected a workspace-bound Inbox link");
+    await inbox.click();
+    await expect(page).toHaveURL(inboxPath({ source: "workspace", workspaceId: destination.workspaceId }), { timeout: ROUTE_CHANGE_TIMEOUT });
     await waitForPageText(page, "Inbox");
     // Each destination renames the browser tab after itself (MUL-6222).
     await expect(page).toHaveTitle("Inbox | Multica");

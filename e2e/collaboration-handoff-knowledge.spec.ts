@@ -52,6 +52,15 @@ for (const platform of ["Web", "Electron"] as const) {
       if (native) await nativeScreenshot(native.app, page, info.outputPath(name));
       else await page.screenshot({ path: info.outputPath(name), animations: "disabled" });
     };
+    const selectTargetWorkspace = async (dialog: ReturnType<Page["getByRole"]>, label: string) => {
+      await expect(dialog).toBeVisible();
+      await expect(dialog).toHaveCSS("opacity", "1");
+      await dialog.evaluate(async element => { await Promise.all(element.getAnimations().map(animation => animation.finished)); });
+      await dialog.getByRole("button", { name: "Target workspace", exact: true }).click();
+      const listbox = page.getByRole("listbox", { name: "Target workspace", exact: true });
+      await expect(listbox).toBeVisible();
+      await listbox.getByRole("option", { name: label, exact: true }).click();
+    };
     try {
       await actor.authenticateWeb(page);
       if (native) await native.start(); else await navigate();
@@ -75,10 +84,9 @@ for (const platform of ["Web", "Electron"] as const) {
       } });
       await capture("handoff-notes.png");
       await page.keyboard.press("Escape");
-      await page.getByRole("button", { name: "Use my Agent", exact: true }).click();
+      await page.getByRole("button", { name: "Develop with my Agent", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Create my development issue", exact: true });
-      await dialog.getByRole("button", { name: "Target workspace", exact: true }).click();
-      await page.getByRole("option", { name: `${target.name} ${target.slug}`, exact: true }).click();
+      await selectTargetWorkspace(dialog, `${target.name} ${target.slug}`);
       await expect(dialog.getByRole("combobox", { name: "Target project", exact: true })).toContainText("Choose a project or no project");
       await selectKnowledgeOption(page, dialog, "Target project", project.title);
       await dialog.getByRole("button", { name: "Agent", exact: true }).click();
@@ -104,9 +112,9 @@ for (const platform of ["Web", "Electron"] as const) {
       await requirements.fill(finalText);
       // Closing preserves confirmed copied text; reopening does not create or send.
       await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-      await page.getByRole("button", { name: "Use my Agent", exact: true }).click();
-      await dialog.getByRole("button", { name: "Target workspace", exact: true }).click();
-      await page.getByRole("option", { name: `${target.name} ${target.slug}`, exact: true }).click();
+      await expect(dialog).toBeHidden();
+      await page.getByRole("button", { name: "Develop with my Agent", exact: true }).click();
+      await selectTargetWorkspace(dialog, `${target.name} ${target.slug}`);
       await expect(requirements).toHaveValue(finalText);
       await expect(dialog.getByRole("combobox", { name: "Target project", exact: true })).toContainText(project.title);
       const confirmation = dialog.getByRole("checkbox", { name: "I reviewed the target project and final task text.", exact: true });
@@ -129,7 +137,7 @@ for (const platform of ["Web", "Electron"] as const) {
       expect(await actor.client.countIssueDispatches(mapping.work_issue.id)).toBe(0);
       await navigate();
       await expect(page.getByRole("button", { name: "Continue development", exact: true })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Use my Agent", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Develop with my Agent", exact: true })).toHaveCount(0);
       await resultForm(page, issue.id, "Existing result", "Existing basis");
       const form = page.getByRole("form", { name: "Submit result", exact: true });
       await form.getByRole("button", { name: "Select from handoff notes", exact: true }).click();
@@ -161,9 +169,9 @@ for (const platform of ["Web", "Electron"] as const) {
         source_workspace_id: target.id, project_id: project.id, handler_user_id: actor.id, title: `Same space ${key}`, description: "Confirm a lawful source project is preselected.", attachment_ids: [],
       } });
       await navigate(`/account?view=participating&issue=${sameSpace.id}`);
-      await page.getByRole("button", { name: "Use my Agent", exact: true }).click();
-      await dialog.getByRole("button", { name: "Target workspace", exact: true }).click();
-      await page.getByRole("option", { name: `${target.name} ${target.slug}`, exact: true }).click();
+      await expect(page.getByRole("heading", { name: sameSpace.title, exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "Develop with my Agent", exact: true }).click();
+      await selectTargetWorkspace(dialog, `${target.name} ${target.slug}`);
       await expect(dialog.getByRole("combobox", { name: "Target project", exact: true })).toContainText(project.title);
       await expect(dialog.getByRole("button", { name: "Create and open", exact: true })).toBeDisabled();
       await dialog.getByRole("button", { name: "Cancel", exact: true }).click();

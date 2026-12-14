@@ -8,6 +8,7 @@ import { test, expect, type ElectronApplication, type Locator, type Page, type T
 import { TestApiClient } from "./fixtures";
 import { openDesktop, deepLink, selectDesktopWorkspace, nativeScreenshot, captureNativeSection, responseEvidence, type NativeHarness } from "./fixtures/collaboration-native";
 import { openNewCollaborationIssue } from "./fixtures/sidebar-navigation";
+import { issueDetailButton } from "./fixtures/issue-detail";
 import { createCollaborationWithInitialFields, exerciseCollaborationDiscussion, exerciseCollaborationFields,
   revealCollaborationEditingAction, seedCollaborationEditing } from "./fixtures/collaboration-editing";
 import { attachRecordedChild, detachRecordedChild,  recordedAccountPath,
@@ -428,7 +429,7 @@ test("Desktop child links, recorded pages and result notifications survive popou
     await nativeScreenshot(app, sourcePopup, testInfo.outputPath("desktop-record-source-popout.png"));
     await revealCollaborationDisclosure(sourcePopup, "Sub-issues");
     await sourcePopup.getByRole("region", { name: "Sub-issues", exact: true }).getByRole("link", { name: `${records.child.identifier} ${records.child.title}`, exact: true }).click();
-    await expect(sourcePopup.getByRole("button", { name: "Issue actions", exact: true })).toBeVisible();
+    await expect(issueDetailButton(sourcePopup, "Issue actions")).toBeVisible();
     await expect(sourcePopup.getByText(records.child.title, { exact: true }).first()).toBeVisible();
     await Promise.all([sourcePopup.waitForEvent("close"), nativeCloseShortcut(app, sourcePopup)]);
     expect(source.errors).toEqual([]);

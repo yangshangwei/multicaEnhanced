@@ -242,7 +242,7 @@ export function CollaborationDetail({ scope, destination, returnRestorationKey }
           <dt className="text-muted-foreground">{t(($) => $.detail.handler)}</dt>
           <dd className="font-medium text-foreground">{issue.handler.name}{issue.handler.external === true && <span className="ml-1.5 font-normal text-muted-foreground">{t(($) => $.detail.external)}</span>}</dd>
         </div>
-        {participants && <div className="inline-flex min-w-0 max-w-full items-center">
+        {participants && <div className="inline-flex min-w-0 max-w-full items-center max-md:basis-full">
           <dt className="sr-only">{t(($) => $.participants.title)}</dt>
           <dd className="min-w-0 max-w-full">{participants}</dd>
         </div>}

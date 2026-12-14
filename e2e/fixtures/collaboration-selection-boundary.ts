@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, type Locator, type Page, type Request } from "@playwright/test";
+import { issueDetailButton } from "./issue-detail";
 import type { CollaborationCommentReceipt, CollaborationIssue } from "@multica/core/collaboration";
 import { TestApiClient } from "../fixtures";
 
@@ -90,7 +91,9 @@ export type SelectionBoundaryFixture = Awaited<ReturnType<typeof seedSelectionBo
 /** Native pointer selection drives the actual DOM/editor selection machinery. */
 async function selectText(page: Page, locator: Locator, text: string) {
   await expect(locator).toBeVisible();
-  await locator.scrollIntoViewIfNeeded();
+  await locator.evaluate((element) => element.scrollIntoView({ block: "center", inline: "nearest" }));
+  await locator.getByText(text, { exact: true }).click();
+  await expect.poll(() => page.evaluate(() => getSelection()?.isCollapsed ?? true)).toBe(true);
   const bounds = await locator.evaluate((element, marker) => {
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -141,11 +144,10 @@ export async function inspectSharedSelection(page: Page, fixture: SelectionBound
 }
 
 export async function inspectOrdinarySelection(page: Page, fixture: SelectionBoundaryFixture) {
-  await expect(page.getByRole("button", { name: "Issue actions", exact: true })).toBeVisible();
+  await expect(issueDetailButton(page, "Issue actions")).toBeVisible();
   await expect(page.getByText(fixture.ordinary.title, { exact: true }).first()).toBeVisible();
   const body = await selectText(page, page.locator('.ProseMirror').filter({ hasText: fixture.ordinaryBody }).first(), fixture.ordinaryBody);
-  await expect(page.getByRole("button", { name: "Create sub-issue from selection", exact: true })).toBeVisible();
-  await expect(page.locator('.bubble-menu:visible')).toBeVisible();
+  await expect(page.locator('.bubble-menu:visible').getByRole("button", { name: "Create sub-issue from selection", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   const commentBody = page.locator(`[id="comment-body-${fixture.ordinaryCommentId}"]`);
   const comment = await selectText(page, commentBody, fixture.ordinaryComment);

@@ -1416,7 +1416,29 @@
     "reviewFinal": "I reviewed the target project and final task text.",
     "sealedRefused": "The original creation was refused. Your text is kept; review the project and sources before a new request.",
     "cleanupFailed": "The original result is known, but its local recovery record could not be removed. Check the original result again; do not create another issue.",
-    "replaceVersion": "This source was already copied from a different version. Choose replacement to review the new text instead of combining versions."
+    "replaceVersion": "This source was already copied from a different version. Choose replacement to review the new text instead of combining versions.",
+    "requiredBadge": "Required",
+    "optionalBadge": "Optional",
+    "readinessProgress": "{{done}}/{{total}} required",
+    "readinessComplete": "Ready to create",
+    "missingRequiredPrefix": "Remaining required:",
+    "sectionRouting": "Dispatch target",
+    "sectionContent": "Task brief",
+    "previewBadgeWaiting": "Awaiting setup",
+    "previewBadgeChecking": "Checking",
+    "previewBadgeAuto": "Auto-trigger",
+    "previewBadgeManual": "Create only",
+    "previewBadgeBlocked": "Blocked",
+    "previewBadgeError": "Check failed",
+    "reviewPending": "Needs check",
+    "reviewDone": "Confirmed",
+    "reviewNeedProject": "Select a target project (or choose no project) before confirming.",
+    "reviewNeedMaterials": "Finish or close source selection before confirming.",
+    "titleRequiredHint": "Enter a task title before creating.",
+    "emptyDescription": "No requirements entered yet.",
+    "charCount_one": "{{count}} char",
+    "charCount_other": "{{count}} chars",
+    "workspaceUnselectedHint": "Choose a target workspace first to load available projects, Agents, and workflow statuses."
   },
   "welcome": {
     "guide": {
@@ -1601,6 +1623,7 @@
       "urgent": "Urgent"
     },
     "reasons": {
+      "collaboration_unavailable": "Collaboration task creation is currently disabled on this server.",
       "invalid_request": "Review the selected fields.",
       "revision_conflict": "The task or source settings changed. Review the current values.",
       "preparation_stale": "Shared materials changed. Review them again.",
@@ -1617,6 +1640,45 @@
       "conversion_unavailable": "This task cannot be converted.",
       "recipient_unavailable": "Choose an available recipient.",
       "authorization_changed": "Your permission changed. Only original-result recovery remains available."
+    },
+    "blockedTitle": "Cannot dispatch as collaboration",
+    "reasonLabel": "Reason",
+    "suggestionLabel": "Suggestion",
+    "recheck": "Recheck eligibility",
+    "rechecking": "Rechecking...",
+    "blockerDetails": {
+      "stateDone": "This task is currently Done. Completed tasks cannot be converted into collaborations.",
+      "stateCancelled": "This task is currently Cancelled. Cancelled tasks cannot be converted into collaborations.",
+      "stateTriageAcceptanceInvalid": "The workspace default triage acceptance status is not a valid Backlog or Todo status.",
+      "triageRejected": "This task was rejected in Triage and cannot be dispatched as a collaboration.",
+      "triageDuplicate": "This task was marked as a duplicate in Triage and cannot be dispatched as a collaboration.",
+      "personalWorkDerived": "This task is a personal development task created from an existing collaboration and cannot be converted again."
+    },
+    "blockerSuggestions": {
+      "collaboration_unavailable": "Ask a platform administrator to enable collaboration creation, then recheck. You can continue working on this as an ordinary task in the meantime.",
+      "issue_already_collaboration": "No conversion is needed. Open the collaboration task directly to review progress or transfer it to another handler.",
+      "conversion_execution_pending": "An ordinary agent run for this task is still queued, waiting, or running. Wait for it to finish or cancel it from the task detail view, then recheck.",
+      "stateDone": "Move the task back to an open status (such as Backlog, Todo, or In Progress), then recheck.",
+      "stateCancelled": "Reopen the task by moving it to an open status, then recheck.",
+      "stateTriageAcceptanceInvalid": "Ask a workspace admin to set the default triage acceptance status to a Backlog or Todo status, or accept the task in Triage first.",
+      "stateGeneric": "Change the task to an open workflow status, then recheck.",
+      "triageRejected": "Re-accept the task in Triage or create a new task before dispatching it as a collaboration.",
+      "triageDuplicate": "Dispatch the primary task instead, or update its triage status before retrying.",
+      "triageGeneric": "Complete triage review and accept the task first, then recheck.",
+      "conversion_unavailable": "Return to the originating collaboration task to coordinate or transfer responsibility, or continue tracking this locally as an ordinary task.",
+      "attachment_unavailable": "One or more task or comment attachments may be missing, corrupted, or over the size limit. Check or remove broken attachments, then recheck."
+    },
+    "errorDetails": {
+      "denied": "Your membership or access to this task may have changed. Ask a workspace admin to confirm your permissions; if you already submitted a request earlier, you can still check its original result.",
+      "unsupported": "This server does not support collaboration conversion or returned an incompatible protocol version. Ask an administrator to verify the server version, or continue using ordinary task actions.",
+      "service_unavailable": "The collaboration conversion service is temporarily unavailable. Try rechecking shortly, or continue using ordinary task actions in the meantime.",
+      "network": "Could not verify conversion eligibility due to a network or server error. Check your connection and try again."
+    },
+    "preparationBlocked": {
+      "attachment_unavailable": "One or more required attachments could not be packaged for sharing. Verify that task and comment attachments are accessible, then refresh and prepare again.",
+      "preparation_expired": "The prepared material package expired before dispatch. Refresh the current materials and prepare again.",
+      "preparation_stale": "Task materials or settings changed during preparation. Refresh to review the latest materials and prepare again.",
+      "generic": "Shared material preparation was interrupted. Refresh the current materials and try preparing again."
     },
     "originalAuthor": "Original author: {{name}}",
     "openTransfer": "Open collaboration to transfer",

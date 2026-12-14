@@ -77,7 +77,7 @@ export function agentListOptions(wsId: string) {
 export function agentDetailOptions(wsId: string, agentId: string) {
   return queryOptions({
     queryKey: workspaceKeys.agent(wsId, agentId),
-    queryFn: () => api.getAgent(agentId),
+    queryFn: ({ signal }) => api.getAgent(agentId, { workspaceId: wsId, signal }),
     enabled: !!wsId && !!agentId,
     retry: false,
   });

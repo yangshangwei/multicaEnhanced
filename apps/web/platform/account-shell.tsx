@@ -3,13 +3,15 @@
 import type { ReactNode } from "react";
 import { AppSidebar } from "@multica/views/layout";
 import { SidebarProvider, SidebarInset, SidebarTrigger } from "@multica/ui/components/ui/sidebar";
+import { useIsCompact } from "@multica/ui/hooks/use-mobile";
 import { FeedbackModalHost } from "@multica/views/modals/registry";
 import { useWebSidebarNavigation } from "./scope-shell";
 
 /** Account chrome previews workspace shortcuts without mounting workspace resources. */
 export function WebAccountShell({ children }: { children: ReactNode }) {
   const sidebar = useWebSidebarNavigation();
-  return <SidebarProvider hasExternalTrigger className="h-full min-h-0 bg-app-shell">
+  const compact = useIsCompact();
+  return <SidebarProvider hasExternalTrigger={compact} className="h-full min-h-0 bg-app-shell">
     <AppSidebar {...sidebar} />
     <FeedbackModalHost />
     <SidebarInset className="relative min-h-0 min-w-0 overflow-hidden">

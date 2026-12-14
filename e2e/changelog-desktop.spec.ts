@@ -1,15 +1,14 @@
 import { test, expect, _electron as electron } from "@playwright/test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { TestApiClient } from "./fixtures";
 import { openHelpMenu } from "./fixtures/sidebar-navigation";
 
-test("desktop Help, tab restoration and updater action use the in-app reader", async () => {
+test("desktop Help, tab restoration and updater action use the in-app reader", async ({}, info) => {
   test.skip(!process.env.CHANGELOG_ELECTRON_RENDERER_URL || !process.env.CHANGELOG_E2E_API_URL, "Requires built desktop preload and a local renderer/API fixture");
   test.setTimeout(90_000);
   const root = resolve(import.meta.dirname, "..");
-  mkdirSync(join(root, ".omx/state/desktop-changelog"), { recursive: true });
   const profile = mkdtempSync(join(tmpdir(), "multica-changelog-electron-"));
   const api = new TestApiClient();
   await api.login(`changelog-desktop-${Date.now()}@example.invalid`, "Desktop changelog acceptance");
@@ -44,7 +43,7 @@ test("desktop Help, tab restoration and updater action use the in-app reader", a
     await expect(page.getByText("0.4.40-test", { exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "内网协作、团队模板与中文体验" })).toBeVisible();
     await page.mouse.move(850, 60);
-    await page.screenshot({ path: join(root, ".omx/state/desktop-changelog/reader-electron.png") });
+    await page.screenshot({ path: info.outputPath("reader-electron.png") });
 
     const headerTop = await page.getByRole("heading", { name: "变更说明", exact: true }).evaluate((node) => node.getBoundingClientRect().top);
     const historyLink = page.getByRole("navigation", { name: "浏览版本" }).getByRole("link", { name: /v0\.4\.37/ });
@@ -57,7 +56,8 @@ test("desktop Help, tab restoration and updater action use the in-app reader", a
     await historyLink.click();
     expect(await body.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
     await body.evaluate((node) => { node.scrollTop = 320; });
-    await page.getByRole("button", { name: "New tab", exact: true }).click();
+    await page.getByRole("button", { name: "新建标签页", exact: true }).click();
+    await expect(page.locator('[data-tab-active="true"]')).not.toHaveAttribute("aria-label", "变更说明");
     await page.locator('[data-tab-id] [aria-label="变更说明"]').click();
     await expect.poll(() => page.locator('[data-tab-scroll-root="changelog"]').evaluate((node) => node.scrollTop)).toBe(320);
 
@@ -73,8 +73,8 @@ test("desktop Help, tab restoration and updater action use the in-app reader", a
   } catch (error) {
     const page = desktop.windows()[0];
     if (page) {
-      await page.screenshot({ path: join(root, ".omx/state/desktop-changelog/electron-error.png") });
-      writeFileSync(join(root, ".omx/state/desktop-changelog/electron-error.txt"), `${await page.locator("body").innerText()}\n\n${errors.join("\n")}`);
+      await page.screenshot({ path: info.outputPath("electron-error.png") });
+      writeFileSync(info.outputPath("electron-error.txt"), `${await page.locator("body").innerText()}\n\n${errors.join("\n")}`);
     }
     throw error;
   } finally {

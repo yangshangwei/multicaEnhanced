@@ -139,6 +139,9 @@ test.describe("selectively merged upstream regressions", () => {
       await authenticateBrowser(page, scenario.api);
       await page.setViewportSize({ width: 1100, height: 900 });
       const listResponse = page.waitForResponse((response) => isApiResponse(response, "/api/inbox"));
+      // Wide viewports auto-open and mark the first unread notification read on entry.
+      const readResponse = page.waitForResponse((response) =>
+        isApiResponse(response, "/api/inbox/" + notification.id + "/read", "POST"));
       await page.goto("/" + scenario.workspace.slug + "/inbox", { waitUntil: "domcontentloaded" });
       const listed: InboxNotification[] = await (await listResponse).json();
       expect(listed.find((item) => item.id === notification.id)).toMatchObject({
@@ -149,8 +152,6 @@ test.describe("selectively merged upstream regressions", () => {
       await expect(row).toContainText(preview, { timeout: 30_000 });
       await expect(row).not.toContainText(tail);
 
-      const readResponse = page.waitForResponse((response) =>
-        isApiResponse(response, "/api/inbox/" + notification.id + "/read", "POST"));
       await row.getByRole("button", { name: issue.title, exact: true }).click();
       const read: InboxNotification = await (await readResponse).json();
       expect(read).toMatchObject({

@@ -190,7 +190,13 @@ class Traffic {
       } else this.activities.push(CollaborationActivitySchema.parse(value));
     })(), context);
   };
-  async settle() { await Promise.allSettled([...this.session.pendingReads]); expect(this.errors).toEqual([]); }
+  async settle() {
+    await Promise.allSettled([...this.session.pendingReads]);
+    // Ignore GET reads cancelled by React Query (confirmed net::ERR_ABORTED);
+    // keep all non-GET errors, unconfirmed aborts and schema/parse failures fatal.
+    const fatal = this.errors.filter((entry) => !(entry.method === "GET" && entry.confirmed_transport_abort === true));
+    expect(fatal).toEqual([]);
+  }
   close() { this.session.page.off("response", this.response); this.session.page.off("request", this.request); }
 }
 

@@ -15,7 +15,7 @@ const question = "Keep this unsent question with its original private excerpt";
 const filename = "selection-isolation-private-material.txt";
 const toolbar = (page: Page) => page.getByRole("toolbar", { name: "Actions for selected text", exact: true });
 const askDialog = (page: Page) => page.getByRole("dialog", { name: "Ask about this", exact: true });
-const resume = (page: Page) => page.getByRole("button", { name: "Resume selection action", exact: true });
+const resume = (page: Page) => page.getByRole("button", { name: "Resume unfinished action", exact: true });
 
 async function switchWorkspace(page: Page, from: Workspace, to: Workspace) {
   const navigation = await openSidebarNavigation(page);
@@ -166,11 +166,19 @@ test("native Ask retains an in-flight upload in its original workspace and acros
     await issueTab.click();
     await expect(issueTab).toHaveAttribute("data-tab-active", "true");
     await expect(toolbar(page)).toHaveCount(0);
-    await expect(reply).toHaveCount(0);
+    await expect.poll(() => reply.evaluateAll(elements => elements.every(element => {
+      const floating = element.closest('#floating-chat-window[aria-hidden="true"][inert]');
+      if (!floating) return false;
+      const style = getComputedStyle(floating);
+      return style.opacity === "0" && style.pointerEvents === "none";
+    })), { message: "A reply may only remain in the minimized, inactive floating chat" }).toBe(true);
+    await expect(ask).toHaveCount(0);
     await expect(resume(page)).toBeVisible();
     await page.locator(`[data-tab-id="${originalTabId}"] button[aria-keyshortcuts]`).click();
     await expect(page.locator(`[data-tab-id="${originalTabId}"] button[aria-keyshortcuts]`)).toHaveAttribute("data-tab-active", "true");
     await resume(page).click();
+    await expect(ask).toContainText(selected);
+    await expect(ask).not.toContainText("Unselected private context");
     await expect(ask.locator('[contenteditable="true"]')).toContainText(question);
     await expect(ask.locator('[contenteditable="true"]')).toContainText(filename);
     await expect(ask.getByRole("button", { name: "Send", exact: true })).toBeEnabled();

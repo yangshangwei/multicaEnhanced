@@ -23,7 +23,10 @@ test("desktop skin matrix, independent modes, persisted native windows and real 
   expect(["localhost", "127.0.0.1"]).toContain(new URL(apiBase).hostname);
   const api = new TestApiClient();
   const username = `skins${randomUUID().replaceAll("-", "").slice(0, 12)}`;
-  const owner = await api.registerPassword(username, `Test-${randomUUID()}-123!`, "皮肤验证");
+  const usePasswordAuth = process.env.E2E_PASSWORD_AUTH === "1";
+  const owner = usePasswordAuth
+    ? await api.registerPassword(username, `Test-${randomUUID()}-123!`, "皮肤验证")
+    : (await api.login(`${username}@example.invalid`, "皮肤验证")).user;
   await p1DB('UPDATE "user" SET onboarded_at=now(), language=$1 WHERE id=$2', ["zh-Hans", owner.id]);
   const workspace = await api.ensureWorkspace("桌面外观验证", username);
   expect(workspace.slug).toBe(username);
@@ -186,6 +189,8 @@ test("desktop skin matrix, independent modes, persisted native windows and real 
       await info.attach("failure-text", { body: await page.locator("body").innerText(), contentType: "text/plain" });
     }
     await app?.close(); server.closeAllConnections(); await new Promise<void>((done) => server.close(() => done()));
-    await fixture.api.deleteFeatureWorkspace(fixture.workspace.id); await api.deletePasswordAccount(username); await rm(profile, { recursive: true, force: true });
+    await fixture.api.deleteFeatureWorkspace(fixture.workspace.id);
+    if (usePasswordAuth) await api.deletePasswordAccount(username);
+    await rm(profile, { recursive: true, force: true });
   }
 });

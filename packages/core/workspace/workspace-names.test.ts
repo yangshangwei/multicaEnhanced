@@ -11,7 +11,7 @@ import {
 
 describe("workspace name catalog", () => {
   it("offers six curated bilingual series with distinct safe identities", () => {
-    expect(DEFAULT_WORKSPACE_NAME_SERIES).toBe("workshop");
+    expect(DEFAULT_WORKSPACE_NAME_SERIES).toBe("all");
     expect(WORKSPACE_NAME_SERIES).toEqual([
       "workshop", "computing", "ai", "space", "nature", "voyage",
     ]);

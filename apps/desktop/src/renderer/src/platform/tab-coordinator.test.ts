@@ -57,7 +57,11 @@ describe("tab-coordinator restoration", () => {
     list.setAttribute("data-tab-scroll-root", "list");
     Object.defineProperty(list, "scrollTop", { value: 250, configurable: true });
     Object.defineProperty(list, "scrollHeight", { value: 1000, configurable: true });
-    host.appendChild(list);
+    const notifications = document.createElement("div");
+    notifications.setAttribute("data-tab-scroll-root", "notifications");
+    Object.defineProperty(notifications, "scrollTop", { value: 0, configurable: true });
+    Object.defineProperty(notifications, "scrollHeight", { value: 2400, configurable: true });
+    host.append(list, notifications);
     registerActiveHostElement(host);
 
     // Register an iframe-style external source with a contentKey.
@@ -76,10 +80,14 @@ describe("tab-coordinator restoration", () => {
       .getState()
       .byWorkspace.acme.tabs.find((t) => t.id === tabId)!;
     const scroll = outgoing.memento.scroll;
-    // DOM root was captured (top > 0 rule).
+    // DOM roots retain both positive and explicit top:0 positions.
     expect(scroll["/acme/attachments/abc/preview::list"]).toEqual({
       top: 250,
       height: 1000,
+    });
+    expect(scroll["/acme/attachments/abc/preview::notifications"]).toEqual({
+      top: 0,
+      height: 2400,
     });
     // External source was captured with its contentKey.
     expect(scroll["/acme/attachments/abc/preview::html-iframe"]).toEqual({

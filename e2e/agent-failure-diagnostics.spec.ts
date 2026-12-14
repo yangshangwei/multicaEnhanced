@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { _electron as electron, expect, test } from "@playwright/test";
+import { inboxPath } from "@multica/core/paths";
 import { legacyLaneMissing, loginLegacyOwner, openLegacySession, sql } from "./fixtures/lane-guards";
 
 const execFileAsync = promisify(execFile);
@@ -30,12 +31,12 @@ test("failed quick create retains its run snapshot across model edits and reload
     // The fixture owns this queue row; no installed daemon or account is used.
     await sql("UPDATE agent_task_queue SET status='running', runtime_id=$2, started_at=now() WHERE id=$1", [queued.task_id, runtime.id]);
     await openLegacySession(page, baseURL!, f.token);
-    await page.goto(`/${f.slug}/inbox`, { waitUntil: "domcontentloaded" });
-    const inboxLink = page.getByRole("link", { name: "Inbox", exact: true });
-    const continueWeb = page.getByRole("button", { name: "Continue on web", exact: true });
-    await expect(inboxLink.or(continueWeb).first()).toBeVisible();
-    if (await continueWeb.isVisible()) await continueWeb.click();
-    await inboxLink.click();
+    const inboxDestination = inboxPath({ source: "workspace", workspaceId: f.workspace.id });
+    await page.goto(inboxDestination, { waitUntil: "domcontentloaded" });
+    await expect(page).toHaveURL(new RegExp(`[?&]source=workspace(?:&|$)`));
+    const workspaceTab = page.getByRole("tab", { name: /^Workspace/ });
+    await expect(workspaceTab).toBeEnabled();
+    await expect(workspaceTab).toHaveAttribute("aria-selected", "true");
     const reporter = await execFileAsync("bash", ["scripts/go-test-with-agent-cli-guard.sh", "--", "go", "-C", "server", "test", "./internal/daemon", "-run", "^TestFailureDiagnosticBrowserReporter$", "-count=1", "-v"], {
       env: { ...process.env, MULTICA_DIAGNOSTIC_BROWSER_REPORTER: "1", DIAGNOSTIC_REPORTER_TOKEN: f.token, DIAGNOSTIC_REPORTER_TASK: queued.task_id },
       timeout: 120_000, maxBuffer: 1024 * 1024,
@@ -53,11 +54,14 @@ test("failed quick create retains its run snapshot across model edits and reload
     expect(notice).toBeDefined();
     // The already-open inbox receives its invalidation over the real WS.
     await page.getByText("Preserve this synthetic failure input.", { exact: true }).first().click();
+    const agentRead = page.waitForResponse(response => response.request().method() === "GET" && new URL(response.url()).pathname === `/api/agents/${agent.id}`);
     await page.getByRole("button", { name: "Diagnostic details", exact: true }).click();
     const details = page.getByTestId("failure-diagnostic");
     await expect(page.getByText("The model provider is not configured", { exact: true }).last()).toBeVisible();
     await expect(details).toContainText("synthetic-provider/model-at-failure");
     await expect(details).not.toContainText("different/model-after-failure");
+    const agentResponse = await agentRead;
+    expect({ status: agentResponse.status(), workspace: agentResponse.request().headers()["x-workspace-id"] }).toEqual({ status: 200, workspace: f.workspace.id });
     await expect(details.getByRole("button", { name: "Open agent details", exact: true })).toBeVisible();
     await expect(page.getByText("Preserve this synthetic failure input.", { exact: true }).last()).toBeVisible();
     await page.screenshot({ path: info.outputPath("diagnostic-details.png"), animations: "disabled" });
@@ -194,7 +198,7 @@ test("generic adapter and CLI-completed business failure preserve distinct inbox
       const notice = inbox.find(item => item.details?.task_id === task.task_id);
       expect(notice?.type).toBe("quick_create_failed");
       await openLegacySession(page, baseURL!, f.token);
-      await page.goto(`/${f.slug}/inbox`, { waitUntil: "domcontentloaded" });
+      await page.goto(inboxPath({ source: "workspace", workspaceId: f.workspace.id }), { waitUntil: "domcontentloaded" });
       await page.getByText(prompt, { exact: true }).first().click();
       await expect(page.getByText(notice!.body, { exact: true })).toBeVisible();
       await page.getByRole("button", { name: "Diagnostic details", exact: true }).click();

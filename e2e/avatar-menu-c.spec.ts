@@ -542,8 +542,15 @@ for (const platform of ["Web", "Desktop"] as const) {
         expect((await fixture.api.requestJSON<Profile>("/api/me")).name).toBe(accountName);
         await rootMenu(page); await page.getByRole("menuitem", { name: "Help and feedback", exact: true }).click();
         await expect(page.getByRole("menuitem", { name: "Feedback", exact: true })).toBeVisible();
-        await expect(page.getByRole("menuitem", { name: "Docs", exact: true })).toHaveCount(0);
-        await expect(page.getByRole("menuitem", { name: "Changelog", exact: true })).toHaveCount(0);
+        for (const name of ["Docs", "Changelog"]) {
+          const entry = page.getByRole("menuitem", { name, exact: true });
+          await expect(entry).toBeVisible();
+          const href = await entry.getAttribute("href");
+          expect(href).not.toBeNull();
+          const destination = new URL(href!, page.url());
+          expect(`${destination.pathname}${destination.search}`).toBe(`/account?view=current&help=${name.toLowerCase()}`);
+          if (!native) expect(href).toBe(`/account?view=current&help=${name.toLowerCase()}`);
+        }
         await page.keyboard.press("Escape"); await dismissRoot(page);
         releaseDirectory();
         if (state !== "empty") {

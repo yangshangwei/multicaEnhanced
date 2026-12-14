@@ -1,4 +1,5 @@
 import { openNewIssue } from "./fixtures/sidebar-navigation";
+import { issueDetailButton } from "./fixtures/issue-detail";
 import { randomUUID } from "node:crypto";
 import {
   expect,
@@ -123,12 +124,12 @@ async function openIssue(page: Page, fixture: Fixture, title: string, priority =
     waitUntil: "domcontentloaded",
   });
   await expect(page.getByRole("button", { name: title, exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Todo", exact: true })).toBeVisible();
+  await expect(issueDetailButton(page, "Todo")).toBeVisible();
   return issue;
 }
 
 async function chooseProperty(page: Page, current: string, next: string) {
-  await page.getByRole("button", { name: current, exact: true }).click();
+  await issueDetailButton(page, current).click();
   const option = page.locator("button[data-picker-item]").filter({
     hasText: new RegExp(`^${next}$`),
   });
@@ -137,7 +138,7 @@ async function chooseProperty(page: Page, current: string, next: string) {
 }
 
 async function openDelete(page: Page) {
-  await page.getByRole("main").getByRole("button", { name: "Issue actions", exact: true }).click();
+  await page.getByRole("main").locator(issueDetailButton(page, "Issue actions")).click();
   await page.getByRole("menuitem", { name: "Delete issue", exact: true }).click();
   const dialog = page.getByRole("alertdialog", { name: "Delete issue", exact: true });
   await expect(dialog).toBeVisible();
@@ -158,11 +159,11 @@ test("failed status update rolls back the optimistic value before a successful r
     await chooseProperty(page, "Todo", "In Progress");
     await expect.poll(() => fault.requests.length).toBe(1);
     expect(fault.requests[0]!.postDataJSON()).toMatchObject({ status: "in_progress" });
-    await expect(page.getByRole("button", { name: "In Progress", exact: true })).toBeVisible();
+    await expect(issueDetailButton(page, "In Progress")).toBeVisible();
     expect(await fixture.api.requestJSON<Issue>(path)).toMatchObject({ status: "todo" });
     fault.release();
     await expect(page.getByText("Status update unavailable", { exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Todo", exact: true })).toBeVisible();
+    await expect(issueDetailButton(page, "Todo")).toBeVisible();
     expect(await fixture.api.requestJSON<Issue>(path)).toMatchObject({ status: "todo" });
 
     const retried = page.waitForResponse((response) => matches(response, path, "PUT"));
@@ -170,7 +171,7 @@ test("failed status update rolls back the optimistic value before a successful r
     expect((await retried).ok()).toBe(true);
     expect(await fixture.api.requestJSON<Issue>(path)).toMatchObject({ status: "in_progress" });
     await page.reload({ waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("button", { name: "In Progress", exact: true })).toBeVisible();
+    await expect(issueDetailButton(page, "In Progress")).toBeVisible();
     expect(fault.requests).toHaveLength(2);
   } finally { fault.release(); }
 });

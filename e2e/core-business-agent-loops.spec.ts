@@ -1,6 +1,8 @@
 import { openNewIssue } from "./fixtures/sidebar-navigation";
+import { issueDetailButton } from "./fixtures/issue-detail";
 import { randomUUID } from "node:crypto";
 import { expect, type Page, type Response } from "@playwright/test";
+import { inboxPath } from "../packages/core/paths/account";
 import {
   API_BASE, authenticate, callJSON, createAgent, executionLog, openIssue, SimulatedDaemon, sql, test,
   type Actor, type InboxItem, type Issue,
@@ -156,9 +158,10 @@ test("G5 a chat message runs on the daemon and its reply, then its failure, appe
   const rawError = `Simulated chat runtime error ${randomUUID().slice(0, 8)}`;
   await daemon.fail(second.task_id, rawError);
 
-  // The bubble explains the failure in chat copy; the raw error waits behind "Show details".
   const transcript = chatTranscript(page);
-  await expect(transcript.getByText("The agent ran into an error and couldn't finish replying. Please try again.", { exact: true })).toBeVisible();
+  await expect(transcript.getByRole("status").filter({ hasText: /^The runtime failed without a confirmed cause$/ })).toBeVisible();
+  await expect(transcript.getByText("View the execution record and copy the diagnostic information for troubleshooting.", { exact: true })).toBeVisible();
+  await expect(transcript.getByRole("button", { name: "Diagnostic details", exact: true })).toHaveAttribute("aria-expanded", "false");
   await expect(transcript.getByText(rawError, { exact: true })).toBeHidden();
   await transcript.getByRole("button", { name: "Show details", exact: true }).click();
   await expect(transcript.getByText(rawError, { exact: true })).toBeVisible();
@@ -311,9 +314,14 @@ test("G7 an agent-mode quick create files the issue and notifies the requester; 
   await expect(page.getByText(title, { exact: true }).first()).toBeVisible();
 
   // With the inbox already open, completing the run lands the outcome live.
-  const inboxLoaded = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/inbox" && response.ok());
-  await page.goto(`/${owner.workspace.slug}/inbox`, { waitUntil: "domcontentloaded" });
-  await inboxLoaded;
+  const openWorkspaceInbox = async () => {
+    const inboxLoaded = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/inbox"
+      && response.request().method() === "GET" && response.request().headers()["x-workspace-id"] === owner.workspace.id);
+    await page.goto(inboxPath({ source: "workspace", workspaceId: owner.workspace.id }), { waitUntil: "domcontentloaded" });
+    expect((await inboxLoaded).status()).toBe(200);
+  };
+  await openWorkspaceInbox();
+  await expect(page.locator("[data-inbox-page]").getByText("Updates that matter to you, in one place", { exact: true })).toBeVisible();
   await daemon.complete(taskId, `Created ${filed.identifier}`);
   const inbox = () => callJSON<InboxDetail[]>(owner, "/api/inbox");
   await expect.poll(async () => (await inbox()).filter((item) => item.type === "quick_create_done").length).toBe(1);
@@ -335,6 +343,8 @@ test("G7 an agent-mode quick create files the issue and notifies the requester; 
   expect((await daemon.claim())?.id).toBe(failedTaskId);
   await daemon.start(failedTaskId);
   const cliError = `An active issue with this title already exists: ${filed.identifier}`;
+  await openWorkspaceInbox();
+  await expect(doneRow).toBeVisible();
   await daemon.complete(failedTaskId, cliError);
   await expect.poll(async () => (await inbox()).filter((item) => item.type === "quick_create_failed").length).toBe(1);
   const failed = (await inbox()).find((item) => item.type === "quick_create_failed")!;
@@ -383,7 +393,7 @@ test("G8 a running task streams its transcript, leaves the issue status alone an
 
   // Starting a run does not move the issue: status changes come only from the agent's CLI.
   expect(await issueStatus(owner, issue.id)).toBe("todo");
-  await expect(page.getByRole("button", { name: "Todo", exact: true })).toBeVisible();
+  await expect(issueDetailButton(page, "Todo")).toBeVisible();
 
   // Stop the running task from the row, behind its confirmation.
   await running.hover();
@@ -416,5 +426,5 @@ test("G8 a running task streams its transcript, leaves the issue status alone an
   await expect(page.getByRole("button", { name: issue.title, exact: true })).toBeVisible({ timeout: 30_000 });
   await log.getByRole("button", { name: "Show past runs (1)", exact: true }).click();
   await expect(log.locator(".sr-only", { hasText: "Cancelled" })).toHaveCount(1);
-  await expect(page.getByRole("button", { name: "Todo", exact: true })).toBeVisible();
+  await expect(issueDetailButton(page, "Todo")).toBeVisible();
 });

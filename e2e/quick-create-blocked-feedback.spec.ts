@@ -375,6 +375,7 @@ for (const language of ["en", "zh-Hans"] as const) {
       const f = await fixture(page, baseURL!, { language });
       await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
       let ui = await open(page, f.slug, language);
+      await expect(ui.trigger).toContainText(f.agent!.name);
       const metrics: unknown[] = [];
       for (const width of [1280, 375]) {
         await page.setViewportSize({ width, height: width === 375 ? 812 : 900 });

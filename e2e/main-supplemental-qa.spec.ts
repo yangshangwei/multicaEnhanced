@@ -1,4 +1,5 @@
 import { openAccountMenu, openNewIssue, sidebarNewButton } from "./fixtures/sidebar-navigation";
+import { issueDetailButton } from "./fixtures/issue-detail";
 import { randomUUID } from "node:crypto";
 import { test, expect, type Page, type Response } from "@playwright/test";
 import pg from "pg";
@@ -124,7 +125,7 @@ test("manual issue status, priority and comment persist through refresh and conf
     await expect(dialog).toBeHidden();
     await page.getByRole("button", { name: "View issue", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/issues/${issue.identifier}$`));
-    await page.getByRole("button", { name: "Todo", exact: true }).click();
+    await issueDetailButton(page, "Todo").click();
     await page.locator("button[data-picker-item]").filter({ hasText: /^In Progress$/ }).click();
     await page.getByRole("button", { name: "Add property", exact: true }).click();
     await page.getByRole("button", { name: "Priority", exact: true }).click();
@@ -142,11 +143,11 @@ test("manual issue status, priority and comment persist through refresh and conf
     await expect(page.locator(`#comment-body-${saved.id}`)).toHaveText(comment);
     await page.reload({ waitUntil: "domcontentloaded" });
     await expect(page.getByRole("button", { name: title, exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "In Progress", exact: true })).toBeVisible();
+    await expect(issueDetailButton(page, "In Progress")).toBeVisible();
     await expect(page.getByRole("button", { name: "High", exact: true })).toBeVisible();
     await expect(page.locator(`#comment-body-${saved.id}`)).toHaveText(comment);
     await page.screenshot({ path: info.outputPath("persisted-issue.png") });
-    const actions = page.getByRole("main").getByRole("button", { name: "Issue actions", exact: true });
+    const actions = page.getByRole("main").locator(issueDetailButton(page, "Issue actions"));
     await actions.click();
     await page.getByRole("menuitem", { name: "Delete issue", exact: true }).click();
     const confirmation = page.getByRole("alertdialog", { name: "Delete issue", exact: true });

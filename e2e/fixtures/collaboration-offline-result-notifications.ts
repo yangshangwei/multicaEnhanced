@@ -5,8 +5,9 @@ import type { TestApiClient } from "../fixtures";
 import { CollaborationIssueSchema, CollaborationOperationSchema, CollaborationStatusOptionsSchema,
   CollaborationWorkbenchSchema, type CollaborationIssue } from "../../packages/core/collaboration/schema";
 import { CollaborationNotificationsSchema } from "../../packages/core/collaboration/content-schema";
-import { seedOfflineHandoff, type HandoffClients } from "./collaboration-offline-handoff";
-import { collaborationMessagesTab, openCollaborationNotifications, notificationPath, notificationRow } from "./collaboration-notifications";
+import { processOfflineGroup, seedOfflineHandoff, type HandoffClients } from "./collaboration-offline-handoff";
+import { revealCollaborationDisclosure } from "./collaboration-disclosures";
+import { collaborationMessagesTab, notificationGroup, openCollaborationNotifications, notificationPath, notificationRow, openNotificationTarget } from "./collaboration-notifications";
 
 const rootFor = (id: string) => `/api/collaboration/issues/${id}`;
 const requiredKinds = ["information_requested", "information_returned", "acceptance_submitted"] as const;
@@ -117,7 +118,8 @@ export async function readOfflineResults(state: OfflineResultFixture, clients: H
   const { fixture, recipient } = state;
   const session = await clients.open(recipient, "/account?view=participating");
   const page = session.page;
-  const received = (await notifications(recipient.client, fixture.issueId)).filter((item) => requiredKinds.includes(item.kind as typeof requiredKinds[number]));
+  const notices = await notifications(recipient.client, fixture.issueId);
+  const received = notices.filter((item) => requiredKinds.includes(item.kind as typeof requiredKinds[number]));
   expect(received).toHaveLength(3);
   for (const kind of requiredKinds) expect(received.filter((item) => item.kind === kind)).toHaveLength(1);
   expect(await recipient.client.getWorkspaces()).toEqual([]);
@@ -126,43 +128,49 @@ export async function readOfflineResults(state: OfflineResultFixture, clients: H
   expect(participating.items.map((item) => item.id)).toEqual([fixture.issueId]);
   expect(current.items).toEqual([]);
   const archived: { kind: string; id: string; href: string; run_id?: string }[] = [];
+  const submitted = received.find((item) => item.kind === "acceptance_submitted")!;
+  const request = received.find((item) => item.kind === "information_requested")!;
+  const thread = page.locator(`section[data-information-thread="${request.information_handoff_id}"]`);
+  const list = await openCollaborationNotifications(page, "all");
+  const group = notificationGroup(page, submitted.id);
+  await expect(group).toHaveAttribute("data-notification-id", submitted.id);
+  await expect(group.getByText(labels.acceptance_submitted, { exact: true })).toBeVisible();
+  const link = group.getByRole("link", { name: fixture.title, exact: true });
+  const target = new URL((await link.getAttribute("href"))!, fixture.apiUrl);
+  expect(target.pathname + target.search + target.hash).toBe(notificationPath("all", submitted.id, fixture.issueId, submitted.run_id ? `#run-${submitted.run_id}` : ""));
   for (const kind of requiredKinds) {
     const notice = received.find((item) => item.kind === kind)!;
-    const list = await openCollaborationNotifications(page, "all");
-    const row = notificationRow(page, notice.id);
-    await expect(row).toHaveCount(1);
-    await expect(row.getByText(labels[kind], { exact: true })).toBeVisible();
-    const link = row.getByRole("link", { name: fixture.title, exact: true });
-    const href = await link.getAttribute("href");
-    if (!href) throw new Error("The actual offline notification did not provide an issue destination");
-    const url = new URL(href, fixture.apiUrl);
     const informationNotice = notice.kind === "information_requested" || notice.kind === "information_returned";
     if (informationNotice) expect(notice.information_handoff_id).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/);
     const expectedAnchor = informationNotice ? `#information-${notice.information_handoff_id}` : notice.run_id ? `#run-${notice.run_id}` : "";
-    expect(url.pathname + url.search + url.hash).toBe(notificationPath("all", notice.id, fixture.issueId, expectedAnchor));
-    await link.click();
-    await expect(row).toHaveAttribute("data-selected", "true");
+    const href = notificationPath("all", notice.id, fixture.issueId, expectedAnchor);
+    if (informationNotice) {
+      await openNotificationTarget(page, notice.id, href);
+      await expect(thread).toBeFocused();
+      await expect(thread).toContainText("Offline request_information fixture");
+      if (kind === "information_returned") await expect(thread.locator(expectedAnchor)).toContainText("Offline return_information fixture");
+    } else await link.click();
+    await expect(notificationRow(page, notice.id)).toHaveAttribute("data-selected", "true");
     await expect(list).toBeVisible();
     await expect(page.getByRole("heading", { name: "Inbox", exact: true })).toBeVisible();
     await expect(collaborationMessagesTab(page)).toHaveAttribute("aria-selected", "true");
     await expect(page.locator('[data-slot="popover-content"]').filter({ has: page.getByText("Notifications", { exact: true }) })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: fixture.title, exact: true })).toBeVisible();
-    const before = await readIssue(fixture.webActor.client, fixture.issueId);
-    for (const [action, label] of [["read", "Mark read"], ["archive", "Archive"]] as const) {
-      const pending = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/me/collaboration-notifications/${notice.id}/${action}` && response.request().method() === "POST");
-      await row.getByRole("button", { name: label, exact: true }).click();
-      const response = await pending;
-      expect(response.status()).toBe(200);
-      expect(await response.json()).toMatchObject({ id: notice.id, [action === "read" ? "read_at" : "archived_at"]: expect.any(String) });
-      expect(await readIssue(fixture.webActor.client, fixture.issueId)).toEqual(before);
-      expect(CollaborationWorkbenchSchema.parse(await recipient.client.requestJSON("/api/me/workbench?view=participating"))).toEqual(participating);
-      expect(CollaborationWorkbenchSchema.parse(await recipient.client.requestJSON("/api/me/workbench?view=current"))).toEqual(current);
-    }
-    await expect(row).toHaveCount(0);
-    await expect(page.getByRole("heading", { name: fixture.title, exact: true })).toBeVisible();
-    await expect(page.getByRole("status").filter({ hasText: "This notification is outside the current view. You can continue viewing its issue here." })).toBeVisible();
     archived.push({ kind, id: notice.id, href, ...(notice.run_id ? { run_id: notice.run_id } : {}) });
   }
+  const activity = await revealCollaborationDisclosure(page, "Activity");
+  for (const kind of requiredKinds) await expect(activity.locator("[data-activity-id]").getByText(labels[kind], { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(activity).toBeHidden();
+  const before = await readIssue(fixture.webActor.client, fixture.issueId);
+  await processOfflineGroup(page, recipient, fixture.issueId, submitted.id, notices, async () => {
+    expect(await readIssue(fixture.webActor.client, fixture.issueId)).toEqual(before);
+    expect(CollaborationWorkbenchSchema.parse(await recipient.client.requestJSON("/api/me/workbench?view=participating"))).toEqual(participating);
+    expect(CollaborationWorkbenchSchema.parse(await recipient.client.requestJSON("/api/me/workbench?view=current"))).toEqual(current);
+  });
+  for (const notice of received) await expect(notificationGroup(page, notice.id)).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: fixture.title, exact: true })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "This notification is outside the current view. You can continue viewing its issue here." })).toBeVisible();
   return { session, archived, recipient_notices: await notifications(recipient.client, fixture.issueId), source_isolation: await sourceIsolation(state) };
 }
 
@@ -173,7 +181,8 @@ export async function removeOfflineResultViewer(state: OfflineResultFixture, ses
     method: "POST", headers: { "Idempotency-Key": randomUUID() }, body: observations(await readIssue(fixture.webActor.client, fixture.issueId)),
   }));
   expect(removal.code).toBe("participant_removed");
-  await expect(session.page.getByText("You no longer have access to this issue.", { exact: true })).toBeVisible({ timeout: 15_000 });
+  const deniedDetail = session.page.locator('[data-tab-scroll-root="account-detail"]').getByText("You no longer have access to this issue.", { exact: true });
+  await expect(deniedDetail).toBeVisible({ timeout: 15_000 });
   await expect(session.page.getByRole("heading", { name: fixture.title, exact: true })).toHaveCount(0);
   const redacted = await notifications(recipient.client, fixture.issueId);
   expect(redacted.filter((item) => item.kind === "removed")).toHaveLength(1);
@@ -182,7 +191,7 @@ export async function removeOfflineResultViewer(state: OfflineResultFixture, ses
   const old = oldNotices[0]!;
   const url = new URL(old.href, fixture.apiUrl);
   await session.navigate(`${url.pathname}${url.search}${url.hash}`);
-  await expect(session.page.getByText("You no longer have access to this issue.", { exact: true })).toBeVisible();
+  await expect(deniedDetail).toBeVisible();
   await expect(session.page.getByRole("heading", { name: fixture.title, exact: true })).toHaveCount(0);
   for (const path of [root, `${root}/comments?limit=50`]) {
     const denied = await fetch(`${fixture.apiUrl}${path}`, { headers: { Authorization: `Bearer ${recipient.client.getToken()!}` } });

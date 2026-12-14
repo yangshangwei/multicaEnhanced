@@ -147,8 +147,12 @@ export function CollaborationParticipants({ scope, issue, locked, embedded = fal
     <Button ref={trigger} type="button" variant="ghost" style={{ WebkitAppRegion: "no-drag" } as CSSProperties} aria-label={title} aria-haspopup={embedded ? undefined : "dialog"} aria-expanded={expanded} aria-controls={expanded ? contentId : undefined} aria-describedby={snapshot ? snapshotId : undefined}
       className={`h-auto min-h-7 max-w-full gap-1.5 whitespace-normal px-2 py-0.5 text-caption text-muted-foreground hover:text-foreground pointer-coarse:min-h-11 ${expanded ? "bg-accent font-medium text-foreground ring-1 ring-surface-border" : ""}`} disabled={locked}
       onClick={() => { suppressReturn.current = false; handoff.current = null; setOpenedMobile(mobile); setOpen(!expanded); }}>
-      {snapshot && snapshot.participants.length > 0 ? <span aria-hidden className="flex shrink-0 -space-x-1.5">{snapshot.participants.slice(0, 2).map(participant => <Avatar key={participant.user_id} className="size-5 ring-2 ring-background"><AvatarImage src={participant.avatar_url || undefined} /><AvatarFallback>{participant.name.slice(0, 1)}</AvatarFallback></Avatar>)}</span> : <Users aria-hidden className="size-3.5 shrink-0" />}
-      <span>{title}</span>{snapshot && <span aria-hidden className="text-caption tabular-nums text-muted-foreground">{snapshot.participants.length}</span>}<ChevronDown aria-hidden className={`size-3.5 shrink-0 ${expanded ? "rotate-180" : ""}`} />
+      <span aria-hidden className="flex w-9 shrink-0 items-center justify-center">
+        {snapshot && snapshot.participants.length > 0
+          ? <span className="flex -space-x-1.5">{snapshot.participants.slice(0, 2).map(participant => <Avatar key={participant.user_id} className="size-5 ring-2 ring-background"><AvatarImage src={participant.avatar_url || undefined} /><AvatarFallback>{participant.name.slice(0, 1)}</AvatarFallback></Avatar>)}</span>
+          : <Users className="size-3.5 shrink-0" />}
+      </span>
+      <span>{title}</span><span aria-hidden className="w-9 shrink-0 text-center text-caption tabular-nums text-muted-foreground">{snapshot?.participants.length ?? ""}</span><ChevronDown aria-hidden className={`size-3.5 shrink-0 ${expanded ? "rotate-180" : ""}`} />
     </Button>
     {snapshot && <span id={snapshotId} className="sr-only">{t(($) => $.participants.snapshot, { count: snapshot.participants.length })}</span>}
     {embedded ? expanded && <div id={contentId} className="flex max-h-[min(32.5rem,65dvh)] min-h-0 flex-col overflow-hidden rounded-lg border border-surface-border" style={{ WebkitAppRegion: "no-drag" } as CSSProperties}>

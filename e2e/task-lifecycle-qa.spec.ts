@@ -1,4 +1,5 @@
 import { openNewIssue } from "./fixtures/sidebar-navigation";
+import { issueDetailButton } from "./fixtures/issue-detail";
 import { randomUUID } from "node:crypto";
 import { test, expect, type Response } from "@playwright/test";
 import { TestApiClient } from "./fixtures";
@@ -60,7 +61,7 @@ test("persists a manually created feature request through edits, workflow, comme
     await page.getByRole("textbox", { name: "Issue title", exact: true }).fill(updatedTitle);
     const descriptionEditor = page.locator('.ProseMirror[contenteditable="true"]').filter({ hasText: description });
     await descriptionEditor.fill(updatedDescription);
-    await page.getByRole("button", { name: "Todo", exact: true }).click();
+    await issueDetailButton(page, "Todo").click();
     await page.locator("button[data-picker-item]").filter({ hasText: /^In Progress$/ }).click();
     await page.getByRole("button", { name: "Add property", exact: true }).click();
     await page.getByRole("button", { name: "Priority", exact: true }).click();
@@ -71,7 +72,7 @@ test("persists a manually created feature request through edits, workflow, comme
     await page.reload({ waitUntil: "domcontentloaded" });
     await expect(page.getByRole("button", { name: updatedTitle, exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(page.locator('.ProseMirror[contenteditable="true"]').filter({ hasText: updatedDescription })).toBeVisible();
-    await expect(page.getByRole("button", { name: "In Progress", exact: true })).toBeVisible();
+    await expect(issueDetailButton(page, "In Progress")).toBeVisible();
     await expect(page.getByRole("button", { name: "High", exact: true })).toBeVisible();
 
     await page.getByTestId("comment-composer-shell").click();
@@ -89,7 +90,7 @@ test("persists a manually created feature request through edits, workflow, comme
     await expect(page.locator(`#comment-body-${savedComment.id}`)).toHaveText(comment);
     await page.screenshot({ path: info.outputPath("persisted-feature-task.png"), animations: "disabled" });
 
-    const actions = page.getByRole("main").getByRole("button", { name: "Issue actions", exact: true });
+    const actions = page.getByRole("main").locator(issueDetailButton(page, "Issue actions"));
     await actions.click();
     await page.getByRole("menuitem", { name: "Delete issue", exact: true }).click();
     const confirmation = page.getByRole("alertdialog", { name: "Delete issue", exact: true });

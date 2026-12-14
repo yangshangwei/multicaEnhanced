@@ -218,6 +218,9 @@ test("agent discovery keeps role and squad identification accurate without chang
     await page.getByRole("switch", { name: "owner", exact: true }).click();
     await page.getByRole("group", { name: "分组方式", exact: true }).getByRole("button", { name: "分类", exact: true }).click();
     await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "显示", exact: true })).toBeFocused();
+    await page.getByRole("button", { name: "AI小队", exact: true }).focus();
+    await expect(page.locator('[data-slot="tooltip-content"]').filter({ hasText: /^显示$/ })).toBeHidden();
 
     // Legacy servers lack the complete member IDs. Opening the page and
     // choosing other squads must not cause eager per-squad member requests.

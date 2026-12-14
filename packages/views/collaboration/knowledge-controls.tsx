@@ -1,12 +1,13 @@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@multica/ui/components/ui/select";
+import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
 import { collaborationTextByteLength, type CollaborationKnowledgeCandidateSummary, type CollaborationKnowledgeSource, type KnowledgeSourceSelection } from "@multica/core/collaboration";
 
-export function KnowledgeSelect({ label, value, items, onChange, disabled = false }: {
-  label: string; value: string; items: { value: string; label: string }[]; onChange: (value: string) => void; disabled?: boolean;
+export function KnowledgeSelect({ label, value, items, onChange, disabled = false, required = false, invalid = false, triggerClassName }: {
+  label: string; value: string; items: { value: string; label: string }[]; onChange: (value: string) => void; disabled?: boolean; required?: boolean; invalid?: boolean; triggerClassName?: string;
 }) {
   return <Select items={items} value={value} onValueChange={(next) => { if (next !== null) onChange(next); }} disabled={disabled}>
-    <SelectTrigger aria-label={label} className="w-full min-w-0 pointer-coarse:min-h-11"><SelectValue /></SelectTrigger>
+    <SelectTrigger aria-label={label} aria-required={required || undefined} aria-invalid={invalid || undefined} className={cn("w-full min-w-0 pointer-coarse:min-h-11", triggerClassName)}><SelectValue /></SelectTrigger>
     <SelectContent>{items.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent>
   </Select>;
 }

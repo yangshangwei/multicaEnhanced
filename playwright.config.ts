@@ -3,6 +3,8 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: "./e2e",
+  outputDir: process.env.MULTICA_E2E_RESULTS_DIR,
+  reporter: process.env.PLAYWRIGHT_JSON_OUTPUT_FILE ? [["list"], ["json"]] : undefined,
   timeout: 60000,
   workers: 1,
   retries: 0,

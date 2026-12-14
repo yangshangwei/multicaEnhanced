@@ -224,10 +224,8 @@ test("retains seven additional lifecycle and permission samples with real UI and
     expect(current.delivery?.latest?.id).toBe(first.submission_id);
     expect(current.delivery?.latest?.decision?.kind).toBe("accepted");
     await showIssue(pages.dev, web, reopened);
-    await pages.dev.getByRole("button", { name: "Start work", exact: true }).click();
-    const startForm = pages.dev.getByRole("form", { name: "Start work", exact: true });
     const started = pages.dev.waitForResponse(response => new URL(response.url()).pathname === root(reopened.id) && response.request().method() === "PATCH");
-    await startForm.getByRole("button", { name: "Start work", exact: true }).click();
+    await pages.dev.getByRole("button", { name: "Start work", exact: true }).click();
     expect((await started).status()).toBe(200);
     expect((await readIssue(actors.dev, reopened.id)).status_category).toBe("in_progress");
     retainFourRoleIssue("reopened", reopened, "in_progress: reopened and development started work");

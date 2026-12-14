@@ -116,11 +116,15 @@ test("native desktop keeps market and direct role creation entrances with source
       await agentType.click();
       await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(720, 680));
       const catalog = page.getByRole("region", { name: "Agent templates", exact: true });
-      const example = catalog.locator("details");
-      await expect(example).toHaveJSProperty("open", false);
-      await example.locator("summary").click();
-      await expect(example).toHaveJSProperty("open", true);
+      const showExample = page.getByRole("button", { name: "See how it’s used", exact: true });
+      const example = page.getByRole("dialog", { name: "Usage example", exact: true });
+      await expect(showExample).toHaveAttribute("aria-expanded", "false");
+      await showExample.click();
+      await expect(example.getByText("QA Engineer", { exact: true })).toBeVisible();
       await page.screenshot({ path: info.outputPath("native-agent-template-market-compact.png"), animations: "disabled" });
+      await page.keyboard.press("Escape");
+      await expect(showExample).toBeFocused();
+      await expect(example).toBeHidden();
       const laterTemplate = catalog.getByRole("link", { name: "Use template", exact: true }).last();
       await laterTemplate.scrollIntoViewIfNeeded();
       const savedTop = await catalog.evaluate((node) => node.scrollTop);
@@ -128,9 +132,15 @@ test("native desktop keeps market and direct role creation entrances with source
       await laterTemplate.click();
       await expect(page.getByText("Role instructions", { exact: true })).toBeVisible();
       await configurationBack.click();
-      await expect(example).toHaveJSProperty("open", true);
+      await expect(agentType).toHaveAttribute("aria-selected", "true");
+      await expect(showExample).toHaveAttribute("aria-expanded", "false");
       await expect.poll(() => catalog.evaluate((node) => node.scrollTop)).toBe(savedTop);
       await expect(laterTemplate).toBeInViewport();
+      await showExample.click();
+      await expect(example.getByText("QA Engineer", { exact: true })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(showExample).toBeFocused();
+      await expect.poll(() => catalog.evaluate((node) => node.scrollTop)).toBe(savedTop);
 
       await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1300, 860));
       await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1300);

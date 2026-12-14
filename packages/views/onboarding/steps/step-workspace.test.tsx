@@ -285,7 +285,7 @@ describe("StepWorkspace — random workspace identity", () => {
 
     mockSession.user = { id: "charlie" };
     view.rerender(<StepWorkspace existing={null} onCreated={vi.fn()} />);
-    expect(screen.getByText("Current: Dev workshop")).toBeInTheDocument();
+    expect(screen.getByText("Current: All series")).toBeInTheDocument();
   });
 
   it("keeps an anonymous selection in the form without changing saved account preferences", async () => {
@@ -324,7 +324,11 @@ describe("StepWorkspace — random workspace identity", () => {
     expect(screen.getByLabelText("URL")).toHaveValue(firstSlug);
 
     fireEvent.click(screen.getByRole("button", { name: "随机" }));
-    expect(WORKSPACE_NAMES.workshop.map((entry) => entry.zh)).toContain(
+    expect(
+      Object.values(WORKSPACE_NAMES)
+        .flat()
+        .map((entry) => entry.zh),
+    ).toContain(
       (screen.getByLabelText("工作空间名称") as HTMLInputElement).value,
     );
     expect((screen.getByLabelText("URL") as HTMLInputElement).value).toMatch(/^[a-z0-9-]+-[a-z0-9]{4}$/);

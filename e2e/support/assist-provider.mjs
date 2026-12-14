@@ -144,6 +144,16 @@ const server = http.createServer(async (request, response) => {
     return;
   }
 
+  const isChatTitle = body.messages?.some((entry) =>
+    entry.role === "system" && entry.content?.startsWith("You write a very short title"));
+  if (isChatTitle) {
+    // Let server chat-title generation fall back silently so test-assigned
+    // conversation titles are not overwritten with issue-assist JSON payloads.
+    response.writeHead(501, { "content-type": "application/json" });
+    response.end(JSON.stringify({ error: { message: "Chat title generation is not mocked by assist-provider", code: "unsupported_prompt" } }));
+    return;
+  }
+
   const message = body.messages?.findLast((entry) => entry.role === "user");
   let input;
   try {

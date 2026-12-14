@@ -12,6 +12,13 @@ import { resultForm, submitFourRoleResult } from "./fixtures/collaboration-four-
 
 test.use({ actionTimeout: 20_000, trace: "off" });
 
+type PersonalWorkSession = {
+  page: Page;
+  navigate(path: string): Promise<void>;
+  close(): Promise<void>;
+  native?: Awaited<ReturnType<typeof openDesktop>>;
+};
+
 async function capture(page: Page, path: string) {
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(250);
@@ -43,8 +50,8 @@ for (const platform of ["Web", "Electron"] as const) {
     } });
     const issuePath = `/api/collaboration/issues/${issue.id}`;
     const account = `/account?view=participating&issue=${issue.id}`;
-    const sessions: { page: Page; navigate(path: string): Promise<void>; close(): Promise<void>; native?: Awaited<ReturnType<typeof openDesktop>> }[] = [];
-    const open = async (actor: HandoffActor) => {
+    const sessions: PersonalWorkSession[] = [];
+    const open = async (actor: HandoffActor): Promise<PersonalWorkSession> => {
       if (platform === "Electron") {
         const native = await openDesktop(mkdtempSync(join(tmpdir(), `personal-work-${key}-`)), { token: await actor.login(), deepLink: `multica://account${account.slice(8)}` });
         await actor.authenticateWeb(native.page);
@@ -64,12 +71,12 @@ for (const platform of ["Web", "Electron"] as const) {
       const owner = await open(zhou), handler = await open(li);
       const page = handler.page;
       await expect(page.getByRole("heading", { name: issue.title, exact: true })).toBeVisible();
-      await expect(owner.page.getByRole("button", { name: "Use my Agent", exact: true })).toHaveCount(0);
+      await expect(owner.page.getByRole("button", { name: "Develop with my Agent", exact: true })).toHaveCount(0);
       const create = async (session: typeof handler, index: number, loseResponse = false) => {
         const p = session.page;
         let finishDrop: (() => void) | undefined;
         const dropped = new Promise<void>(resolve => { finishDrop = resolve; });
-        await p.getByRole("button", { name: "Use my Agent", exact: true }).click();
+        await p.getByRole("button", { name: "Develop with my Agent", exact: true }).click();
         const dialog = p.getByRole("dialog", { name: "Create my development issue", exact: true });
         const statusCatalogResponse = p.waitForResponse(response =>
           new URL(response.url()).pathname === "/api/issue-statuses"

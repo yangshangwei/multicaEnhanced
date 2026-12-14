@@ -89,14 +89,25 @@ export async function openAutomationSession(browser: Browser, fixture: Automatio
       localStorage.setItem("multica-locale", "en");
       localStorage.setItem("multica:chat:isOpen", "false");
     }, { token: actor.client.getToken()! });
-    const start = () => app.evaluate(() => (globalThis as unknown as { desktopAccountAcceptance: NativeHarness }).desktopAccountAcceptance.start());
+    const start = async () => {
+      await Promise.all([
+        page.waitForURL(new URL(fixture.provenance.renderer_url).href, { waitUntil: "domcontentloaded" }),
+        app.evaluate(() => (globalThis as unknown as { desktopAccountAcceptance: NativeHarness }).desktopAccountAcceptance.start()),
+      ]);
+      await expect(page.getByRole("heading", { name: fixture.shared.issue.title, exact: true })).toBeVisible();
+    };
     const native = { app, page, errors, accountHeaders, start };
     const paths = await app.evaluate(({ app: target }) => ({ home: target.getPath("home"), temp: target.getPath("temp"), userData: target.getPath("userData"), version: process.versions.electron }));
     expect(paths).toMatchObject({ home: process.env.HOME, temp: process.env.TMPDIR, userData: profile });
     writeFileSync(join(profile, "native-paths.json"), JSON.stringify(paths, null, 2), { mode: 0o600 });
     await start();
     return { page, platform, locale: "en", native, errors,
-      openAccount: (id) => deepLink(app, accountPath({ view: "participating", issueId: id })),
+      openAccount: async (id) => {
+        const target = [fixture.shared, fixture.noProject, fixture.manual].find(({ issue }) => issue.id === id);
+        if (!target) throw new Error("Expected an issue from this automation journey");
+        await deepLink(app, accountPath({ view: "participating", issueId: id }));
+        await expect(page.getByRole("heading", { name: target.issue.title, exact: true })).toBeVisible();
+      },
       openSource: async () => { throw new Error("This bounded fixture uses the production account detail entry point"); },
       close: () => app.close() };
   } catch (error) { await app.close(); throw error; }

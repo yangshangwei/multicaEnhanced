@@ -298,14 +298,15 @@ test("Gap 7: hidden manager actions POSTed by the wrong role are refused and cha
     // exists yet, so the external creator cannot accept or self-complete it.
     await openIssuePage(pages.creator!.page, fixture, "source");
     await revealCollaborationDisclosure(pages.creator!.page, "More actions");
-    const creatorActions = ["Comments", "Transfer", "Change status", "Add participant", "Edit issue"];
+    const discussionActions = ["View activity", "Follow up in comments"];
+    const creatorActions = [...discussionActions, "Transfer", "Change status", "Add participant", "Edit issue"];
     if ((await readIssue(creator, issueId)).source_structure !== undefined) creatorActions.push("Edit source fields", "Change iteration");
     creatorActions.push("Cancel issue");
     await expect.poll(() => renderedActions(pages.creator!.page)).toEqual(creatorActions);
     await openIssuePage(pages.handler!.page, fixture, "account");
     await revealCollaborationDisclosure(pages.handler!.page, "More actions");
     await expect.poll(() => renderedActions(pages.handler!.page))
-      .toEqual(["Start work", "Use my Agent", "Submit result", "Request information", "Add participant", "Transfer", "Edit issue"]);
+      .toEqual(["View activity", "Start work", "Submit result", "Request information", "Develop with my Agent", "Add participant", "Transfer", "Edit issue"]);
     // A private development entry grants no shared execution or authority to other roles.
     const personalBefore = await businessState(creator, issueId);
     expect(await handler.api.requestJSON(`${root(issueId)}/my-work-issue`)).toMatchObject({ personal_work_issue_version: 1, state: "create" });
@@ -313,26 +314,31 @@ test("Gap 7: hidden manager actions POSTed by the wrong role are refused and cha
       expect((await send(other, `${root(issueId)}/my-work-issue`)).status).toBe(404);
     }
     await pages.handler!.page.keyboard.press("Escape");
-    await pages.handler!.page.getByRole("button", { name: "Use my Agent", exact: true }).click();
+    await pages.handler!.page.getByRole("button", { name: "Develop with my Agent", exact: true }).click();
     const personalDialog = pages.handler!.page.getByRole("dialog", { name: "Create my development issue", exact: true });
     await expect(personalDialog).toBeVisible();
-    await personalDialog.getByRole("button", { name: "Target workspace", exact: true }).click();
+    const workspaceTrigger = personalDialog.getByRole("button", { name: "Target workspace", exact: true });
+    await workspaceTrigger.click();
     const workspaceOptions = pages.handler!.page.getByRole("listbox", { name: "Target workspace", exact: true });
     await expect(workspaceOptions.getByText("No available workspaces. You can still deliver manually.", { exact: true })).toBeVisible();
     await expect(workspaceOptions.getByRole("option")).toHaveCount(0);
+    await expect(pages.handler!.page.getByPlaceholder("Search workspace names or identifiers...", { exact: true })).toBeFocused();
     await pages.handler!.page.keyboard.press("Escape");
     await expect(workspaceOptions).toHaveCount(0);
     await expect(personalDialog).toBeVisible();
+    await expect(workspaceTrigger).toBeFocused();
     await expect(personalDialog.getByRole("button", { name: "Create and open", exact: true })).toHaveCount(0);
     await personalDialog.getByRole("button", { name: "Cancel", exact: true }).click();
     expect(await businessState(creator, issueId)).toEqual(personalBefore);
     expect(await commandRows()).toEqual([]);
     for (const name of ["peer", "former"]) {
       await openIssuePage(pages[name]!.page, fixture, "account");
-      await expect.poll(() => renderedActions(pages[name]!.page)).toEqual(["Comments", "Leave issue"]);
+      await expect.poll(() => renderedActions(pages[name]!.page)).toEqual([...discussionActions, "Leave issue"]);
+      await expect(actionsRow(pages[name]!.page).getByRole("button", { name: "More actions", exact: true })).toHaveCount(0);
     }
     await openIssuePage(pages.member!.page, fixture, "source");
-    await expect.poll(() => renderedActions(pages.member!.page)).toEqual(["Comments"]);
+    await expect.poll(() => renderedActions(pages.member!.page)).toEqual(discussionActions);
+    await expect(actionsRow(pages.member!.page).getByRole("button", { name: "More actions", exact: true })).toHaveCount(0);
     // Only the creator can remove participants (participants.tsx canRemove).
     for (const name of ["creator", "handler"]) {
       await pages[name]!.page.keyboard.press("Escape");

@@ -256,7 +256,7 @@ for (const platform of ["web", "desktop"] as const) {
         result: resultText, basis: basisText, evidence_state: "available", attachment_ids: [], source_comment_id: sourceComment.comment.receipt.comment_id, decision: null });
 
       await test.step("Scheme A: a background handoff keeps the visit order; a fresh read leads with the exact delivery", async () => {
-        await expect(creator.page.locator("#delivery").getByRole("heading", { level: 3 })).toHaveText(copy.currentDelivery);
+        await expect(creator.page.locator("#delivery").getByRole("heading", { level: 3, name: copy.currentDelivery, exact: true })).toBeVisible();
         // Creator entered while information/requirements were first. The other
         // client's formal submission must update facts without swapping blocks.
         await expectReadingOrder(creator, false);
@@ -313,7 +313,7 @@ for (const platform of ["web", "desktop"] as const) {
           actor: { name: fixture.creator.name }, reason, target_user_id: fixture.handler.id });
         expect(BigInt(prior.decision!.event_seq)).toBeGreaterThan(BigInt(first.event_seq));
         noAIWork(current);
-        await expect(creator.page.locator("#delivery").getByRole("heading", { level: 3 })).toHaveText(copy.latestDelivery);
+        await expect(creator.page.locator("#delivery").getByRole("heading", { level: 3, name: copy.latestDelivery, exact: true })).toBeVisible();
         await expectReadingOrder(creator, true);
         await expect(creator.page.locator("#delivery").getByRole("button", { name: copy.actions.complete, exact: true })).toHaveCount(0);
         evidence.acceptance_returned = returned;
@@ -536,7 +536,7 @@ for (const platform of ["web", "desktop"] as const) {
         expect(immutableResult(result)).toEqual(immutableResult(second));
         expect(result.decision).toMatchObject({ kind: "accepted", submission_id: second.id, actor_user_id: fixture.creator.id, actor: { name: fixture.creator.name }, target_user_id: null });
         await visibleJourneySubmission(creator, result);
-        await expect(creator.page.locator("#delivery").getByRole("heading", { level: 3 })).toHaveText(copy.latestDelivery);
+        await expect(creator.page.locator("#delivery").getByRole("heading", { level: 3, name: copy.latestDelivery, exact: true })).toBeVisible();
         const source = await fixture.creator.client.requestJSON<OrdinaryJourneyIssue>(`/api/issues/${id}`);
         expect(source).toMatchObject({ id, status: done.status });
         const parent = await fixture.creator.client.requestJSON<OrdinaryJourneyIssue>(`/api/issues/${fixture.parent.id}`);
@@ -722,7 +722,7 @@ for (const platform of ["web", "desktop"] as const) {
         expect(reopened.delivery).toEqual({ current: null, latest: result, has_history: true });
         expect((await readJourneyHistory(fixture.creator, issue.id)).items).toEqual([result]);
         await visibleJourneySubmission(creator, result);
-        await expect(creator.page.locator("#delivery").getByRole("heading", { level: 3 })).toHaveText(zh.latestDelivery);
+        await expect(creator.page.locator("#delivery").getByRole("heading", { level: 3, name: zh.latestDelivery, exact: true })).toBeVisible();
         noAIWork(reopened);
         evidence.self_reopened = { operation: reopen, retained_submission_id: result.id, status: reopened.status,
           lifecycle_epoch: reopened.lifecycle_epoch, original_accepted_decision: result.decision };

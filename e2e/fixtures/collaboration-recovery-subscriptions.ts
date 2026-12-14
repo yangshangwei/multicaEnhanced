@@ -321,19 +321,18 @@ function observeOrdinary(session: RecoverySession, evidence: RecoveryEvidence) {
 }
 type OrdinaryObserver = ReturnType<typeof observeOrdinary>;
 
-async function workspaceSocket(session: RecoverySession, fixture: SubscriptionFixture, observer: OrdinaryObserver, after: string, previousId?: string) {
+async function authenticatedSocket(session: RecoverySession, observer: OrdinaryObserver, after: string, workspaceSlug: string | null, previousId?: string) {
   const find = () => [...session.sockets].reverse().find((socket) => socket.created_at >= after && socket.id !== previousId && socket.closed_at === null &&
-    observer.sockets.some((binding) => binding.id === socket.id && binding.workspace_slug === fixture.workspace.slug) &&
+    observer.sockets.some((binding) => binding.id === socket.id && binding.workspace_slug === workspaceSlug &&
+      binding.scope === (workspaceSlug === null ? "account" : null)) &&
     session.handshakes.some((handshake) => handshake.request_id === socket.id && handshake.status === 101) &&
     (session.platform === "Web" || socket.frames.some((frame) => frame.direction === "received" && frame.type === "auth_ack")));
-  await expect.poll(() => find() !== undefined, { timeout: 35_000, message: "The actual workspace socket must complete its authenticated handshake" }).toBe(true);
+  await expect.poll(() => find() !== undefined, { timeout: 35_000, message: `The ${workspaceSlug ?? "account"} socket must complete its authenticated handshake` }).toBe(true);
   const socket = find()!;
   if (session.platform === "Desktop") {
     expect(socket.frames.findIndex((frame) => frame.direction === "sent" && frame.type === "auth")).toBe(0);
     expect(socket.frames.findIndex((frame) => frame.direction === "received" && frame.type === "auth_ack")).toBeGreaterThan(0);
   } else expect(socket.frames.some((frame) => frame.direction === "sent" && frame.type === "auth")).toBe(false);
-  // Ordinary workspace sockets join by the real workspace_slug handshake.
-  // They do not use collaboration's persisted participant or issue subscribe_ack.
   return socket;
 }
 
@@ -350,7 +349,10 @@ async function openInbox(session: RecoverySession, fixture: SubscriptionFixture)
   const link = session.page.locator('[data-sidebar="sidebar"]').getByRole("link", { name: /^Inbox(?:\s+\d+)?$/ });
   await expect(link).toHaveCount(1); await expect(link).toBeVisible();
   const destination = await link.getAttribute("href");
-  expect(new URL(destination!, session.page.url()).pathname).toBe(`/${fixture.workspace.slug}/inbox`);
+  const target = new URL(destination!, session.page.url());
+  expect(target.pathname).toBe("/account");
+  expect(target.searchParams.get("view")).toBe("inbox");
+  expect(target.searchParams.get("workspace")).toBe(fixture.workspace.id);
   await link.click();
   await expect(session.page.getByRole("heading", { name: "Inbox", exact: true })).toBeVisible();
 }
@@ -362,10 +364,8 @@ async function uiResponse(session: RecoverySession, fixture: SubscriptionFixture
     { timeout: 15_000 }), action()]);
   const headers = await response.request().allHeaders();
   expect(response.status()).toBe(expectedStatus);
-  // The production composer/inbox client uses the route's slug header; the
-  // TestApiClient audits below bind the same workspace by its explicit UUID.
-  expect(headers["x-workspace-slug"]).toBe(fixture.workspace.slug);
-  if (headers["x-workspace-id"]) expect(headers["x-workspace-id"]).toBe(fixture.workspace.id);
+  expect(headers["x-workspace-id"]).toBe(fixture.workspace.id);
+  expect(headers["x-workspace-slug"]).toBe("");
   const authentication = { cookie: Boolean(headers.cookie), csrf: Boolean(headers["x-csrf-token"]), bearer: Boolean(headers.authorization) };
   if (session.platform === "Web") expect(authentication).toEqual({ cookie: true, csrf: true, bearer: false });
   else expect(authentication.bearer).toBe(true);
@@ -484,7 +484,7 @@ export async function exerciseRecoverySubscriptions(browser: Browser, platform: 
     try {
       const navigationStarted = now();
       await openChild(author, fixture); await openChild(watcher, fixture);
-      const initialSocket = await workspaceSocket(watcher, fixture, watcherObserver, navigationStarted);
+      const initialSocket = await authenticatedSocket(watcher, watcherObserver, navigationStarted, fixture.workspace.slug);
       const subscribed = await uiResponse(watcher, fixture, `/api/issues/${fixture.child.id}/subscribe`, "POST",
         () => watcher.page.getByRole("button", { name: "Subscribe", exact: true }).click(), evidence, "actual_Subscribe_control");
       expect(await subscribed.json()).toEqual({ subscribed: true });
@@ -508,11 +508,13 @@ export async function exerciseRecoverySubscriptions(browser: Browser, platform: 
       expect(delivered.inbox).toHaveLength(1); expect(delivered.inbox[0]?.id).toBe(notice.id);
       assertControls(fixture, delivered, optout); assertParentPreserved(fixture, before, delivered);
 
-      await openInbox(watcher, fixture);
+      const inboxStarted = now();
       const row = watcher.page.getByRole("listitem").filter({ has: watcher.page.getByRole("button", { name: fixture.child.title, exact: true }) });
-      await expect(row).toHaveCount(1); await expect(row).toContainText(first.content);
-      const read = await uiResponse(watcher, fixture, `/api/inbox/${notice.id}/read`, "POST",
-        () => row.getByRole("button", { name: fixture.child.title, exact: true }).click(), evidence, "actual_original_inbox_selection");
+      const read = await uiResponse(watcher, fixture, `/api/inbox/${notice.id}/read`, "POST", async () => {
+        await openInbox(watcher, fixture);
+        await expect(row).toHaveCount(1); await expect(row).toContainText(first.content);
+        await row.getByRole("button", { name: fixture.child.title, exact: true }).click();
+      }, evidence, "actual_original_inbox_selection");
       const readNotice = inboxSchema.parse(await read.json());
       expect(readNotice).toMatchObject({ id: notice.id, read: true, archived: false, details: { comment_id: first.id } });
       await assertInboxAnchor(watcher, fixture, readNotice, first);
@@ -521,12 +523,11 @@ export async function exerciseRecoverySubscriptions(browser: Browser, platform: 
 
       await authorObserver.settle(); await watcherObserver.settle();
       const observerWrites = watcherObserver.writes.length, authorWrites = authorObserver.writes.length;
-      const currentSocket = watcher.sockets.find((socket) => socket.id === initialSocket.id && socket.closed_at === null)
-        ?? await workspaceSocket(watcher, fixture, watcherObserver, navigationStarted);
+      const currentSocket = await authenticatedSocket(watcher, watcherObserver, inboxStarted, null, initialSocket.id);
       const disconnectedAt = now();
       await disconnectObserver(watcher, currentSocket, evidence, "actual_ordinary_socket_offline");
       await watcher.context.setOffline(false);
-      const reconnected = await workspaceSocket(watcher, fixture, watcherObserver, disconnectedAt, currentSocket.id);
+      const reconnected = await authenticatedSocket(watcher, watcherObserver, disconnectedAt, null, currentSocket.id);
       await assertInboxAnchor(watcher, fixture, readNotice, first);
       if (platform === "Web") {
         await expect.poll(() => new URL(watcher.page.url()).searchParams.get("issue")).toBe(fixture.child.id);
@@ -549,7 +550,7 @@ export async function exerciseRecoverySubscriptions(browser: Browser, platform: 
         reloadDeadline = setTimeout(() => reject(new Error("The reloaded document's inbox response did not finish within 15 seconds")), 15_000);
       })]).finally(() => clearTimeout(reloadDeadline));
       const [listed] = await Promise.all([boundedList, watcher.page.reload({ waitUntil: "domcontentloaded" })]);
-      const reloaded = await workspaceSocket(watcher, fixture, watcherObserver, reloadAt, reconnected.id);
+      const reloaded = await authenticatedSocket(watcher, watcherObserver, reloadAt, null, reconnected.id);
       const renderedList = listed.filter((item) => item.issue_id === fixture.child.id);
       expect(renderedList.map(inboxFact)).toEqual([inboxFact(readNotice)]);
       await assertInboxAnchor(watcher, fixture, readNotice, first);
@@ -560,7 +561,7 @@ export async function exerciseRecoverySubscriptions(browser: Browser, platform: 
       evidence.checkpoint("genuine_reconnect_reload_kept_original_notice", { comment_id: first.id, inbox_id: notice.id, read: true, archived: false,
         original_socket_id: currentSocket.id, reconnect_socket_id: reconnected.id, reload_socket_id: reloaded.id,
         all_observed_socket_ids: watcher.sockets.map((socket) => socket.id), additional_business_writes: 0,
-        workspace_handshake: true, literal_event_replay_claimed: false });
+        workspace_socket_id: initialSocket.id, workspace_handshake: true, account_handshake: true, literal_event_replay_claimed: false });
 
       const unsubscribeButton = watcher.page.getByRole("button", { name: "Unsubscribe", exact: true })
         .and(watcher.page.locator('button:not([aria-haspopup="menu"])'));

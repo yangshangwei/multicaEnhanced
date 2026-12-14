@@ -18,6 +18,17 @@ interface Session { id: string; title: string }
 const menu = (page: Page) => page.getByRole("toolbar", { name: "Actions for selected text", exact: true });
 const editor = (page: Page) => page.locator('[data-slot="chat-input-surface"]:visible [contenteditable="true"]');
 
+export async function selectIssueTarget(page: Page, title: string) {
+  const append = page.getByRole("dialog", { name: "Add to existing issue", exact: true });
+  await append.getByRole("button", { name: "Choose issue", exact: true }).click();
+  const search = page.getByRole("combobox", { name: "Choose issue", exact: true });
+  await search.fill(title);
+  await page.getByRole("option").filter({ hasText: title }).click();
+  await expect(search).toBeHidden();
+  await expect(append.getByRole("button", { name: /^Change issue:/ })).toContainText(title);
+  return append;
+}
+
 async function fixture(session: SelectionSession) {
   const expected = process.env.TASK_DATABASE_NAME;
   if (!expected || !process.env.DATABASE_URL || decodeURIComponent(new URL(process.env.DATABASE_URL).pathname.slice(1)) !== expected)
@@ -37,7 +48,7 @@ async function fixture(session: SelectionSession) {
   return { daemon, agent, source, comment, target };
 }
 
-async function openIssue(page: Page, session: SelectionSession, issue: Issue) {
+export async function openIssue(page: Page, session: SelectionSession, issue: Pick<Issue, "id" | "title">) {
   if (session.desktop) {
     const nav = await openSidebarNavigation(page);
     await nav.getByRole("link", { name: "Workspace issues", exact: true }).click();
@@ -46,30 +57,45 @@ async function openIssue(page: Page, session: SelectionSession, issue: Issue) {
   await expect(page.locator('[data-selection-source="issue_description"]')).toBeVisible();
 }
 
-/** Sets an exact real DOM Range, then exercises the production source/menu events. */
+/** Uses browser mouse input so React receives the same selection events as a user. */
 export async function selectExcerpt(page: Page, source: Locator, text: string) {
-  await expect(source).toBeVisible();
-  await source.scrollIntoViewIfNeeded();
-  await source.evaluate((root, text) => {
+  await source.getByText(text, { exact: true }).click();
+  await expect.poll(() => page.evaluate(() => getSelection()?.isCollapsed)).toBe(true);
+  const bounds = await source.evaluate((root, text) => {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     let node: Node | null;
     while ((node = walker.nextNode())) {
       const start = node.textContent?.indexOf(text) ?? -1;
       if (start < 0) continue;
-      const range = document.createRange(); range.setStart(node, start); range.setEnd(node, start + text.length);
-      const selection = document.getSelection()!; selection.removeAllRanges(); selection.addRange(range);
-      root.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
-      return;
+      const first = document.createRange(); first.setStart(node, start); first.setEnd(node, start + 1);
+      const last = document.createRange(); last.setStart(node, start + text.length - 1); last.setEnd(node, start + text.length);
+      const from = first.getBoundingClientRect();
+      const to = last.getBoundingClientRect();
+      if (from.width <= 0 || from.height <= 0 || to.width <= 0 || to.height <= 0) continue;
+      return {
+        from: { x: from.left + 1, y: from.top + from.height / 2 },
+        to: { x: to.right - 0.3, y: to.top + to.height / 2 },
+      };
     }
     throw new Error("The requested excerpt is not present in the rendered source");
   }, text);
+  await page.mouse.move(bounds.from.x, bounds.from.y);
+  await page.mouse.down();
+  await page.mouse.move(bounds.to.x, bounds.to.y, { steps: 12 });
+  await page.mouse.up();
+  await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe(text);
   await expect(menu(page)).toBeVisible();
 }
 
-async function finishOperation(page: Page) {
-  await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).last().click();
-  await page.getByRole("button", { name: "Done", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Resume selection action", exact: true })).toHaveCount(0);
+export async function expectSelectionFinished(page: Page, dialog: Locator) {
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Resume unfinished action", exact: true })).toHaveCount(0);
+}
+
+export async function closeCreatedIssue(page: Page) {
+  const result = page.getByRole("dialog", { name: "Issue created", exact: true });
+  await result.getByLabel("Close", { exact: true }).click();
+  await expectSelectionFinished(page, result);
 }
 
 async function snapshot(page: Page, session: SelectionSession, info: TestInfo, name: string) {
@@ -81,6 +107,7 @@ async function snapshot(page: Page, session: SelectionSession, info: TestInfo, n
 
 export async function selectionTaskJourney(page: Page, session: SelectionSession, info: TestInfo) {
   const { source, target, agent } = await fixture(session);
+  if (session.desktop) await page.reload();
   await openIssue(page, session, source);
   const description = page.locator('[data-selection-source="issue_description"]');
   await selectExcerpt(page, description, "Saved description excerpt");
@@ -109,7 +136,7 @@ export async function selectionTaskJourney(page: Page, session: SelectionSession
   expect(created.description).not.toContain("History outside");
   expect(await session.api.countIssueDispatches(created.id)).toBe(0);
   await expect(page.getByText("Issue created", { exact: true })).toBeVisible();
-  await finishOperation(page);
+  await closeCreatedIssue(page);
 
   await selectExcerpt(page, page.locator('[data-selection-source="issue_comment"]').filter({ hasText: "Ordinary comment excerpt" }), "Ordinary comment excerpt");
   await menu(page).getByRole("button", { name: "Create issue", exact: true }).click();
@@ -123,15 +150,12 @@ export async function selectionTaskJourney(page: Page, session: SelectionSession
   expect(commentCreated.description).toContain("Ordinary comment excerpt");
   expect(commentCreated.description).not.toContain("Saved description excerpt");
   expect(await session.api.countIssueDispatches(commentCreated.id)).toBe(0);
-  await finishOperation(page);
+  await closeCreatedIssue(page);
 
   await selectExcerpt(page, page.locator('[data-selection-source="issue_comment"]').filter({ hasText: "Ordinary comment excerpt" }), "Ordinary comment excerpt");
   await menu(page).getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Add to existing issue", exact: true }).click();
-  const picker = page.getByRole("dialog").filter({ has: page.getByPlaceholder("Search issues...") });
-  await picker.getByRole("combobox").fill(target.title);
-  await picker.getByRole("option").filter({ hasText: target.title }).click();
-  const append = page.getByRole("dialog", { name: "Add to existing issue", exact: true });
+  const append = await selectIssueTarget(page, target.title);
   await append.getByRole("textbox", { name: "Instructions", exact: true }).fill("Save this reference for planning");
   expect(await session.api.countIssueDispatches(target.id)).toBe(0);
   if (session.desktop) await session.desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(680, 900));
@@ -168,6 +192,7 @@ export async function selectionChatJourney(page: Page, session: SelectionSession
   const initial = await session.api.requestJSON<{ task_id: string }>(`/api/chat/sessions/${original.id}/messages`, { method: "POST", body: { content: "Prepare a source reply" } });
   expect((await daemon.claim())?.id).toBe(initial.task_id);
   await daemon.start(initial.task_id); await daemon.complete(initial.task_id, "Private reply excerpt\n\nPrivate history outside this excerpt");
+  if (session.desktop) await page.reload();
   await openChat(page, session);
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   await editor(page).fill("Keep my unsent new conversation");
@@ -189,12 +214,12 @@ export async function selectionChatJourney(page: Page, session: SelectionSession
   await menu(page).getByRole("button", { name: "Quote in chat", exact: true }).click();
   const quote = page.getByRole("dialog", { name: "Quote in chat", exact: true });
   await quote.getByLabel("Choose conversation", { exact: true }).selectOption(original.id);
-  await quote.getByRole("button", { name: "Add to draft", exact: true }).click();
+  await quote.getByRole("button", { name: "Quote and open chat", exact: true }).click();
   await expect(editor(page)).toContainText("Keep my existing draft");
   await expect(editor(page)).toContainText("Private reply excerpt");
   await expect(editor(page)).toContainText(attachmentName);
+  await expectSelectionFinished(page, quote);
   expect(await session.api.requestJSON<unknown[]>(`/api/chat/sessions/${original.id}/messages`)).toHaveLength(2);
-  await page.getByRole("button", { name: "Done", exact: true }).click();
 
   await selectExcerpt(page, reply, "Private reply excerpt");
   await menu(page).getByRole("button", { name: "Ask about this", exact: true }).click();
@@ -206,7 +231,7 @@ export async function selectionChatJourney(page: Page, session: SelectionSession
   await page.locator("button[data-picker-item]").filter({ hasText: agent.name }).click();
   await ask.locator('[contenteditable="true"]').fill("Explain this excerpt");
   await ask.getByRole("button", { name: "Continue later", exact: true }).click();
-  await page.getByRole("button", { name: "Resume selection action", exact: true }).click();
+  await page.getByRole("button", { name: "Resume unfinished action", exact: true }).click();
   await expect(ask.locator('[contenteditable="true"]')).toContainText("Explain this excerpt");
   const sessionResponse = page.waitForResponse(response => new URL(response.url()).pathname === "/api/chat/sessions" && response.request().method() === "POST");
   const sendResponse = page.waitForResponse(response => /\/api\/chat\/sessions\/[^/]+\/messages$/.test(new URL(response.url()).pathname) && response.request().method() === "POST");
@@ -221,7 +246,7 @@ export async function selectionChatJourney(page: Page, session: SelectionSession
   expect((await daemon.claim())?.id).toBe(task.task_id);
   await daemon.start(task.task_id); await daemon.complete(task.task_id, "The selected excerpt is explained");
   await expect(page.locator('[data-selection-source="chat_reply"]').getByText("The selected excerpt is explained", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await expectSelectionFinished(page, ask);
   await editor(page).fill("Follow up in the same private conversation");
   const followupResponse = page.waitForResponse(response => new URL(response.url()).pathname === `/api/chat/sessions/${newSession.id}/messages` && response.request().method() === "POST");
   await page.locator('[data-slot="chat-input-surface"]:visible').getByRole("button", { name: "Send", exact: true }).click();
@@ -246,7 +271,7 @@ export async function selectionChatJourney(page: Page, session: SelectionSession
   expect(visibleIssue.description).not.toContain("Private history outside");
   expect(visibleIssue.description).not.toContain("Follow-up remains");
   expect([403, 404]).toContain((await p1Raw(reader.api, session.workspace.id, `/api/chat/sessions/${newSession.id}/messages`, "GET")).status);
-  await finishOperation(page);
+  await closeCreatedIssue(page);
   await page.getByText("Original selection conversation", { exact: true }).first().click();
   await expect(editor(page)).toContainText("Keep my existing draft");
   await expect(editor(page).locator("[data-selection-reference]")).toHaveCount(1);
@@ -266,10 +291,10 @@ export async function selectionChatJourney(page: Page, session: SelectionSession
   await menu(page).getByRole("button", { name: "Quote in chat", exact: true }).click();
   const reopenedQuote = page.getByRole("dialog", { name: "Quote in chat", exact: true });
   await reopenedQuote.getByLabel("Choose conversation", { exact: true }).selectOption(newSession.id);
-  await reopenedQuote.getByRole("button", { name: "Add to draft", exact: true }).click();
+  await reopenedQuote.getByRole("button", { name: "Quote and open chat", exact: true }).click();
   await expect(floating).toBeVisible();
   await expect(floating.locator('[contenteditable="true"]')).toContainText("Saved description excerpt");
   await expect(floating.locator('[data-selection-source="chat_reply"]').getByText("Follow-up remains in this conversation", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await expectSelectionFinished(page, reopenedQuote);
   await info.attach("selection conversation identities", { body: JSON.stringify({ original: original.id, asked: newSession.id, taskId: task.task_id }, null, 2), contentType: "application/json" });
 }

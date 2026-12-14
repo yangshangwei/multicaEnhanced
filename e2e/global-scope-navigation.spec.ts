@@ -163,7 +163,7 @@ async function setSidebarTheme(page: Page, theme: "light" | "dark" | "system", n
 }
 
 async function expectCompactStartWorkBounds(navigation: Locator, locale: "en" | "zh-Hans" = "en") {
-  const labels = locale === "zh-Hans" ? ["新建任务", "AI 对话", "收件箱", "我的任务"] : ["New Issue", "AI Chat", "Inbox", "My Issues"];
+  const labels = locale === "zh-Hans" ? ["新建任务", "收件箱", "AI 对话", "我的任务"] : ["New Issue", "Inbox", "AI Chat", "My Issues"];
   const geometry = [];
   for (const [index, name] of labels.entries()) {
     const target = navigation.getByRole(index === 0 ? "button" : "link", { name, exact: true });
@@ -578,6 +578,8 @@ for (const platform of ["Web", "Desktop"] as const) {
       const compactStartWork = await expectStartWork(page, fixture.second);
       await compactStartWork.newIssue.focus();
       await page.keyboard.press("Tab");
+      await expect(compactNavigation.getByRole("link", { name: "Inbox", exact: true })).toBeFocused();
+      await page.keyboard.press("Tab");
       await expect(compactStartWork.chat).toBeFocused();
       const compactStartWorkBounds = await expectCompactStartWorkBounds(compactNavigation);
       await testInfo.attach("start-work-compact-en-geometry.json", { body: JSON.stringify(compactStartWorkBounds), contentType: "application/json" });
@@ -600,6 +602,7 @@ for (const platform of ["Web", "Desktop"] as const) {
         document.cookie = "multica-locale=zh-Hans; path=/; SameSite=Lax";
       });
       await page.reload();
+      await expect(page.getByRole("heading", { name: "我参与的", exact: true })).toBeVisible();
       const chineseNavigation = await openNavigation(page, "zh-Hans");
       // Web scope history lives for this document session; a full account
       // reload previews the first authoritative member. Desktop persists MRU.

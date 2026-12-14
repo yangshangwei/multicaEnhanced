@@ -1,5 +1,6 @@
 import { expect, test, type Locator } from "@playwright/test";
 import { InboxSnoozeReceiptSchema } from "../packages/core/api/schemas";
+import { inboxPath } from "../packages/core/paths/account";
 import {
   SnoozeEvidence, chooseSnoozePreset, closeSnoozeJourney, createSnoozeActors, createSnoozeFixture,
   inboxRow, listSnoozeNotices, makeSnoozeDue, noticeFact, observeNativeTabs, openRowSnooze, openSnoozeSession,
@@ -15,7 +16,8 @@ let allocation: Awaited<ReturnType<typeof requireSnoozeAllocation>>;
 let actors: Awaited<ReturnType<typeof createSnoozeActors>>;
 
 const mainList = (session: SnoozeSession) => session.page.locator("[data-inbox-page]");
-const snoozedEntry = (session: SnoozeSession) => mainList(session).getByRole("button", { name: /^Snoozed\s*\d*$/ });
+const snoozedEntry = (session: SnoozeSession) => mainList(session).locator("[data-inbox-snoozed-entry]");
+const filterButton = (session: SnoozeSession, name: string) => mainList(session).getByRole("button", { name, exact: true }).and(session.page.locator("[aria-pressed]"));
 const currentUndo = (session: SnoozeSession) => session.page.locator('[data-sonner-toast][data-front="true"]').getByRole("button", { name: "Undo", exact: true });
 
 async function customTime(session: SnoozeSession, issue: SnoozeIssue, change: boolean, days = 2) {
@@ -41,17 +43,14 @@ async function remindNow(session: SnoozeSession, fixture: SnoozeFixture, issue: 
 }
 
 async function switchWorkspace(session: SnoozeSession, from: SnoozeFixture["workspace"], to: SnoozeFixture["workspace"]) {
-  const navigation = session.page.getByRole("navigation", { name: "Application navigation", exact: true });
-  const picker = navigation.getByRole("button", { name: "Switch workspace", exact: true });
+  const picker = session.page.getByRole("combobox", { name: "Choose workspace", exact: true });
   await expect(picker).toBeVisible();
-  await expect(picker).toHaveAccessibleDescription(from.name);
-  await picker.click();
-  await session.page.getByRole("menuitem").filter({ hasText: to.name }).click();
-  await expect(picker).toHaveAccessibleDescription(to.name);
-  const inbox = navigation.getByRole("link", { name: /^Inbox(?:\s+\d+)?$/ });
-  await expect(inbox).toHaveAttribute("href", new RegExp(`/${to.slug}/inbox$`));
-  await inbox.click();
-  await expect(session.page).toHaveURL(new RegExp(`/${to.slug}/inbox`));
+  await expect(picker).toHaveValue(from.id);
+  await expect(picker.locator("option:checked")).toContainText(from.name);
+  await picker.selectOption(to.id);
+  await expect(picker).toHaveValue(to.id);
+  await expect(picker.locator("option:checked")).toContainText(to.name);
+  await expect(session.page).toHaveURL(inboxPath({ source: "workspace", workspaceId: to.id, inboxFilter: "all" }));
 }
 
 async function touchTarget(control: Locator, evidence: SnoozeEvidence) {
@@ -97,13 +96,15 @@ test.describe("Inbox snooze on owned production clients", () => {
       const firstReceipt = InboxSnoozeReceiptSchema.parse(await first.json());
       expect(firstReceipt.group_id).toBe(group.issue.id);
       await expect(row).toHaveCount(0);
-      await expect(inboxRow(session.page, neighbor.issue).getByRole("button", { name: neighbor.issue.title, exact: true })).toHaveAttribute("aria-current", "true");
+      await expect(inboxRow(session.page, neighbor.issue).getByRole("button", { name: neighbor.issue.title, exact: true })).not.toHaveAttribute("aria-current", "true");
+      await expect.poll(() => new URL(session.page.url()).searchParams.get("issue")).toBe(group.issue.id);
+      await expect(session.page.locator(`#comment-body-${group.sources.at(-1)!.id}`)).toBeVisible();
       await expect(snoozedEntry(session)).toHaveAccessibleName("Snoozed 1");
       const snoozed = (await listSnoozeNotices(fixture, "snoozed")).filter((item) => item.issue_id === group.issue.id);
       expect(snoozed.map((item) => item.id).sort()).toEqual(group.notices.map((item) => item.id).sort());
       expect(snoozed.every((item) => item.snoozed_until === firstReceipt.snoozed_until)).toBe(true);
       expect(snoozed.map((item) => ({ id: item.id, read: item.read })).sort((a, b) => a.id.localeCompare(b.id))).toEqual(readSnapshot);
-      await snoozedEntry(session).click(); await expect(session.page).toHaveURL(/view=snoozed/);
+      await snoozedEntry(session).click(); await expect(session.page).toHaveURL(inboxPath({ source: "workspace", workspaceId: fixture.workspace.id, inboxFilter: "snoozed" }));
       await session.traffic.settle();
       await session.page.reload({ waitUntil: "domcontentloaded" });
       await expect(inboxRow(session.page, group.issue)).toHaveCount(1);
@@ -130,7 +131,7 @@ test.describe("Inbox snooze on owned production clients", () => {
       await uiSnoozeResponse(session, fixture, `/api/inbox/${id}/snooze/undo`, () => currentUndo(session).click());
       await expect(inboxRow(session.page, group.issue)).toHaveCount(1);
       await remindNow(session, fixture, group.issue, id!);
-      await snoozedEntry(session).click();
+      await filterButton(session, "All").click();
       const returned = inboxRow(session.page, group.issue).getByRole("button", { name: group.issue.title, exact: true });
       await expect(returned).toHaveAttribute("data-inbox-selection", id!);
       await expect(returned).not.toHaveAttribute("aria-current", "true");
@@ -139,7 +140,7 @@ test.describe("Inbox snooze on owned production clients", () => {
       expect(final.map((item) => item.id).sort()).toEqual(group.notices.map((item) => item.id).sort());
       expect(final.every((item) => !item.read)).toBe(true);
       evidence.record("group_lifecycle_confirmed", { issue_id: group.issue.id, notification_ids: final.map((item) => item.id),
-        original_comment_ids: group.sources.map((comment) => comment.id), returned: final.map(noticeFact), selection_advanced_to: neighbor.issue.id });
+        original_comment_ids: group.sources.map((comment) => comment.id), returned: final.map(noticeFact), processed_selection_retained: group.issue.id });
     } finally { await closeSnoozeJourney(fixture, sessions); }
   });
 
@@ -216,7 +217,8 @@ test.describe("Inbox snooze on owned production clients", () => {
       await expect.poll(() => other.traffic.responses.slice(marker).some((response) => response.path === "/api/inbox/unread-summary" &&
         Array.isArray(response.projection) && response.projection.some((item: { workspace_id?: string; count?: number }) =>
           item.workspace_id === fixture.workspace.id && typeof item.count === "number" && item.count > 0))).toBe(true);
-      await expect(other.page).toHaveURL(new RegExp(`/${fixture.other.slug}/inbox`));
+      await expect(other.page).toHaveURL(inboxPath({ source: "workspace", workspaceId: fixture.other.id, inboxFilter: "all" }));
+      await expect(inboxRow(other.page, group.issue)).toHaveCount(0);
       await switchWorkspace(other, fixture.other, fixture.workspace);
       await expect(inboxRow(other.page, group.issue)).toHaveCount(1);
       const awake = (await listSnoozeNotices(fixture, "inbox")).filter((item) => item.issue_id === group.issue.id);
@@ -259,7 +261,8 @@ test.describe("Inbox snooze on owned production clients", () => {
       await inboxRow(session.page, archived.issue).click({ button: "right" });
       await uiSnoozeResponse(session, fixture, `/api/inbox/${archived.notices[0]!.id}/archive`, () => session.page.getByRole("menuitem", { name: "Archive", exact: true }).click());
       expect((await snoozeStateFact(fixture, archived.issue)).snoozed_until).toBeNull();
-      await snoozedEntry(session).click();
+      await filterButton(session, "All").click();
+      await expect(inboxRow(session.page, newer.issue)).toHaveCount(1);
       await makeSnoozeDue(fixture, due.issue);
       await expect.poll(() => session.traffic.events.some((event) => event.type === "inbox:updated" && event.group_id === due.issue.id &&
         typeof event.revision === "number" && event.revision > receipt.revision), { timeout: 20_000, message: "The persisted plan must be consumed by the production 15-second sweep" }).toBe(true);
@@ -320,7 +323,7 @@ test.describe("Inbox snooze on owned production clients", () => {
       await input.fill(value);
       await session.capture("zh-narrow-dark-custom-cross-year");
       await uiSnoozeResponse(session, fixture, `/api/inbox/${group.notices[0]!.id}/snooze`, () => snoozePicker(session.page).getByRole("button", { name: "延后", exact: true }).tap());
-      const entry = mainList(session).getByRole("button", { name: "已延后 1", exact: true }); await touchTarget(entry, evidence); await entry.tap();
+      const entry = snoozedEntry(session); await expect(entry).toHaveAccessibleName("已延后 1"); await touchTarget(entry, evidence); await entry.tap();
       await expect(inboxRow(session.page, group.issue)).toHaveCount(1);
       expect(await session.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await session.capture("zh-narrow-dark-snoozed");
@@ -331,7 +334,7 @@ test.describe("Inbox snooze on owned production clients", () => {
     } finally { await closeSnoozeJourney(fixture, sessions); }
   });
 
-  test("Native Electron uses the shared snooze journey and keeps main, Snoozed and Archived tabs independent", async ({ browser }, info) => {
+  test("Native Electron preserves Inbox snooze views in its single account tab", async ({ browser }, info) => {
     const evidence = new SnoozeEvidence(info, allocation);
     const fixture = await createSnoozeFixture(allocation, actors, evidence);
     const group = await seedSnoozeIssue(fixture, "native shared journey"), archived = await seedSnoozeIssue(fixture, "native archived tab");
@@ -340,7 +343,12 @@ test.describe("Inbox snooze on owned production clients", () => {
       const native = await openSnoozeSession(browser, fixture, "desktop"); sessions.push(native);
       const web = await openSnoozeSession(browser, fixture, "web"); sessions.push(web);
       const receipt = await chooseSnoozePreset(native, fixture, group.issue, group.notices[0]!.id);
-      await expect(inboxRow(web.page, group.issue)).toHaveCount(0); await expect(snoozedEntry(web)).toHaveAccessibleName("Snoozed 1");
+      await expect(inboxRow(web.page, group.issue)).toHaveCount(0);
+      await expect(snoozedEntry(web)).toHaveAccessibleName("Snoozed");
+      await snoozedEntry(web).click();
+      await expect(inboxRow(web.page, group.issue)).toHaveCount(1);
+      await filterButton(web, "All").click();
+      await expect(snoozedEntry(web)).toHaveAccessibleName("Snoozed 1");
       await inboxRow(native.page, archived.issue).hover();
       await uiSnoozeResponse(native, fixture, `/api/inbox/${archived.notices[0]!.id}/archive`, () => inboxRow(native.page, archived.issue).getByRole("button", { name: "Archive", exact: true }).click());
       await snoozedEntry(native).click(); await expect(inboxRow(native.page, group.issue)).toHaveCount(1);
@@ -361,46 +369,45 @@ test.describe("Inbox snooze on owned production clients", () => {
       expect(new Date(InboxSnoozeReceiptSchema.parse(await edited.json()).snoozed_until!).toISOString()).toBe(nativeCustom.instant);
       await uiSnoozeResponse(native, fixture, `/api/inbox/${group.notices[0]!.id}/snooze/undo`, () => currentUndo(native).click());
       await expect.poll(async () => (await listSnoozeNotices(fixture, "snoozed")).find((item) => item.id === group.notices[0]!.id)?.snoozed_until).toBe(receipt.snoozed_until);
-      const viewOf = (url: string) => new URL(url, allocation.rendererUrl).searchParams.get("view") ?? "inbox";
       const sleepingTabs = await observeNativeTabs(native, fixture);
-      const sleepingTab = sleepingTabs.tabs.find((tab) => viewOf(tab.url) === "snoozed");
-      expect(sleepingTab).toBeDefined(); expect(sleepingTab!.id).toBe(sleepingTabs.active);
-      const tabFrames = native.page.locator("[data-tab-frame]");
-      await expect(native.page.locator(`[data-tab-frame][data-tab-id="${sleepingTab!.id}"]`).getByRole("button", { name: "Snoozed", exact: true })).toBeVisible();
-      await native.page.getByRole("link", { name: /^Inbox(?:\s+\d+)?$/ }).click({ modifiers: [process.platform === "darwin" ? "Meta" : "Control"] });
-      await expect.poll(async () => (await observeNativeTabs(native, fixture)).tabs.length).toBe(2);
-      const secondTabs = await observeNativeTabs(native, fixture);
-      const firstMain = secondTabs.tabs.find((tab) => viewOf(tab.url) === "inbox"); expect(firstMain).toBeDefined();
-      await native.page.locator(`[data-tab-frame][data-tab-id="${firstMain!.id}"]`).getByRole("button", { name: "Inbox", exact: true }).click();
-      await mainList(native).getByRole("button", { name: /^Archived\s*1$/ }).click();
+      const tabId = sleepingTabs.active;
+      const tab = native.page.locator(`[data-tab-frame][data-tab-id="${tabId}"]`).getByRole("button", { name: "Inbox", exact: true });
+      const path = (inboxFilter: "all" | "snoozed" | "archived") => inboxPath({ source: "workspace", workspaceId: fixture.workspace.id, inboxFilter });
+      const history = [path("all"), path("snoozed")];
+      const expectInboxHistory = async () => {
+        await expect(tab).toBeVisible();
+        await expect.poll(() => observeNativeTabs(native, fixture)).toEqual({ active: tabId, tabs: [
+          { id: tabId, url: history.at(-1), history: { stack: history, index: history.length - 1 } },
+        ] });
+      };
+      await expectInboxHistory();
+      await filterButton(native, "Archived").click();
       await expect(inboxRow(native.page, archived.issue)).toHaveCount(1);
-      const archiveTabs = await observeNativeTabs(native, fixture);
-      expect(archiveTabs.tabs.find((tab) => tab.id === firstMain!.id)).toMatchObject({ url: `/${fixture.workspace.slug}/inbox?view=archived` });
-      await native.page.getByRole("link", { name: /^Inbox(?:\s+\d+)?$/ }).click({ modifiers: [process.platform === "darwin" ? "Meta" : "Control"] });
-      await expect.poll(async () => (await observeNativeTabs(native, fixture)).tabs.length).toBe(3);
-      const allTabs = await observeNativeTabs(native, fixture);
-      expect(allTabs.tabs.map((tab) => viewOf(tab.url)).sort()).toEqual(["archived", "inbox", "snoozed"]);
-      const tabIds = await tabFrames.evaluateAll((frames) => frames.map((frame) => frame.getAttribute("data-tab-id")));
-      expect(new Set(tabIds).size).toBe(3);
-      expect([...tabIds].sort()).toEqual(allTabs.tabs.map((tab) => tab.id).sort());
-      const mainTab = allTabs.tabs.find((tab) => viewOf(tab.url) === "inbox")!;
-      await native.page.locator(`[data-tab-frame][data-tab-id="${mainTab.id}"]`).getByRole("button", { name: "Inbox", exact: true }).click();
+      await expect(inboxRow(native.page, group.issue)).toHaveCount(0);
+      history.push(path("archived"));
+      await expectInboxHistory();
+      await filterButton(native, "All").click();
       await expect(snoozedEntry(native)).toHaveAccessibleName("Snoozed 1");
-      await native.page.getByRole("link", { name: /^Inbox(?:\s+\d+)?$/ }).click({ modifiers: [process.platform === "darwin" ? "Meta" : "Control"] });
-      expect((await observeNativeTabs(native, fixture)).tabs).toEqual(allTabs.tabs);
-      await native.page.locator(`[data-tab-frame][data-tab-id="${sleepingTab!.id}"]`).getByRole("button", { name: "Snoozed", exact: true }).click();
+      await expect(inboxRow(native.page, group.issue)).toHaveCount(0);
+      await expect(inboxRow(native.page, archived.issue)).toHaveCount(0);
+      history.push(path("all"));
+      await expectInboxHistory();
+      await filterButton(native, "All").click();
+      await expectInboxHistory();
+      await snoozedEntry(native).click();
       await expect(inboxRow(native.page, group.issue)).toHaveCount(1);
+      await expect(inboxRow(native.page, archived.issue)).toHaveCount(0);
+      history.push(path("snoozed"));
+      await expectInboxHistory();
       await native.traffic.settle();
       await native.page.reload({ waitUntil: "domcontentloaded" }); await expect(inboxRow(native.page, group.issue)).toHaveCount(1);
-      const reloadedTabs = await observeNativeTabs(native, fixture);
-      expect(reloadedTabs.tabs).toEqual(allTabs.tabs);
-      await expect(native.page.locator(`[data-tab-frame][data-tab-id="${sleepingTab!.id}"]`).getByRole("button", { name: "Snoozed", exact: true })).toBeVisible();
+      await expectInboxHistory();
       await setSnoozeTheme(native, evidence, "dark");
       await native.capture("en-wide-dark-snoozed-tabs");
       await remindNow(native, fixture, group.issue, group.notices[0]!.id);
       await expect(inboxRow(web.page, group.issue)).toHaveCount(1);
       expect((await listSnoozeNotices(fixture, "inbox")).filter((item) => item.issue_id === group.issue.id).every((item) => !item.read)).toBe(true);
-      await snoozedEntry(native).click();
+      await filterButton(native, "All").click();
       await chooseSnoozePreset(native, fixture, group.issue, group.notices[0]!.id);
       await snoozedEntry(native).click();
       const window = await native.native!.app.browserWindow(native.page);
@@ -439,8 +446,9 @@ test.describe("Inbox snooze on owned production clients", () => {
       await native.capture("zh-narrow-light-native-custom");
       await snoozePicker(native.page).getByRole("button", { name: "取消", exact: true }).click();
       await native.capture("zh-narrow-light-native-snoozed");
-      evidence.record("native_shared_journey_and_tab_identities_confirmed", { issue_id: group.issue.id, original_notification_id: group.notices[0]!.id,
-        first_revision: receipt.revision, tab_ids: tabIds, independent_views: ["inbox", "snoozed", "archived"], real_native_compositor: true,
+      evidence.record("native_shared_journey_and_account_tab_history_confirmed", { issue_id: group.issue.id, original_notification_id: group.notices[0]!.id,
+        first_revision: receipt.revision, account_tab_id: tabId, history, filter_views: ["all", "snoozed", "archived"],
+        real_native_compositor: true,
         renderer_origin: allocation.rendererUrl, provider_execution: false, web_peer_updated_without_reload: true });
     } finally { await closeSnoozeJourney(fixture, sessions); }
   });

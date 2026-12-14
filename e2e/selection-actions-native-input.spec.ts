@@ -6,7 +6,7 @@ import { expect, type Page, type Request } from "@playwright/test";
 import { createAgent, SimulatedDaemon, type Actor } from "./fixtures/core-journeys";
 import { test } from "./fixtures/project-p1-desktop";
 import { p1DB } from "./fixtures/project-p1";
-import { selectExcerpt } from "./fixtures/selection-actions";
+import { expectSelectionFinished, selectExcerpt } from "./fixtures/selection-actions";
 import { openSidebarNavigation } from "./fixtures/sidebar-navigation";
 
 interface Issue {
@@ -271,7 +271,7 @@ test("native selection copy stays intact and quote navigates to an existing chat
     const quote = page.getByRole("dialog", { name: "Quote in chat", exact: true });
     await quote.getByLabel("Choose conversation", { exact: true }).selectOption(existing.id);
     await recordDraftEvidence(page, "Quote target selected before handoff");
-    await quote.getByRole("button", { name: "Add to draft", exact: true }).click();
+    await quote.getByRole("button", { name: "Quote and open chat", exact: true }).click();
 
     await expect(page.getByRole("heading", { name: "AI Chat", exact: true })).toBeVisible();
     await expect.poll(() => activeDesktopRoute(page)).toMatch(new RegExp(`/chat\\?session=${existing.id}$`));
@@ -283,7 +283,7 @@ test("native selection copy stays intact and quote navigates to an existing chat
     await expect(page.locator("#floating-chat-window")).toHaveCount(0);
     await expect(page.locator('[data-slot="chat-input-surface"]:visible').getByRole("button", { name: "Send", exact: true })).toBeEnabled();
     await expect(page.locator("[data-chat-launcher]")).toHaveCount(0);
-    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await expectSelectionFinished(page, quote);
     const settings = await openPreferences(page);
     await expect(settings).not.toBeChecked();
     evidenceBeforeReload = await page.evaluate(() => (window as EvidenceWindow).selectionNativeDraftEvidence?.entries ?? []);

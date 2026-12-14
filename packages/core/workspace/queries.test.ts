@@ -4,7 +4,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { ApiClient, setApiInstance } from "../api";
 import { getCurrentSlug, getCurrentWsId, setCurrentWorkspace } from "../platform/workspace-storage";
 import type { Agent, Workspace } from "../types";
-import { agentListOptions, squadListOptions, workspaceBySlugOptions } from "./queries";
+import { agentDetailOptions, agentListOptions, squadListOptions, workspaceBySlugOptions } from "./queries";
 
 function makeWorkspace(slug: string): Workspace {
   return {
@@ -96,6 +96,20 @@ describe("cross-workspace discovery transport", () => {
     setApiInstance(new ApiClient("https://server.example"));
     return queryClient;
   }
+
+  it.each([null, "source-a"])("scopes inbox agent details to the notification workspace with ambient %s", async (slug) => {
+    setCurrentWorkspace(slug, slug ? "source-a-id" : null);
+    const fetcher = vi.fn().mockResolvedValue(new Response("{}", { status: 403 }));
+    vi.stubGlobal("fetch", fetcher);
+    await expect(client().fetchQuery(agentDetailOptions(targetId, "agent-1"))).rejects.toMatchObject({ status: 403 });
+    expect(fetcher).toHaveBeenCalledOnce();
+    const [url, init] = fetcher.mock.calls[0]!;
+    expect(new URL(url).pathname).toBe("/api/agents/agent-1");
+    expect(new Headers(init.headers).get("X-Workspace-ID")).toBe(targetId);
+    expect(new Headers(init.headers).get("X-Workspace-Slug")).toBe("");
+    expect(getCurrentSlug()).toBe(slug);
+    expect(getCurrentWsId()).toBe(slug ? "source-a-id" : null);
+  });
 
   it.each(catalogs)("loads cold $name in target B with ambient A or no ambient workspace", async ({ name, options }) => {
     for (const ambientSlug of ["source-a", null]) {

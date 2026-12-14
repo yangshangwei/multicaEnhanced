@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { ApiClient, setApiInstance } from "@multica/core/api";
 import { EMPTY_USER } from "@multica/core/api/schemas";
@@ -58,6 +58,8 @@ function PrivateContent({ children }: { children: ReactNode }) {
 }
 
 describe("Web account sidebar layout", () => {
+  afterEach(() => vi.restoreAllMocks());
+
   it("mounts shared navigation and its compact trigger after clearing the workspace mirror", () => {
     render(<AccountLayout><PrivateContent>Account content</PrivateContent></AccountLayout>);
     expect(screen.getByRole("complementary", { name: "Application navigation" })).toBeInTheDocument();
@@ -78,12 +80,13 @@ describe("Web account sidebar layout", () => {
     expect(screen.getByRole("button", { name: "Toggle sidebar" })).toBeInTheDocument();
   });
 
-  it("relies on the shared rail toggle on large screens and reserves the content opener for compact layouts", () => {
+  it.each([1100, 851, 390])("reserves the content opener for compact layouts at %ipx", (width) => {
+    vi.spyOn(window, "innerWidth", "get").mockReturnValue(width);
     render(<AccountLayout><PrivateContent>Account content</PrivateContent></AccountLayout>);
     const sidebar = screen.getByRole("complementary", { name: "Application navigation" });
     const compactTrigger = screen.getByRole("button", { name: "Toggle sidebar" });
 
-    expect(sidebar).toHaveAttribute("data-external-trigger", "true");
+    expect(sidebar).toHaveAttribute("data-external-trigger", String(width < 1024));
     expect(compactTrigger.parentElement).toHaveClass("lg:hidden");
     expect(compactTrigger.parentElement).not.toHaveClass("xl:hidden");
   });

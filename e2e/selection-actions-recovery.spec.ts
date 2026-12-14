@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { createAgent, SimulatedDaemon, type Actor } from "./fixtures/core-journeys";
 import { p1Authenticate, p1DB, p1Failure, p1Session } from "./fixtures/project-p1";
-import { selectExcerpt } from "./fixtures/selection-actions";
+import { closeCreatedIssue, expectSelectionFinished, selectExcerpt, selectIssueTarget } from "./fixtures/selection-actions";
 import { openNewIssue } from "./fixtures/sidebar-navigation";
 
 type Session = Awaited<ReturnType<typeof p1Session>>;
@@ -42,34 +42,7 @@ async function openCreation(page: Page) {
 async function discard(page: Page) {
   await creation(page).getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("button", { name: "Discard this action", exact: true }).click();
-}
-async function done(page: Page) {
-  await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).last().click();
-  await page.getByRole("button", { name: "Done", exact: true }).click();
-}
-
-/** Use geometry only for coordinates; the browser mouse creates the selection. */
-async function mouseSelect(page: Page, block: Locator, text: string) {
-  await block.scrollIntoViewIfNeeded();
-  const bounds = await block.evaluate((element, text) => {
-    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-    let node: Node | null;
-    while ((node = walker.nextNode())) {
-      const start = node.textContent?.indexOf(text) ?? -1;
-      if (start < 0) continue;
-      const first = document.createRange(); first.setStart(node, start); first.setEnd(node, start + 1);
-      const last = document.createRange(); last.setStart(node, start + text.length - 1); last.setEnd(node, start + text.length);
-      const a = first.getBoundingClientRect(), b = last.getBoundingClientRect();
-      return { from: { x: a.left + 0.3, y: a.top + a.height / 2 }, to: { x: b.right - 0.3, y: b.top + b.height / 2 } };
-    }
-    throw new Error("Pointer selection text missing");
-  }, text);
-  await page.mouse.move(bounds.from.x, bounds.from.y);
-  await page.mouse.down();
-  await page.mouse.move(bounds.to.x, bounds.to.y, { steps: 12 });
-  await page.mouse.up();
-  await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe(text);
-  await expect(toolbar(page)).toBeVisible();
+  await expectSelectionFinished(page, creation(page));
 }
 
 test("selection execution uses actual targets and reports admitted state accurately", async ({ page }, info) => {
@@ -81,7 +54,7 @@ test("selection execution uses actual targets and reports admitted state accurat
     const origin = await source(session);
     const target = await session.api.createIssue("Selection processing target", { status: "backlog", description: "Keep target description", assignee_type: "agent", assignee_id: agent.id }) as Issue;
     await openSource(page, session, origin);
-    await mouseSelect(page, sourceBlock(page), selected);
+    await selectExcerpt(page, sourceBlock(page), selected);
     await toolbar(page).getByRole("button", { name: "Create issue", exact: true }).click();
     const form = creation(page);
     await form.getByRole("textbox", { name: "Title", exact: true }).fill("Explicit selection execution");
@@ -102,7 +75,7 @@ test("selection execution uses actual targets and reports admitted state accurat
     await expect(page.getByRole("dialog").getByText("Running", { exact: true })).toHaveCount(0);
     const createdTask = await daemon.claim(); expect(createdTask?.issue_id).toBe(created.id);
     await daemon.start(createdTask!.id); await daemon.complete(createdTask!.id, "Selection execution completed by protocol fixture");
-    await done(page);
+    await closeCreatedIssue(page);
 
     const editor = sourceBlock(page).locator('[contenteditable="true"]');
     await editor.click();
@@ -114,10 +87,7 @@ test("selection execution uses actual targets and reports admitted state accurat
     await expect(toolbar(page).getByRole("button", { name: "Quote in chat", exact: true })).toBeFocused();
     await page.keyboard.press("End"); await page.keyboard.press("Enter");
     await page.getByRole("menuitem", { name: "Add to existing issue", exact: true }).click();
-    const picker = page.getByRole("dialog").filter({ has: page.getByPlaceholder("Search issues...") });
-    await picker.getByRole("combobox").fill(target.title);
-    await picker.getByRole("option").filter({ hasText: target.title }).click();
-    const append = page.getByRole("dialog", { name: "Add to existing issue", exact: true });
+    const append = await selectIssueTarget(page, target.title);
     const instructions = append.getByRole("textbox", { name: "Instructions", exact: true });
     await instructions.fill("Please process the selected evidence");
     // Durable receipts identify explicit targets; implicit assignee routing has
@@ -232,7 +202,7 @@ test("a committed create with a lost response retains its draft without resubmis
     await page.reload();
     await expect(page.getByText(unknown, { exact: true })).toBeVisible();
     await expect(page.getByRole("dialog").getByRole("button", { name: /Create only|Retry/ })).toHaveCount(0);
-    await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByRole("dialog", { name: "Create issue", exact: true }).getByLabel("Close", { exact: true }).click();
     await page.getByRole("button", { name: "Keep record and continue", exact: true }).click();
     await page.getByRole("button", { name: "Review unconfirmed result (1)", exact: true }).click();
     await expect(page.getByText(unknown, { exact: true })).toBeVisible();
@@ -258,10 +228,7 @@ test("a lost comment response can be reconciled after the source is deleted", as
     await selectExcerpt(page, sourceBlock(page), selected);
     await toolbar(page).getByRole("button", { name: "More", exact: true }).click();
     await page.getByRole("menuitem", { name: "Add to existing issue", exact: true }).click();
-    const picker = page.getByRole("dialog").filter({ has: page.getByPlaceholder("Search issues...") });
-    await picker.getByRole("combobox").fill(target.title);
-    await picker.getByRole("option").filter({ hasText: target.title }).click();
-    const append = page.getByRole("dialog", { name: "Add to existing issue", exact: true });
+    const append = await selectIssueTarget(page, target.title);
     await append.getByRole("textbox", { name: "Instructions", exact: true }).fill("Retain this note and recover its receipt");
     await page.route(`**/api/issues/${target.id}/comments`, async route => {
       if (route.request().method() !== "POST") { await route.continue(); return; }

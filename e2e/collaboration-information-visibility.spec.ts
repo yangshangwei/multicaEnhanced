@@ -10,7 +10,7 @@ import { CollaborationInformationExchangeSchema } from "../packages/core/collabo
 import { TestApiClient } from "./fixtures";
 import { authenticateCollaborationEditor } from "./fixtures/collaboration-editing";
 import { gapWorkflowObservations, selectWorkflowStatus } from "./fixtures/collaboration-human-workflow";
-import { notificationPath, notificationRow } from "./fixtures/collaboration-notifications";
+import { notificationGroup, notificationPath, notificationRow, openNotificationTarget } from "./fixtures/collaboration-notifications";
 import { openDesktop, nativeScreenshot } from "./fixtures/collaboration-native";
 
 /** Prove the fixture is confined before TestApiClient performs any writes. */
@@ -193,8 +193,11 @@ test(`${platform} information exchanges stay visible and notifications open thei
       if (request.method() === "POST" && new URL(request.url()).pathname.startsWith("/api/me/collaboration-notifications/")) notificationWrites.push(request.url());
     });
     await navigate(page, notificationPath("all"), native);
-    await expect(notificationRow(page, firstNotice.id)).toContainText(answer);
-    await notificationRow(page, firstNotice.id).getByRole("link", { name: issue.title, exact: true }).click();
+    const group = notificationGroup(page, firstNotice.id);
+    await expect(group).toHaveAttribute("data-notification-id", secondNotice.id);
+    await expect(group).toContainText(secondAnswer);
+    const firstPath = notificationPath("all", firstNotice.id, issue.id, `#information-${firstReturn}`);
+    await openNotificationTarget(page, firstNotice.id, firstPath);
     const oldPanel = page.locator(`section[data-information-thread="${firstRequest}"]`);
     await expect(oldPanel.locator(`[id="information-${firstReturn}"]`)).toContainText(answer);
     await expect(oldPanel).toContainText(question);
@@ -204,10 +207,14 @@ test(`${platform} information exchanges stay visible and notifications open thei
     await expect.poll(currentPath).toContain(`#information-${firstReturn}`);
     const draft = page.locator("#discussion textarea").first();
     await draft.fill("Retain this unsent discussion while reviewing both rounds.");
-    await notificationRow(page, secondNotice.id).getByRole("link", { name: issue.title, exact: true }).click();
+    await group.getByRole("link", { name: issue.title, exact: true }).click();
+    await expect(notificationRow(page, secondNotice.id)).toHaveAttribute("data-selected", "true");
+    await expect.poll(currentPath).toContain(`#information-${secondNotice.information_handoff_id}`);
     await expect(secondPanel).toContainText(secondAnswer);
     await expect(draft).toHaveValue("Retain this unsent discussion while reviewing both rounds.");
-    await notificationRow(page, firstNotice.id).getByRole("link", { name: issue.title, exact: true }).click();
+    const position = new URL(await currentPath(), "https://notification.invalid").searchParams.get("window");
+    expect(position).toBeTruthy();
+    await openNotificationTarget(page, firstNotice.id, notificationPath("all", firstNotice.id, issue.id, `#information-${firstReturn}`, position!));
     await expect(oldPanel).toBeFocused();
     expect(notificationWrites).toEqual([]);
     expect((await notices(developer)).items.find((item) => item.id === firstNotice.id)?.read_at).toBeNull();
@@ -226,7 +233,9 @@ test(`${platform} information exchanges stay visible and notifications open thei
       await window.evaluate((target) => { target.webContents.setZoomFactor(2); target.setContentSize(780, 1000); });
       await window.dispose();
     } else await page.setViewportSize({ width: 390, height: 900 });
-    await oldPanel.scrollIntoViewIfNeeded();
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(390);
+    await expect(oldPanel).toContainText(answer);
+    await expect(oldPanel).toContainText(question);
     await screenshot(page, info.outputPath("notification-narrow.png"), native, oldPanel);
     expect(errors).toEqual([]);
     await info.attach("exchange-identities", { body: JSON.stringify({ issue: issue.id, firstRequest, firstReturn, secondRequest, secondReturn: secondNotice.information_handoff_id,

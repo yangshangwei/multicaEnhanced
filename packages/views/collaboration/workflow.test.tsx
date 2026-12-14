@@ -714,7 +714,8 @@ it("keeps a failed removal confirmation and recovers only its original request",
   vi.stubGlobal("fetch", withHumanDeliveryContract(fetcher));
   renderWithI18n(<QueryClientProvider client={client}><CollaborationWorkflow scope={scope} issue={issue} /></QueryClientProvider>);
   const user = userEvent.setup();
-  await user.click(screen.getByRole("button", { name: "Participants" }));
+  const trigger = screen.getByRole("button", { name: "Participants" });
+  await user.click(trigger);
   await user.click(await screen.findByRole("button", { name: "Actions for Other participant" }));
   await user.click(await screen.findByRole("menuitem", { name: "Remove Other participant" }));
   await screen.findByRole("alertdialog", { name: "Remove Other participant?" });
@@ -726,6 +727,7 @@ it("keeps a failed removal confirmation and recovers only its original request",
   expect(draft?.payload).toMatchObject({ targetUserId: recipientId, expectedCollaborationRevision: issue.collaboration_revision });
   await user.click(within(confirmation).getByRole("button", { name: "Check original result" }));
   await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+  await waitFor(() => expect(trigger).toHaveFocus());
   expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
   expect(fetcher.mock.calls.some(([url, init]) => url.endsWith(`/operations/${draft!.requestId}`) && (!init?.method || init.method === "GET"))).toBe(true);
 });
