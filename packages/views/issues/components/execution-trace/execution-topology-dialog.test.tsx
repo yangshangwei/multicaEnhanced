@@ -131,8 +131,27 @@ vi.mock("../terminate-task-confirm-dialog", () => ({
 vi.mock("@multica/ui/components/ui/dialog", () => ({
   Dialog: ({ open, children }: { open: boolean; children: React.ReactNode }) =>
     open ? <div role="dialog">{children}</div> : null,
-  DialogContent: ({ children }: { children: React.ReactNode }) => (
-    <div>{children}</div>
+  DialogContent: ({
+    children,
+    showCloseButton,
+    showMaximizeButton,
+  }: {
+    children: React.ReactNode;
+    showCloseButton?: boolean;
+    showMaximizeButton?: boolean;
+  }) => (
+    <div
+      data-testid="topology-dialog-content"
+      data-show-close-button={String(showCloseButton ?? true)}
+      data-show-maximize-button={String(showMaximizeButton ?? true)}
+    >
+      {children}
+    </div>
+  ),
+  DialogMaximize: () => (
+    <button type="button" data-slot="popup-maximize" aria-label="Maximize">
+      Maximize
+    </button>
   ),
   DialogTitle: ({ children }: { children: React.ReactNode }) => (
     <h2>{children}</h2>
@@ -363,5 +382,28 @@ describe("ExecutionTopologyDialog", () => {
     expect(
       (await screen.findAllByText(/MUL-99 · Unrelated hotfix/)).length,
     ).toBeGreaterThan(0);
+  });
+
+  it("renders maximize and close controls inline in the custom header instead of overlapping built-in chrome", () => {
+    renderWithQuery(
+      <ExecutionTopologyDialog
+        open
+        onOpenChange={vi.fn()}
+        workspaceId="ws-1"
+        defaultScope="workspace"
+      />,
+    );
+
+    const content = screen.getByTestId("topology-dialog-content");
+    expect(content.getAttribute("data-show-close-button")).toBe("false");
+    expect(content.getAttribute("data-show-maximize-button")).toBe("false");
+
+    const maximizeBtn = screen.getByRole("button", { name: "Maximize" });
+    const closeBtn = screen.getByRole("button", { name: /Close topology/i });
+    expect(maximizeBtn.parentElement).toBe(closeBtn.parentElement);
+    expect(
+      maximizeBtn.compareDocumentPosition(closeBtn) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 });

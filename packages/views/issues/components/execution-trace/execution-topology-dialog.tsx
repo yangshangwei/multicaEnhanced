@@ -28,6 +28,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import {
   Dialog,
   DialogContent,
+  DialogMaximize,
   DialogTitle,
 } from "@multica/ui/components/ui/dialog";
 import { api } from "@multica/core/api";
@@ -484,10 +485,11 @@ export function ExecutionTopologyDialog({
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent
           showCloseButton={false}
+          showMaximizeButton={false}
           className="flex h-[86vh] w-[92vw] max-w-6xl flex-col gap-0 overflow-hidden p-0 sm:max-w-6xl"
         >
           {/* Top bar */}
-          <div className="flex items-center justify-between gap-3 border-b border-border bg-card px-5 py-3.5">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-5 py-3.5">
             <div className="flex min-w-0 items-center gap-3">
               <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-foreground text-background">
                 <Network className="size-4" />
@@ -573,15 +575,20 @@ export function ExecutionTopologyDialog({
                   : t(($) => $.execution_trace.topology_idle)}
               </span>
 
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                onClick={() => onOpenChange(false)}
-                aria-label={t(($) => $.execution_trace.topology_close)}
-              >
-                <X className="size-4" />
-              </Button>
+              <div className="flex items-center gap-1">
+                <DialogMaximize />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="max-sm:size-11 pointer-coarse:size-11"
+                  onClick={() => onOpenChange(false)}
+                  aria-label={t(($) => $.execution_trace.topology_close)}
+                  title={t(($) => $.execution_trace.topology_close)}
+                >
+                  <X className="size-4" />
+                </Button>
+              </div>
             </div>
           </div>
 
