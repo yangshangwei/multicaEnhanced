@@ -1,0 +1,221 @@
+import { describe, expect, it } from "vitest";
+import type {
+  Agent,
+  AgentRuntime,
+  AgentTask,
+  IssueExecutionSummary,
+} from "@multica/core/types";
+import {
+  buildExecutionTopology,
+  computeHighlightedTopology,
+  type TopologyIssueMeta,
+} from "./build-execution-topology";
+
+function makeTask(
+  overrides: Partial<AgentTask> & { id: string; agent_id: string; runtime_id: string },
+): AgentTask {
+  return {
+    issue_id: "issue-1",
+    status: "running",
+    priority: 0,
+    dispatched_at: "2026-12-15T08:00:00Z",
+    started_at: "2026-12-15T08:00:05Z",
+    completed_at: null,
+    result: null,
+    error: null,
+    created_at: "2026-12-15T08:00:00Z",
+    ...overrides,
+  };
+}
+
+function makeAgent(id: string, name: string, model = "gpt-6.2-sol"): Agent {
+  return {
+    id,
+    workspace_id: "ws-1",
+    runtime_id: "rt-1",
+    name,
+    description: "",
+    instructions: "",
+    avatar_url: null,
+    runtime_mode: "cloud",
+    runtime_config: {},
+    custom_args: [],
+    visibility: "workspace",
+    permission_mode: "public_to",
+    invocation_targets: [],
+    status: "working",
+    max_concurrent_tasks: 2,
+    model,
+    owner_id: "u-1",
+    skills: [],
+    created_at: "2026-12-15T00:00:00Z",
+    updated_at: "2026-12-15T00:00:00Z",
+    archived_at: null,
+    archived_by: null,
+  };
+}
+
+function makeRuntime(
+  id: string,
+  name: string,
+  customName: string | null,
+  mode: "cloud" | "local",
+): AgentRuntime {
+  return {
+    id,
+    workspace_id: "ws-1",
+    daemon_id: `d-${id}`,
+    name,
+    custom_name: customName,
+    runtime_mode: mode,
+    provider: "codex",
+    launch_header: "",
+    status: "online",
+    device_info: mode,
+    metadata: {},
+    owner_id: "u-1",
+    visibility: "public",
+    last_seen_at: "2026-12-15T08:05:00Z",
+    created_at: "2026-12-15T00:00:00Z",
+    updated_at: "2026-12-15T00:00:00Z",
+  };
+}
+
+describe("buildExecutionTopology & computeHighlightedTopology", () => {
+  it("groups parent + child tasks into 3 columns and uses custom runtime display names", () => {
+    const nowMs = Date.parse("2026-12-15T08:06:00Z");
+    const parent: TopologyIssueMeta = {
+      id: "issue-parent",
+      identifier: "MUL-428",
+      title: "Backend Agent Quota & Workspace Contract",
+    };
+    const child: TopologyIssueMeta = {
+      id: "issue-child",
+      identifier: "MUL-429",
+      title: "Frontend Quota Modal",
+    };
+
+    const tasks: AgentTask[] = [
+      makeTask({
+        id: "t-parent",
+        issue_id: "issue-parent",
+        agent_id: "a-codex",
+        runtime_id: "rt-cloud",
+        branch_name: "feat/quota",
+        attribution: {
+          source: "direct_human",
+          precise: true,
+          initiator: { id: "u-artisan", name: "Artisan" },
+        },
+      }),
+      makeTask({
+        id: "t-child",
+        issue_id: "issue-child",
+        agent_id: "a-claude",
+        runtime_id: "rt-local",
+        status: "waiting_local_directory",
+        branch_name: "feat/quota-ui",
+      }),
+    ];
+
+    const summaries: IssueExecutionSummary[] = [
+      {
+        issue_id: "issue-parent",
+        mode: "single",
+        status: "running",
+        attention: "none",
+        last_activity_at: "2026-12-15T08:02:00Z", // 4 min silent -> stalled
+        total_duration_ms: 360_000,
+        stage_index: 2,
+        stage_total: 4,
+        stage_kind: "verify",
+        current_action: "pnpm test",
+      },
+    ];
+
+    const graph = buildExecutionTopology({
+      scope: "issue",
+      tasks,
+      summaries,
+      agents: [
+        makeAgent("a-codex", "Codex", "gpt-6.2-sol"),
+        makeAgent("a-claude", "Claude", "claude-opus"),
+      ],
+      runtimes: [
+        makeRuntime("rt-cloud", "Codex (raw-cloud)", "Cloud Box 1", "cloud"),
+        makeRuntime("rt-local", "Claude (raw-mac)", "Artisan-MacBook-Pro", "local"),
+      ],
+      issuesById: new Map([
+        [parent.id, parent],
+        [child.id, child],
+      ]),
+      currentIssueId: "issue-parent",
+      parentIssue: parent,
+      nowMs,
+    });
+
+    expect(graph.origins).toHaveLength(2);
+    expect(graph.tasks).toHaveLength(2);
+    expect(graph.runtimes).toHaveLength(2);
+    expect(graph.activeTaskCount).toBe(2);
+
+    // Custom runtime display name is respected (never raw daemon name)
+    expect(graph.runtimes.map((r) => r.label)).toEqual([
+      "Cloud Box 1",
+      "Artisan-MacBook-Pro",
+    ]);
+    expect(graph.tasks[0]?.isCurrent).toBe(true);
+    expect(graph.tasks[0]?.isStalled).toBe(true);
+
+    // Selecting the local runtime highlights only the task contending on that machine
+    const rtHighlight = computeHighlightedTopology(graph, {
+      kind: "runtime",
+      id: "rt-local",
+    });
+    expect([...rtHighlight.taskIds]).toEqual(["t-child"]);
+    expect([...rtHighlight.runtimeIds]).toEqual(["rt-local"]);
+    expect([...rtHighlight.originIds]).toEqual(["origin:parent:issue-parent"]);
+    expect(rtHighlight.edgeIds.size).toBe(2);
+  });
+
+  it("highlights all tasks spawned from the same origin when selecting an origin node", () => {
+    const tasks: AgentTask[] = [
+      makeTask({
+        id: "t1",
+        issue_id: "i1",
+        agent_id: "a1",
+        runtime_id: "rt1",
+        autopilot_run_id: "ap-1",
+      }),
+      makeTask({
+        id: "t2",
+        issue_id: "i2",
+        agent_id: "a2",
+        runtime_id: "rt2",
+        autopilot_run_id: "ap-2",
+      }),
+    ];
+
+    const graph = buildExecutionTopology({
+      scope: "workspace",
+      tasks,
+      summaries: [],
+      agents: [makeAgent("a1", "Codex"), makeAgent("a2", "Claude")],
+      runtimes: [
+        makeRuntime("rt1", "Raw 1", "Cloud 1", "cloud"),
+        makeRuntime("rt2", "Raw 2", "Cloud 2", "cloud"),
+      ],
+      issuesById: new Map(),
+    });
+
+    expect(graph.origins).toHaveLength(1);
+    expect(graph.origins[0]?.routeCount).toBe(2);
+    const hl = computeHighlightedTopology(graph, {
+      kind: "origin",
+      id: graph.origins[0]!.id,
+    });
+    expect(hl.taskIds.size).toBe(2);
+    expect(hl.runtimeIds.size).toBe(2);
+    expect(hl.edgeIds.size).toBe(4);
+  });
+});

@@ -29,11 +29,13 @@ import { propertyKeys } from "../properties/queries";
 import { issueStatusKeys } from "../issue-statuses/queries";
 import {
   agentTaskSnapshotKeys,
+  issueExecutionSummaryKeys,
   workspaceWorkingAgentsKeys,
   agentActivityKeys,
   agentRunCountsKeys,
   agentTasksKeys,
 } from "../agents/queries";
+import type { IssueExecutionSummary } from "../types/agent";
 import { githubKeys } from "../github/queries";
 import { larkKeys } from "../lark/queries";
 import { slackKeys } from "../slack/queries";
@@ -700,6 +702,7 @@ function invalidateWorkspaceScopedQueries(qc: QueryClient): void {
     qc.invalidateQueries({ queryKey: runtimeKeys.all(wsId) });
     qc.invalidateQueries({ queryKey: autopilotKeys.all(wsId) });
     qc.invalidateQueries({ queryKey: agentTaskSnapshotKeys.all(wsId) });
+    qc.invalidateQueries({ queryKey: issueExecutionSummaryKeys.all(wsId) });
     qc.invalidateQueries({ queryKey: workspaceWorkingAgentsKeys.all(wsId) });
     qc.invalidateQueries({ queryKey: agentActivityKeys.all(wsId) });
     qc.invalidateQueries({ queryKey: agentRunCountsKeys.all(wsId) });
@@ -932,6 +935,7 @@ export function useRealtimeSync(
         const wsId = getCurrentWsId();
         if (!wsId) return;
         qc.invalidateQueries({ queryKey: agentTaskSnapshotKeys.list(wsId) });
+        qc.invalidateQueries({ queryKey: issueExecutionSummaryKeys.list(wsId) });
         qc.invalidateQueries({ queryKey: workspaceWorkingAgentsKeys.all(wsId) });
         // The Table working-agent shortcut derives an assignee set from the
         // projection above. Refresh its server-owned graph alongside that set
@@ -1480,8 +1484,78 @@ export function useRealtimeSync(
       taskMessageBatches.clear();
     };
 
+    const patchExecutionSummaryFromMessage = (payload: TaskMessagePayload) => {
+      const wsId = getCurrentWsId();
+      if (!wsId || !payload.issue_id) return;
+      const key = issueExecutionSummaryKeys.list(wsId);
+      const current = qc.getQueryData<IssueExecutionSummary[]>(key);
+      if (!current || current.length === 0) return;
+      const idx = current.findIndex((entry) => entry.issue_id === payload.issue_id);
+      if (idx === -1) return;
+      const target = current[idx]!;
+      if (target.status !== "running") return;
+
+      const nowIso = payload.created_at || new Date().toISOString();
+      let nextStageIndex = target.stage_index;
+      let nextStageKind = target.stage_kind;
+      let nextAction = target.current_action;
+
+      if (payload.type === "tool_use") {
+        const tool = (payload.tool ?? "").toLowerCase();
+        const input = payload.input;
+        if (typeof input?.command === "string" || /\b(bash|shell|exec|terminal|run_command)\b/.test(tool)) {
+          if (nextStageIndex < 2) {
+            nextStageIndex = 2;
+            nextStageKind = "verify";
+          }
+          if (typeof input?.command === "string" && input.command.trim()) {
+            const cleaned = input.command.replace(/\s+/g, " ").trim();
+            nextAction = cleaned.length > 56 ? `${cleaned.slice(0, 55)}…` : cleaned;
+          }
+        } else if (
+          typeof input?.old_string === "string" ||
+          typeof input?.content === "string" ||
+          input?.changes !== undefined ||
+          /\b(write|edit|patch|replace|create_file|apply_patch)\b/.test(tool)
+        ) {
+          if (nextStageIndex < 1) {
+            nextStageIndex = 1;
+            nextStageKind = "implement";
+          }
+          const fp = typeof input?.file_path === "string" ? input.file_path : typeof input?.path === "string" ? input.path : "";
+          if (fp) {
+            const parts = fp.replaceAll("\\", "/").split("/").filter(Boolean);
+            const shortFp = parts.slice(-2).join("/");
+            nextAction = payload.tool ? `${payload.tool} ${shortFp}` : shortFp;
+          }
+        }
+      }
+
+      // Skip redundant cache writes for text/thinking token chunks within 5s.
+      const prevMs = target.last_activity_at ? Date.parse(target.last_activity_at) : 0;
+      const nextMs = Date.parse(nowIso);
+      const changedMeta =
+        nextStageIndex !== target.stage_index ||
+        nextStageKind !== target.stage_kind ||
+        nextAction !== target.current_action;
+      if (!changedMeta && Number.isFinite(prevMs) && Number.isFinite(nextMs) && nextMs - prevMs < 5_000) {
+        return;
+      }
+
+      const nextList = current.slice();
+      nextList[idx] = {
+        ...target,
+        last_activity_at: nowIso,
+        stage_index: nextStageIndex,
+        stage_kind: nextStageKind,
+        current_action: nextAction,
+      };
+      qc.setQueryData(key, nextList);
+    };
+
     const unsubTaskMessage = ws.on("task:message", (p) => {
       const payload = p as TaskMessagePayload;
+      patchExecutionSummaryFromMessage(payload);
       // Cheap Map lookup, and it runs before anything allocates — this is the
       // hot path for every run in the workspace, not just the visible ones.
       if (!isTaskMessageTimelineHeld(qc, payload.task_id)) return;

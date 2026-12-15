@@ -25,6 +25,7 @@ import { IssueActionsContextMenu } from "../actions";
 import { LabelChip } from "../../labels/label-chip";
 import { CustomStatusChip } from "./custom-status-chip";
 import { IssueAgentActivityIndicator } from "./issue-agent-activity-indicator";
+import { IssueMicroProgress } from "./execution-trace";
 import { useIssueSurfaceSelection } from "../surface/selection-context";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { useT } from "../../i18n";
@@ -113,7 +114,11 @@ function ListRowContent({
           <span className="w-16 shrink-0 text-caption text-muted-foreground">
             {issue.identifier}
           </span>
-          <IssueAgentActivityIndicator issueId={issue.id} />
+          <IssueMicroProgress
+            issueId={issue.id}
+            variant="list"
+            fallback={<IssueAgentActivityIndicator issueId={issue.id} />}
+          />
 
           <span className="flex min-w-0 flex-1 items-center gap-1.5">
             <span className="truncate">{issue.title}</span>

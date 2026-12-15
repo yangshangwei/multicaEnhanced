@@ -46,6 +46,8 @@ interface TranscriptButtonProps {
    * surface autopilot webhook payloads inline with the run history.
    */
   headerSlot?: React.ReactNode;
+  /** Optional step seq to focus when the transcript opens. */
+  initialSeq?: number | null;
 }
 
 /**
@@ -73,6 +75,7 @@ export function TranscriptButton({
   open: controlledOpen,
   onOpenChange: controlledOnOpenChange,
   headerSlot,
+  initialSeq,
 }: TranscriptButtonProps) {
   const workspaceId = useOptionalWorkspaceId();
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
@@ -180,6 +183,7 @@ export function TranscriptButton({
             isLive={isLive}
             onOpenChange={setOpen}
             headerSlot={headerSlot}
+            initialSeq={initialSeq}
           />
         ) : (
           <AgentTranscriptDialog
@@ -191,6 +195,7 @@ export function TranscriptButton({
             agentName={agentName}
             isLive={isLive}
             headerSlot={headerSlot}
+            initialSeq={initialSeq}
           />
         ))}
     </>
@@ -203,6 +208,7 @@ interface LiveTranscriptDialogProps {
   isLive: boolean;
   onOpenChange: (open: boolean) => void;
   headerSlot?: React.ReactNode;
+  initialSeq?: number | null;
 }
 
 /**
@@ -222,6 +228,7 @@ function LiveTranscriptDialog({
   isLive,
   onOpenChange,
   headerSlot,
+  initialSeq,
 }: LiveTranscriptDialogProps) {
   const workspaceId = useOptionalWorkspaceId();
   const queryClient = useQueryClient();
@@ -274,6 +281,7 @@ function LiveTranscriptDialog({
       agentName={agentName}
       isLive={isLive}
       headerSlot={headerSlot}
+      initialSeq={initialSeq}
     />
   );
 }

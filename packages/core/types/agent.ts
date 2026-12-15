@@ -247,6 +247,66 @@ export type WorkspaceWorkingAgentMineRelation =
   | "involved"
   | "any";
 
+export type IssueExecutionSummaryRoleStatus =
+  | "done"
+  | "skipped"
+  | "active"
+  | "needs_retest"
+  | "returned"
+  | "failed"
+  | "upcoming"
+  | (string & {});
+
+export interface IssueExecutionSummaryRole {
+  agent_id: string;
+  role_label: string;
+  status: IssueExecutionSummaryRoleStatus;
+  duration_ms: number;
+}
+
+export type IssueExecutionSummaryAttention =
+  | "none"
+  | "rework"
+  | "rework_limit"
+  | "failed"
+  | "waiting_directory"
+  | (string & {});
+
+export type IssueExecutionSummaryStageKind =
+  | "explore"
+  | "implement"
+  | "verify"
+  | "deliver"
+  | (string & {});
+
+/**
+ * Compact per-issue live progress projection served by
+ * GET /api/issue-execution-summaries for board cards and issue list rows.
+ */
+export interface IssueExecutionSummary {
+  issue_id: string;
+  mode: "single" | "squad" | (string & {});
+  status: AgentTask["status"] | (string & {});
+  attention: IssueExecutionSummaryAttention;
+  started_at?: string;
+  last_activity_at?: string;
+  total_duration_ms: number;
+  active_agent_id?: string;
+  active_agent_name?: string;
+  active_role_label?: string;
+  stage_index: number;
+  stage_total: number;
+  stage_kind?: IssueExecutionSummaryStageKind;
+  current_action?: string;
+  squad_id?: string;
+  squad_name?: string;
+  squad_template_key?: string;
+  is_custom_order?: boolean;
+  rework_count?: number;
+  active_round?: number;
+  roles?: IssueExecutionSummaryRole[];
+}
+
 /**
  * A departed-member-safe user ref resolved from the global user table. `name` /
  * `email` / `avatar_url` are absent until the server hydrates them (present on

@@ -126,6 +126,8 @@ interface AgentTranscriptDialogProps {
    */
   headerSlot?: React.ReactNode;
   readState?: React.ReactNode;
+  /** Optional step seq to select and scroll into view once items load. */
+  initialSeq?: number | null;
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -309,6 +311,7 @@ export function AgentTranscriptDialog({
   isLive = false,
   headerSlot,
   readState,
+  initialSeq = null,
 }: AgentTranscriptDialogProps) {
   const workspaceId = useOptionalWorkspaceId();
   const { t } = useT("agents");
@@ -635,6 +638,33 @@ export function AgentTranscriptDialog({
     },
     [displayRows, followCtl],
   );
+
+  // One-shot jump when opened from a step deep-link (e.g. live trace drill-down).
+  const appliedInitialSeqRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!open || initialSeq === null) {
+      appliedInitialSeqRef.current = null;
+      return;
+    }
+    const key = `${task.id}:${initialSeq}`;
+    if (appliedInitialSeqRef.current === key) return;
+    const match = steps.find((step) => step.seq === initialSeq);
+    if (!match) return;
+    appliedInitialSeqRef.current = key;
+    const enclosingGroup = displayRows.find(
+      (row) => isGroupRow(row) && row.steps.some((step) => step.seq === initialSeq),
+    );
+    if (enclosingGroup && isGroupRow(enclosingGroup)) {
+      setExpandedGroups((prev) => {
+        if (prev.has(enclosingGroup.seq)) return prev;
+        const next = new Set(prev);
+        next.add(enclosingGroup.seq);
+        return next;
+      });
+    }
+    setSelectedSeq(initialSeq);
+    requestAnimationFrame(() => scrollToStep(initialSeq));
+  }, [open, initialSeq, task.id, steps, displayRows, scrollToStep]);
 
   // Clicking the timeline lands on the first step at or after that offset.
   const handleSeek = useCallback(

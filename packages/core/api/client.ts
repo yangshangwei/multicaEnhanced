@@ -152,6 +152,7 @@ import type {
   WorkspaceWorkingAgent,
   WorkspaceWorkingAgentMineRelation,
   WorkspaceWorkingAgentType,
+  IssueExecutionSummary,
   AgentRuntime,
   RuntimeProfile,
   CreateRuntimeProfileRequest,
@@ -381,6 +382,7 @@ import { type Logger, noopLogger } from "../logger";
 import { createRequestId, createSafeId } from "../utils";
 import { getCurrentSlug, getCurrentWsId } from "../platform/workspace-storage";
 import { parseWithFallback } from "./schema";
+import { parseIssueExecutionSummaries } from "./execution-summary-schema";
 import {
   getAIAssistPlatformAdapter,
   type AIAssistServerPolicyResponse,
@@ -5241,6 +5243,23 @@ export class ApiClient {
   // active workspace slug when this endpoint is used on a workspace route.
   async getAgentTaskSnapshot(options?: { workspaceId?: string; signal?: AbortSignal }): Promise<AgentTask[]> {
     return this.fetch(`/api/agent-task-snapshot`, workspaceRequestInit(options));
+  }
+
+  /**
+   * Compact per-issue live progress projection for board cards and list rows.
+   * Gracefully degrades to an empty list when talking to older servers that
+   * predate this endpoint.
+   */
+  async getIssueExecutionSummaries(options?: { workspaceId?: string; signal?: AbortSignal }): Promise<IssueExecutionSummary[]> {
+    try {
+      const raw = await this.fetch<unknown>(`/api/issue-execution-summaries`, workspaceRequestInit(options));
+      return parseIssueExecutionSummaries(raw);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) {
+        return [];
+      }
+      throw error;
+    }
   }
 
   // Independent workspace-level projection. Unlike the task snapshot, this

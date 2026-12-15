@@ -30,6 +30,10 @@ import type { ChildProgress } from "./list-row";
 import { IssueActionsContextMenu } from "../actions";
 import { LabelChip } from "../../labels/label-chip";
 import { IssueAgentActivityIndicator } from "./issue-agent-activity-indicator";
+import {
+  IssueMicroProgress,
+  useHasIssueExecutionSummary,
+} from "./execution-trace";
 import { IssueReminderBadge } from "./issue-reminder-badge";
 import { CustomStatusChip, useIsCustomStatus } from "./custom-status-chip";
 import { useIssueSurfaceActionsOptional } from "../surface/actions-context";
@@ -175,6 +179,7 @@ export const BoardCardContent = memo(function BoardCardContent({
 
   const showMetaRow = showAssigneeSection || showStartDate || showDueDate || showChildProgress;
   const showRightMeta = !!showStartDate || !!showDueDate || !!showChildProgress || showUpdatedHint;
+  const hasExecutionSummary = useHasIssueExecutionSummary(issue.id);
 
   return (
     <div className="rounded-lg border-[0.5px] border-surface-border bg-surface py-3 px-2.5 shadow-[var(--surface-shadow)] transition-colors group-hover/card:border-foreground/15 group-hover/card:bg-surface-hover group-data-[popup-open]/card:border-foreground/15 group-data-[popup-open]/card:bg-surface-hover">
@@ -186,7 +191,7 @@ export const BoardCardContent = memo(function BoardCardContent({
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           <IssueReminderBadge issueId={issue.id} />
-          <IssueAgentActivityIndicator issueId={issue.id} />
+          {!hasExecutionSummary && <IssueAgentActivityIndicator issueId={issue.id} />}
         </div>
       </div>
 
@@ -322,6 +327,8 @@ export const BoardCardContent = memo(function BoardCardContent({
           )}
         </div>
       )}
+
+      <IssueMicroProgress issueId={issue.id} variant="board" />
     </div>
   );
 });

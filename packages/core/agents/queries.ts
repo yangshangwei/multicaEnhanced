@@ -10,6 +10,11 @@ export const agentTaskSnapshotKeys = {
   list: (wsId: string) => [...agentTaskSnapshotKeys.all(wsId), "list"] as const,
 };
 
+export const issueExecutionSummaryKeys = {
+  all: (wsId: string) => ["workspaces", wsId, "issue-execution-summaries"] as const,
+  list: (wsId: string) => [...issueExecutionSummaryKeys.all(wsId), "list"] as const,
+};
+
 export const workspaceWorkingAgentsKeys = {
   all: (wsId: string) => ["workspaces", wsId, "working-agents"] as const,
   list: (
@@ -58,6 +63,23 @@ export function agentTaskSnapshotOptions(wsId: string) {
   return queryOptions({
     queryKey: agentTaskSnapshotKeys.list(wsId),
     queryFn: ({ signal }) => api.getAgentTaskSnapshot({ workspaceId: wsId, signal }),
+    staleTime: 30 * 1000,
+    gcTime: 5 * 60 * 1000,
+    refetchOnWindowFocus: true,
+  });
+}
+
+/**
+ * Workspace-wide compact execution progress summaries for board cards and list
+ * rows. Consumers narrow to a single issue via `select` so updates only
+ * re-render the affected card/row.
+ */
+export function issueExecutionSummariesOptions(wsId: string) {
+  return queryOptions({
+    queryKey: issueExecutionSummaryKeys.list(wsId),
+    queryFn: ({ signal }) =>
+      api.getIssueExecutionSummaries({ workspaceId: wsId, signal }),
+    enabled: !!wsId,
     staleTime: 30 * 1000,
     gcTime: 5 * 60 * 1000,
     refetchOnWindowFocus: true,

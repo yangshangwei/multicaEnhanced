@@ -2,6 +2,7 @@
 
 import { memo } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { ArrowUpRight, Network } from "lucide-react";
 import {
   HoverCard,
   HoverCardTrigger,
@@ -16,6 +17,8 @@ import { useT } from "../../i18n";
 interface SubIssuesAgentWorkingChipProps {
   /** Parent issue whose direct children this chip aggregates over. */
   parentIssueId: string;
+  /** Optional handler to open the issue/sub-issues execution topology canvas. */
+  onOpenTopology?: () => void;
 }
 
 /**
@@ -39,6 +42,7 @@ interface SubIssuesAgentWorkingChipProps {
 export const SubIssuesAgentWorkingChip = memo(
   function SubIssuesAgentWorkingChip({
     parentIssueId,
+    onOpenTopology,
   }: SubIssuesAgentWorkingChipProps) {
     const { t } = useT("issues");
     const wsId = useWorkspaceId();
@@ -69,6 +73,21 @@ export const SubIssuesAgentWorkingChip = memo(
         </HoverCardTrigger>
         <HoverCardContent align="start" className="w-72">
           <WorkingAgentsHoverContent agents={agents} />
+          {onOpenTopology && (
+            <div className="mt-2.5 border-t border-border pt-2">
+              <button
+                type="button"
+                onClick={onOpenTopology}
+                className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-caption font-medium text-info transition-colors hover:bg-info/10"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Network className="size-3.5" />
+                  {t(($) => $.execution_trace.topology_open_subissues)}
+                </span>
+                <ArrowUpRight className="size-3.5" />
+              </button>
+            </div>
+          )}
         </HoverCardContent>
       </HoverCard>
     );

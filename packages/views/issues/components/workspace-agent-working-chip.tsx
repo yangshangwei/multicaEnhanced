@@ -1,5 +1,6 @@
 "use client";
 
+import { ArrowUpRight, Network } from "lucide-react";
 import { ActorAvatar } from "@multica/ui/components/common/actor-avatar";
 import { Button } from "@multica/ui/components/ui/button";
 import {
@@ -18,6 +19,8 @@ interface WorkspaceAgentWorkingChipProps {
   /** Agents working inside the surface this header belongs to, already narrowed
    *  by its scope and every active filter. `undefined` = not resolved yet. */
   agents: readonly WorkingAgentSummary[] | undefined;
+  /** Optional handler to open the workspace-wide live execution topology canvas. */
+  onOpenTopology?: () => void;
 }
 
 /** What the projection says about activity in this surface. `unknown` is a
@@ -144,6 +147,7 @@ export function WorkspaceAgentWorkingChip({
   value,
   onToggle,
   agents,
+  onOpenTopology,
 }: WorkspaceAgentWorkingChipProps) {
   const { t } = useT("issues");
   const activity = chipActivity(agents);
@@ -181,6 +185,21 @@ export function WorkspaceAgentWorkingChip({
             hand the hover card a definite "nobody is working" for a state we
             have not resolved. */}
         <WorkingAgentsHoverContent agents={agents} />
+        {onOpenTopology && activity !== "unknown" && (
+          <div className="mt-2.5 border-t border-border pt-2">
+            <button
+              type="button"
+              onClick={onOpenTopology}
+              className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-caption font-medium text-info transition-colors hover:bg-info/10"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Network className="size-3.5" />
+                {t(($) => $.execution_trace.topology_open_global)}
+              </span>
+              <ArrowUpRight className="size-3.5" />
+            </button>
+          </div>
+        )}
       </HoverCardContent>
     </HoverCard>
   );

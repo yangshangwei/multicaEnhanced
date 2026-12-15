@@ -1,0 +1,1103 @@
+"use client";
+
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  AlertTriangle,
+  Bot,
+  Check,
+  Clock,
+  Cloud,
+  ExternalLink,
+  FolderGit2,
+  GitBranch,
+  Laptop,
+  Loader2,
+  MessageSquare,
+  Network,
+  Sparkles,
+  Square,
+  User,
+  Workflow,
+  X,
+  XCircle,
+} from "lucide-react";
+import { toast } from "sonner";
+import { cn } from "@multica/ui/lib/utils";
+import { Button } from "@multica/ui/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+} from "@multica/ui/components/ui/dialog";
+import { api } from "@multica/core/api";
+import {
+  agentTaskSnapshotOptions,
+  issueExecutionSummariesOptions,
+} from "@multica/core/agents/queries";
+import {
+  childIssuesOptions,
+  issueKeys,
+  issueListOptions,
+} from "@multica/core/issues/queries";
+import { useWorkspacePaths } from "@multica/core/paths";
+import { runtimeListOptions } from "@multica/core/runtimes/queries";
+import {
+  agentListOptions,
+  memberListOptions,
+} from "@multica/core/workspace/queries";
+import type { AgentTask, Issue } from "@multica/core/types";
+import { ActorAvatar } from "../../../common/actor-avatar";
+import { TranscriptButton } from "../../../common/task-transcript";
+import { AppLink } from "../../../navigation";
+import { useT } from "../../../i18n";
+import {
+  formatTokens,
+  formatUsd,
+  summarizeTaskUsage,
+} from "../../../runtimes/utils";
+import { TaskKnowledgePanel } from "../task-knowledge-panel";
+import { TerminateTaskConfirmDialog } from "../terminate-task-confirm-dialog";
+import {
+  buildExecutionTopology,
+  computeHighlightedTopology,
+  type TopologyIssueMeta,
+  type TopologyNodeSelection,
+  type TopologyOriginNode,
+  type TopologyRuntimeNode,
+  type TopologyScope,
+  type TopologyTaskNode,
+} from "./build-execution-topology";
+
+interface ExecutionTopologyDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  workspaceId: string;
+  defaultScope: TopologyScope;
+  /** Optional anchor issue when opened from issue detail or sub-issues header. */
+  issue?: TopologyIssueMeta | null;
+  /** Optional pre-loaded tasks for the anchor issue. */
+  issueTasks?: readonly AgentTask[];
+  /** Optional pre-loaded child issues of the anchor issue. */
+  childIssues?: readonly Issue[];
+}
+
+interface ComputedCurve {
+  id: string;
+  d: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  midX: number;
+  midY: number;
+  kind: "left" | "right";
+  active: boolean;
+  highlighted: boolean;
+}
+
+function formatTopologyDuration(ms: number): string {
+  const secs = Math.max(0, Math.floor(ms / 1000));
+  if (secs < 60) return `00:${String(secs).padStart(2, "0")}`;
+  const mins = Math.floor(secs / 60);
+  const rem = secs % 60;
+  if (mins < 60) {
+    return `${String(mins).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+  }
+  const hours = Math.floor(mins / 60);
+  return `${hours}:${String(mins % 60).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+}
+
+function OriginIcon({ kind }: { kind: TopologyOriginNode["kind"] }) {
+  switch (kind) {
+    case "parent_issue":
+      return <FolderGit2 className="size-3.5 text-info" />;
+    case "autopilot":
+      return <Sparkles className="size-3.5 text-violet-500" />;
+    case "chat":
+      return <MessageSquare className="size-3.5 text-info" />;
+    case "member":
+      return <User className="size-3.5 text-info" />;
+    default:
+      return <Workflow className="size-3.5 text-muted-foreground" />;
+  }
+}
+
+function MiniStageBars({ node }: { node: TopologyTaskNode }) {
+  const summary = node.summary;
+  if (summary?.mode === "squad" && summary.roles && summary.roles.length > 0) {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-0.5">
+        {summary.roles.slice(0, 5).map((r) => (
+          <span
+            key={r.agent_id}
+            title={r.role_label}
+            className={cn(
+              "size-2 rounded-full",
+              r.status === "done"
+                ? "bg-success"
+                : r.status === "active"
+                  ? "bg-info animate-pulse"
+                  : r.status === "returned"
+                    ? "bg-warning"
+                    : r.status === "failed"
+                      ? "bg-destructive"
+                      : "bg-muted-foreground/30",
+            )}
+          />
+        ))}
+      </span>
+    );
+  }
+  const stageTotal = summary?.stage_total ?? 4;
+  const stageIndex =
+    node.status === "completed" ? stageTotal : (summary?.stage_index ?? 0);
+  return (
+    <span className="inline-flex shrink-0 items-center gap-0.5">
+      {Array.from({ length: Math.min(stageTotal, 4) }, (_, idx) => (
+        <span
+          key={idx}
+          className={cn(
+            "h-1 w-2.5 rounded-full",
+            node.status === "completed" || idx < stageIndex
+              ? "bg-success"
+              : idx === stageIndex && node.isActive
+                ? node.isStalled
+                  ? "bg-warning"
+                  : "bg-info animate-pulse"
+                : "bg-muted-foreground/25",
+          )}
+        />
+      ))}
+    </span>
+  );
+}
+
+/**
+ * Scheme B: 3-column interactive live execution topology canvas
+ * (Origins -> Execution Tasks -> Runtimes) with animated SVG bezier curves and
+ * a bottom 4-tile focused inspector dock. Supports both issue-scoped (parent +
+ * sub-issues) and workspace-wide control-room views.
+ */
+export function ExecutionTopologyDialog({
+  open,
+  onOpenChange,
+  workspaceId,
+  defaultScope,
+  issue = null,
+  issueTasks: providedIssueTasks,
+  childIssues: providedChildIssues,
+}: ExecutionTopologyDialogProps) {
+  const { t } = useT("issues");
+  const paths = useWorkspacePaths();
+
+  const [scope, setScope] = useState<TopologyScope>(defaultScope);
+  useEffect(() => {
+    if (open) setScope(defaultScope);
+  }, [open, defaultScope]);
+
+  // 1s live timer while dialog is open and any task is active.
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [selection, setSelection] = useState<TopologyNodeSelection | null>(null);
+  const [transcriptTask, setTranscriptTask] = useState<AgentTask | null>(null);
+  const [stopTask, setStopTask] = useState<AgentTask | null>(null);
+  const [stopping, setStopping] = useState(false);
+
+  const { data: snapshotTasks = [] } = useQuery({
+    ...agentTaskSnapshotOptions(workspaceId),
+    enabled: open && !!workspaceId,
+  });
+
+  const { data: summaries = [] } = useQuery({
+    ...issueExecutionSummariesOptions(workspaceId),
+    enabled: open && !!workspaceId,
+  });
+
+  const { data: fetchedIssueTasks = [] } = useQuery({
+    queryKey: issueKeys.tasks(issue?.id ?? "", workspaceId),
+    queryFn: () => api.listTasksByIssue(issue!.id, { workspaceId }),
+    enabled:
+      open &&
+      !!workspaceId &&
+      !!issue?.id &&
+      providedIssueTasks === undefined,
+    staleTime: 30_000,
+  });
+
+  const { data: fetchedChildIssues = [] } = useQuery({
+    ...childIssuesOptions(workspaceId, issue?.id ?? ""),
+    enabled:
+      open &&
+      !!workspaceId &&
+      !!issue?.id &&
+      providedChildIssues === undefined,
+  });
+
+  const { data: workspaceIssues = [] } = useQuery({
+    ...issueListOptions(workspaceId),
+    enabled: open && !!workspaceId && scope === "workspace",
+    staleTime: 30_000,
+  });
+
+  const { data: agents = [] } = useQuery({
+    ...agentListOptions(workspaceId),
+    enabled: open && !!workspaceId,
+  });
+
+  const { data: runtimes = [] } = useQuery({
+    ...runtimeListOptions(workspaceId),
+    enabled: open && !!workspaceId,
+  });
+
+  const { data: members = [] } = useQuery({
+    ...memberListOptions(workspaceId),
+    enabled: open && !!workspaceId,
+  });
+
+  const effectiveIssueTasks = providedIssueTasks ?? fetchedIssueTasks;
+  const effectiveChildIssues = providedChildIssues ?? fetchedChildIssues;
+
+  const memberNameById = useCallback(
+    (id: string) =>
+      members.find((m) => m.user_id === id || m.id === id)?.name ?? "",
+    [members],
+  );
+
+  const issuesById = useMemo(() => {
+    const map = new Map<string, TopologyIssueMeta>();
+    if (issue) map.set(issue.id, issue);
+    for (const child of effectiveChildIssues) {
+      map.set(child.id, {
+        id: child.id,
+        identifier: child.identifier,
+        title: child.title,
+      });
+    }
+    for (const item of workspaceIssues) {
+      if (!map.has(item.id)) {
+        map.set(item.id, {
+          id: item.id,
+          identifier: item.identifier,
+          title: item.title,
+        });
+      }
+    }
+    return map;
+  }, [issue, effectiveChildIssues, workspaceIssues]);
+
+  const scopedTasks = useMemo(() => {
+    if (scope === "workspace") {
+      return snapshotTasks;
+    }
+    if (!issue) return snapshotTasks;
+    const childIds = new Set(effectiveChildIssues.map((c) => c.id));
+    const childSnapshotTasks = snapshotTasks.filter(
+      (task) => !!task.issue_id && childIds.has(task.issue_id),
+    );
+    return [...effectiveIssueTasks, ...childSnapshotTasks];
+  }, [scope, snapshotTasks, issue, effectiveChildIssues, effectiveIssueTasks]);
+
+  const graph = useMemo(
+    () =>
+      buildExecutionTopology({
+        scope,
+        tasks: scopedTasks,
+        summaries,
+        agents,
+        runtimes,
+        issuesById,
+        currentIssueId: issue?.id,
+        parentIssue: issue,
+        resolveMemberName: memberNameById,
+        nowMs,
+      }),
+    [
+      scope,
+      scopedTasks,
+      summaries,
+      agents,
+      runtimes,
+      issuesById,
+      issue,
+      memberNameById,
+      nowMs,
+    ],
+  );
+
+  useEffect(() => {
+    if (!open || graph.activeTaskCount === 0) return;
+    setNowMs(Date.now());
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [open, graph.activeTaskCount]);
+
+  // Keep a valid default selection (first active/current task) when opening or switching scope.
+  const effectiveSelection = useMemo<TopologyNodeSelection | null>(() => {
+    if (selection) {
+      if (
+        (selection.kind === "task" && graph.tasks.some((n) => n.id === selection.id)) ||
+        (selection.kind === "origin" && graph.origins.some((n) => n.id === selection.id)) ||
+        (selection.kind === "runtime" && graph.runtimes.some((n) => n.id === selection.id))
+      ) {
+        return selection;
+      }
+    }
+    if (graph.tasks.length > 0) {
+      return { kind: "task", id: graph.tasks[0]!.id };
+    }
+    return null;
+  }, [selection, graph]);
+
+  const highlight = useMemo(
+    () => computeHighlightedTopology(graph, effectiveSelection),
+    [graph, effectiveSelection],
+  );
+
+  // Measure real card port positions inside the scrollable canvas for exact bezier curves.
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const nodeElsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const [curves, setCurves] = useState<ComputedCurve[]>([]);
+  const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
+
+  const registerNodeRef = useCallback(
+    (key: string) => (el: HTMLButtonElement | null) => {
+      if (el) nodeElsRef.current.set(key, el);
+      else nodeElsRef.current.delete(key);
+    },
+    [],
+  );
+
+  const recomputeCurves = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const cRect = canvas.getBoundingClientRect();
+    if (cRect.width === 0 || cRect.height === 0) return;
+    const scrollLeft = canvas.scrollLeft;
+    const scrollTop = canvas.scrollTop;
+
+    const nextCurves: ComputedCurve[] = [];
+    for (const edge of graph.edges) {
+      const fromEl = nodeElsRef.current.get(`${edge.fromKind}:${edge.fromId}`);
+      const toEl = nodeElsRef.current.get(`${edge.toKind}:${edge.toId}`);
+      if (!fromEl || !toEl) continue;
+
+      const fRect = fromEl.getBoundingClientRect();
+      const tRect = toEl.getBoundingClientRect();
+
+      const x1 = fRect.right - cRect.left + scrollLeft;
+      const y1 = fRect.top - cRect.top + scrollTop + fRect.height / 2;
+      const x2 = tRect.left - cRect.left + scrollLeft;
+      const y2 = tRect.top - cRect.top + scrollTop + tRect.height / 2;
+      const midX = (x1 + x2) / 2;
+      const d = `M ${x1} ${y1} C ${midX} ${y1}, ${midX} ${y2}, ${x2} ${y2}`;
+
+      nextCurves.push({
+        id: edge.id,
+        d,
+        x1,
+        y1,
+        x2,
+        y2,
+        midX,
+        midY: (y1 + y2) / 2,
+        kind: edge.fromKind === "origin" ? "left" : "right",
+        active: edge.active,
+        highlighted: highlight.edgeIds.has(edge.id),
+      });
+    }
+
+    setCanvasSize({
+      width: Math.max(canvas.scrollWidth, cRect.width),
+      height: Math.max(canvas.scrollHeight, cRect.height),
+    });
+    setCurves(nextCurves);
+  }, [graph.edges, highlight.edgeIds]);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const raf = requestAnimationFrame(recomputeCurves);
+    const canvas = canvasRef.current;
+    if (!canvas || typeof ResizeObserver === "undefined") {
+      return () => cancelAnimationFrame(raf);
+    }
+    const observer = new ResizeObserver(() => recomputeCurves());
+    observer.observe(canvas);
+    return () => {
+      cancelAnimationFrame(raf);
+      observer.disconnect();
+    };
+  }, [open, recomputeCurves, graph]);
+
+  const selectedTaskNode: TopologyTaskNode | null = useMemo(() => {
+    if (!effectiveSelection) return null;
+    if (effectiveSelection.kind === "task") {
+      return graph.tasks.find((n) => n.id === effectiveSelection.id) ?? null;
+    }
+    // When clicking an origin or runtime, show its first linked task in the dock for quick inspection.
+    return graph.tasks.find((n) => highlight.taskIds.has(n.id)) ?? null;
+  }, [effectiveSelection, graph.tasks, highlight.taskIds]);
+
+  const selectedRuntimeNode: TopologyRuntimeNode | null = useMemo(() => {
+    if (effectiveSelection?.kind === "runtime") {
+      return graph.runtimes.find((r) => r.id === effectiveSelection.id) ?? null;
+    }
+    if (selectedTaskNode) {
+      return graph.runtimes.find((r) => r.id === selectedTaskNode.runtimeId) ?? null;
+    }
+    return null;
+  }, [effectiveSelection, graph.runtimes, selectedTaskNode]);
+
+  const handleConfirmStop = useCallback(async () => {
+    if (!stopTask || stopping) return;
+    setStopping(true);
+    try {
+      await api.cancelTask(stopTask.issue_id, stopTask.id, { workspaceId });
+    } catch (e) {
+      toast.error(
+        e instanceof Error ? e.message : t(($) => $.execution_log.cancel_failed),
+      );
+    } finally {
+      setStopping(false);
+      setStopTask(null);
+    }
+  }, [stopTask, stopping, t, workspaceId]);
+
+  const headerTitle =
+    scope === "issue" && issue
+      ? `${issue.identifier} · ${issue.title}`
+      : t(($) => $.execution_trace.topology_workspace_title);
+
+  const selectedUsage = useMemo(
+    () => (selectedTaskNode ? summarizeTaskUsage(selectedTaskNode.task.usage) : null),
+    [selectedTaskNode],
+  );
+
+  const stageNames = [
+    t(($) => $.execution_trace.stage_explore),
+    t(($) => $.execution_trace.stage_implement),
+    t(($) => $.execution_trace.stage_verify),
+    t(($) => $.execution_trace.stage_deliver),
+  ];
+
+  return (
+    <>
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent
+          showCloseButton={false}
+          className="flex h-[86vh] w-[92vw] max-w-6xl flex-col gap-0 overflow-hidden p-0 sm:max-w-6xl"
+        >
+          {/* Top bar */}
+          <div className="flex items-center justify-between gap-3 border-b border-border bg-card px-5 py-3.5">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-foreground text-background">
+                <Network className="size-4" />
+              </div>
+              <div className="min-w-0">
+                <DialogTitle className="truncate text-body font-semibold text-foreground">
+                  {headerTitle}
+                </DialogTitle>
+                <p className="mt-0.5 truncate text-micro text-muted-foreground">
+                  {t(($) => $.execution_trace.topology_subtitle, {
+                    origins: graph.origins.length,
+                    tasks: graph.tasks.length,
+                    runtimes: graph.runtimes.length,
+                  })}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
+              {issue && (
+                <div
+                  role="tablist"
+                  aria-label={t(($) => $.execution_trace.topology_scope_aria)}
+                  className="inline-flex rounded-lg border border-border bg-muted/50 p-0.5 text-micro"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={scope === "issue"}
+                    onClick={() => {
+                      setScope("issue");
+                      setSelection(null);
+                    }}
+                    className={cn(
+                      "rounded-md px-2.5 py-1 font-medium transition-colors",
+                      scope === "issue"
+                        ? "bg-background text-foreground shadow-2xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {t(($) => $.execution_trace.topology_scope_issue)}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={scope === "workspace"}
+                    onClick={() => {
+                      setScope("workspace");
+                      setSelection(null);
+                    }}
+                    className={cn(
+                      "rounded-md px-2.5 py-1 font-medium transition-colors",
+                      scope === "workspace"
+                        ? "bg-background text-foreground shadow-2xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {t(($) => $.execution_trace.topology_scope_workspace)}
+                  </button>
+                </div>
+              )}
+
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-micro font-medium",
+                  graph.activeTaskCount > 0
+                    ? "border-success/35 bg-success/10 text-success"
+                    : "border-border bg-muted/50 text-muted-foreground",
+                )}
+              >
+                <span
+                  className={cn(
+                    "size-1.5 rounded-full",
+                    graph.activeTaskCount > 0
+                      ? "bg-success animate-pulse"
+                      : "bg-muted-foreground/50",
+                  )}
+                />
+                {graph.activeTaskCount > 0
+                  ? t(($) => $.execution_trace.topology_running_count, {
+                      count: graph.activeTaskCount,
+                    })
+                  : t(($) => $.execution_trace.topology_idle)}
+              </span>
+
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => onOpenChange(false)}
+                aria-label={t(($) => $.execution_trace.topology_close)}
+              >
+                <X className="size-4" />
+              </Button>
+            </div>
+          </div>
+
+          {/* Center 3-column dot-grid topology canvas */}
+          <div className="flex-1 min-h-0 overflow-hidden bg-muted/20 p-4">
+            {graph.tasks.length === 0 ? (
+              <div className="flex h-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-card/70 p-8 text-center">
+                <Network className="size-7 text-muted-foreground/50" />
+                <p className="text-body font-medium text-foreground">
+                  {t(($) => $.execution_trace.topology_empty_title)}
+                </p>
+                <p className="max-w-md text-caption text-muted-foreground">
+                  {t(($) => $.execution_trace.topology_empty_desc)}
+                </p>
+              </div>
+            ) : (
+              <div
+                ref={canvasRef}
+                onScroll={recomputeCurves}
+                className="relative h-full overflow-auto rounded-xl border border-border bg-background [background-image:radial-gradient(color-mix(in_oklab,var(--color-border)_85%,transparent)_1px,transparent_1px)] [background-size:18px_18px]"
+              >
+                {/* Dynamic SVG Bezier edge layer */}
+                {canvasSize.width > 0 && (
+                  <svg
+                    className="pointer-events-none absolute left-0 top-0 z-0"
+                    width={canvasSize.width}
+                    height={canvasSize.height}
+                    viewBox={`0 0 ${canvasSize.width} ${canvasSize.height}`}
+                    aria-hidden="true"
+                  >
+                    {/* Draw non-highlighted edges beneath highlighted ones */}
+                    {curves
+                      .filter((c) => !c.highlighted)
+                      .map((curve) => (
+                        <path
+                          key={curve.id}
+                          d={curve.d}
+                          fill="none"
+                          stroke={curve.kind === "left" ? "#93c5fd" : "#6ee7b7"}
+                          strokeOpacity={effectiveSelection ? 0.35 : 0.65}
+                          strokeWidth={1.6}
+                          strokeDasharray={curve.active ? undefined : "5 4"}
+                        />
+                      ))}
+                    {curves
+                      .filter((c) => c.highlighted)
+                      .map((curve) => {
+                        const color = curve.kind === "left" ? "#2563eb" : "#10b981";
+                        return (
+                          <g key={curve.id}>
+                            <path
+                              d={curve.d}
+                              fill="none"
+                              stroke={color}
+                              strokeWidth={2.6}
+                              strokeLinecap="round"
+                              strokeDasharray={curve.active ? undefined : "6 4"}
+                            />
+                            <circle cx={curve.x1} cy={curve.y1} r={3} fill={color} />
+                            <circle cx={curve.x2} cy={curve.y2} r={3} fill={color} />
+                            {curve.active && (
+                              <>
+                                <circle cx={curve.midX} cy={curve.midY} r={8} fill={color} opacity={0.18} />
+                                <circle cx={curve.midX} cy={curve.midY} r={3.8} fill={color} />
+                              </>
+                            )}
+                          </g>
+                        );
+                      })}
+                  </svg>
+                )}
+
+                <div className="relative z-10 grid min-w-[780px] grid-cols-[minmax(200px,1fr)_minmax(300px,1.5fr)_minmax(200px,1fr)] gap-14 p-5">
+                  {/* Column 1: Origins */}
+                  <div className="flex flex-col gap-2.5">
+                    <div className="flex items-center justify-between px-1 text-micro font-semibold text-muted-foreground">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="size-1.5 rounded-full bg-info" />
+                        {t(($) => $.execution_trace.topology_col_origins)}
+                      </span>
+                      <span className="rounded-full bg-muted px-1.5 py-0.5 font-mono text-[10px]">
+                        {graph.origins.length}
+                      </span>
+                    </div>
+                    {graph.origins.map((origin) => {
+                      const isSelected =
+                        effectiveSelection?.kind === "origin" &&
+                        effectiveSelection.id === origin.id;
+                      const isHighlighted = highlight.originIds.has(origin.id);
+                      return (
+                        <button
+                          key={origin.id}
+                          ref={registerNodeRef(`origin:${origin.id}`)}
+                          type="button"
+                          onClick={() =>
+                            setSelection({ kind: "origin", id: origin.id })
+                          }
+                          className={cn(
+                            "flex flex-col gap-1.5 rounded-xl border bg-card p-3 text-left shadow-2xs transition-all",
+                            isSelected
+                              ? "border-info bg-info/5 ring-2 ring-info/25"
+                              : isHighlighted
+                                ? "border-info/50"
+                                : "border-border opacity-70 hover:opacity-100",
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-caption text-foreground">
+                              <OriginIcon kind={origin.kind} />
+                              <span className="truncate">{origin.label}</span>
+                            </span>
+                            <span className="shrink-0 rounded-full border border-info/30 bg-info/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-info">
+                              {t(($) => $.execution_trace.topology_routes, {
+                                count: origin.routeCount,
+                              })}
+                            </span>
+                          </div>
+                          <p className="truncate text-micro text-muted-foreground">
+                            {origin.subtitle}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Column 2: Execution Tasks */}
+                  <div className="flex flex-col gap-2.5">
+                    <div className="flex items-center justify-between px-1 text-micro font-semibold text-muted-foreground">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="size-1.5 rounded-full bg-info" />
+                        {t(($) => $.execution_trace.topology_col_tasks)}
+                      </span>
+                      <span className="rounded-full bg-muted px-1.5 py-0.5 font-mono text-[10px]">
+                        {graph.tasks.length}
+                      </span>
+                    </div>
+                    {graph.tasks.map((node) => {
+                      const isSelected =
+                        effectiveSelection?.kind === "task" &&
+                        effectiveSelection.id === node.id;
+                      const isHighlighted = highlight.taskIds.has(node.id);
+                      const statusLine = node.isStalled
+                        ? t(($) => $.execution_trace.stall_badge, {
+                            duration: formatTopologyDuration(node.silentMs),
+                          })
+                        : node.status === "waiting_local_directory"
+                          ? t(($) => $.execution_log.status_waiting_local_directory)
+                          : node.summary?.mode === "squad" && node.summary.active_role_label
+                            ? node.summary.attention === "rework"
+                              ? t(($) => $.execution_trace.micro_squad_rework, {
+                                  role: node.summary.active_role_label,
+                                  round: node.summary.active_round ?? 2,
+                                })
+                              : node.summary.active_role_label
+                            : node.summary?.current_action ||
+                              stageNames[node.summary?.stage_index ?? 0];
+
+                      return (
+                        <button
+                          key={node.id}
+                          ref={registerNodeRef(`task:${node.id}`)}
+                          type="button"
+                          onClick={() =>
+                            setSelection({ kind: "task", id: node.id })
+                          }
+                          className={cn(
+                            "flex flex-col gap-2 rounded-xl border bg-card p-3 text-left shadow-2xs transition-all",
+                            isSelected
+                              ? "border-info bg-info/5 ring-2 ring-info/25"
+                              : isHighlighted
+                                ? "border-info/55"
+                                : "border-border opacity-70 hover:opacity-100",
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <ActorAvatar
+                                actorType="agent"
+                                actorId={node.agentId}
+                                size="xs"
+                              />
+                              <span className="truncate text-caption font-semibold text-foreground">
+                                {node.issueIdentifier
+                                  ? `${node.issueIdentifier} · ${node.issueTitle}`
+                                  : node.issueTitle}
+                              </span>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                              {node.isCurrent && (
+                                <span className="rounded-full border border-warning/40 bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning-foreground">
+                                  {t(($) => $.execution_trace.topology_current_badge)}
+                                </span>
+                              )}
+                              {node.status === "failed" ? (
+                                <XCircle className="size-3.5 text-destructive" />
+                              ) : node.status === "completed" ? (
+                                <Check className="size-3.5 text-success" />
+                              ) : node.isStalled ? (
+                                <Clock className="size-3.5 text-warning-foreground" />
+                              ) : node.isActive ? (
+                                <span className="size-2 rounded-full bg-info animate-pulse" />
+                              ) : null}
+                            </div>
+                          </div>
+
+                          {/* Built-in stage progress / squad role dots */}
+                          <div className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-muted/35 px-2 py-1 text-[11px]">
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <MiniStageBars node={node} />
+                              <span
+                                className={cn(
+                                  "truncate",
+                                  node.isStalled ||
+                                    node.status === "waiting_local_directory"
+                                    ? "font-medium text-warning-foreground"
+                                    : node.status === "failed"
+                                      ? "font-medium text-destructive"
+                                      : "text-foreground/85",
+                                )}
+                              >
+                                {statusLine}
+                              </span>
+                            </div>
+                            {node.summary?.attention === "rework_limit" && (
+                              <AlertTriangle className="size-3 shrink-0 text-destructive" />
+                            )}
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 text-micro text-muted-foreground">
+                            <span className="truncate">
+                              {node.agentName}
+                              {node.model ? ` · ${node.model}` : ""}
+                            </span>
+                            <span className="shrink-0 font-mono tabular-nums font-medium text-foreground/80">
+                              {formatTopologyDuration(node.durationMs)}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Column 3: Runtimes / Workspaces */}
+                  <div className="flex flex-col gap-2.5">
+                    <div className="flex items-center justify-between px-1 text-micro font-semibold text-muted-foreground">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="size-1.5 rounded-full bg-success" />
+                        {t(($) => $.execution_trace.topology_col_runtimes)}
+                      </span>
+                      <span className="rounded-full bg-muted px-1.5 py-0.5 font-mono text-[10px]">
+                        {graph.runtimes.length}
+                      </span>
+                    </div>
+                    {graph.runtimes.map((rt) => {
+                      const isSelected =
+                        effectiveSelection?.kind === "runtime" &&
+                        effectiveSelection.id === rt.id;
+                      const isHighlighted = highlight.runtimeIds.has(rt.id);
+                      return (
+                        <button
+                          key={rt.id}
+                          ref={registerNodeRef(`runtime:${rt.id}`)}
+                          type="button"
+                          onClick={() =>
+                            setSelection({ kind: "runtime", id: rt.id })
+                          }
+                          className={cn(
+                            "flex flex-col gap-1.5 rounded-xl border bg-card p-3 text-left shadow-2xs transition-all",
+                            isSelected
+                              ? "border-success bg-success/5 ring-2 ring-success/25"
+                              : isHighlighted
+                                ? "border-success/55"
+                                : "border-border opacity-70 hover:opacity-100",
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex min-w-0 items-center gap-1.5 text-caption font-semibold text-foreground">
+                              {rt.mode === "cloud" ? (
+                                <Cloud className="size-3.5 shrink-0 text-success" />
+                              ) : (
+                                <Laptop className="size-3.5 shrink-0 text-muted-foreground" />
+                              )}
+                              <span className="truncate">{rt.label}</span>
+                            </span>
+                            <span
+                              className={cn(
+                                "shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium",
+                                rt.onlineStatus === "online"
+                                  ? "bg-success/10 text-success"
+                                  : "bg-muted text-muted-foreground",
+                              )}
+                            >
+                              {rt.onlineStatus === "online"
+                                ? t(($) => $.execution_trace.topology_online)
+                                : t(($) => $.execution_trace.topology_offline)}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-micro text-muted-foreground">
+                            <span>
+                              {t(($) => $.execution_trace.topology_concurrency, {
+                                count: rt.runningCount,
+                              })}
+                            </span>
+                            {rt.queuedCount > 0 && (
+                              <span className="font-medium text-warning-foreground">
+                                {t(($) => $.execution_trace.topology_queued_count, {
+                                  count: rt.queuedCount,
+                                })}
+                              </span>
+                            )}
+                          </div>
+                          {rt.branches.length > 0 && (
+                            <div className="flex items-center gap-1 truncate font-mono text-[10.5px] text-muted-foreground/85">
+                              <GitBranch className="size-3 shrink-0" />
+                              <span className="truncate">{rt.branches.join(", ")}</span>
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Bottom focused 4-tile detail dock */}
+          {selectedTaskNode && (
+            <div className="border-t border-border bg-card px-5 py-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <span className="rounded-full border border-info/35 bg-info/10 px-2 py-0.5 text-micro font-medium text-info">
+                    {effectiveSelection?.kind === "runtime"
+                      ? t(($) => $.execution_trace.topology_col_runtimes)
+                      : t(($) => $.execution_trace.topology_col_tasks)}
+                  </span>
+                  <span className="max-w-[360px] truncate text-body font-semibold text-foreground">
+                    {selectedTaskNode.issueIdentifier
+                      ? `${selectedTaskNode.issueIdentifier} · ${selectedTaskNode.issueTitle}`
+                      : selectedTaskNode.issueTitle}
+                  </span>
+                  {/* Compact inline stage trail */}
+                  <div className="hidden items-center gap-1 rounded-full border border-border bg-muted/40 px-2.5 py-0.5 text-[11px] lg:inline-flex">
+                    {stageNames.map((name, idx) => {
+                      const activeIdx =
+                        selectedTaskNode.status === "completed"
+                          ? 4
+                          : (selectedTaskNode.summary?.stage_index ?? 0);
+                      const isDone = idx < activeIdx;
+                      const isCurrent =
+                        idx === activeIdx && selectedTaskNode.isActive;
+                      return (
+                        <span
+                          key={name}
+                          className="inline-flex items-center gap-1"
+                        >
+                          {idx > 0 && (
+                            <span className="text-muted-foreground/40">→</span>
+                          )}
+                          <span
+                            className={cn(
+                              isDone
+                                ? "font-medium text-success"
+                                : isCurrent
+                                  ? "font-semibold text-info"
+                                  : "text-muted-foreground/70",
+                            )}
+                          >
+                            {isDone ? "✓ " : isCurrent ? "● " : ""}
+                            {name}
+                          </span>
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-2">
+                  {selectedTaskNode.issueId &&
+                    selectedTaskNode.issueId !== issue?.id && (
+                      <AppLink
+                        href={paths.issueDetail(selectedTaskNode.issueId)}
+                        onClick={() => onOpenChange(false)}
+                        className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-micro font-medium text-foreground transition-colors hover:bg-accent"
+                      >
+                        {t(($) => $.execution_trace.topology_open_issue)}
+                        <ExternalLink className="size-3" />
+                      </AppLink>
+                    )}
+                  {selectedTaskNode.isActive && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={stopping}
+                      onClick={() => setStopTask(selectedTaskNode.task)}
+                      className="h-7 gap-1 border-destructive/30 px-2.5 text-micro text-destructive hover:bg-destructive/10 hover:text-destructive"
+                    >
+                      {stopping ? (
+                        <Loader2 className="size-3 animate-spin" />
+                      ) : (
+                        <Square className="size-3" />
+                      )}
+                      {t(($) => $.execution_trace.stop_run)}
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => setTranscriptTask(selectedTaskNode.task)}
+                    className="h-7 gap-1 px-2.5 text-micro"
+                  >
+                    {t(($) => $.execution_trace.open_full_log)}
+                    <ExternalLink className="size-3" />
+                  </Button>
+                </div>
+              </div>
+
+              {/* 4-column metadata grid (privacy-safe) */}
+              <div className="mt-3 grid grid-cols-2 gap-2.5 md:grid-cols-4">
+                <div className="rounded-lg border border-border bg-muted/35 px-3 py-2">
+                  <div className="text-[11px] text-muted-foreground">
+                    {t(($) => $.execution_trace.topology_meta_agent)}
+                  </div>
+                  <div className="mt-0.5 flex items-center gap-1.5 truncate text-caption font-semibold text-foreground">
+                    <Bot className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="truncate">
+                      {selectedTaskNode.agentName}
+                      {selectedTaskNode.model ? ` / ${selectedTaskNode.model}` : ""}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-border bg-muted/35 px-3 py-2">
+                  <div className="text-[11px] text-muted-foreground">
+                    {t(($) => $.execution_trace.topology_meta_runtime)}
+                  </div>
+                  <div className="mt-0.5 flex items-center gap-1.5 truncate text-caption font-semibold text-foreground">
+                    {selectedRuntimeNode?.mode === "cloud" ? (
+                      <Cloud className="size-3.5 shrink-0 text-success" />
+                    ) : (
+                      <Laptop className="size-3.5 shrink-0 text-muted-foreground" />
+                    )}
+                    <span className="truncate">
+                      {selectedRuntimeNode?.label ?? "—"}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-border bg-muted/35 px-3 py-2">
+                  <div className="text-[11px] text-muted-foreground">
+                    {t(($) => $.execution_trace.topology_meta_workdir)}
+                  </div>
+                  <div className="mt-0.5 truncate font-mono text-caption font-medium text-foreground">
+                    {[
+                      selectedTaskNode.branchName,
+                      selectedTaskNode.relativeWorkDir,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ") || "—"}
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-border bg-muted/35 px-3 py-2">
+                  <div className="text-[11px] text-muted-foreground">
+                    {t(($) => $.execution_trace.topology_meta_usage)}
+                  </div>
+                  <div className="mt-0.5 truncate font-mono text-caption font-medium tabular-nums text-foreground">
+                    {selectedUsage
+                      ? `${formatTokens(selectedUsage.tokens)} (${formatUsd(selectedUsage.cost)}) · ${formatTopologyDuration(selectedTaskNode.durationMs)}`
+                      : formatTopologyDuration(selectedTaskNode.durationMs)}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {transcriptTask && (
+        <TranscriptButton
+          task={transcriptTask}
+          agentName={
+            agents.find((a) => a.id === transcriptTask.agent_id)?.name ?? ""
+          }
+          isLive={transcriptTask.status === "running"}
+          title={t(($) => $.execution_log.transcript_tooltip)}
+          headerSlot={
+            workspaceId && transcriptTask.issue_id ? (
+              <TaskKnowledgePanel
+                workspaceId={workspaceId}
+                issueId={transcriptTask.issue_id}
+                taskId={transcriptTask.id}
+              />
+            ) : undefined
+          }
+          renderButton={false}
+          open
+          onOpenChange={(isOpen) => {
+            if (!isOpen) setTranscriptTask(null);
+          }}
+        />
+      )}
+
+      <TerminateTaskConfirmDialog
+        open={stopTask !== null}
+        onOpenChange={(isOpen) => {
+          if (!isOpen) setStopTask(null);
+        }}
+        onConfirm={() => void handleConfirmStop()}
+        showRunningNote={
+          stopTask?.status === "running" ||
+          stopTask?.status === "dispatched" ||
+          stopTask?.status === "waiting_local_directory"
+        }
+      />
+    </>
+  );
+}

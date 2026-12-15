@@ -99,6 +99,12 @@ import { ThreadNavPanel, mentionsUser, type ThreadNavThread } from "./thread-nav
 import { collectThreadReplies, deriveThreadResolution } from "./thread-utils";
 import { IssueAgentHeaderChip } from "./issue-agent-header-chip";
 import { ExecutionLogSection, IssueRunAnchor } from "./execution-log-section";
+import {
+  ExecutionTopologyDialog,
+  ExecutionTracePanel,
+  IssueExecutionBanner,
+  useLiveExecutionTrace,
+} from "./execution-trace";
 import { QuickActionsSection } from "./quick-actions-section";
 import { PluginPanelSection } from "../../plugins";
 import { PullRequestList } from "./pull-request-list";
@@ -2415,6 +2421,70 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
     });
   }, [beginDesktopSidebarToggle, isMobile, sidebarRef]);
 
+  const [sidebarTabChoice, setSidebarTabChoice] = useState<"trace" | "properties" | null>(null);
+  const [selectedTraceTaskId, setSelectedTraceTaskId] = useState<string | null>(null);
+  const [commentPrefill, setCommentPrefill] = useState<{ id: number; markdown: string } | null>(null);
+  const [topologyOpen, setTopologyOpen] = useState(false);
+  useEffect(() => {
+    setSidebarTabChoice(null);
+    setSelectedTraceTaskId(null);
+    setCommentPrefill(null);
+    setTopologyOpen(false);
+  }, [id]);
+
+  const liveExecutionTrace = useLiveExecutionTrace({
+    issue: issue ?? { id, assignee_type: null, assignee_id: null },
+    workspaceId: wsId,
+    enabled: executionAllowed && !!issue,
+    selectedTaskId: selectedTraceTaskId,
+    comments: timeline,
+  });
+
+  const handleJumpToTraceComment = useCallback(
+    (commentId: string) => {
+      // Replies belong to their root thread id in the virtualized timeline.
+      const byId = new Map(timeline.map((e) => [e.id, e]));
+      let cur = byId.get(commentId);
+      while (cur?.parent_id && byId.get(cur.parent_id)) {
+        cur = byId.get(cur.parent_id)!;
+      }
+      const targetId = cur?.id ?? commentId;
+      if (isMobile) setMobileSidebarOpen(false);
+      jumpToThread(targetId);
+    },
+    [isMobile, jumpToThread, timeline],
+  );
+
+  const handlePrefillTraceComment = useCallback(
+    (markdown: string) => {
+      if (isMobile) setMobileSidebarOpen(false);
+      setCommentPrefill((prev) => ({ id: (prev?.id ?? 0) + 1, markdown }));
+      if (scrollContainerEl) {
+        scrollContainerEl.scrollTop = scrollContainerEl.scrollHeight;
+      }
+    },
+    [isMobile, scrollContainerEl],
+  );
+
+  const showTraceTab = executionAllowed && liveExecutionTrace.hasTasks;
+  const activeSidebarTab: "trace" | "properties" = showTraceTab
+    ? (sidebarTabChoice ?? (liveExecutionTrace.hasActiveTask ? "trace" : "properties"))
+    : "properties";
+
+  const handleOpenExecutionTrace = useCallback(() => {
+    setSidebarTabChoice("trace");
+    if (isMobile) {
+      setMobileSidebarOpen(true);
+      return;
+    }
+    const panel = sidebarRef.current;
+    if (!panel || !panel.isCollapsed()) return;
+    beginDesktopSidebarToggle(true);
+    window.requestAnimationFrame(() => {
+      panel.expand();
+    });
+  }, [beginDesktopSidebarToggle, isMobile, sidebarRef]);
+
   useRightSidebarShortcut(rightSidebarShortcutTargetRef, handleToggleSidebar);
 
   useIssueDetailScrollRestore({
@@ -2463,7 +2533,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
   const descriptionServer = api.getBaseUrl();
   const descriptionDraftKey = issueDescriptionDraftKey(descriptionServer, user?.id ?? "", wsId, issue.id);
 
-  const sidebarContent = (
+  const propertiesSidebarBody = (
     <div className="space-y-5">
       {/* Properties */}
       <div>
@@ -2812,6 +2882,67 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
     </div>
   );
 
+  const sidebarContent = showTraceTab ? (
+    <div className="space-y-3">
+      <div
+        role="tablist"
+        aria-label={t(($) => $.execution_trace.sidebar_tabs_aria)}
+        className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-muted/45 p-0.5"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeSidebarTab === "trace"}
+          onClick={() => setSidebarTabChoice("trace")}
+          className={cn(
+            "flex items-center justify-center gap-1.5 rounded-md px-2 py-1 text-caption font-medium transition-colors",
+            activeSidebarTab === "trace"
+              ? "bg-background text-foreground shadow-2xs"
+              : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          {liveExecutionTrace.hasActiveTask && (
+            <span className="size-1.5 shrink-0 rounded-full bg-info animate-pulse" />
+          )}
+          <span className="truncate">
+            {liveExecutionTrace.squadRelay
+              ? t(($) => $.execution_trace.tab_squad_trace)
+              : t(($) => $.execution_trace.tab_live_trace)}
+          </span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeSidebarTab === "properties"}
+          onClick={() => setSidebarTabChoice("properties")}
+          className={cn(
+            "flex items-center justify-center rounded-md px-2 py-1 text-caption font-medium transition-colors",
+            activeSidebarTab === "properties"
+              ? "bg-background text-foreground shadow-2xs"
+              : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          <span className="truncate">{t(($) => $.detail.section_properties)}</span>
+        </button>
+      </div>
+      {activeSidebarTab === "trace" ? (
+        <ExecutionTracePanel
+          issueId={id}
+          workspaceId={wsId}
+          trace={liveExecutionTrace}
+          onSelectTask={setSelectedTraceTaskId}
+          onJumpToComment={handleJumpToTraceComment}
+          onPrefillComment={handlePrefillTraceComment}
+          onOpenTopology={() => setTopologyOpen(true)}
+        />
+      ) : (
+        propertiesSidebarBody
+      )}
+    </div>
+  ) : (
+    propertiesSidebarBody
+  );
+
   // Shared row renderer for both timeline render modes (flat / virtualized).
   // The wrapper `id="comment-..."` is the deep-link target — equivalent to
   // a native `<a href="#comment-...">` anchor.
@@ -3080,6 +3211,13 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
               {triageT(($) => $.review_link)}
             </AppLink>
           </div>
+        )}
+
+        {executionAllowed && (
+          <IssueExecutionBanner
+            trace={liveExecutionTrace}
+            onOpenTrace={handleOpenExecutionTrace}
+          />
         )}
 
         {/* scrollbar-gutter both-edges: with classic (space-taking) scrollbars —
@@ -3361,7 +3499,12 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
                   </div>
                   {/* issue.id, not the route param — the endpoint takes a
                       UUID and the route may carry a human-readable id. */}
-                  <SubIssuesAgentWorkingChip parentIssueId={issue.id} />
+                  <SubIssuesAgentWorkingChip
+                    parentIssueId={issue.id}
+                    onOpenTopology={
+                      executionAllowed ? () => setTopologyOpen(true) : undefined
+                    }
+                  />
                   <input
                     type="checkbox"
                     checked={allChildrenSelected}
@@ -3715,6 +3858,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
                 executionAllowed={executionAllowed}
                 onSubmit={submitComment}
                 onAccepted={scrollToTimelineBottom}
+                prefillRequest={commentPrefill}
               />
             </div>
           </div>
@@ -3741,6 +3885,21 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
           />
         )}
       </div>
+      {topologyOpen && executionAllowed && issue && (
+        <ExecutionTopologyDialog
+          open={topologyOpen}
+          onOpenChange={setTopologyOpen}
+          workspaceId={wsId}
+          defaultScope="issue"
+          issue={{
+            id: issue.id,
+            identifier: issue.identifier,
+            title: issue.title,
+          }}
+          issueTasks={liveExecutionTrace.tasks}
+          childIssues={childIssues}
+        />
+      )}
     </ImageSequenceProvider>
     </CurrentIssueRenderContextProvider>
   );
@@ -3773,7 +3932,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
         data-right-sidebar-motion={desktopSidebarMotionEnabled ? "enabled" : undefined}
         defaultSize={desktopSidebarOpen ? 320 : 0}
         minSize={260}
-        maxSize={420}
+        maxSize={520}
         collapsible
         groupResizeBehavior="preserve-pixel-size"
         panelRef={sidebarRef}

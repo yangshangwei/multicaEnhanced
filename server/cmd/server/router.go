@@ -2746,6 +2746,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// every active task + each agent's most recent terminal task.
 			r.Get("/api/agent-task-snapshot", h.ListWorkspaceAgentTaskSnapshot)
 
+			// Compact workspace-wide per-issue live progress projection for board
+			// cards and list rows (single-agent stages + squad relay & rework state).
+			r.Get("/api/issue-execution-summaries", h.ListWorkspaceIssueExecutionSummaries)
+
 			// Independent workspace-level list backing the issues-header
 			// "agents working" chip and its assignee-id Table filter.
 			r.Get("/api/working-agents", h.ListWorkspaceWorkingAgents)

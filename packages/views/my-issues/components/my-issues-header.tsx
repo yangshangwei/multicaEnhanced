@@ -1,6 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Network } from "lucide-react";
+import { Button } from "@multica/ui/components/ui/button";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@multica/ui/components/ui/tooltip";
 import type {
   Issue,
   IssueTableFacetSpec,
@@ -11,6 +18,7 @@ import { type MyIssuesScope } from "@multica/core/issues/stores/my-issues-view-s
 import { useViewStore } from "@multica/core/issues/stores/view-store-context";
 import { useT } from "../../i18n";
 import { WorkspaceAgentWorkingChip } from "../../issues/components/workspace-agent-working-chip";
+import { ExecutionTopologyDialog } from "../../issues/components/execution-trace";
 import { IssueReminderFilterChip } from "../../issues/components/issue-reminder-filter-chip";
 import {
   IssueDisplayControls,
@@ -62,6 +70,7 @@ export function MyIssuesHeader({
   const { t } = useT("my-issues");
   const { t: tIssues } = useT("issues");
   const [saveViewOpen, setSaveViewOpen] = useState(false);
+  const [topologyOpen, setTopologyOpen] = useState(false);
   const saveScope: SaveViewScope = { kind: "my", variant: SAVE_VARIANT[scope] };
   const wsId = useWorkspaceId();
   const { activeView, views, viewsReady, setActive, missing } = useActiveIssueView(
@@ -142,7 +151,30 @@ export function MyIssuesHeader({
             value={agentRunningFilter}
             onToggle={toggleAgentRunningFilter}
             agents={workingAgents}
+            onOpenTopology={() => setTopologyOpen(true)}
           />
+          {workingAgents && workingAgents.length > 0 && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon-sm"
+                    className="relative h-8 w-8 md:h-7 md:w-7"
+                    onClick={() => setTopologyOpen(true)}
+                    aria-label={tIssues(($) => $.execution_trace.topology_open_global)}
+                  >
+                    <Network className="size-3.5 text-info" />
+                    <span className="absolute right-1 top-1 size-1.5 rounded-full bg-success animate-pulse" />
+                  </Button>
+                }
+              />
+              <TooltipContent side="bottom">
+                {tIssues(($) => $.execution_trace.topology_open_global)}
+              </TooltipContent>
+            </Tooltip>
+          )}
           <IssueDisplayControls
             scopedIssues={allIssues}
             facetCountsExact={facetCountsExact}
@@ -171,6 +203,14 @@ export function MyIssuesHeader({
       editView={editTarget?.view ?? null}
       seedFromDefinition={editTarget?.fromDefinition ?? false}
     />
+    {topologyOpen && (
+      <ExecutionTopologyDialog
+        open={topologyOpen}
+        onOpenChange={setTopologyOpen}
+        workspaceId={wsId}
+        defaultScope="workspace"
+      />
+    )}
     </>
   );
 }

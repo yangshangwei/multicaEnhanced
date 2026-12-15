@@ -1,0 +1,1208 @@
+"use client";
+
+import { useCallback, useMemo, useState } from "react";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Check,
+  ChevronRight,
+  CircleAlert,
+  CircleDashed,
+  Clock,
+  Cloud,
+  ExternalLink,
+  GitBranch,
+  GitCommitHorizontal,
+  Laptop,
+  Loader2,
+  MessageSquare,
+  MessageSquarePlus,
+  Network,
+  RotateCcw,
+  SkipForward,
+  Square,
+  Undo2,
+  XCircle,
+} from "lucide-react";
+import { toast } from "sonner";
+import { cn } from "@multica/ui/lib/utils";
+import { Button } from "@multica/ui/components/ui/button";
+import { api, dispatchReasonCode } from "@multica/core/api";
+import { runtimeDisplayName } from "@multica/core/runtimes";
+import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-store";
+import type { AgentTask } from "@multica/core/types";
+import { ActorAvatar } from "../../../common/actor-avatar";
+import { TranscriptButton } from "../../../common/task-transcript";
+import { RunTimeline } from "../../../common/task-transcript/run-timeline";
+import { useFailureLabel } from "../../../common/task-failure";
+import {
+  cancelReasonLabel,
+  failureReasonLabel,
+} from "../../../agents/components/tabs/task-failure";
+import {
+  formatTokens,
+  formatUsd,
+  summarizeTaskUsageAcross,
+} from "../../../runtimes/utils";
+import { useT } from "../../../i18n";
+import { TaskKnowledgePanel } from "../task-knowledge-panel";
+import { TerminateTaskConfirmDialog } from "../terminate-task-confirm-dialog";
+import { useTriggerText } from "../task-run-labels";
+import {
+  buildCorrectionMentionMarkdown,
+  isActiveTaskStatus,
+  taskDurationMs,
+  type ExecutionStallState,
+  type SemanticStage,
+  type SemanticStageItem,
+  type SingleRunTraceModel,
+  type SquadRelayModel,
+  type SquadTurn,
+} from "./build-execution-trace";
+import { useStageLabel } from "./issue-execution-banner";
+import { SquadRelayTrack } from "./squad-relay-track";
+import type { LiveExecutionTraceState } from "./use-live-execution-trace";
+
+interface ExecutionTracePanelProps {
+  issueId: string;
+  workspaceId: string;
+  trace: LiveExecutionTraceState;
+  onSelectTask: (taskId: string | null) => void;
+  /** Jumps and highlights the corresponding handoff comment in the issue timeline. */
+  onJumpToComment?: (commentId: string) => void;
+  /** Prefills the issue comment composer with a canonical @mention for quick guidance. */
+  onPrefillComment?: (markdown: string) => void;
+  /** Opens the interactive 3-column execution topology canvas dialog. */
+  onOpenTopology?: () => void;
+}
+
+const ROLE_SLICE_BG = [
+  "bg-violet-500",
+  "bg-blue-500",
+  "bg-cyan-500",
+  "bg-amber-500",
+  "bg-emerald-500",
+  "bg-slate-500",
+] as const;
+
+function formatCompactDuration(ms: number): string {
+  const secs = Math.max(0, Math.floor(ms / 1000));
+  if (secs < 60) return `${secs}s`;
+  const mins = Math.floor(secs / 60);
+  const rem = secs % 60;
+  if (mins < 60) return `${mins}m ${String(rem).padStart(2, "0")}s`;
+  const hours = Math.floor(mins / 60);
+  return `${hours}h ${String(mins % 60).padStart(2, "0")}m`;
+}
+
+function StepItemRow({
+  item,
+  onDrillDown,
+}: {
+  item: SemanticStageItem;
+  onDrillDown: (seq: number) => void;
+}) {
+  const { t } = useT("issues");
+  return (
+    <div
+      className={cn(
+        "flex items-center justify-between gap-2 rounded-md border px-2 py-1 text-micro",
+        item.status === "running"
+          ? "border-info/40 bg-info/10 text-foreground"
+          : item.status === "error"
+            ? "border-destructive/40 bg-destructive/5 text-destructive"
+            : "border-border/70 bg-muted/35 text-muted-foreground",
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-1.5">
+        {item.status === "running" ? (
+          <span className="size-1.5 shrink-0 rounded-full bg-info animate-pulse" />
+        ) : item.status === "error" ? (
+          <CircleAlert className="size-3 shrink-0 text-destructive" />
+        ) : (
+          <Check className="size-3 shrink-0 text-success" />
+        )}
+        <span className="min-w-0 truncate font-mono text-[11px]">{item.label}</span>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {item.durationMs !== undefined && item.durationMs > 0 && (
+          <span className="font-mono text-[10px] tabular-nums opacity-75">
+            {formatCompactDuration(item.durationMs)}
+          </span>
+        )}
+        <button
+          type="button"
+          onClick={() => onDrillDown(item.seq)}
+          className="inline-flex items-center gap-0.5 font-medium text-info hover:underline"
+        >
+          {t(($) => $.execution_trace.locate_log)}
+          <ExternalLink className="size-2.5" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function StageCard({
+  stage,
+  index,
+  defaultExpanded,
+  onDrillDown,
+}: {
+  stage: SemanticStage;
+  index: number;
+  defaultExpanded: boolean;
+  onDrillDown: (seq: number) => void;
+}) {
+  const { t } = useT("issues");
+  const title = useStageLabel(stage);
+  const [manualOpen, setManualOpen] = useState<boolean | null>(null);
+  const expanded = manualOpen ?? defaultExpanded;
+  const hasDetail = stage.keyItems.length > 0 || stage.files.length > 0;
+
+  const metaParts: string[] = [];
+  if (stage.readCount > 0) {
+    metaParts.push(
+      t(($) => $.execution_trace.stat_reads, { count: stage.readCount }),
+    );
+  }
+  if (stage.files.length > 0 && stage.writeCount > 0) {
+    metaParts.push(
+      t(($) => $.execution_trace.stat_files, { count: stage.files.length }),
+    );
+  } else if (stage.writeCount > 0) {
+    metaParts.push(
+      t(($) => $.execution_trace.stat_edits, { count: stage.writeCount }),
+    );
+  }
+  if (stage.commandCount > 0) {
+    metaParts.push(
+      t(($) => $.execution_trace.stat_commands, { count: stage.commandCount }),
+    );
+  }
+
+  return (
+    <div
+      className={cn(
+        "rounded-lg border transition-colors",
+        stage.status === "active"
+          ? "border-info/50 border-l-2 border-l-info bg-info/5"
+          : stage.status === "failed"
+            ? "border-destructive/50 bg-destructive/5"
+            : stage.status === "pending"
+              ? "border-dashed border-border/70 bg-muted/20 opacity-70"
+              : "border-border bg-card",
+      )}
+    >
+      <button
+        type="button"
+        disabled={!hasDetail}
+        onClick={() => setManualOpen(!expanded)}
+        className={cn(
+          "flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left",
+          hasDetail ? "cursor-pointer" : "cursor-default",
+        )}
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          {stage.status === "done" ? (
+            <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-success/15 text-success">
+              <Check className="size-2.5 stroke-[3]" />
+            </span>
+          ) : stage.status === "active" ? (
+            <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-info/15">
+              <span className="size-2 rounded-full bg-info animate-pulse" />
+            </span>
+          ) : stage.status === "failed" ? (
+            <XCircle className="size-4 shrink-0 text-destructive" />
+          ) : (
+            <span className="flex size-4 shrink-0 items-center justify-center rounded-full border border-dashed border-muted-foreground/50 text-[10px] text-muted-foreground">
+              {index + 1}
+            </span>
+          )}
+          <span
+            className={cn(
+              "truncate text-caption font-medium",
+              stage.status === "active"
+                ? "text-info"
+                : stage.status === "pending"
+                  ? "text-muted-foreground"
+                  : "text-foreground",
+            )}
+          >
+            {index + 1}. {title}
+          </span>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5 text-micro text-muted-foreground">
+          {metaParts.length > 0 && (
+            <span className="hidden truncate sm:inline">{metaParts.join(" · ")}</span>
+          )}
+          {stage.durationMs > 0 && (
+            <span className="font-mono tabular-nums">
+              {formatCompactDuration(stage.durationMs)}
+            </span>
+          )}
+          {hasDetail && (
+            <ChevronRight
+              className={cn(
+                "size-3 transition-transform",
+                expanded && "rotate-90",
+              )}
+            />
+          )}
+        </div>
+      </button>
+
+      {expanded && hasDetail && (
+        <div className="space-y-1.5 px-2.5 pb-2.5 pl-8">
+          {stage.files.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {stage.files.slice(0, 5).map((file) => (
+                <span
+                  key={file}
+                  className="rounded border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+                >
+                  {file}
+                </span>
+              ))}
+              {stage.files.length > 5 && (
+                <span className="rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  +{stage.files.length - 5}
+                </span>
+              )}
+            </div>
+          )}
+          {stage.keyItems.length > 0 && (
+            <div className="space-y-1">
+              {stage.keyItems.map((item) => (
+                <StepItemRow
+                  key={item.seq}
+                  item={item}
+                  onDrillDown={onDrillDown}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FocusedRunMicroSteps({
+  traceModel,
+  loading,
+  onDrillDown,
+}: {
+  traceModel: SingleRunTraceModel | null;
+  loading: boolean;
+  onDrillDown: (seq: number) => void;
+}) {
+  const { t } = useT("issues");
+  if (loading && (!traceModel || traceModel.totalRawSteps === 0)) {
+    return (
+      <div className="flex items-center gap-2 py-2 text-micro text-muted-foreground">
+        <Loader2 className="size-3.5 animate-spin" />
+        <span>{t(($) => $.execution_trace.loading_steps)}</span>
+      </div>
+    );
+  }
+  if (!traceModel || traceModel.totalRawSteps === 0) {
+    return (
+      <p className="py-1 text-micro text-muted-foreground">
+        {t(($) => $.execution_trace.no_steps_yet)}
+      </p>
+    );
+  }
+
+  // Gather the most informative steps from active or populated stages for compact inline display.
+  const activeStage = traceModel.stages[traceModel.activeStageIndex];
+  const candidateItems =
+    activeStage && activeStage.keyItems.length > 0
+      ? activeStage.keyItems
+      : traceModel.stages.flatMap((s) => s.keyItems).slice(-4);
+  const touchedFiles = [
+    ...new Set(traceModel.stages.flatMap((s) => s.files)),
+  ].slice(0, 4);
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+        <span>
+          {t(($) => $.execution_trace.folded_raw_events, {
+            count: traceModel.totalRawSteps,
+          })}
+        </span>
+        {traceModel.currentAction.label && (
+          <span className="max-w-[55%] truncate font-mono text-[10px] text-info">
+            {traceModel.currentAction.label}
+          </span>
+        )}
+      </div>
+
+      {touchedFiles.length > 0 && (
+        <div className="flex flex-wrap gap-1">
+          {touchedFiles.map((file) => (
+            <span
+              key={file}
+              className="rounded border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+            >
+              {file}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {candidateItems.length > 0 && (
+        <div className="space-y-1">
+          {candidateItems.slice(-4).map((item) => (
+            <StepItemRow key={item.seq} item={item} onDrillDown={onDrillDown} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StallWarningCard({
+  stall,
+  onLocateLastLog,
+  onStop,
+}: {
+  stall: ExecutionStallState;
+  onLocateLastLog: () => void;
+  onStop: () => void;
+}) {
+  const { t } = useT("issues");
+  return (
+    <div
+      role="status"
+      className="flex flex-col gap-2 rounded-xl border border-warning/50 bg-warning/10 p-2.5 text-micro text-warning-foreground"
+    >
+      <div className="flex items-start gap-2">
+        <Clock className="mt-0.5 size-3.5 shrink-0" />
+        <div className="min-w-0">
+          <div className="font-semibold">
+            {t(($) => $.execution_trace.stall_title, {
+              duration: formatCompactDuration(stall.silentMs),
+            })}
+          </div>
+          <div className="mt-0.5 leading-snug opacity-90">
+            {t(($) => $.execution_trace.stall_description)}
+          </div>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5 pl-5">
+        <button
+          type="button"
+          onClick={onLocateLastLog}
+          className="inline-flex items-center gap-1 rounded-md border border-warning/40 bg-background/85 px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-background"
+        >
+          {t(($) => $.execution_trace.stall_locate_last)}
+          <ExternalLink className="size-2.5" />
+        </button>
+        <button
+          type="button"
+          onClick={onStop}
+          className="inline-flex items-center gap-1 rounded-md border border-destructive/35 bg-background/85 px-2 py-0.5 text-[11px] font-medium text-destructive transition-colors hover:bg-background"
+        >
+          <Square className="size-2.5" />
+          {t(($) => $.execution_trace.stop_run)}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function SquadTurnRow({
+  turn,
+  isFocused,
+  traceModel,
+  loadingMessages,
+  runtimeLabel,
+  retrying,
+  onSelect,
+  onDrillDown,
+  onRetry,
+  onJumpToComment,
+}: {
+  turn: SquadTurn;
+  isFocused: boolean;
+  traceModel: SingleRunTraceModel | null;
+  loadingMessages: boolean;
+  runtimeLabel: string | null;
+  retrying: boolean;
+  onSelect: () => void;
+  onDrillDown: (seq: number) => void;
+  onRetry: (taskId: string) => void;
+  onJumpToComment?: (commentId: string) => void;
+}) {
+  const { t } = useT("issues");
+  const { t: tAgents } = useT("agents");
+  const diagnosticLabel = useFailureLabel(
+    turn.task.failure_diagnostic_summary,
+    turn.task.failure_reason,
+  );
+  const terminalReason =
+    turn.task.status === "failed"
+      ? (turn.task.failure_diagnostic_summary ||
+        turn.task.failure_reason === "agent_error.model_not_found_or_unavailable"
+          ? diagnosticLabel
+          : failureReasonLabel(turn.task.failure_reason, tAgents))
+      : turn.task.status === "cancelled"
+        ? cancelReasonLabel(turn.task, tAgents)
+        : null;
+  const canRetry =
+    turn.task.status === "failed" || turn.task.status === "cancelled";
+  const { commitRefs, mustFixItems, commentId } = turn.handoff;
+
+  return (
+    <div
+      className={cn(
+        "rounded-lg border transition-colors",
+        isFocused
+          ? "border-info/55 border-l-2 border-l-info bg-info/5 shadow-2xs"
+          : turn.status === "returned"
+            ? "border-warning/50 bg-warning/5"
+            : turn.status === "failed"
+              ? "border-destructive/45 bg-destructive/5"
+              : "border-border bg-card",
+      )}
+    >
+      <button
+        type="button"
+        onClick={onSelect}
+        className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <ActorAvatar actorType="agent" actorId={turn.agentId} size="xs" />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span
+                className={cn(
+                  "truncate text-caption font-semibold",
+                  isFocused ? "text-info" : "text-foreground",
+                )}
+              >
+                {t(($) => $.execution_trace.turn_label, {
+                  number: turn.turnNumber,
+                  role: turn.roleLabel,
+                })}
+              </span>
+              {turn.isRework && (
+                <span className="rounded-full border border-warning/40 bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning-foreground">
+                  {t(($) => $.execution_trace.rework_badge, { round: turn.round })}
+                </span>
+              )}
+              {commitRefs[0] && (
+                <span className="inline-flex items-center gap-0.5 rounded border border-border bg-muted/60 px-1 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  <GitCommitHorizontal className="size-2.5" />
+                  {commitRefs[0]}
+                </span>
+              )}
+              {mustFixItems.length > 0 && (
+                <span className="rounded-full border border-warning/45 bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning-foreground">
+                  {t(($) => $.execution_trace.must_fix_count, {
+                    count: mustFixItems.length,
+                  })}
+                </span>
+              )}
+            </div>
+            {(terminalReason || turn.summaryText) && !isFocused && (
+              <div className="mt-0.5 truncate text-micro text-muted-foreground">
+                {terminalReason ?? turn.summaryText}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5 text-micro">
+          {turn.status === "active" ? (
+            <span className="inline-flex items-center gap-1 font-medium text-info">
+              <span className="size-1.5 rounded-full bg-info animate-pulse" />
+              <span className="font-mono tabular-nums">
+                {formatCompactDuration(turn.durationMs)}
+              </span>
+            </span>
+          ) : turn.status === "returned" ? (
+            <span className="inline-flex items-center gap-0.5 font-medium text-warning-foreground">
+              <Undo2 className="size-3" />
+              <span className="font-mono tabular-nums">
+                {formatCompactDuration(turn.durationMs)}
+              </span>
+            </span>
+          ) : turn.status === "needs_retest" ? (
+            <span className="inline-flex items-center gap-0.5 font-medium text-info">
+              <RotateCcw className="size-3" />
+              <span className="font-mono tabular-nums">
+                {formatCompactDuration(turn.durationMs)}
+              </span>
+            </span>
+          ) : turn.status === "failed" ? (
+            <XCircle className="size-3.5 text-destructive" />
+          ) : (
+            <span className="inline-flex items-center gap-1 text-muted-foreground">
+              <Check className="size-3 text-success" />
+              <span className="font-mono tabular-nums">
+                {formatCompactDuration(turn.durationMs)}
+              </span>
+            </span>
+          )}
+          <ChevronRight
+            className={cn(
+              "size-3 text-muted-foreground transition-transform",
+              isFocused && "rotate-90",
+            )}
+          />
+        </div>
+      </button>
+
+      {isFocused && (
+        <div className="space-y-2 border-t border-border/60 px-2.5 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <span>{turn.agentName}</span>
+              {runtimeLabel && (
+                <>
+                  <span>·</span>
+                  <span>{runtimeLabel}</span>
+                </>
+              )}
+              {turn.task.branch_name && (
+                <>
+                  <span>·</span>
+                  <span className="inline-flex items-center gap-0.5 font-mono">
+                    <GitBranch className="size-3" />
+                    {turn.task.branch_name}
+                  </span>
+                </>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {commentId && onJumpToComment && (
+                <button
+                  type="button"
+                  onClick={() => onJumpToComment(commentId)}
+                  className="inline-flex items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 text-[10.5px] font-medium text-foreground transition-colors hover:bg-accent"
+                >
+                  <MessageSquare className="size-2.5" />
+                  {t(($) => $.execution_trace.jump_to_comment)}
+                </button>
+              )}
+              {canRetry && (
+                <button
+                  type="button"
+                  disabled={retrying}
+                  onClick={() => onRetry(turn.task.id)}
+                  className="inline-flex items-center gap-1 rounded border border-info/40 bg-info/10 px-1.5 py-0.5 text-[10.5px] font-medium text-info transition-colors hover:bg-info/15 disabled:opacity-50"
+                >
+                  {retrying ? (
+                    <Loader2 className="size-2.5 animate-spin" />
+                  ) : (
+                    <RotateCcw className="size-2.5" />
+                  )}
+                  {t(($) => $.execution_trace.retry_turn)}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {mustFixItems.length > 0 && (
+            <div className="space-y-1 rounded-md border border-warning/40 bg-warning/10 p-2 text-micro text-warning-foreground">
+              <div className="font-semibold">
+                {t(($) => $.execution_trace.must_fix_heading)}
+              </div>
+              <ul className="space-y-0.5 pl-3.5 text-[11px] leading-snug list-disc">
+                {mustFixItems.map((item, idx) => (
+                  <li key={idx}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {terminalReason && (
+            <div className="rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1 text-micro text-destructive">
+              {terminalReason}
+            </div>
+          )}
+          <FocusedRunMicroSteps
+            traceModel={traceModel}
+            loading={loadingMessages}
+            onDrillDown={onDrillDown}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SquadTimeBreakdown({
+  relay,
+  onSelectTask,
+}: {
+  relay: SquadRelayModel;
+  onSelectTask: (taskId: string) => void;
+}) {
+  const { t } = useT("issues");
+  if (relay.roleTimeSlices.length === 0 || relay.totalDurationMs <= 0) {
+    return null;
+  }
+
+  return (
+    <div className="rounded-xl border border-border bg-card p-2.5">
+      <div className="flex items-center justify-between text-micro font-medium text-muted-foreground">
+        <span>{t(($) => $.execution_trace.squad_time_breakdown)}</span>
+        <span className="font-mono tabular-nums">
+          {formatCompactDuration(relay.totalDurationMs)}
+        </span>
+      </div>
+      <div className="mt-2 flex h-2.5 w-full gap-0.5 overflow-hidden rounded-full bg-muted">
+        {relay.roleTimeSlices.map((slice) => (
+          <button
+            key={slice.id}
+            type="button"
+            disabled={!slice.latestTaskId}
+            onClick={() => slice.latestTaskId && onSelectTask(slice.latestTaskId)}
+            style={{ width: `${slice.percentage}%` }}
+            title={`${slice.label} · ${formatCompactDuration(slice.durationMs)}`}
+            className={cn(
+              "h-full rounded-[2px] transition-opacity hover:opacity-80",
+              ROLE_SLICE_BG[slice.colorIndex % ROLE_SLICE_BG.length],
+              slice.latestTaskId ? "cursor-pointer" : "cursor-default",
+            )}
+          />
+        ))}
+      </div>
+      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+        {relay.roleTimeSlices.map((slice) => (
+          <span key={slice.id} className="inline-flex items-center gap-1">
+            <span
+              className={cn(
+                "size-2 rounded-[2px]",
+                ROLE_SLICE_BG[slice.colorIndex % ROLE_SLICE_BG.length],
+              )}
+            />
+            <span className="max-w-[90px] truncate">{slice.label}</span>
+            <span className="font-mono tabular-nums opacity-80">
+              {formatCompactDuration(slice.durationMs)}
+            </span>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Right-sidebar Live Execution Trajectory panel (Scheme C).
+ * Automatically adapts between single-agent semantic stages and AI-squad
+ * multi-role relay + rework visualization while sharing one step engine.
+ */
+export function ExecutionTracePanel({
+  issueId,
+  workspaceId,
+  trace,
+  onSelectTask,
+  onJumpToComment,
+  onPrefillComment,
+  onOpenTopology,
+}: ExecutionTracePanelProps) {
+  const { t } = useT("issues");
+  const { t: tAgents } = useT("agents");
+  const pricings = useCustomPricingStore((s) => s.pricings);
+
+  const {
+    tasks,
+    focusTask,
+    focusAgent,
+    focusRuntime,
+    singleRunTrace,
+    squadRelay,
+    stall,
+    nowMs,
+    loadingFocusMessages,
+  } = trace;
+
+  const [transcriptOpen, setTranscriptOpen] = useState(false);
+  const [transcriptSeq, setTranscriptSeq] = useState<number | null>(null);
+  const [confirmStopOpen, setConfirmStopOpen] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [retryingTaskId, setRetryingTaskId] = useState<string | null>(null);
+
+  const triggerText = useTriggerText(
+    focusTask ??
+      ({
+        id: "",
+        agent_id: "",
+        runtime_id: "",
+        issue_id: issueId,
+        status: "queued",
+        priority: 0,
+        dispatched_at: null,
+        started_at: null,
+        completed_at: null,
+        result: null,
+        error: null,
+        created_at: "",
+      } satisfies AgentTask),
+  );
+
+  const usageSummary = useMemo(
+    () => summarizeTaskUsageAcross(tasks.map((task) => task.usage)),
+    [tasks, pricings],
+  );
+
+  const handleOpenTranscript = useCallback((seq: number | null = null) => {
+    setTranscriptSeq(seq);
+    setTranscriptOpen(true);
+  }, []);
+
+  const handleStopFocusTask = useCallback(async () => {
+    if (!focusTask || stopping) return;
+    setStopping(true);
+    try {
+      await api.cancelTask(issueId, focusTask.id, { workspaceId });
+    } catch (e) {
+      toast.error(
+        e instanceof Error ? e.message : t(($) => $.execution_log.cancel_failed),
+      );
+    } finally {
+      setStopping(false);
+    }
+  }, [focusTask, issueId, stopping, t, workspaceId]);
+
+  const handleRetryTask = useCallback(
+    async (taskId: string) => {
+      if (retryingTaskId) return;
+      setRetryingTaskId(taskId);
+      try {
+        await api.rerunIssue(issueId, taskId, { workspaceId });
+      } catch (e) {
+        toast.error(
+          dispatchReasonCode(e) === "invocation_not_allowed"
+            ? t(($) => $.execution_log.retry_blocked)
+            : e instanceof Error
+              ? e.message
+              : t(($) => $.execution_log.retry_failed),
+        );
+      } finally {
+        setRetryingTaskId(null);
+      }
+    },
+    [issueId, retryingTaskId, t, workspaceId],
+  );
+
+  const handleIntervene = useCallback(() => {
+    if (!onPrefillComment) return;
+    if (squadRelay) {
+      const md = buildCorrectionMentionMarkdown(
+        squadRelay.leaderId,
+        squadRelay.leaderName,
+      );
+      onPrefillComment(md);
+      return;
+    }
+    if (focusTask) {
+      const md = buildCorrectionMentionMarkdown(
+        focusTask.agent_id,
+        focusAgent?.name ?? t(($) => $.execution_trace.agent_fallback),
+      );
+      onPrefillComment(md);
+    }
+  }, [focusAgent?.name, focusTask, onPrefillComment, squadRelay, t]);
+
+  const focusDiagnostic = useFailureLabel(
+    focusTask?.failure_diagnostic_summary,
+    focusTask?.failure_reason,
+  );
+
+  if (!focusTask) {
+    return (
+      <div className="rounded-xl border border-dashed border-border p-4 text-center text-caption text-muted-foreground">
+        {t(($) => $.execution_trace.empty)}
+      </div>
+    );
+  }
+
+  const focusIsActive = isActiveTaskStatus(focusTask.status);
+  const focusCanRetry =
+    focusTask.status === "failed" || focusTask.status === "cancelled";
+  const runtimeLabel = focusRuntime ? runtimeDisplayName(focusRuntime) : null;
+  const skippedRoles = squadRelay ? squadRelay.skippedRoles : [];
+  const upcomingRoles = squadRelay
+    ? squadRelay.roles.filter(
+        (r) => r.status === "upcoming" || r.status === "needs_retest",
+      )
+    : [];
+
+  const focusTerminalReason =
+    focusTask.status === "failed"
+      ? (focusTask.failure_diagnostic_summary ||
+        focusTask.failure_reason === "agent_error.model_not_found_or_unavailable"
+          ? focusDiagnostic
+          : failureReasonLabel(focusTask.failure_reason, tAgents))
+      : focusTask.status === "cancelled"
+        ? cancelReasonLabel(focusTask, tAgents)
+        : null;
+
+  return (
+    <div className="flex flex-col gap-3">
+      {/* Mode 1: AI Squad relay + nested active member steps */}
+      {squadRelay ? (
+        <>
+          <SquadRelayTrack
+            relay={squadRelay}
+            runtime={focusRuntime}
+            selectedTaskId={focusTask.id}
+            onSelectTask={(taskId) => onSelectTask(taskId)}
+            onInterveneLead={onPrefillComment ? handleIntervene : undefined}
+            onOpenTopology={onOpenTopology}
+          />
+
+          {stall && (
+            <StallWarningCard
+              stall={stall}
+              onLocateLastLog={() => handleOpenTranscript(stall.lastSeq)}
+              onStop={() => setConfirmStopOpen(true)}
+            />
+          )}
+
+          <div className="space-y-1.5">
+            {skippedRoles.map((skipped) => (
+              <div
+                key={skipped.agentId}
+                className="flex items-start justify-between gap-2 rounded-lg border border-dashed border-border bg-muted/35 px-2.5 py-1.5 text-micro text-muted-foreground"
+              >
+                <div className="flex min-w-0 items-start gap-1.5">
+                  <SkipForward className="mt-0.5 size-3 shrink-0" />
+                  <div className="min-w-0">
+                    <span className="font-medium text-foreground/80">
+                      {t(($) => $.execution_trace.skipped_role_title, {
+                        role: skipped.roleLabel,
+                      })}
+                    </span>
+                    {skipped.reason && (
+                      <div className="mt-0.5 truncate text-[11px] opacity-85">
+                        {skipped.reason}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                {skipped.commentId && onJumpToComment && (
+                  <button
+                    type="button"
+                    onClick={() => onJumpToComment(skipped.commentId!)}
+                    className="inline-flex shrink-0 items-center gap-0.5 text-[10.5px] font-medium text-info hover:underline"
+                  >
+                    {t(($) => $.execution_trace.jump_to_comment)}
+                  </button>
+                )}
+              </div>
+            ))}
+
+            {squadRelay.turns.map((turn) => {
+              const isFocused = turn.task.id === focusTask.id;
+              return (
+                <SquadTurnRow
+                  key={turn.task.id}
+                  turn={turn}
+                  isFocused={isFocused}
+                  traceModel={isFocused ? singleRunTrace : null}
+                  loadingMessages={isFocused ? loadingFocusMessages : false}
+                  runtimeLabel={isFocused ? runtimeLabel : null}
+                  retrying={retryingTaskId === turn.task.id}
+                  onSelect={() => onSelectTask(turn.task.id)}
+                  onDrillDown={(seq) => handleOpenTranscript(seq)}
+                  onRetry={(taskId) => void handleRetryTask(taskId)}
+                  onJumpToComment={onJumpToComment}
+                />
+              );
+            })}
+
+            {upcomingRoles.length > 0 && (
+              <div className="flex items-center gap-1.5 rounded-lg border border-dashed border-border/80 bg-muted/20 px-2.5 py-1.5 text-micro text-muted-foreground">
+                <CircleDashed className="size-3 shrink-0" />
+                <span className="truncate">
+                  {t(($) => $.execution_trace.upcoming_handoff, {
+                    roles: upcomingRoles.map((r) => r.roleLabel).join(" → "),
+                  })}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <SquadTimeBreakdown
+            relay={squadRelay}
+            onSelectTask={(taskId) => onSelectTask(taskId)}
+          />
+        </>
+      ) : (
+        /* Mode 2: Single-agent mini topology + semantic stages + dual-lane timeline */
+        <>
+          {/* Compact 3-node topology strip */}
+          <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-border bg-card px-2.5 py-2 text-micro">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <span className="max-w-[110px] truncate rounded-md border border-border bg-muted/50 px-1.5 py-0.5 text-muted-foreground">
+                {triggerText}
+              </span>
+              <ArrowRight className="size-3 shrink-0 text-muted-foreground/60" />
+              <span className="inline-flex min-w-0 items-center gap-1 rounded-md border border-info/35 bg-info/10 px-1.5 py-0.5 font-medium text-info">
+                <ActorAvatar actorType="agent" actorId={focusTask.agent_id} size="xs" />
+                <span className="max-w-[120px] truncate">
+                  {focusAgent?.name ?? t(($) => $.execution_trace.agent_fallback)}
+                </span>
+                {focusAgent?.model && (
+                  <span className="hidden opacity-75 sm:inline">· {focusAgent.model}</span>
+                )}
+              </span>
+              {(runtimeLabel || focusTask.branch_name) && (
+                <>
+                  <ArrowRight className="size-3 shrink-0 text-muted-foreground/60" />
+                  <span className="inline-flex min-w-0 items-center gap-1 rounded-md border border-success/30 bg-success/10 px-1.5 py-0.5 text-success">
+                    {focusRuntime?.runtime_mode === "cloud" ? (
+                      <Cloud className="size-3 shrink-0" />
+                    ) : (
+                      <Laptop className="size-3 shrink-0" />
+                    )}
+                    <span className="max-w-[110px] truncate">
+                      {runtimeLabel ?? focusTask.branch_name}
+                    </span>
+                  </span>
+                </>
+              )}
+            </div>
+            {onOpenTopology && (
+              <button
+                type="button"
+                onClick={onOpenTopology}
+                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:border-info/40 hover:bg-info/10 hover:text-info"
+              >
+                <Network className="size-3" />
+                <span>{t(($) => $.execution_trace.topology_open_button)}</span>
+                <ArrowUpRight className="size-2.5" />
+              </button>
+            )}
+          </div>
+
+          {stall && (
+            <StallWarningCard
+              stall={stall}
+              onLocateLastLog={() => handleOpenTranscript(stall.lastSeq)}
+              onStop={() => setConfirmStopOpen(true)}
+            />
+          )}
+
+          {focusTerminalReason && (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-destructive/35 bg-destructive/5 px-2.5 py-1.5 text-micro text-destructive">
+              <span className="min-w-0 truncate">{focusTerminalReason}</span>
+              {focusCanRetry && (
+                <button
+                  type="button"
+                  disabled={retryingTaskId === focusTask.id}
+                  onClick={() => void handleRetryTask(focusTask.id)}
+                  className="inline-flex shrink-0 items-center gap-1 rounded border border-destructive/35 bg-background/85 px-1.5 py-0.5 text-[10.5px] font-medium text-destructive transition-colors hover:bg-background disabled:opacity-50"
+                >
+                  {retryingTaskId === focusTask.id ? (
+                    <Loader2 className="size-2.5 animate-spin" />
+                  ) : (
+                    <RotateCcw className="size-2.5" />
+                  )}
+                  {t(($) => $.execution_trace.retry_turn)}
+                </button>
+              )}
+            </div>
+          )}
+
+          {focusTask.status === "waiting_local_directory" && (
+            <div className="rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-micro text-warning-foreground">
+              {t(($) => $.execution_log.status_waiting_local_directory)}
+            </div>
+          )}
+
+          {/* Semantic stage cards */}
+          <div className="space-y-1.5">
+            {loadingFocusMessages &&
+            (!singleRunTrace || singleRunTrace.totalRawSteps === 0) ? (
+              <div className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-3 text-micro text-muted-foreground">
+                <Loader2 className="size-3.5 animate-spin" />
+                <span>{t(($) => $.execution_trace.loading_steps)}</span>
+              </div>
+            ) : (
+              singleRunTrace?.stages.map((stage, idx) => (
+                <StageCard
+                  key={stage.id}
+                  stage={stage}
+                  index={idx}
+                  defaultExpanded={
+                    stage.status === "active" || stage.status === "failed"
+                  }
+                  onDrillDown={(seq) => handleOpenTranscript(seq)}
+                />
+              ))
+            )}
+          </div>
+
+          {/* Reuse RunTimeline dual-lane breakdown when the run is long enough */}
+          {singleRunTrace?.lanes &&
+            singleRunTrace.lanes.totalMs >= 15_000 &&
+            singleRunTrace.totalRawSteps >= 3 && (
+              <div className="rounded-xl border border-border bg-card p-2.5">
+                <div className="mb-1.5 flex items-center justify-between text-micro font-medium text-muted-foreground">
+                  <span>{t(($) => $.execution_trace.time_distribution)}</span>
+                  <span className="font-mono tabular-nums">
+                    {formatCompactDuration(taskDurationMs(focusTask, nowMs))}
+                  </span>
+                </div>
+                <RunTimeline
+                  lanes={singleRunTrace.lanes}
+                  onSeek={() => handleOpenTranscript(null)}
+                />
+              </div>
+            )}
+        </>
+      )}
+
+      {/* Privacy-safe branch / workdir metadata + usage & actions footer */}
+      <div className="space-y-2 rounded-xl border border-border bg-card p-2.5">
+        {(focusTask.branch_name || focusTask.relative_work_dir) && (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px] text-muted-foreground">
+            {focusTask.branch_name && (
+              <span className="inline-flex items-center gap-1">
+                <GitBranch className="size-3 shrink-0" />
+                <span className="truncate">{focusTask.branch_name}</span>
+              </span>
+            )}
+            {focusTask.relative_work_dir && (
+              <span className="truncate opacity-80">
+                {focusTask.relative_work_dir}
+              </span>
+            )}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="font-mono text-micro tabular-nums text-muted-foreground">
+            {usageSummary ? (
+              <span>
+                {formatTokens(usageSummary.tokens)}
+                {usageSummary.cost > 0
+                  ? ` · ${formatUsd(usageSummary.cost)}`
+                  : ""}
+                {tasks.length > 1
+                  ? ` · ${t(($) => $.execution_trace.run_count, { count: tasks.length })}`
+                  : ""}
+              </span>
+            ) : (
+              <span>
+                {formatCompactDuration(
+                  squadRelay
+                    ? squadRelay.totalDurationMs
+                    : taskDurationMs(focusTask, nowMs),
+                )}
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onPrefillComment && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleIntervene}
+                className="h-7 gap-1 px-2 text-micro"
+              >
+                <MessageSquarePlus className="size-3" />
+                {squadRelay
+                  ? t(($) => $.execution_trace.guide_lead_short)
+                  : t(($) => $.execution_trace.guide_agent_short)}
+              </Button>
+            )}
+            {focusIsActive ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={stopping}
+                onClick={() => setConfirmStopOpen(true)}
+                className="h-7 gap-1 border-destructive/30 px-2 text-micro text-destructive hover:bg-destructive/10 hover:text-destructive"
+              >
+                {stopping ? (
+                  <Loader2 className="size-3 animate-spin" />
+                ) : (
+                  <Square className="size-3" />
+                )}
+                {t(($) => $.execution_trace.stop_run)}
+              </Button>
+            ) : (
+              focusCanRetry && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={retryingTaskId === focusTask.id}
+                  onClick={() => void handleRetryTask(focusTask.id)}
+                  className="h-7 gap-1 px-2 text-micro"
+                >
+                  {retryingTaskId === focusTask.id ? (
+                    <Loader2 className="size-3 animate-spin" />
+                  ) : (
+                    <RotateCcw className="size-3" />
+                  )}
+                  {t(($) => $.execution_trace.retry_turn)}
+                </Button>
+              )
+            )}
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => handleOpenTranscript(null)}
+              className="h-7 gap-1 px-2 text-micro"
+            >
+              {t(($) => $.execution_trace.open_full_log)}
+              <ExternalLink className="size-3" />
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {/* Shared full transcript modal (supports single-step initialSeq drill-down) */}
+      {transcriptOpen && (
+        <TranscriptButton
+          task={focusTask}
+          agentName={focusAgent?.name ?? ""}
+          isLive={focusTask.status === "running"}
+          title={t(($) => $.execution_log.transcript_tooltip)}
+          headerSlot={
+            workspaceId ? (
+              <TaskKnowledgePanel
+                workspaceId={workspaceId}
+                issueId={issueId}
+                taskId={focusTask.id}
+              />
+            ) : undefined
+          }
+          renderButton={false}
+          open={transcriptOpen}
+          initialSeq={transcriptSeq}
+          onOpenChange={(open) => {
+            setTranscriptOpen(open);
+            if (!open) setTranscriptSeq(null);
+          }}
+        />
+      )}
+
+      <TerminateTaskConfirmDialog
+        open={confirmStopOpen}
+        onOpenChange={setConfirmStopOpen}
+        onConfirm={() => void handleStopFocusTask()}
+        showRunningNote={
+          focusTask.status === "running" ||
+          focusTask.status === "dispatched" ||
+          focusTask.status === "waiting_local_directory"
+        }
+      />
+    </div>
+  );
+}

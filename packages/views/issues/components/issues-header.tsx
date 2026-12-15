@@ -13,6 +13,7 @@ import {
   FolderKanban,
   FolderMinus,
   List,
+  Network,
   Rows3,
   SignalHigh,
   SlidersHorizontal,
@@ -122,6 +123,7 @@ import { NO_PROPERTY_VALUE } from "../utils/filter";
 import { matchesPinyin } from "../../editor/extensions/pinyin-match";
 import { FILTER_ITEM_CLASS, HoverCheck } from "../../common/hover-check";
 import { WorkspaceAgentWorkingChip } from "./workspace-agent-working-chip";
+import { ExecutionTopologyDialog } from "./execution-trace";
 import { IssueReminderFilterChip } from "./issue-reminder-filter-chip";
 import { TableColumnPicker } from "./table-view";
 import { SourceCollaborationFilter } from "../../collaboration/source-filter";
@@ -1072,6 +1074,7 @@ export function IssuesHeader({
 }) {
   const { t } = useT("issues");
   const [saveViewOpen, setSaveViewOpen] = useState(false);
+  const [topologyOpen, setTopologyOpen] = useState(false);
   const headerWsId = useWorkspaceId();
   const viewListScope: IssueViewScope | null = saveViewScope
     ? saveViewScope.kind === "project"
@@ -1216,7 +1219,30 @@ export function IssuesHeader({
             value={agentRunningFilter}
             onToggle={toggleAgentRunningFilter}
             agents={workingAgents}
+            onOpenTopology={() => setTopologyOpen(true)}
           />
+          {workingAgents && workingAgents.length > 0 && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon-sm"
+                    className="relative h-8 w-8 md:h-7 md:w-7"
+                    onClick={() => setTopologyOpen(true)}
+                    aria-label={t(($) => $.execution_trace.topology_open_global)}
+                  >
+                    <Network className="size-3.5 text-info" />
+                    <span className="absolute right-1 top-1 size-1.5 rounded-full bg-success animate-pulse" />
+                  </Button>
+                }
+              />
+              <TooltipContent side="bottom">
+                {t(($) => $.execution_trace.topology_open_global)}
+              </TooltipContent>
+            </Tooltip>
+          )}
           <IssueDisplayControls
             scopedIssues={scopedIssues}
             allowGantt={allowGantt}
@@ -1263,6 +1289,14 @@ export function IssuesHeader({
         scope={dialogScope}
         editView={editTarget?.view ?? null}
         seedFromDefinition={editTarget?.fromDefinition ?? false}
+      />
+    )}
+    {topologyOpen && (
+      <ExecutionTopologyDialog
+        open={topologyOpen}
+        onOpenChange={setTopologyOpen}
+        workspaceId={headerWsId}
+        defaultScope="workspace"
       />
     )}
     </>

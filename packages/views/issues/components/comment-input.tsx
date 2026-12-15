@@ -29,9 +29,11 @@ interface CommentInputProps {
   onSubmit: (content: string, attachmentIds?: string[], suppressAgentIds?: string[]) => Promise<string | boolean>;
   /** Called after the server accepts the comment and the composer is cleared. */
   onAccepted?: (commentId: string) => void;
+  /** One-shot request to append markdown (e.g. a canonical @mention) and focus the composer. */
+  prefillRequest?: { id: number; markdown: string } | null;
 }
 
-function CommentInput({ issueId, onSubmit, onAccepted, executionAllowed = true }: CommentInputProps) {
+function CommentInput({ issueId, onSubmit, onAccepted, executionAllowed = true, prefillRequest = null }: CommentInputProps) {
   const { t } = useT("issues");
   const workspaceId = useWorkspaceId();
   const { t: tEditor } = useT("editor");
@@ -111,6 +113,29 @@ function CommentInput({ issueId, onSubmit, onAccepted, executionAllowed = true }
   useEffect(() => {
     setSuppressedAgentIds(new Set());
   }, [issueId]);
+
+  const appliedPrefillIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!prefillRequest || appliedPrefillIdRef.current === prefillRequest.id) return;
+    appliedPrefillIdRef.current = prefillRequest.id;
+    const text = prefillRequest.markdown;
+    if (!text.trim()) return;
+    if (lazy.active && lazy.ready && editorRef.current?.insertMarkdownAtEnd(text)) {
+      const merged = editorRef.current.getMarkdown();
+      setContent(merged);
+      setIsEmpty(!merged.trim());
+      if (!personalWorkConflict) setDraft(draftKey, merged);
+      editorRef.current.focus();
+      return;
+    }
+    const existing = editorRef.current?.getMarkdown() ?? content;
+    const merged = existing.trim() ? `${existing}\n\n${text}` : text;
+    setInitialDraft(merged);
+    setContent(merged);
+    setIsEmpty(!merged.trim());
+    if (!personalWorkConflict) setDraft(draftKey, merged);
+    lazy.activate();
+  }, [prefillRequest, lazy, content, personalWorkConflict, setDraft, draftKey]);
 
   useEffect(() => {
     const visible = new Set(triggerPreview.agents.map((agent) => agent.id));
