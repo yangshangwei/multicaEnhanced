@@ -119,10 +119,18 @@ test('recommendations require a click, adoption stays explicit, and changed text
 test('actual Electron renderer adopts suggestions without running a daemon',async({},info)=>{
  test.skip(!provider||!process.env.CHANGELOG_ELECTRON_RENDERER_URL||!process.env.CHANGELOG_E2E_API_URL,'Requires isolated desktop renderer and provider');
  const f=await fixture();const root=resolve(import.meta.dirname,'..');const profile=mkdtempSync(join(tmpdir(),'multica-creator-phase2-'));
- const app=await electron.launch({executablePath:join(root,'apps/desktop/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'),args:['--use-mock-keychain',join(root,'e2e/fixtures/desktop-ai-assist-electron.mjs')],env:{...process.env,CHANGELOG_ELECTRON_PROFILE:profile,CHANGELOG_ELECTRON_SYSTEM_LOCALE:'en-US'}});
+ // The native fixture is bundled into the temporary profile, outside the checkout.
+ const output=process.env.MULTICA_E2E_DESKTOP_OUTPUT_DIR || join(root,'apps/desktop/out');
+ const app=await electron.launch({
+  executablePath:join(root,'apps/desktop/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'),
+  args:['--use-mock-keychain',join(root,'e2e/fixtures/desktop-ai-assist-electron.mjs')],
+  env:{...process.env,CHANGELOG_ELECTRON_PROFILE:profile,CHANGELOG_ELECTRON_SYSTEM_LOCALE:'en-US',
+   CHANGELOG_ELECTRON_PRELOAD:process.env.CHANGELOG_ELECTRON_PRELOAD || join(output,'preload/index.js')},
+ });
  try {
   const page=await app.firstWindow();
   await page.waitForURL(new URL(process.env.CHANGELOG_ELECTRON_RENDERER_URL!).href,{waitUntil:'domcontentloaded'});
+  await page.waitForFunction(()=>'desktopAPI' in window);
   await authenticate(page,f.api.getToken()!);await page.reload({waitUntil:'domcontentloaded'});
   const ui=await open(page);await ui.editor.fill('Diagnose refund failures and verify fixes.');
   await expect(ui.editor).toHaveText('Diagnose refund failures and verify fixes.');

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { TestApiClient } from "./fixtures";
-import type { AppearanceAPI } from "../apps/desktop/src/shared/appearance";
+import type { AppearanceAPI, DesktopSkin } from "../apps/desktop/src/shared/appearance";
 import type { IssueWindowRequest } from "../apps/desktop/src/shared/issue-window";
 import { createServer } from "node:http";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -11,6 +11,11 @@ import { p1DB, p1Authenticate } from "./fixtures/project-p1";
 import { openHelpMenu, openSidebarNavigation } from "./fixtures/sidebar-navigation";
 
 type AppearanceWindow = Window & typeof globalThis & { desktopAPI: { appearance: AppearanceAPI; openIssueWindow(request: IssueWindowRequest): Promise<void> }; __appearanceFirstFrame?: { skin?: string; dark: boolean; background: string } };
+
+const expectedSkins = [
+  "prism", "obsidian", "vanguard", "hologram", "titanium", "nebula",
+  "graphite", "paper", "grove", "nord", "glass",
+] as const satisfies readonly DesktopSkin[];
 
 // Real production renderer/preload + appearance IPC/store. Unrelated native
 // daemon/updater services are isolated by the existing changelog fixture.
@@ -79,7 +84,7 @@ test("desktop skin matrix, independent modes, persisted native windows and real 
       const path = info.outputPath(`${name}.png`); await target.screenshot({ path, animations: "disabled", scale: "css" });
       await info.attach(name, { path, contentType: "image/png" });
     };
-    const apply = async (skin: "graphite" | "paper" | "grove" | "nord" | "glass", colorMode: "light" | "dark") => {
+    const apply = async (skin: DesktopSkin, colorMode: "light" | "dark") => {
       await page!.evaluate(async ({ skin, colorMode }) => {
         await (window as AppearanceWindow).desktopAPI.appearance.set({ skin, colorMode });
       }, { skin, colorMode });
@@ -91,7 +96,7 @@ test("desktop skin matrix, independent modes, persisted native windows and real 
     await expect(page.getByText(issue.title, { exact: true }).first()).toBeVisible();
     await page.getByRole("button", { name: "看板", exact: true }).click();
     await page.getByRole("menuitemradio", { name: "列表", exact: true }).click();
-    for (const skin of ["graphite", "paper", "grove", "nord", "glass"] as const) {
+    for (const skin of expectedSkins) {
       for (const colorMode of ["light", "dark"] as const) {
         await apply(skin, colorMode);
         const state = await page.evaluate(() => ({ skin: document.documentElement.dataset.desktopSkin, mode: document.documentElement.className, background: getComputedStyle(document.body).backgroundColor, overflow: document.documentElement.scrollWidth > innerWidth + 1 }));
@@ -131,7 +136,7 @@ test("desktop skin matrix, independent modes, persisted native windows and real 
     await (await app.browserWindow(page)).evaluate((window) => window.focus());
     await page.getByRole("link", { name: "设置", exact: true }).and(page.locator('[data-sidebar="menu-button"]')).click();
     await page.getByRole("tab", { name: "外观", exact: true }).click();
-    await expect(page.getByRole("radio")).toHaveCount(5);
+    await expect(page.getByRole("radio")).toHaveCount(expectedSkins.length);
     await page.getByRole("radio", { name: /暖纸/ }).click();
     await expect(page.locator("html")).toHaveAttribute("data-desktop-skin", "paper");
     await expect(page.locator("html")).toHaveClass(/dark/);

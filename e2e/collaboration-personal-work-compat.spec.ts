@@ -26,7 +26,11 @@ for (const platform of ["Web", "Electron"] as const) {
     await db.query("UPDATE collaboration_execution_gate SET creation_enabled=true WHERE id=1");
     const key = randomUUID().replaceAll("-", "").slice(0, 10);
     const actor = (name: string) => passwordActor(api, `compat${key}${name}`, `${name} compat ${platform}`);
-    const [zhou, li, wang, zhang] = await Promise.all([actor("zhou"), actor("li"), actor("wang"), actor("zhang")]);
+    // Register one actor at a time to respect the password service's bounded capacity.
+    const zhou = await actor("zhou");
+    const li = await actor("li");
+    const wang = await actor("wang");
+    const zhang = await actor("zhang");
     const workspace = await zhou.client.ensureWorkspace(`Self ${key}`, `compat-${key}`);
     const runtime = await zhou.client.seedProjectRuntime();
     const agent = await zhou.client.requestJSON<{ id: string; name: string }>("/api/agents", { method: "POST", body: { name: `Controlled ${key}`, runtime_id: runtime.id, permission_mode: "private" } });

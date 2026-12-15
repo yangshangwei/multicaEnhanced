@@ -371,7 +371,7 @@ export function journeyCopy(locale: DetailJourneyLocale) {
     context: read("detail", "context"), permissionContext: read("participants", "permissionContext"),
     navigation: textField(object(layout.global_navigation), "label"), workspaces: textField(object(layout.sidebar), "workspaces_label"),
     switchWorkspace: textField(object(layout.sidebar), "switch_workspace"),
-    collaboration: read("page", "title"), expandNavigation: read("page", "expandNavigation"), participating: read("page", "participating"), resume: read("page", "resume"), participants: read("participants", "title"), refresh: read("page", "refresh"),
+    collaboration: read("page", "title"), participating: read("page", "participating"), participants: read("participants", "title"), refresh: read("page", "refresh"),
     closeParticipants: read("participants", "close"),
   };
 }
@@ -1108,9 +1108,13 @@ export async function assertJourneyScopeRestoration(session: DetailJourneySessio
     JSON.parse(localStorage.getItem("multica_tabs") ?? "null")?.state?.activeScope)).toBe("workspace");
   else await expect(session.page).not.toHaveURL(/\/account(?:\?|$)/);
   await expect(session.page.getByRole("heading", { name: title, exact: true })).toBeVisible();
-  const expand = nav.getByRole("button", { name: copy.expandNavigation, exact: true });
-  if (await expand.isVisible()) await expand.click();
-  await nav.getByRole("button", { name: copy.resume, exact: true }).click();
+  if (session.native) {
+    const desktop = object(JSON.parse(readFileSync(join(checkout, `packages/views/locales/${session.locale}/desktop.json`), "utf8")));
+    const back = textField(object(desktop.navigation), "go_back");
+    await session.page.locator('[data-slot="window-toolbar"]').getByRole("button", { name: back, exact: true }).click();
+  } else {
+    await session.page.goBack();
+  }
   await expect(nav.getByRole("link", { name: copy.participating, exact: true })).toHaveAttribute("aria-current", "location");
   await expect(session.page.getByRole("heading", { name: title, exact: true })).toBeVisible();
   await expect.poll(() => detail.evaluate((element) => element.scrollTop)).toBe(saved);
@@ -1120,7 +1124,7 @@ export async function assertJourneyScopeRestoration(session: DetailJourneySessio
       return state?.accountGroup?.tabs.length;
     })).toBe(1);
   } else expect(new URL(session.page.url()).searchParams.get("issue")).toBe(id);
-  return { issue_id: id, saved, restored: await detail.evaluate((element) => element.scrollTop), used: "application scope resume buttons" };
+  return { issue_id: id, saved, restored: await detail.evaluate((element) => element.scrollTop), used: session.native ? "desktop toolbar back" : "browser back" };
 }
 
 export async function nativeJourneyEvidence(session: DetailJourneySession) {

@@ -36,7 +36,11 @@ for (const platform of ["Web", "Electron"] as const) {
     expect((await db.query("SELECT current_database() AS name")).rows[0].name).toBe(process.env.TASK_DATABASE_NAME);
     expect(process.env.TASK_DATABASE_NAME).toMatch(/^multica_personal_work_/);
     const key = randomUUID().replaceAll("-", "").slice(0, 10);
-    const actors = await Promise.all(["zhou", "li", "wang", "zhang"].map(name => passwordActor(api, `pw${key}${name}`, `${name} ${platform}`)));
+    // Register one actor at a time to respect the password service's bounded capacity.
+    const actors: HandoffActor[] = [];
+    for (const name of ["zhou", "li", "wang", "zhang"]) {
+      actors.push(await passwordActor(api, `pw${key}${name}`, `${name} ${platform}`));
+    }
     const [zhou, li, wang, zhang] = actors;
     const spaces = await Promise.all(actors.map(actor => actor.client.ensureWorkspace(`${actor.name} workspace`, `pw-${key}-${actor.name.split(" ")[0]}`)));
     const agents = await Promise.all(actors.map(async actor => {
