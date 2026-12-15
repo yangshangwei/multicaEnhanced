@@ -596,7 +596,7 @@ export function ExecutionTopologyDialog({
           <div className="flex-1 min-h-0 overflow-hidden bg-muted/20 p-4">
             {graph.tasks.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-card/70 p-8 text-center">
-                <Network className="size-7 text-muted-foreground/50" />
+                <Network className="size-7 text-faint-foreground" />
                 <p className="text-body font-medium text-foreground">
                   {t(($) => $.execution_trace.topology_empty_title)}
                 </p>
@@ -669,7 +669,7 @@ export function ExecutionTopologyDialog({
                         <span className="size-1.5 rounded-full bg-info" />
                         {t(($) => $.execution_trace.topology_col_origins)}
                       </span>
-                      <span className="rounded-full bg-muted px-1.5 py-0.5 font-mono text-[10px]">
+                      <span className="rounded-full bg-muted px-1.5 py-0.5 font-mono text-micro">
                         {graph.origins.length}
                       </span>
                     </div>
@@ -700,7 +700,7 @@ export function ExecutionTopologyDialog({
                               <OriginIcon kind={origin.kind} />
                               <span className="truncate">{origin.label}</span>
                             </span>
-                            <span className="shrink-0 rounded-full border border-info/30 bg-info/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-info">
+                            <span className="shrink-0 rounded-full border border-info/30 bg-info/10 px-1.5 py-0.5 font-mono text-micro font-medium text-info">
                               {t(($) => $.execution_trace.topology_routes, {
                                 count: origin.routeCount,
                               })}
@@ -721,7 +721,7 @@ export function ExecutionTopologyDialog({
                         <span className="size-1.5 rounded-full bg-info" />
                         {t(($) => $.execution_trace.topology_col_tasks)}
                       </span>
-                      <span className="rounded-full bg-muted px-1.5 py-0.5 font-mono text-[10px]">
+                      <span className="rounded-full bg-muted px-1.5 py-0.5 font-mono text-micro">
                         {graph.tasks.length}
                       </span>
                     </div>
@@ -778,7 +778,7 @@ export function ExecutionTopologyDialog({
                             </div>
                             <div className="flex shrink-0 items-center gap-1">
                               {node.isCurrent && (
-                                <span className="rounded-full border border-warning/40 bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning-foreground">
+                                <span className="rounded-full border border-warning/40 bg-warning/15 px-1.5 py-0.5 text-micro font-medium text-warning-foreground">
                                   {t(($) => $.execution_trace.topology_current_badge)}
                                 </span>
                               )}
@@ -795,7 +795,7 @@ export function ExecutionTopologyDialog({
                           </div>
 
                           {/* Built-in stage progress / squad role dots */}
-                          <div className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-muted/35 px-2 py-1 text-[11px]">
+                          <div className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-muted/35 px-2 py-1 text-micro">
                             <div className="flex min-w-0 items-center gap-1.5">
                               <MiniStageBars node={node} />
                               <span
@@ -806,7 +806,7 @@ export function ExecutionTopologyDialog({
                                     ? "font-medium text-warning-foreground"
                                     : node.status === "failed"
                                       ? "font-medium text-destructive"
-                                      : "text-foreground/85",
+                                      : "text-foreground",
                                 )}
                               >
                                 {statusLine}
@@ -822,7 +822,7 @@ export function ExecutionTopologyDialog({
                               {node.agentName}
                               {node.model ? ` · ${node.model}` : ""}
                             </span>
-                            <span className="shrink-0 font-mono tabular-nums font-medium text-foreground/80">
+                            <span className="shrink-0 font-mono tabular-nums font-medium text-foreground">
                               {formatTopologyDuration(node.durationMs)}
                             </span>
                           </div>
@@ -838,7 +838,7 @@ export function ExecutionTopologyDialog({
                         <span className="size-1.5 rounded-full bg-success" />
                         {t(($) => $.execution_trace.topology_col_runtimes)}
                       </span>
-                      <span className="rounded-full bg-muted px-1.5 py-0.5 font-mono text-[10px]">
+                      <span className="rounded-full bg-muted px-1.5 py-0.5 font-mono text-micro">
                         {graph.runtimes.length}
                       </span>
                     </div>
@@ -875,7 +875,7 @@ export function ExecutionTopologyDialog({
                             </span>
                             <span
                               className={cn(
-                                "shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium",
+                                "shrink-0 rounded-full px-1.5 py-0.5 text-micro font-medium",
                                 rt.onlineStatus === "online"
                                   ? "bg-success/10 text-success"
                                   : "bg-muted text-muted-foreground",
@@ -901,7 +901,7 @@ export function ExecutionTopologyDialog({
                             )}
                           </div>
                           {rt.branches.length > 0 && (
-                            <div className="flex items-center gap-1 truncate font-mono text-[10.5px] text-muted-foreground/85">
+                            <div className="flex items-center gap-1 truncate font-mono text-micro text-muted-foreground">
                               <GitBranch className="size-3 shrink-0" />
                               <span className="truncate">{rt.branches.join(", ")}</span>
                             </div>
@@ -931,7 +931,7 @@ export function ExecutionTopologyDialog({
                       : selectedTaskNode.issueTitle}
                   </span>
                   {/* Compact inline stage trail */}
-                  <div className="hidden items-center gap-1 rounded-full border border-border bg-muted/40 px-2.5 py-0.5 text-[11px] lg:inline-flex">
+                  <div className="hidden items-center gap-1 rounded-full border border-border bg-muted/40 px-2.5 py-0.5 text-micro lg:inline-flex">
                     {stageNames.map((name, idx) => {
                       const activeIdx =
                         selectedTaskNode.status === "completed"
@@ -946,7 +946,7 @@ export function ExecutionTopologyDialog({
                           className="inline-flex items-center gap-1"
                         >
                           {idx > 0 && (
-                            <span className="text-muted-foreground/40">→</span>
+                            <span className="text-faint-foreground">→</span>
                           )}
                           <span
                             className={cn(
@@ -954,7 +954,7 @@ export function ExecutionTopologyDialog({
                                 ? "font-medium text-success"
                                 : isCurrent
                                   ? "font-semibold text-info"
-                                  : "text-muted-foreground/70",
+                                  : "text-muted-foreground",
                             )}
                           >
                             {isDone ? "✓ " : isCurrent ? "● " : ""}
@@ -1010,7 +1010,7 @@ export function ExecutionTopologyDialog({
               {/* 4-column metadata grid (privacy-safe) */}
               <div className="mt-3 grid grid-cols-2 gap-2.5 md:grid-cols-4">
                 <div className="rounded-lg border border-border bg-muted/35 px-3 py-2">
-                  <div className="text-[11px] text-muted-foreground">
+                  <div className="text-micro text-muted-foreground">
                     {t(($) => $.execution_trace.topology_meta_agent)}
                   </div>
                   <div className="mt-0.5 flex items-center gap-1.5 truncate text-caption font-semibold text-foreground">
@@ -1023,7 +1023,7 @@ export function ExecutionTopologyDialog({
                 </div>
 
                 <div className="rounded-lg border border-border bg-muted/35 px-3 py-2">
-                  <div className="text-[11px] text-muted-foreground">
+                  <div className="text-micro text-muted-foreground">
                     {t(($) => $.execution_trace.topology_meta_runtime)}
                   </div>
                   <div className="mt-0.5 flex items-center gap-1.5 truncate text-caption font-semibold text-foreground">
@@ -1039,7 +1039,7 @@ export function ExecutionTopologyDialog({
                 </div>
 
                 <div className="rounded-lg border border-border bg-muted/35 px-3 py-2">
-                  <div className="text-[11px] text-muted-foreground">
+                  <div className="text-micro text-muted-foreground">
                     {t(($) => $.execution_trace.topology_meta_workdir)}
                   </div>
                   <div className="mt-0.5 truncate font-mono text-caption font-medium text-foreground">
@@ -1053,7 +1053,7 @@ export function ExecutionTopologyDialog({
                 </div>
 
                 <div className="rounded-lg border border-border bg-muted/35 px-3 py-2">
-                  <div className="text-[11px] text-muted-foreground">
+                  <div className="text-micro text-muted-foreground">
                     {t(($) => $.execution_trace.topology_meta_usage)}
                   </div>
                   <div className="mt-0.5 truncate font-mono text-caption font-medium tabular-nums text-foreground">

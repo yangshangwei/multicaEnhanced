@@ -145,7 +145,7 @@ function SquadRoleDot({ status, label }: { status: IssueExecutionSummaryRoleStat
       return (
         <span
           title={label}
-          className="inline-flex size-3.5 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground/75"
+          className="inline-flex size-3.5 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"
         >
           <SkipForward className="size-2" />
         </span>
@@ -295,7 +295,7 @@ function MicroProgressHoverBody({
             {summary.squad_name || t(($) => $.execution_trace.tab_squad_trace)}
           </span>
           {(summary.rework_count ?? 0) > 0 && (
-            <span className="shrink-0 font-mono text-[10px] font-medium text-warning-foreground">
+            <span className="shrink-0 font-mono text-micro font-medium text-warning-foreground">
               {t(($) => $.execution_trace.micro_returns_count, {
                 count: summary.rework_count ?? 0,
               })}
@@ -325,14 +325,14 @@ function MicroProgressHoverBody({
                       : role.status === "returned"
                         ? "font-medium text-warning-foreground"
                         : role.status === "skipped"
-                          ? "text-muted-foreground/75"
-                          : "text-foreground/90",
+                          ? "text-muted-foreground"
+                          : "text-foreground",
                   )}
                 >
                   {role.role_label}
                 </span>
               </div>
-              <div className="flex shrink-0 items-center gap-1.5 text-[10.5px] text-muted-foreground">
+              <div className="flex shrink-0 items-center gap-1.5 text-micro text-muted-foreground">
                 <span>{roleStatusShort(role.status, t)}</span>
                 {role.duration_ms > 0 && (
                   <span className="font-mono tabular-nums">
@@ -353,13 +353,13 @@ function MicroProgressHoverBody({
         <span className="truncate font-semibold text-foreground">
           {summary.active_agent_name || t(($) => $.execution_trace.agent_fallback)}
         </span>
-        <span className="font-mono text-[10.5px] text-muted-foreground">
+        <span className="font-mono text-micro text-muted-foreground">
           {summary.stage_index + 1}/{summary.stage_total}
         </span>
       </div>
       <div className="text-muted-foreground">{stageLabel}</div>
       {summary.current_action && (
-        <div className="truncate rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[10.5px] text-foreground">
+        <div className="truncate rounded bg-muted/60 px-1.5 py-0.5 font-mono text-micro text-foreground">
           {summary.current_action}
         </div>
       )}
@@ -499,7 +499,7 @@ export const IssueMicroProgress = memo(function IssueMicroProgress({
       <div
         data-testid="issue-micro-progress-board"
         className={cn(
-          "mt-2 flex items-center justify-between gap-2 rounded-md border px-2 py-1 text-[11px] leading-tight",
+          "mt-2 flex items-center justify-between gap-2 rounded-md border px-2 py-1 text-micro leading-tight",
           STRIP_TONE_CLASS[tone],
         )}
       >
@@ -510,7 +510,7 @@ export const IssueMicroProgress = memo(function IssueMicroProgress({
           {leadingGlyph}
           <span className="min-w-0 truncate font-medium">{statusCopy}</span>
         </div>
-        <span className="shrink-0 font-mono text-[10.5px] font-semibold tabular-nums">
+        <span className="shrink-0 font-mono text-micro font-semibold tabular-nums">
           {durationText}
         </span>
       </div>
@@ -518,7 +518,7 @@ export const IssueMicroProgress = memo(function IssueMicroProgress({
       <span
         data-testid="issue-micro-progress-list"
         className={cn(
-          "inline-flex h-5 max-w-[230px] shrink-0 items-center gap-1.5 rounded-full border px-2 text-[11px] leading-none",
+          "inline-flex h-5 max-w-[230px] shrink-0 items-center gap-1.5 rounded-full border px-2 text-micro leading-none",
           STRIP_TONE_CLASS[tone],
         )}
       >
@@ -527,7 +527,7 @@ export const IssueMicroProgress = memo(function IssueMicroProgress({
         )}
         {leadingGlyph}
         <span className="min-w-0 truncate font-medium">{statusCopy}</span>
-        <span className="shrink-0 font-mono text-[10px] tabular-nums opacity-85">
+        <span className="shrink-0 font-mono text-micro tabular-nums opacity-85">
           {durationText}
         </span>
       </span>

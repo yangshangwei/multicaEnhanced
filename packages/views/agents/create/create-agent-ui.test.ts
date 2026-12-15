@@ -121,7 +121,7 @@ describe("Agent creation errors", () => {
     const error = screen.getByText("An agent with this name already exists");
     expect(input).toHaveAttribute("aria-invalid", "true");
     expect(input).toHaveAttribute("aria-describedby", error.id);
-    expect(error).not.toHaveAttribute("role");
+    expect(error).toHaveAttribute("role", "alert");
     expect(
       input.compareDocumentPosition(error) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();

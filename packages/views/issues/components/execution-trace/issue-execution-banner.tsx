@@ -127,14 +127,14 @@ export function IssueExecutionBanner({
               {squadRelay.squad.name}
             </span>
             {stall ? (
-              <span className="shrink-0 rounded-full border border-warning/40 bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning-foreground">
+              <span className="shrink-0 rounded-full border border-warning/40 bg-warning/15 px-1.5 py-0.5 text-micro font-medium text-warning-foreground">
                 {t(($) => $.execution_trace.stall_badge, {
                   duration: formatMsShort(stall.silentMs),
                 })}
               </span>
             ) : (
               activeTurn?.isRework && (
-                <span className="shrink-0 rounded-full border border-warning/40 bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning-foreground">
+                <span className="shrink-0 rounded-full border border-warning/40 bg-warning/15 px-1.5 py-0.5 text-micro font-medium text-warning-foreground">
                   {t(($) => $.execution_trace.banner_rework_round, {
                     round: activeTurn.round,
                   })}
@@ -176,7 +176,7 @@ export function IssueExecutionBanner({
             <span className="font-mono text-micro font-medium tabular-nums text-info">
               {elapsedText}
             </span>
-            <span className="hidden items-center gap-0.5 text-micro font-medium text-foreground/80 md:inline-flex">
+            <span className="hidden items-center gap-0.5 text-micro font-medium text-foreground md:inline-flex">
               {t(($) => $.execution_trace.banner_view_trace)}
               <ChevronRight className="size-3" />
             </span>
@@ -233,7 +233,7 @@ export function IssueExecutionBanner({
             </span>
           ) : stall ? (
             <>
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-warning/40 bg-warning/15 px-2 py-0.5 text-[11px] font-medium text-warning-foreground">
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-warning/40 bg-warning/15 px-2 py-0.5 text-micro font-medium text-warning-foreground">
                 <Clock className="size-3" />
                 {t(($) => $.execution_trace.stall_badge, {
                   duration: formatMsShort(stall.silentMs),
@@ -246,7 +246,7 @@ export function IssueExecutionBanner({
           ) : (
             <>
               {stageStepText && (
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-info/10 px-2 py-0.5 text-[11px] font-medium text-info">
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-info/10 px-2 py-0.5 text-micro font-medium text-info">
                   <Sparkles className="size-3" />
                   {stageStepText}
                 </span>
@@ -266,7 +266,7 @@ export function IssueExecutionBanner({
               {elapsedText}
             </span>
           )}
-          <span className="hidden items-center gap-0.5 text-micro font-medium text-foreground/80 md:inline-flex">
+          <span className="hidden items-center gap-0.5 text-micro font-medium text-foreground md:inline-flex">
             {t(($) => $.execution_trace.banner_view_trace)}
             <ChevronRight className="size-3" />
           </span>

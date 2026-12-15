@@ -122,11 +122,11 @@ function StepItemRow({
         ) : (
           <Check className="size-3 shrink-0 text-success" />
         )}
-        <span className="min-w-0 truncate font-mono text-[11px]">{item.label}</span>
+        <span className="min-w-0 truncate font-mono text-micro">{item.label}</span>
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         {item.durationMs !== undefined && item.durationMs > 0 && (
-          <span className="font-mono text-[10px] tabular-nums opacity-75">
+          <span className="font-mono text-micro tabular-nums opacity-75">
             {formatCompactDuration(item.durationMs)}
           </span>
         )}
@@ -215,7 +215,7 @@ function StageCard({
           ) : stage.status === "failed" ? (
             <XCircle className="size-4 shrink-0 text-destructive" />
           ) : (
-            <span className="flex size-4 shrink-0 items-center justify-center rounded-full border border-dashed border-muted-foreground/50 text-[10px] text-muted-foreground">
+            <span className="flex size-4 shrink-0 items-center justify-center rounded-full border border-dashed border-muted-foreground/50 text-micro text-muted-foreground">
               {index + 1}
             </span>
           )}
@@ -260,13 +260,13 @@ function StageCard({
               {stage.files.slice(0, 5).map((file) => (
                 <span
                   key={file}
-                  className="rounded border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+                  className="rounded border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-micro text-muted-foreground"
                 >
                   {file}
                 </span>
               ))}
               {stage.files.length > 5 && (
-                <span className="rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                <span className="rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-micro text-muted-foreground">
                   +{stage.files.length - 5}
                 </span>
               )}
@@ -327,14 +327,14 @@ function FocusedRunMicroSteps({
 
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+      <div className="flex items-center justify-between text-micro text-muted-foreground">
         <span>
           {t(($) => $.execution_trace.folded_raw_events, {
             count: traceModel.totalRawSteps,
           })}
         </span>
         {traceModel.currentAction.label && (
-          <span className="max-w-[55%] truncate font-mono text-[10px] text-info">
+          <span className="max-w-[55%] truncate font-mono text-micro text-info">
             {traceModel.currentAction.label}
           </span>
         )}
@@ -345,7 +345,7 @@ function FocusedRunMicroSteps({
           {touchedFiles.map((file) => (
             <span
               key={file}
-              className="rounded border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+              className="rounded border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-micro text-muted-foreground"
             >
               {file}
             </span>
@@ -396,7 +396,7 @@ function StallWarningCard({
         <button
           type="button"
           onClick={onLocateLastLog}
-          className="inline-flex items-center gap-1 rounded-md border border-warning/40 bg-background/85 px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-background"
+          className="inline-flex items-center gap-1 rounded-md border border-warning/40 bg-background/85 px-2 py-0.5 text-micro font-medium text-foreground transition-colors hover:bg-background"
         >
           {t(($) => $.execution_trace.stall_locate_last)}
           <ExternalLink className="size-2.5" />
@@ -404,7 +404,7 @@ function StallWarningCard({
         <button
           type="button"
           onClick={onStop}
-          className="inline-flex items-center gap-1 rounded-md border border-destructive/35 bg-background/85 px-2 py-0.5 text-[11px] font-medium text-destructive transition-colors hover:bg-background"
+          className="inline-flex items-center gap-1 rounded-md border border-destructive/35 bg-background/85 px-2 py-0.5 text-micro font-medium text-destructive transition-colors hover:bg-background"
         >
           <Square className="size-2.5" />
           {t(($) => $.execution_trace.stop_run)}
@@ -490,18 +490,18 @@ function SquadTurnRow({
                 })}
               </span>
               {turn.isRework && (
-                <span className="rounded-full border border-warning/40 bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning-foreground">
+                <span className="rounded-full border border-warning/40 bg-warning/15 px-1.5 py-0.5 text-micro font-medium text-warning-foreground">
                   {t(($) => $.execution_trace.rework_badge, { round: turn.round })}
                 </span>
               )}
               {commitRefs[0] && (
-                <span className="inline-flex items-center gap-0.5 rounded border border-border bg-muted/60 px-1 py-0.5 font-mono text-[10px] text-muted-foreground">
+                <span className="inline-flex items-center gap-0.5 rounded border border-border bg-muted/60 px-1 py-0.5 font-mono text-micro text-muted-foreground">
                   <GitCommitHorizontal className="size-2.5" />
                   {commitRefs[0]}
                 </span>
               )}
               {mustFixItems.length > 0 && (
-                <span className="rounded-full border border-warning/45 bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning-foreground">
+                <span className="rounded-full border border-warning/45 bg-warning/15 px-1.5 py-0.5 text-micro font-medium text-warning-foreground">
                   {t(($) => $.execution_trace.must_fix_count, {
                     count: mustFixItems.length,
                   })}
@@ -559,7 +559,7 @@ function SquadTurnRow({
 
       {isFocused && (
         <div className="space-y-2 border-t border-border/60 px-2.5 py-2">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-micro text-muted-foreground">
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               <span>{turn.agentName}</span>
               {runtimeLabel && (
@@ -583,7 +583,7 @@ function SquadTurnRow({
                 <button
                   type="button"
                   onClick={() => onJumpToComment(commentId)}
-                  className="inline-flex items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 text-[10.5px] font-medium text-foreground transition-colors hover:bg-accent"
+                  className="inline-flex items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 text-micro font-medium text-foreground transition-colors hover:bg-accent"
                 >
                   <MessageSquare className="size-2.5" />
                   {t(($) => $.execution_trace.jump_to_comment)}
@@ -594,7 +594,7 @@ function SquadTurnRow({
                   type="button"
                   disabled={retrying}
                   onClick={() => onRetry(turn.task.id)}
-                  className="inline-flex items-center gap-1 rounded border border-info/40 bg-info/10 px-1.5 py-0.5 text-[10.5px] font-medium text-info transition-colors hover:bg-info/15 disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded border border-info/40 bg-info/10 px-1.5 py-0.5 text-micro font-medium text-info transition-colors hover:bg-info/15 disabled:opacity-50"
                 >
                   {retrying ? (
                     <Loader2 className="size-2.5 animate-spin" />
@@ -612,7 +612,7 @@ function SquadTurnRow({
               <div className="font-semibold">
                 {t(($) => $.execution_trace.must_fix_heading)}
               </div>
-              <ul className="space-y-0.5 pl-3.5 text-[11px] leading-snug list-disc">
+              <ul className="space-y-0.5 pl-3.5 text-micro leading-snug list-disc">
                 {mustFixItems.map((item, idx) => (
                   <li key={idx}>{item}</li>
                 ))}
@@ -673,7 +673,7 @@ function SquadTimeBreakdown({
           />
         ))}
       </div>
-      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-micro text-muted-foreground">
         {relay.roleTimeSlices.map((slice) => (
           <span key={slice.id} className="inline-flex items-center gap-1">
             <span
@@ -876,13 +876,13 @@ export function ExecutionTracePanel({
                 <div className="flex min-w-0 items-start gap-1.5">
                   <SkipForward className="mt-0.5 size-3 shrink-0" />
                   <div className="min-w-0">
-                    <span className="font-medium text-foreground/80">
+                    <span className="font-medium text-foreground">
                       {t(($) => $.execution_trace.skipped_role_title, {
                         role: skipped.roleLabel,
                       })}
                     </span>
                     {skipped.reason && (
-                      <div className="mt-0.5 truncate text-[11px] opacity-85">
+                      <div className="mt-0.5 truncate text-micro opacity-85">
                         {skipped.reason}
                       </div>
                     )}
@@ -892,7 +892,7 @@ export function ExecutionTracePanel({
                   <button
                     type="button"
                     onClick={() => onJumpToComment(skipped.commentId!)}
-                    className="inline-flex shrink-0 items-center gap-0.5 text-[10.5px] font-medium text-info hover:underline"
+                    className="inline-flex shrink-0 items-center gap-0.5 text-micro font-medium text-info hover:underline"
                   >
                     {t(($) => $.execution_trace.jump_to_comment)}
                   </button>
@@ -945,7 +945,7 @@ export function ExecutionTracePanel({
               <span className="max-w-[110px] truncate rounded-md border border-border bg-muted/50 px-1.5 py-0.5 text-muted-foreground">
                 {triggerText}
               </span>
-              <ArrowRight className="size-3 shrink-0 text-muted-foreground/60" />
+              <ArrowRight className="size-3 shrink-0 text-faint-foreground" />
               <span className="inline-flex min-w-0 items-center gap-1 rounded-md border border-info/35 bg-info/10 px-1.5 py-0.5 font-medium text-info">
                 <ActorAvatar actorType="agent" actorId={focusTask.agent_id} size="xs" />
                 <span className="max-w-[120px] truncate">
@@ -957,7 +957,7 @@ export function ExecutionTracePanel({
               </span>
               {(runtimeLabel || focusTask.branch_name) && (
                 <>
-                  <ArrowRight className="size-3 shrink-0 text-muted-foreground/60" />
+                  <ArrowRight className="size-3 shrink-0 text-faint-foreground" />
                   <span className="inline-flex min-w-0 items-center gap-1 rounded-md border border-success/30 bg-success/10 px-1.5 py-0.5 text-success">
                     {focusRuntime?.runtime_mode === "cloud" ? (
                       <Cloud className="size-3 shrink-0" />
@@ -975,7 +975,7 @@ export function ExecutionTracePanel({
               <button
                 type="button"
                 onClick={onOpenTopology}
-                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:border-info/40 hover:bg-info/10 hover:text-info"
+                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-1.5 py-0.5 text-micro font-medium text-muted-foreground transition-colors hover:border-info/40 hover:bg-info/10 hover:text-info"
               >
                 <Network className="size-3" />
                 <span>{t(($) => $.execution_trace.topology_open_button)}</span>
@@ -1000,7 +1000,7 @@ export function ExecutionTracePanel({
                   type="button"
                   disabled={retryingTaskId === focusTask.id}
                   onClick={() => void handleRetryTask(focusTask.id)}
-                  className="inline-flex shrink-0 items-center gap-1 rounded border border-destructive/35 bg-background/85 px-1.5 py-0.5 text-[10.5px] font-medium text-destructive transition-colors hover:bg-background disabled:opacity-50"
+                  className="inline-flex shrink-0 items-center gap-1 rounded border border-destructive/35 bg-background/85 px-1.5 py-0.5 text-micro font-medium text-destructive transition-colors hover:bg-background disabled:opacity-50"
                 >
                   {retryingTaskId === focusTask.id ? (
                     <Loader2 className="size-2.5 animate-spin" />
@@ -1065,7 +1065,7 @@ export function ExecutionTracePanel({
       {/* Privacy-safe branch / workdir metadata + usage & actions footer */}
       <div className="space-y-2 rounded-xl border border-border bg-card p-2.5">
         {(focusTask.branch_name || focusTask.relative_work_dir) && (
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px] text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-micro text-muted-foreground">
             {focusTask.branch_name && (
               <span className="inline-flex items-center gap-1">
                 <GitBranch className="size-3 shrink-0" />

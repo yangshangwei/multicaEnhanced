@@ -65,7 +65,7 @@ function RoleStatusGlyph({ status }: { status: SquadRoleNodeStatus }) {
     case "failed":
       return <XCircle className="size-3 shrink-0 text-destructive" />;
     default:
-      return <CircleDashed className="size-3 shrink-0 text-muted-foreground/70" />;
+      return <CircleDashed className="size-3 shrink-0 text-faint-foreground" />;
   }
 }
 
@@ -125,7 +125,7 @@ function RoleCard({
       </div>
       <div
         className={cn(
-          "truncate text-[10px] leading-tight",
+          "truncate text-micro leading-tight",
           role.status === "active"
             ? "font-medium text-info"
             : role.status === "returned"
@@ -190,7 +190,7 @@ export function SquadRelayTrack({
                 {squad.name}
               </span>
               {relay.isCustomOrder && (
-                <span className="rounded-full border border-border bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                <span className="rounded-full border border-border bg-muted/70 px-1.5 py-0.5 text-micro font-medium text-muted-foreground">
                   {t(($) => $.execution_trace.custom_dynamic_order)}
                 </span>
               )}
@@ -205,7 +205,7 @@ export function SquadRelayTrack({
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {runtimeLabel && (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-success/30 bg-success/10 px-2 py-0.5 text-[10px] font-medium text-success">
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-success/30 bg-success/10 px-2 py-0.5 text-micro font-medium text-success">
               {runtime?.runtime_mode === "cloud" ? (
                 <Cloud className="size-3" />
               ) : (
@@ -218,7 +218,7 @@ export function SquadRelayTrack({
             <button
               type="button"
               onClick={onOpenTopology}
-              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 text-[10px] font-medium text-muted-foreground transition-colors hover:border-info/40 hover:bg-info/10 hover:text-info"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 text-micro font-medium text-muted-foreground transition-colors hover:border-info/40 hover:bg-info/10 hover:text-info"
               title={t(($) => $.execution_trace.topology_open_button)}
             >
               <Network className="size-3" />
@@ -284,7 +284,7 @@ export function SquadRelayTrack({
               <button
                 type="button"
                 onClick={onInterveneLead}
-                className="inline-flex items-center gap-1 rounded-md border border-destructive/35 bg-background/80 px-2 py-0.5 text-[11px] font-medium text-destructive transition-colors hover:bg-background"
+                className="inline-flex items-center gap-1 rounded-md border border-destructive/35 bg-background/80 px-2 py-0.5 text-micro font-medium text-destructive transition-colors hover:bg-background"
               >
                 <MessageSquarePlus className="size-3" />
                 {t(($) => $.execution_trace.mention_lead_guide, {
