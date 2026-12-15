@@ -19,6 +19,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/dbstartup"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/migrations"
+	"github.com/multica-ai/multica/server/internal/roleskillbackfill"
 	"github.com/multica-ai/multica/server/internal/taskusagebackfill"
 )
 
@@ -633,6 +634,7 @@ var preMigrationHooks = func() map[string]preMigrationHook {
 		"103_drop_legacy_daily_rollups":                         runTaskUsageHourlyHook,
 		"198_agent_task_attribution_strict_constraint_validate": runAttributionStrictHook,
 		"431_chat_explicit_origin_backfill":                     runChatOriginBackfillHook,
+		"928_backfill_visual_architecture_role_skill":           runVisualArchitectureRoleSkillBackfillHook,
 	}
 	for version, index := range concurrentIndexCleanups {
 		hooks[version] = cleanupInvalidConcurrentIndexHook(index)
@@ -683,6 +685,11 @@ func refuseChannelChatRouteHistoryRollback(ctx context.Context, pool *pgxpool.Po
 
 func runChatOriginBackfillHook(ctx context.Context, pool *pgxpool.Pool) error {
 	_, err := chatoriginbackfill.Hook(ctx, pool, chatoriginbackfill.HookOptions{})
+	return err
+}
+
+func runVisualArchitectureRoleSkillBackfillHook(ctx context.Context, pool *pgxpool.Pool) error {
+	_, err := roleskillbackfill.BackfillVisualArchitecture(ctx, pool, roleskillbackfill.Options{})
 	return err
 }
 

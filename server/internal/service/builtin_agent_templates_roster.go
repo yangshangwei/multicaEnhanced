@@ -20,7 +20,7 @@ var builtinAgentRoleTemplates = []AgentRoleTemplate{
 		AvatarEmoji:        "🔍",
 		Autonomy:           AutonomyObserver,
 		MaxConcurrentTasks: agentconfig.DefaultMaxConcurrentTasks,
-		RoleSkills:         []string{"multica-requirement-clarification"},
+		RoleSkills:         []string{"multica-requirement-clarification", "multica-visual-architecture"},
 		Titles: map[string]string{
 			"en": "Product Analyst",
 			"zh": "产品分析师",
@@ -38,7 +38,7 @@ var builtinAgentRoleTemplates = []AgentRoleTemplate{
 		AvatarEmoji:        "📐",
 		Autonomy:           AutonomyObserver,
 		MaxConcurrentTasks: agentconfig.DefaultMaxConcurrentTasks,
-		RoleSkills:         []string{"multica-architecture-decision-record"},
+		RoleSkills:         []string{"multica-architecture-decision-record", "multica-visual-architecture"},
 		Titles: map[string]string{
 			"en": "Architect",
 			"zh": "架构师",
@@ -56,7 +56,7 @@ var builtinAgentRoleTemplates = []AgentRoleTemplate{
 		AvatarEmoji:        "🛠️",
 		Autonomy:           AutonomyContributor,
 		MaxConcurrentTasks: agentconfig.DefaultMaxConcurrentTasks,
-		RoleSkills:         []string{"multica-implementation"},
+		RoleSkills:         []string{"multica-implementation", "multica-visual-architecture"},
 		Titles: map[string]string{
 			"en": "Implementer",
 			"zh": "实现工程师",
@@ -92,7 +92,7 @@ var builtinAgentRoleTemplates = []AgentRoleTemplate{
 		AvatarEmoji:        "🩺",
 		Autonomy:           AutonomyContributor,
 		MaxConcurrentTasks: agentconfig.DefaultMaxConcurrentTasks,
-		RoleSkills:         []string{"multica-debugging"},
+		RoleSkills:         []string{"multica-debugging", "multica-visual-architecture"},
 		Titles: map[string]string{
 			"en": "Diagnostician",
 			"zh": "诊断工程师",
@@ -164,7 +164,7 @@ var builtinAgentRoleTemplates = []AgentRoleTemplate{
 		AvatarEmoji:        "📝",
 		Autonomy:           AutonomyContributor,
 		MaxConcurrentTasks: agentconfig.DefaultMaxConcurrentTasks,
-		RoleSkills:         []string{"multica-documentation-change"},
+		RoleSkills:         []string{"multica-documentation-change", "multica-visual-architecture"},
 		Titles: map[string]string{
 			"en": "Technical Writer",
 			"zh": "技术文档工程师",

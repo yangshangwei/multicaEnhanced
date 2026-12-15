@@ -139,6 +139,7 @@ func TestCreateAgentFromTemplate_ObserverRevisionsPreserveWorkspaceCopies(t *tes
 	} {
 		t.Run(tc.roleKey, func(t *testing.T) {
 			cleanupRoleSkill(t, tc.skillName)
+			cleanupRoleSkill(t, "multica-visual-architecture")
 			runtimeID := handlerTestRuntimeID(t)
 			var first AgentResponse
 			testutil.Call(t, testHandler.CreateAgentFromTemplate, newRequest("POST", "/api/agents/from-template", map[string]any{
@@ -149,10 +150,18 @@ func TestCreateAgentFromTemplate_ObserverRevisionsPreserveWorkspaceCopies(t *tes
 			if !ok || first.TemplateVersion != tc.roleVersion || first.AutonomyLevel != "observer" || first.Instructions != role.Instructions() {
 				t.Fatalf("new %s must use v%d canonical Observer instructions", tc.roleKey, tc.roleVersion)
 			}
-			if len(first.Skills) != 1 || first.Skills[0].Name != tc.skillName {
-				t.Fatalf("unexpected skills: %+v", first.Skills)
+			var skillID string
+			if len(first.Skills) != len(role.RoleSkills) {
+				t.Fatalf("unexpected skills: %+v, want %v", first.Skills, role.RoleSkills)
 			}
-			skillID := first.Skills[0].ID
+			for _, s := range first.Skills {
+				if s.Name == tc.skillName {
+					skillID = s.ID
+				}
+			}
+			if skillID == "" {
+				t.Fatalf("primary skill %s missing from %+v", tc.skillName, first.Skills)
+			}
 			var fresh SkillWithFilesResponse
 			testutil.Call(t, testHandler.GetSkill, withURLParam(newRequest("GET", "/api/skills/"+skillID, nil), "id", skillID)).Want(http.StatusOK).JSON(&fresh)
 			source, ok := service.RoleSkillTemplateByName(tc.skillName)
@@ -195,7 +204,13 @@ func TestCreateAgentFromTemplate_ObserverRevisionsPreserveWorkspaceCopies(t *tes
 				t.Error("existing agent instructions were overwritten")
 			}
 			for _, agent := range []AgentResponse{existing, second} {
-				if len(agent.Skills) != 1 || agent.Skills[0].ID != skillID || !agent.Skills[0].Enabled {
+				var matched bool
+				for _, s := range agent.Skills {
+					if s.ID == skillID && s.Enabled {
+						matched = true
+					}
+				}
+				if len(agent.Skills) != len(role.RoleSkills) || !matched {
 					t.Errorf("%s must retain the existing enabled skill binding: %+v", agent.ID, agent.Skills)
 				}
 			}
@@ -210,6 +225,7 @@ func TestCreateAgentFromTemplate_ObserverRevisionsPreserveWorkspaceCopies(t *tes
 
 func TestCreateAgentFromTemplate_DiagnosticianCopiesAndPreservesWorkspaceContent(t *testing.T) {
 	cleanupRoleSkill(t, "multica-debugging")
+	cleanupRoleSkill(t, "multica-visual-architecture")
 	runtimeID := handlerTestRuntimeID(t)
 	var first AgentResponse
 	testutil.Call(t, testHandler.CreateAgentFromTemplate, newRequest("POST", "/api/agents/from-template", map[string]any{
@@ -234,8 +250,8 @@ func TestCreateAgentFromTemplate_DiagnosticianCopiesAndPreservesWorkspaceContent
 	if first.TemplateKey != role.Key || first.TemplateVersion != 2 || first.AutonomyLevel != "contributor" || first.MaxConcurrentTasks != 6 || first.PermissionMode != "private" {
 		t.Errorf("diagnostician policy/provenance = %s v%d %s/%d/%s", first.TemplateKey, first.TemplateVersion, first.AutonomyLevel, first.MaxConcurrentTasks, first.PermissionMode)
 	}
-	if len(first.Skills) != 1 || first.Skills[0].Name != "multica-debugging" {
-		t.Fatalf("diagnostician skills = %+v, want only multica-debugging", first.Skills)
+	if len(first.Skills) != 2 || first.Skills[0].Name != "multica-debugging" || first.Skills[1].Name != "multica-visual-architecture" {
+		t.Fatalf("diagnostician skills = %+v, want multica-debugging and multica-visual-architecture", first.Skills)
 	}
 	skillID := first.Skills[0].ID
 	var content, description, category, icon, origin string
@@ -270,8 +286,8 @@ func TestCreateAgentFromTemplate_DiagnosticianCopiesAndPreservesWorkspaceContent
 	if second.Name != "Diagnostician" || second.Instructions != role.Instructions() {
 		t.Error("new diagnostician must use canonical instructions independently of locale or existing agents")
 	}
-	if len(second.Skills) != 1 || second.Skills[0].ID != skillID {
-		t.Fatalf("second diagnostician skills = %+v, want existing skill %s", second.Skills, skillID)
+	if len(second.Skills) != 2 || second.Skills[0].ID != skillID || second.Skills[1].ID != first.Skills[1].ID {
+		t.Fatalf("second diagnostician skills = %+v, want existing skills %s and %s", second.Skills, skillID, first.Skills[1].ID)
 	}
 	var existing AgentResponse
 	testutil.Call(t, testHandler.GetAgent, withURLParam(newRequest("GET", "/api/agents/"+first.ID, nil), "id", first.ID)).
@@ -514,6 +530,7 @@ func TestCreateAgentFromTemplate_ReusesAnEditedSkill(t *testing.T) {
 // reuse: two agents of the same role attach one skill, so editing it reaches both.
 func TestCreateAgentFromTemplate_SecondAgentSharesTheSkill(t *testing.T) {
 	cleanupRoleSkill(t, "multica-implementation")
+	cleanupRoleSkill(t, "multica-visual-architecture")
 
 	var first, second AgentResponse
 	testutil.Call(t, testHandler.CreateAgentFromTemplate, newRequest("POST", "/api/agents/from-template", map[string]any{
@@ -530,15 +547,19 @@ func TestCreateAgentFromTemplate_SecondAgentSharesTheSkill(t *testing.T) {
 	})).Want(http.StatusCreated).JSON(&second)
 	cleanupTemplateAgent(t, second.ID)
 
-	if len(first.Skills) != 1 || len(second.Skills) != 1 {
-		t.Fatalf("skills attached: first=%d second=%d, want 1 each", len(first.Skills), len(second.Skills))
+	if len(first.Skills) != 2 || len(second.Skills) != 2 {
+		t.Fatalf("skills attached: first=%d second=%d, want 2 each", len(first.Skills), len(second.Skills))
 	}
-	if first.Skills[0].ID != second.Skills[0].ID {
-		t.Error("the two implementers attached different skill rows; one edit would only reach one of them")
+	for i := range first.Skills {
+		if first.Skills[i].ID != second.Skills[i].ID {
+			t.Errorf("the two implementers attached different skill rows at index %d; one edit would only reach one of them", i)
+		}
 	}
-	if count := dbfx.Count(t, `SELECT COUNT(*) FROM skill WHERE workspace_id = $1 AND name = $2`,
-		testWorkspaceID, "multica-implementation"); count != 1 {
-		t.Errorf("%d copies of multica-implementation, want 1", count)
+	for _, name := range []string{"multica-implementation", "multica-visual-architecture"} {
+		if count := dbfx.Count(t, `SELECT COUNT(*) FROM skill WHERE workspace_id = $1 AND name = $2`,
+			testWorkspaceID, name); count != 1 {
+			t.Errorf("%d copies of %s, want 1", count, name)
+		}
 	}
 }
 
@@ -568,6 +589,7 @@ func TestCreateAgentFromTemplate_RejectsUnknownAndUnlistedKeys(t *testing.T) {
 // input through to the shared create path rather than re-implementing it.
 func TestCreateAgentFromTemplate_WidensAccessOnRequest(t *testing.T) {
 	cleanupRoleSkill(t, "multica-architecture-decision-record")
+	cleanupRoleSkill(t, "multica-visual-architecture")
 
 	var created AgentResponse
 	testutil.Call(t, testHandler.CreateAgentFromTemplate, newRequest("POST", "/api/agents/from-template", map[string]any{

@@ -39,6 +39,7 @@ func TestListSkillTemplates_ReturnsVerbatimCatalogWithoutDatabase(t *testing.T) 
 		"multica-requirement-clarification",
 		"multica-security-review",
 		"multica-test-report",
+		"multica-visual-architecture",
 	}
 	if len(out.Templates) != len(wantNames) {
 		t.Fatalf("templates = %d, want all %d built-in role skills", len(out.Templates), len(wantNames))

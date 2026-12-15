@@ -175,10 +175,10 @@ func TestAgentRoleTemplates_InstructionsCarryTheContract(t *testing.T) {
 // binary does not embed.
 func TestAgentRoleTemplates_RoleSkillsExist(t *testing.T) {
 	for _, template := range AllAgentRoleTemplates() {
-		if len(template.RoleSkills) > 1 {
-			// The stated mitigation for prompt bloat. Two default skills per role is a
-			// product decision, not an oversight to discover in production.
-			t.Errorf("%s attaches %d default skills; the roster caps this at 1", template.Key, len(template.RoleSkills))
+		if len(template.RoleSkills) > 2 {
+			// The stated mitigation for prompt bloat: at most two default skills
+			// per role (primary method plus cross-cutting visual architecture).
+			t.Errorf("%s attaches %d default skills; the roster caps this at 2", template.Key, len(template.RoleSkills))
 		}
 		for _, name := range template.RoleSkills {
 			skill, ok := RoleSkillTemplateByName(name)
@@ -201,15 +201,15 @@ func TestAgentRoleTemplates_RoleSkillsExist(t *testing.T) {
 
 func TestAgentRoleTemplates_DefaultRoleSkills(t *testing.T) {
 	want := map[string][]string{
-		"product-analyst":                {"multica-requirement-clarification"},
-		"architect":                      {"multica-architecture-decision-record"},
-		"implementer":                    {"multica-implementation"},
+		"product-analyst":                {"multica-requirement-clarification", "multica-visual-architecture"},
+		"architect":                      {"multica-architecture-decision-record", "multica-visual-architecture"},
+		"implementer":                    {"multica-implementation", "multica-visual-architecture"},
 		"qa-engineer":                    {"multica-test-report"},
-		"diagnostician":                  {"multica-debugging"},
+		"diagnostician":                  {"multica-debugging", "multica-visual-architecture"},
 		"code-reviewer":                  {"multica-code-review"},
 		"security-reviewer":              {"multica-security-review"},
 		"release-engineer":               {"multica-release-check"},
-		"technical-writer":               {"multica-documentation-change"},
+		"technical-writer":               {"multica-documentation-change", "multica-visual-architecture"},
 		"progress-reporter":              {"multica-progress-report"},
 		"reliability-engineer":           {"multica-reliability-engineering"},
 		"agent-evaluator":                {"multica-agent-evaluation"},

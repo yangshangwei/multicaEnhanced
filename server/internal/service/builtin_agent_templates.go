@@ -117,9 +117,9 @@ type AgentRoleTemplate struct {
 	// tunes it per agent afterwards.
 	MaxConcurrentTasks int32
 	// RoleSkills names built-in role skills (builtin_role_skills/<name>) that are
-	// materialized as workspace skills and attached on creation. Kept to one per
-	// role on purpose: the failure mode of this feature is prompt bloat, and the
-	// instructions already carry the role's own contract.
+	// materialized as workspace skills and attached on creation. Kept to at most
+	// two per role (primary role method plus cross-cutting visual architecture) to
+	// avoid prompt bloat while keeping the instructions carrying the role contract.
 	RoleSkills []string
 	// Titles and Descriptions are the localized picker copy. Instructions are one
 	// canonical Simplified Chinese body, copied independently of the picker locale.
