@@ -370,12 +370,12 @@ it("highlights issues currently handled by the signed-in user in the participati
   const otherLink = within(list).getByRole("link", { name: /Waiting on teammate issue/ });
   expect(within(myLink).getByText("待我处理")).toBeInTheDocument();
   expect(within(otherLink).queryByText("待我处理")).not.toBeInTheDocument();
-  expect(within(list).queryByRole("button", { name: "任务操作" })).not.toBeInTheDocument();
-  expect(within(list).queryByRole("button", { name: /已延后/ })).not.toBeInTheDocument();
-  expect(within(list).queryByRole("button", { name: /已归档/ })).not.toBeInTheDocument();
+  expect(within(list).getAllByRole("button", { name: "任务操作" })).toHaveLength(2);
 });
 
-it("supports pinning, snoozing with notes, reminding now, and archiving in the current workbench list", async () => {
+it.each(["current", "participating"] as const)(
+  "supports pinning, snoozing with notes, reminding now, and archiving in the %s workbench list",
+  async (view) => {
   const idA = "00000000-0000-4000-8000-000000000031";
   const idB = "00000000-0000-4000-8000-000000000032";
   type TriageState = {
@@ -492,7 +492,8 @@ it("supports pinning, snoozing with notes, reminding now, and archiving in the c
   });
   vi.stubGlobal("fetch", withHumanDeliveryContract(fetch));
 
-  mount("current", "zh-Hans", null, { get: () => undefined }, true);
+  mount(view, "zh-Hans", null, { get: () => undefined }, true);
+  const backLabel = view === "current" ? "返回当前处理" : "返回我参与的";
   const list = screen.getByRole("region", { name: "协作任务" });
   const alphaLink = await within(list).findByRole("link", { name: /Alpha workbench task/ });
   const alphaRow = alphaLink.closest('[role="listitem"]')!;
@@ -520,7 +521,7 @@ it("supports pinning, snoozing with notes, reminding now, and archiving in the c
   });
   const snoozedEntry = await within(list).findByRole("button", { name: "已延后 1" });
   await userEvent.click(snoozedEntry);
-  expect(await within(list).findByRole("button", { name: "返回当前处理" })).toBeInTheDocument();
+  expect(await within(list).findByRole("button", { name: backLabel })).toBeInTheDocument();
   expect(await within(list).findByText(/将在 .* 提醒 · 等明日接口联调/)).toBeInTheDocument();
 
   // 3. Remind now -> returns Alpha to active list
@@ -543,27 +544,34 @@ it("supports pinning, snoozing with notes, reminding now, and archiving in the c
   expect(await within(list).findByRole("link", { name: /Alpha workbench task/ })).toBeInTheDocument();
 });
 
-it("keeps the workbench list visible instead of welcome when active queue is empty but archived or snoozed items exist", async () => {
-  vi.stubGlobal(
-    "fetch",
-    withHumanDeliveryContract(
-      vi.fn(async () =>
-        new Response(
-          JSON.stringify({
-            items: [],
-            total: 0,
-            snoozed_count: 1,
-            archived_count: 2,
-            next_cursor: null,
-          }),
+it.each(["current", "participating"] as const)(
+  "keeps the %s workbench list visible instead of welcome when active queue is empty but archived or snoozed items exist",
+  async (view) => {
+    vi.stubGlobal(
+      "fetch",
+      withHumanDeliveryContract(
+        vi.fn(async () =>
+          new Response(
+            JSON.stringify({
+              items: [],
+              total: 0,
+              snoozed_count: 1,
+              archived_count: 2,
+              next_cursor: null,
+            }),
+          ),
         ),
       ),
-    ),
-  );
-  mount("current", "zh-Hans", null, { get: () => undefined }, true);
-  const list = screen.getByRole("region", { name: "协作任务" });
-  expect(await within(list).findByText("暂无需要你处理的任务。")).toBeInTheDocument();
-  expect(screen.queryByRole("region", { name: "一起推进，始终有迹可循" })).not.toBeInTheDocument();
-  expect(within(list).getByRole("button", { name: "已延后 1" })).toBeInTheDocument();
-  expect(within(list).getByRole("button", { name: "已归档 2" })).toBeInTheDocument();
-});
+    );
+    mount(view, "zh-Hans", null, { get: () => undefined }, true);
+    const list = screen.getByRole("region", { name: "协作任务" });
+    expect(
+      await within(list).findByText(
+        view === "current" ? "暂无需要你处理的任务。" : "暂无参与的协作任务。",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "一起推进，始终有迹可循" })).not.toBeInTheDocument();
+    expect(within(list).getByRole("button", { name: "已延后 1" })).toBeInTheDocument();
+    expect(within(list).getByRole("button", { name: "已归档 2" })).toBeInTheDocument();
+  },
+);

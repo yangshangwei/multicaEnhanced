@@ -106,32 +106,23 @@ func (s *CollaborationService) ListWorkbench(ctx context.Context, input Collabor
 		return out, collaborationError(http.StatusBadRequest, "invalid_workbench_query")
 	}
 	filter := input.Filter
-	if input.View == "current" {
-		if filter == "" {
-			filter = "active"
-		}
-		if filter != "active" && filter != "snoozed" && filter != "archived" {
-			return out, collaborationError(http.StatusBadRequest, "invalid_workbench_query")
-		}
-	} else {
-		if filter == "" {
-			filter = "all"
-		}
-		if filter != "all" {
-			return out, collaborationError(http.StatusBadRequest, "invalid_workbench_query")
-		}
+	if filter == "" {
+		filter = "active"
+	}
+	if filter != "active" && filter != "snoozed" && filter != "archived" {
+		return out, collaborationError(http.StatusBadRequest, "invalid_workbench_query")
 	}
 	if !input.CursorID.Valid {
 		if input.CursorUpdatedAt.Valid || input.CursorPinnedAt.Valid || input.CursorSnoozedUntil.Valid || input.CursorArchivedAt.Valid {
 			return out, collaborationError(http.StatusBadRequest, "invalid_cursor")
 		}
 	} else {
-		switch {
-		case input.View == "current" && filter == "snoozed":
+		switch filter {
+		case "snoozed":
 			if !input.CursorSnoozedUntil.Valid {
 				return out, collaborationError(http.StatusBadRequest, "invalid_cursor")
 			}
-		case input.View == "current" && filter == "archived":
+		case "archived":
 			if !input.CursorArchivedAt.Valid {
 				return out, collaborationError(http.StatusBadRequest, "invalid_cursor")
 			}

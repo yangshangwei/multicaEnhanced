@@ -875,19 +875,18 @@ WITH viewer AS MATERIALIZED (
 ), visible AS MATERIALIZED (
     SELECT id, updated_at, pinned_at, snoozed_until, snooze_note, reminded_at, archived_at
     FROM base
-    WHERE $3::text = 'participating'
-       OR ($4::text = 'active' AND archived_at IS NULL AND snoozed_until IS NULL)
+    WHERE ($4::text = 'active' AND archived_at IS NULL AND snoozed_until IS NULL)
        OR ($4::text = 'snoozed' AND archived_at IS NULL AND snoozed_until IS NOT NULL)
        OR ($4::text = 'archived' AND archived_at IS NOT NULL)
 ), page AS (
     SELECT ROW_NUMBER() OVER (
                ORDER BY
-                 CASE WHEN $3::text = 'current' AND $4::text = 'snoozed' THEN v.snoozed_until END ASC NULLS LAST,
-                 CASE WHEN $3::text = 'current' AND $4::text = 'snoozed' THEN v.id END ASC NULLS LAST,
-                 CASE WHEN $3::text = 'current' AND $4::text = 'archived' THEN v.archived_at END DESC NULLS LAST,
-                 CASE WHEN $3::text = 'current' AND $4::text = 'archived' THEN v.id END DESC NULLS LAST,
-                 CASE WHEN $3::text = 'current' AND $4::text = 'active' THEN (v.pinned_at IS NOT NULL) END DESC NULLS LAST,
-                 CASE WHEN $3::text = 'current' AND $4::text = 'active' THEN v.pinned_at END DESC NULLS LAST,
+                 CASE WHEN $4::text = 'snoozed' THEN v.snoozed_until END ASC NULLS LAST,
+                 CASE WHEN $4::text = 'snoozed' THEN v.id END ASC NULLS LAST,
+                 CASE WHEN $4::text = 'archived' THEN v.archived_at END DESC NULLS LAST,
+                 CASE WHEN $4::text = 'archived' THEN v.id END DESC NULLS LAST,
+                 CASE WHEN $4::text = 'active' THEN (v.pinned_at IS NOT NULL) END DESC NULLS LAST,
+                 CASE WHEN $4::text = 'active' THEN v.pinned_at END DESC NULLS LAST,
                  v.updated_at DESC,
                  v.id DESC
            )::bigint AS row_ord,
@@ -904,15 +903,15 @@ WITH viewer AS MATERIALIZED (
     LEFT JOIN "user" handler ON handler.id=i.assignee_id
     WHERE $5::uuid IS NULL
        OR (
-            $3::text = 'current' AND $4::text = 'snoozed'
+            $4::text = 'snoozed'
             AND (v.snoozed_until, v.id) > ($6::timestamptz, $5::uuid)
           )
        OR (
-            $3::text = 'current' AND $4::text = 'archived'
+            $4::text = 'archived'
             AND (v.archived_at, v.id) < ($7::timestamptz, $5::uuid)
           )
        OR (
-            $3::text = 'current' AND $4::text = 'active'
+            $4::text = 'active'
             AND (
                 ($8::timestamptz IS NOT NULL AND (
                     v.pinned_at IS NULL
@@ -922,29 +921,21 @@ WITH viewer AS MATERIALIZED (
                     AND (v.updated_at, v.id) < ($9::timestamptz, $5::uuid))
             )
           )
-       OR (
-            $3::text = 'participating'
-            AND (v.updated_at, v.id) < ($9::timestamptz, $5::uuid)
-          )
     ORDER BY
-      CASE WHEN $3::text = 'current' AND $4::text = 'snoozed' THEN v.snoozed_until END ASC NULLS LAST,
-      CASE WHEN $3::text = 'current' AND $4::text = 'snoozed' THEN v.id END ASC NULLS LAST,
-      CASE WHEN $3::text = 'current' AND $4::text = 'archived' THEN v.archived_at END DESC NULLS LAST,
-      CASE WHEN $3::text = 'current' AND $4::text = 'archived' THEN v.id END DESC NULLS LAST,
-      CASE WHEN $3::text = 'current' AND $4::text = 'active' THEN (v.pinned_at IS NOT NULL) END DESC NULLS LAST,
-      CASE WHEN $3::text = 'current' AND $4::text = 'active' THEN v.pinned_at END DESC NULLS LAST,
+      CASE WHEN $4::text = 'snoozed' THEN v.snoozed_until END ASC NULLS LAST,
+      CASE WHEN $4::text = 'snoozed' THEN v.id END ASC NULLS LAST,
+      CASE WHEN $4::text = 'archived' THEN v.archived_at END DESC NULLS LAST,
+      CASE WHEN $4::text = 'archived' THEN v.id END DESC NULLS LAST,
+      CASE WHEN $4::text = 'active' THEN (v.pinned_at IS NOT NULL) END DESC NULLS LAST,
+      CASE WHEN $4::text = 'active' THEN v.pinned_at END DESC NULLS LAST,
       v.updated_at DESC,
       v.id DESC
     LIMIT $10::int
 ), total AS (
     SELECT
         (SELECT count(*)::bigint FROM visible) AS total_count,
-        CASE WHEN $3::text = 'current'
-             THEN (SELECT count(*)::bigint FROM base WHERE archived_at IS NULL AND snoozed_until IS NOT NULL)
-             ELSE 0::bigint END AS snoozed_count,
-        CASE WHEN $3::text = 'current'
-             THEN (SELECT count(*)::bigint FROM base WHERE archived_at IS NOT NULL)
-             ELSE 0::bigint END AS archived_count
+        (SELECT count(*)::bigint FROM base WHERE archived_at IS NULL AND snoozed_until IS NOT NULL) AS snoozed_count,
+        (SELECT count(*)::bigint FROM base WHERE archived_at IS NOT NULL) AS archived_count
 )
 SELECT (EXISTS (SELECT 1 FROM viewer))::boolean AS viewer_active,
        total.total_count, total.snoozed_count, total.archived_count,

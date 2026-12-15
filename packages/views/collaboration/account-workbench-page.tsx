@@ -64,13 +64,13 @@ function CollaborationWorkbenchPage({ destination, administrationHref, navigatio
   const { t } = useT("collaboration");
   const scope = useCollaborationScope();
   useCollaborationRealtime(scope, destination.issueId);
-  const currentScopeKey = `${scope.apiScope}:${scope.userId}`;
+  const currentScopeKey = `${scope.apiScope}:${scope.userId}:${destination.view}`;
   const [triageFilterState, setTriageFilterState] = useState<{ scopeKey: string; filter: CollaborationWorkbenchFilter }>({
     scopeKey: currentScopeKey,
     filter: "active",
   });
   const triageFilter: CollaborationWorkbenchFilter =
-    destination.view === "current" && triageFilterState.scopeKey === currentScopeKey
+    triageFilterState.scopeKey === currentScopeKey
       ? triageFilterState.filter
       : "active";
   const setTriageFilter = (next: CollaborationWorkbenchFilter) => {
@@ -133,7 +133,16 @@ function WorkbenchBody({
   const labels = useCollaborationLabels();
   const client = useQueryClient();
   const isCurrentView = destination.view === "current";
-  const effectiveFilter: CollaborationWorkbenchFilter = isCurrentView ? triageFilter : "active";
+  const effectiveFilter: CollaborationWorkbenchFilter = triageFilter;
+  const restoredToastMessage = isCurrentView
+    ? t(($) => $.page.triage.restoredToast)
+    : t(($) => $.page.triage.restoredToastParticipating);
+  const backToViewLabel = isCurrentView
+    ? t(($) => $.page.triage.backToCurrent)
+    : t(($) => $.page.triage.backToParticipating);
+  const snoozeHintMessage = isCurrentView
+    ? t(($) => $.page.triage.snoozeHint)
+    : t(($) => $.page.triage.snoozeHintParticipating);
   const list = useInfiniteQuery({
     ...collaborationWorkbenchOptions(client, scope, destination.view, effectiveFilter),
     enabled: scope.userId !== "",
@@ -179,11 +188,11 @@ function WorkbenchBody({
   }, []);
   const rows = [...new Map((list.data?.pages.flatMap((page) => page.items) ?? []).map((item) => [item.id, item])).values()];
   useEffect(() => {
-    if (!isCurrentView || effectiveFilter === "active") return;
+    if (effectiveFilter === "active") return;
     if (list.isSuccess && !list.isFetching && !list.hasNextPage && rows.length === 0) {
       onTriageFilterChange("active");
     }
-  }, [isCurrentView, effectiveFilter, list.isSuccess, list.isFetching, list.hasNextPage, rows.length, onTriageFilterChange]);
+  }, [effectiveFilter, list.isSuccess, list.isFetching, list.hasNextPage, rows.length, onTriageFilterChange]);
   const searchTerm = search.trim().toLocaleLowerCase();
   const searchMatched = rows.filter((item) =>
     `${item.title} ${item.handler.name} ${item.source_workspace.name} ${item.source_workspace.identifier}`.toLocaleLowerCase().includes(searchTerm),
@@ -208,7 +217,7 @@ function WorkbenchBody({
     destination.issueId === null &&
     searchTerm === "";
 
-  const isGroupedActive = isCurrentView && effectiveFilter === "active";
+  const isGroupedActive = effectiveFilter === "active";
   const pinnedItems = isGroupedActive
     ? visible
         .filter((item) => item.pinned_at !== null)
@@ -219,7 +228,7 @@ function WorkbenchBody({
     : visible;
 
   async function handleTogglePin(item: CollaborationWorkbenchItem) {
-    if (!isCurrentView || pendingIssueId !== null) return;
+    if (pendingIssueId !== null) return;
     const nextPinned = item.pinned_at === null;
     setPendingIssueId(item.id);
     try {
@@ -234,7 +243,7 @@ function WorkbenchBody({
   }
 
   function handleOpenSnooze(item: CollaborationWorkbenchItem, anchor: HTMLElement | null) {
-    if (!isCurrentView || pendingIssueId !== null || item.archived_at !== null) return;
+    if (pendingIssueId !== null || item.archived_at !== null) return;
     setSnoozeTarget({
       key: item.id,
       snoozedUntil: item.snoozed_until,
@@ -267,7 +276,7 @@ function WorkbenchBody({
       toast.success(
         formattedTime
           ? inboxT(($) => $.snooze.saved, { time: formattedTime })
-          : t(($) => $.page.triage.restoredToast),
+          : restoredToastMessage,
         {
           action: {
             label: t(($) => $.page.triage.undo),
@@ -318,7 +327,7 @@ function WorkbenchBody({
   }
 
   async function handleUnsnooze(item: CollaborationWorkbenchItem) {
-    if (!isCurrentView || pendingIssueId !== null) return;
+    if (pendingIssueId !== null) return;
     const prevUntil = item.snoozed_until;
     const prevNote = item.snooze_note;
     const hasFuturePrev = prevUntil !== null && new Date(prevUntil).getTime() > Date.now();
@@ -327,7 +336,7 @@ function WorkbenchBody({
       await triage.mutateAsync({ issueId: item.id, action: "unsnooze" });
       await list.refetch({ cancelRefetch: false });
       toast.success(
-        t(($) => $.page.triage.restoredToast),
+        restoredToastMessage,
         hasFuturePrev
           ? {
               action: {
@@ -361,7 +370,7 @@ function WorkbenchBody({
   }
 
   async function handleToggleArchive(item: CollaborationWorkbenchItem) {
-    if (!isCurrentView || pendingIssueId !== null) return;
+    if (pendingIssueId !== null) return;
     const nextArchived = effectiveFilter !== "archived";
     setPendingIssueId(item.id);
     try {
@@ -408,29 +417,25 @@ function WorkbenchBody({
       selected={item.id === destination.issueId}
       isCurrentUserHandler={scope.userId !== "" && item.handler.user_id.toLowerCase() === scope.userId.toLowerCase()}
       labels={labels}
-      triageActions={
-        isCurrentView
-          ? {
-              filter: effectiveFilter,
-              pending: pendingIssueId === item.id,
-              snoozeOpen: snoozeTarget?.key === item.id,
-              onTogglePin: (entry) => void handleTogglePin(entry),
-              onSnooze: handleOpenSnooze,
-              onUnsnooze: (entry) => void handleUnsnooze(entry),
-              onToggleArchive: (entry) => void handleToggleArchive(entry),
-            }
-          : undefined
-      }
+      triageActions={{
+        filter: effectiveFilter,
+        pending: pendingIssueId === item.id,
+        snoozeOpen: snoozeTarget?.key === item.id,
+        onTogglePin: (entry) => void handleTogglePin(entry),
+        onSnooze: handleOpenSnooze,
+        onUnsnooze: (entry) => void handleUnsnooze(entry),
+        onToggleArchive: (entry) => void handleToggleArchive(entry),
+      }}
     />
   );
 
-  const emptyListMessage = !isCurrentView
-    ? t(($) => $.page.emptyParticipating)
-    : effectiveFilter === "snoozed"
-      ? t(($) => $.page.triage.snoozedEmpty)
-      : effectiveFilter === "archived"
-        ? t(($) => $.page.triage.archivedEmpty)
-        : t(($) => $.page.emptyCurrent);
+  const emptyListMessage = effectiveFilter === "snoozed"
+    ? t(($) => $.page.triage.snoozedEmpty)
+    : effectiveFilter === "archived"
+      ? t(($) => $.page.triage.archivedEmpty)
+      : isCurrentView
+        ? t(($) => $.page.emptyCurrent)
+        : t(($) => $.page.emptyParticipating);
 
   return <>
     {destination.view === "participating" && <CollaborationCreationEntry scope={scope} hideTrigger open={creationOpen} onOpenChange={setCreationOpen}
@@ -529,11 +534,11 @@ function WorkbenchBody({
         )}
       </div>
 
-      {isCurrentView && effectiveFilter !== "active" && (
+      {effectiveFilter !== "active" && (
         <button
           type="button"
           onClick={() => onTriageFilterChange("active")}
-          aria-label={t(($) => $.page.triage.backToCurrent)}
+          aria-label={backToViewLabel}
           className="flex min-h-10 w-full shrink-0 items-center gap-1.5 border-b border-border px-3 py-2 text-left text-caption font-medium text-muted-foreground outline-none transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring pointer-coarse:min-h-11"
         >
           <ChevronLeft aria-hidden="true" className="size-4 shrink-0" />
@@ -652,7 +657,7 @@ function WorkbenchBody({
         )}
       </div>
 
-      {isCurrentView && effectiveFilter === "active" && (snoozedCount > 0 || archivedCount > 0) && (
+      {effectiveFilter === "active" && (snoozedCount > 0 || archivedCount > 0) && (
         <div className="flex shrink-0 flex-col gap-1 border-t border-border bg-background px-2 py-2">
           {snoozedCount > 0 && (
             <button
@@ -714,15 +719,13 @@ function WorkbenchBody({
       </> : <p className="m-auto max-w-prose py-16 text-body text-muted-foreground">{t(($) => $.page.select)}</p>}
     </section>
   </div>}
-    {isCurrentView && (
-      <InboxSnoozePicker
-        target={snoozeTarget}
-        busy={pendingIssueId !== null}
-        hint={t(($) => $.page.triage.snoozeHint)}
-        onClose={() => setSnoozeTarget(null)}
-        onSave={handleSaveSnooze}
-        onRefresh={handleRefreshSnooze}
-      />
-    )}
+    <InboxSnoozePicker
+      target={snoozeTarget}
+      busy={pendingIssueId !== null}
+      hint={snoozeHintMessage}
+      onClose={() => setSnoozeTarget(null)}
+      onSave={handleSaveSnooze}
+      onRefresh={handleRefreshSnooze}
+    />
   </>;
 }

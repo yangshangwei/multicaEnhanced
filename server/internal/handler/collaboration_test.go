@@ -310,8 +310,29 @@ func TestCollaborationWorkbenchTriagePinSnoozeArchiveAndSweep(t *testing.T) {
 		t.Fatalf("unexpected active list after unarchive: %+v", restoredList)
 	}
 
+	// Participating view also supports pinning, snoozing, and archiving (including issues handled by someone else).
+	otherHandler := dbfx.User(t, "Other workbench handler", "wb-other-"+uuid.NewString()+"@example.test")
+	dbfx.Exec(t, `UPDATE issue SET assignee_type='member', assignee_id=$2 WHERE id=$1`, issueA, otherHandler)
+	setPin(issueA, true).Want(http.StatusOK)
+	setPin(issueB, false).Want(http.StatusOK)
+	participatingActive := listWorkbench("view=participating")
+	if participatingActive.Total != 3 || len(participatingActive.Items) != 3 || participatingActive.Items[0].ID != issueA {
+		t.Fatalf("expected pinned participating-only issue first, got %+v", participatingActive)
+	}
+	snoozeIssue(issueA, time.Now().Add(2*time.Hour).UTC().Format(time.RFC3339), "Follow up later").Want(http.StatusOK)
+	participatingSnoozed := listWorkbench("view=participating&filter=snoozed")
+	if participatingSnoozed.Total != 1 || participatingSnoozed.SnoozedCount != 1 || len(participatingSnoozed.Items) != 1 || participatingSnoozed.Items[0].ID != issueA || participatingSnoozed.Items[0].SnoozeNote != "Follow up later" {
+		t.Fatalf("unexpected participating snoozed list: %+v", participatingSnoozed)
+	}
+	setArchive(issueA, true).Want(http.StatusOK)
+	participatingArchived := listWorkbench("view=participating&filter=archived")
+	if participatingArchived.Total != 1 || participatingArchived.ArchivedCount != 1 || participatingArchived.SnoozedCount != 0 || len(participatingArchived.Items) != 1 || participatingArchived.Items[0].ID != issueA {
+		t.Fatalf("unexpected participating archived list: %+v", participatingArchived)
+	}
+	setArchive(issueA, false).Want(http.StatusOK)
+
 	// Invalid filter queries and unauthorized/non-collaboration issues are rejected cleanly.
-	for _, query := range []string{"view=current&filter=invalid", "view=participating&filter=snoozed"} {
+	for _, query := range []string{"view=current&filter=invalid", "view=participating&filter=invalid"} {
 		r := asUser(newRequest(http.MethodGet, "/api/me/workbench?"+query, nil), testUserID)
 		testutil.Call(t, testHandler.GetCollaborationWorkbench, r).Want(http.StatusBadRequest)
 	}

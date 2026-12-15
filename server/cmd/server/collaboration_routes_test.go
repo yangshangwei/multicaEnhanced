@@ -87,6 +87,9 @@ func TestCollaborationRoutesUseAuthenticatedAccountWithoutSourceMembership(t *te
 	if snoozed := call(externalJWT, http.MethodGet, "/api/me/workbench?view=current&filter=snoozed").Want(http.StatusOK).Map(); snoozed["snoozed_count"] != float64(1) {
 		t.Fatalf("expected snoozed_count=1 on route: %v", snoozed)
 	}
+	if snoozed := call(externalJWT, http.MethodGet, "/api/me/workbench?view=participating&filter=snoozed").Want(http.StatusOK).Map(); snoozed["snoozed_count"] != float64(1) {
+		t.Fatalf("expected snoozed_count=1 on participating route: %v", snoozed)
+	}
 	call(externalJWT, http.MethodPost, triageBase+"/unsnooze").Want(http.StatusOK)
 	callBody(externalJWT, http.MethodPut, triageBase+"/archive", map[string]any{"archived": true}).Want(http.StatusOK)
 	callBody(externalJWT, http.MethodPut, triageBase+"/archive", map[string]any{"archived": false}).Want(http.StatusOK)

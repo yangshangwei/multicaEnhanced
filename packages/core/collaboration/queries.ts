@@ -53,16 +53,15 @@ export function collaborationWorkbenchOptions(
   view: AccountView,
   filter: CollaborationWorkbenchFilter = "active",
 ) {
-  const effectiveFilter = view === "current" ? filter : "active";
-  const queryKey = effectiveFilter === "active"
+  const queryKey = filter === "active"
     ? collaborationKeys.workbench(scope, view)
-    : ([...collaborationKeys.workbench(scope, view), effectiveFilter] as const);
+    : ([...collaborationKeys.workbench(scope, view), filter] as const);
   return infiniteQueryOptions({
     queryKey, ...freshness,
     initialPageParam: undefined as string | undefined,
     queryFn: (context) => withQueryAccessBoundary(() => protectCollaborationRead(client, scope, null, () =>
       getApi().getCollaborationWorkbench(
-        { view, filter: effectiveFilter === "active" ? undefined : effectiveFilter, cursor: context.pageParam, limit: 50 },
+        { view, filter: filter === "active" ? undefined : filter, cursor: context.pageParam, limit: 50 },
         { signal: context.signal },
       ),
     ))(context),
@@ -79,7 +78,7 @@ export type CollaborationWorkbenchTriageInput =
 export function useCollaborationWorkbenchTriage(scope: CollaborationScope) {
   const client = useQueryClient();
   return useMutation({
-    mutationKey: [...collaborationKeys.workbench(scope, "current"), "triage"],
+    mutationKey: [...collaborationKeys.scope(scope), "workbench-triage"],
     retry: false,
     networkMode: "always",
     mutationFn: (input: CollaborationWorkbenchTriageInput) =>
@@ -100,6 +99,7 @@ export function useCollaborationWorkbenchTriage(scope: CollaborationScope) {
       }),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: collaborationKeys.workbench(scope, "current") });
+      void client.invalidateQueries({ queryKey: collaborationKeys.workbench(scope, "participating") });
     },
   });
 }

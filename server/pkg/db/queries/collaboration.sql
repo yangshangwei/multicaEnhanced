@@ -141,19 +141,18 @@ WITH viewer AS MATERIALIZED (
 ), visible AS MATERIALIZED (
     SELECT *
     FROM base
-    WHERE sqlc.arg(view_kind)::text = 'participating'
-       OR (sqlc.arg(triage_filter)::text = 'active' AND archived_at IS NULL AND snoozed_until IS NULL)
+    WHERE (sqlc.arg(triage_filter)::text = 'active' AND archived_at IS NULL AND snoozed_until IS NULL)
        OR (sqlc.arg(triage_filter)::text = 'snoozed' AND archived_at IS NULL AND snoozed_until IS NOT NULL)
        OR (sqlc.arg(triage_filter)::text = 'archived' AND archived_at IS NOT NULL)
 ), page AS (
     SELECT ROW_NUMBER() OVER (
                ORDER BY
-                 CASE WHEN sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'snoozed' THEN v.snoozed_until END ASC NULLS LAST,
-                 CASE WHEN sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'snoozed' THEN v.id END ASC NULLS LAST,
-                 CASE WHEN sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'archived' THEN v.archived_at END DESC NULLS LAST,
-                 CASE WHEN sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'archived' THEN v.id END DESC NULLS LAST,
-                 CASE WHEN sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'active' THEN (v.pinned_at IS NOT NULL) END DESC NULLS LAST,
-                 CASE WHEN sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'active' THEN v.pinned_at END DESC NULLS LAST,
+                 CASE WHEN sqlc.arg(triage_filter)::text = 'snoozed' THEN v.snoozed_until END ASC NULLS LAST,
+                 CASE WHEN sqlc.arg(triage_filter)::text = 'snoozed' THEN v.id END ASC NULLS LAST,
+                 CASE WHEN sqlc.arg(triage_filter)::text = 'archived' THEN v.archived_at END DESC NULLS LAST,
+                 CASE WHEN sqlc.arg(triage_filter)::text = 'archived' THEN v.id END DESC NULLS LAST,
+                 CASE WHEN sqlc.arg(triage_filter)::text = 'active' THEN (v.pinned_at IS NOT NULL) END DESC NULLS LAST,
+                 CASE WHEN sqlc.arg(triage_filter)::text = 'active' THEN v.pinned_at END DESC NULLS LAST,
                  v.updated_at DESC,
                  v.id DESC
            )::bigint AS row_ord,
@@ -170,15 +169,15 @@ WITH viewer AS MATERIALIZED (
     LEFT JOIN "user" handler ON handler.id=i.assignee_id
     WHERE sqlc.narg(cursor_id)::uuid IS NULL
        OR (
-            sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'snoozed'
+            sqlc.arg(triage_filter)::text = 'snoozed'
             AND (v.snoozed_until, v.id) > (sqlc.narg(cursor_snoozed_until)::timestamptz, sqlc.narg(cursor_id)::uuid)
           )
        OR (
-            sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'archived'
+            sqlc.arg(triage_filter)::text = 'archived'
             AND (v.archived_at, v.id) < (sqlc.narg(cursor_archived_at)::timestamptz, sqlc.narg(cursor_id)::uuid)
           )
        OR (
-            sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'active'
+            sqlc.arg(triage_filter)::text = 'active'
             AND (
                 (sqlc.narg(cursor_pinned_at)::timestamptz IS NOT NULL AND (
                     v.pinned_at IS NULL
@@ -188,29 +187,21 @@ WITH viewer AS MATERIALIZED (
                     AND (v.updated_at, v.id) < (sqlc.narg(cursor_updated_at)::timestamptz, sqlc.narg(cursor_id)::uuid))
             )
           )
-       OR (
-            sqlc.arg(view_kind)::text = 'participating'
-            AND (v.updated_at, v.id) < (sqlc.narg(cursor_updated_at)::timestamptz, sqlc.narg(cursor_id)::uuid)
-          )
     ORDER BY
-      CASE WHEN sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'snoozed' THEN v.snoozed_until END ASC NULLS LAST,
-      CASE WHEN sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'snoozed' THEN v.id END ASC NULLS LAST,
-      CASE WHEN sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'archived' THEN v.archived_at END DESC NULLS LAST,
-      CASE WHEN sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'archived' THEN v.id END DESC NULLS LAST,
-      CASE WHEN sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'active' THEN (v.pinned_at IS NOT NULL) END DESC NULLS LAST,
-      CASE WHEN sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'active' THEN v.pinned_at END DESC NULLS LAST,
+      CASE WHEN sqlc.arg(triage_filter)::text = 'snoozed' THEN v.snoozed_until END ASC NULLS LAST,
+      CASE WHEN sqlc.arg(triage_filter)::text = 'snoozed' THEN v.id END ASC NULLS LAST,
+      CASE WHEN sqlc.arg(triage_filter)::text = 'archived' THEN v.archived_at END DESC NULLS LAST,
+      CASE WHEN sqlc.arg(triage_filter)::text = 'archived' THEN v.id END DESC NULLS LAST,
+      CASE WHEN sqlc.arg(triage_filter)::text = 'active' THEN (v.pinned_at IS NOT NULL) END DESC NULLS LAST,
+      CASE WHEN sqlc.arg(triage_filter)::text = 'active' THEN v.pinned_at END DESC NULLS LAST,
       v.updated_at DESC,
       v.id DESC
     LIMIT sqlc.arg(page_limit)::int
 ), total AS (
     SELECT
         (SELECT count(*)::bigint FROM visible) AS total_count,
-        CASE WHEN sqlc.arg(view_kind)::text = 'current'
-             THEN (SELECT count(*)::bigint FROM base WHERE archived_at IS NULL AND snoozed_until IS NOT NULL)
-             ELSE 0::bigint END AS snoozed_count,
-        CASE WHEN sqlc.arg(view_kind)::text = 'current'
-             THEN (SELECT count(*)::bigint FROM base WHERE archived_at IS NOT NULL)
-             ELSE 0::bigint END AS archived_count
+        (SELECT count(*)::bigint FROM base WHERE archived_at IS NULL AND snoozed_until IS NOT NULL) AS snoozed_count,
+        (SELECT count(*)::bigint FROM base WHERE archived_at IS NOT NULL) AS archived_count
 )
 SELECT (EXISTS (SELECT 1 FROM viewer))::boolean AS viewer_active,
        total.total_count, total.snoozed_count, total.archived_count,
