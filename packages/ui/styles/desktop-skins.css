@@ -81,6 +81,352 @@
   --menu-shadow: 0 10px 28px #0000004d, 0 2px 8px #0000002e;
 }
 
+/* ================= SPATIAL & AR SKINS (01-08 PAIRED DAY/NIGHT) ================= */
+
+/* Prism Lab (Light: Daylight AR Ceramic) + Aether Optics (Dark: Spatial Waveguide) */
+:is(html[data-desktop-skin="prism"], [data-skin-preview="prism"]):not(.dark) {
+  color-scheme: light;
+  --skin-shell: #e6edf7;
+  --skin-canvas: #f7fafe;
+  --skin-panel: #ffffff;
+  --skin-ink: #121a28;
+  --skin-muted-ink: #4f5e76;
+  --skin-faint-ink: #6b7b94;
+  --skin-primary: #121a28;
+  --skin-on-primary: #ffffff;
+  --skin-line: #d6e0ee;
+  --skin-accent: #2558d4;
+  --skin-on-accent: #ffffff;
+  --skin-selection: #e2ecfc;
+  --skin-selection-line: #c2d5f7;
+  --skin-hover: #edf3fb;
+  --skin-accent-hover: #1e4ec4;
+  --skin-accent-active: #1943ad;
+  --skin-glass-base: #d8e4f5;
+  --skin-glass-blue: #8ec5fa;
+  --skin-glass-pink: #c4b5fd;
+  --skin-glass-shell: #f4f8ffc2;
+  --skin-specular: #ffffffeb;
+  --skin-energy: #2563eb;
+  --skin-energy-secondary: #7c3aed;
+  --skin-radius: 0.75rem;
+}
+
+:is(html[data-desktop-skin="prism"], [data-skin-preview="prism"]).dark {
+  color-scheme: dark;
+  --skin-shell: #0a101d;
+  --skin-canvas: #0e1525;
+  --skin-panel: #141d32;
+  --skin-ink: #f1f6ff;
+  --skin-muted-ink: #9cb3d1;
+  --skin-faint-ink: #7d96b8;
+  --skin-primary: #e2eeff;
+  --skin-on-primary: #0b1322;
+  --skin-line: #253452;
+  --skin-accent: #5cc8ff;
+  --skin-on-accent: #071829;
+  --skin-selection: #1c2d4a;
+  --skin-selection-line: #2f4b78;
+  --skin-hover: #18243c;
+  --skin-accent-hover: #74d1ff;
+  --skin-accent-active: #8ad9ff;
+  --skin-glass-base: #070c18;
+  --skin-glass-blue: #1e4b7a;
+  --skin-glass-pink: #3b3678;
+  --skin-glass-shell: #0d1526b8;
+  --skin-specular: #bae6fd59;
+  --skin-energy: #38bdf8;
+  --skin-energy-secondary: #818cf8;
+  --skin-radius: 0.75rem;
+}
+
+/* Obsidian Pulse (Dark: Silicon Core & Plasma Orange) + Solstice AR (Light: Warm Ceramic) */
+:is(html[data-desktop-skin="obsidian"], [data-skin-preview="obsidian"]):not(.dark) {
+  color-scheme: light;
+  --skin-shell: #ebe5db;
+  --skin-canvas: #fbf8f3;
+  --skin-panel: #fffdfa;
+  --skin-ink: #1c1814;
+  --skin-muted-ink: #5d5247;
+  --skin-faint-ink: #786b5e;
+  --skin-primary: #1c1814;
+  --skin-on-primary: #fffdfa;
+  --skin-line: #dfd6c9;
+  --skin-accent: #a54111;
+  --skin-on-accent: #ffffff;
+  --skin-selection: #f3e5d6;
+  --skin-selection-line: #e2c8ad;
+  --skin-hover: #f5efe6;
+  --skin-accent-hover: #91380e;
+  --skin-accent-active: #7d2f0b;
+  --skin-glass-base: #e4dacb;
+  --skin-glass-blue: #f3cc8c;
+  --skin-glass-pink: #e7b9a4;
+  --skin-glass-shell: #fbf7f0c4;
+  --skin-specular: #fffdf9f0;
+  --skin-energy: #d95d24;
+  --skin-energy-secondary: #3b5bdb;
+  --skin-radius: 0.75rem;
+}
+
+:is(html[data-desktop-skin="obsidian"], [data-skin-preview="obsidian"]).dark {
+  color-scheme: dark;
+  --skin-shell: #08090c;
+  --skin-canvas: #0f1116;
+  --skin-panel: #151820;
+  --skin-ink: #f3f5f8;
+  --skin-muted-ink: #a3aab7;
+  --skin-faint-ink: #858d9c;
+  --skin-primary: #eaedf2;
+  --skin-on-primary: #111318;
+  --skin-line: #282d38;
+  --skin-accent: #ff854f;
+  --skin-on-accent: #240e04;
+  --skin-selection: #2a201b;
+  --skin-selection-line: #573828;
+  --skin-hover: #1b1f28;
+  --skin-accent-hover: #ff9666;
+  --skin-accent-active: #ffa57c;
+  --skin-glass-base: #06070a;
+  --skin-glass-blue: #572613;
+  --skin-glass-pink: #1f2e4a;
+  --skin-glass-shell: #0c0e14c4;
+  --skin-specular: #ffffff2e;
+  --skin-energy: #ff6b2c;
+  --skin-energy-secondary: #60a5fa;
+  --skin-radius: 0.625rem;
+}
+
+/* Vanguard HUD (Dark: Avionics Telemetry) + Precision Blueprint (Light) */
+:is(html[data-desktop-skin="vanguard"], [data-skin-preview="vanguard"]):not(.dark) {
+  color-scheme: light;
+  --skin-shell: #e3eae9;
+  --skin-canvas: #f5f9f8;
+  --skin-panel: #fbfdfd;
+  --skin-ink: #132122;
+  --skin-muted-ink: #495f60;
+  --skin-faint-ink: #647c7d;
+  --skin-primary: #132122;
+  --skin-on-primary: #fbfdfd;
+  --skin-line: #cedbd9;
+  --skin-accent: #0c6d63;
+  --skin-on-accent: #ffffff;
+  --skin-selection: #dcf0ed;
+  --skin-selection-line: #b2dcd5;
+  --skin-hover: #eaf3f1;
+  --skin-accent-hover: #0a5f56;
+  --skin-accent-active: #08524a;
+  --skin-glass-base: #d6e3e1;
+  --skin-glass-blue: #9ad8cf;
+  --skin-glass-pink: #d8cfad;
+  --skin-glass-shell: #f0f7f6cc;
+  --skin-specular: #0c6d6366;
+  --skin-energy: #0c6d63;
+  --skin-energy-secondary: #d97706;
+  --skin-radius: 0.25rem;
+}
+
+:is(html[data-desktop-skin="vanguard"], [data-skin-preview="vanguard"]).dark {
+  color-scheme: dark;
+  --skin-shell: #090c10;
+  --skin-canvas: #0d1117;
+  --skin-panel: #121821;
+  --skin-ink: #edf2f7;
+  --skin-muted-ink: #9aa8ba;
+  --skin-faint-ink: #7c8ca1;
+  --skin-primary: #e2eaf2;
+  --skin-on-primary: #0b0f14;
+  --skin-line: #242e3c;
+  --skin-accent: #2be8d0;
+  --skin-on-accent: #051b18;
+  --skin-selection: #122b2b;
+  --skin-selection-line: #215956;
+  --skin-hover: #18202c;
+  --skin-accent-hover: #4cf0db;
+  --skin-accent-active: #6af5e3;
+  --skin-glass-base: #070a0e;
+  --skin-glass-blue: #0f423e;
+  --skin-glass-pink: #3b2c12;
+  --skin-glass-shell: #0b1017cc;
+  --skin-specular: #00e5cc66;
+  --skin-energy: #00e5cc;
+  --skin-energy-secondary: #f59e0b;
+  --skin-radius: 0.25rem;
+}
+
+/* Hologram Matrix (Dark: 532nm Laser Waveguide) + Quantum Jade Lab (Light) */
+:is(html[data-desktop-skin="hologram"], [data-skin-preview="hologram"]):not(.dark) {
+  color-scheme: light;
+  --skin-shell: #e0eee9;
+  --skin-canvas: #f4faf7;
+  --skin-panel: #fafdfb;
+  --skin-ink: #10241d;
+  --skin-muted-ink: #476359;
+  --skin-faint-ink: #627f74;
+  --skin-primary: #10241d;
+  --skin-on-primary: #fafdfb;
+  --skin-line: #cbe0d7;
+  --skin-accent: #0d6e50;
+  --skin-on-accent: #ffffff;
+  --skin-selection: #daf2e8;
+  --skin-selection-line: #b0dfcc;
+  --skin-hover: #e8f5ef;
+  --skin-accent-hover: #0a6045;
+  --skin-accent-active: #08523b;
+  --skin-glass-base: #d3e8df;
+  --skin-glass-blue: #8de0c1;
+  --skin-glass-pink: #9ad3dc;
+  --skin-glass-shell: #eff9f4c4;
+  --skin-specular: #ffffffe6;
+  --skin-energy: #059669;
+  --skin-energy-secondary: #0891b2;
+  --skin-radius: 0.625rem;
+}
+
+:is(html[data-desktop-skin="hologram"], [data-skin-preview="hologram"]).dark {
+  color-scheme: dark;
+  --skin-shell: #07110e;
+  --skin-canvas: #0b1814;
+  --skin-panel: #10211c;
+  --skin-ink: #ecfff9;
+  --skin-muted-ink: #94c4b5;
+  --skin-faint-ink: #75a696;
+  --skin-primary: #dcf7ee;
+  --skin-on-primary: #081712;
+  --skin-line: #213f36;
+  --skin-accent: #43f0bc;
+  --skin-on-accent: #041f16;
+  --skin-selection: #123228;
+  --skin-selection-line: #23604c;
+  --skin-hover: #162b24;
+  --skin-accent-hover: #62f4c8;
+  --skin-accent-active: #7df7d3;
+  --skin-glass-base: #050d0a;
+  --skin-glass-blue: #12523f;
+  --skin-glass-pink: #12424d;
+  --skin-glass-shell: #0a1914be;
+  --skin-specular: #2af5b85c;
+  --skin-energy: #2af5b8;
+  --skin-energy-secondary: #6ee7b7;
+  --skin-radius: 0.625rem;
+}
+
+/* Titanium Aero (Dark: Aerospace Brushed Titanium) + Anodized Silver (Light) */
+:is(html[data-desktop-skin="titanium"], [data-skin-preview="titanium"]):not(.dark) {
+  color-scheme: light;
+  --skin-shell: #e3e7ed;
+  --skin-canvas: #f5f7fa;
+  --skin-panel: #fdfeff;
+  --skin-ink: #1a2029;
+  --skin-muted-ink: #505a68;
+  --skin-faint-ink: #6b7686;
+  --skin-primary: #1a2029;
+  --skin-on-primary: #ffffff;
+  --skin-line: #cfd6e0;
+  --skin-accent: #245dc4;
+  --skin-on-accent: #ffffff;
+  --skin-selection: #e0eaf9;
+  --skin-selection-line: #bdd2f3;
+  --skin-hover: #ebeef4;
+  --skin-accent-hover: #1e51b0;
+  --skin-accent-active: #194599;
+  --skin-glass-base: #d7dde6;
+  --skin-glass-blue: #b5c6dc;
+  --skin-glass-pink: #cfd6e2;
+  --skin-glass-shell: #eef1f6cc;
+  --skin-specular: #fffffff2;
+  --skin-energy: #2563eb;
+  --skin-energy-secondary: #ea580c;
+  --skin-radius: 0.5rem;
+}
+
+:is(html[data-desktop-skin="titanium"], [data-skin-preview="titanium"]).dark {
+  color-scheme: dark;
+  --skin-shell: #181c23;
+  --skin-canvas: #1e232b;
+  --skin-panel: #252b35;
+  --skin-ink: #f5f7fa;
+  --skin-muted-ink: #b2bccb;
+  --skin-faint-ink: #94a0b2;
+  --skin-primary: #e8edf4;
+  --skin-on-primary: #191e26;
+  --skin-line: #3a4352;
+  --skin-accent: #7ab8ff;
+  --skin-on-accent: #0c223f;
+  --skin-selection: #2a394e;
+  --skin-selection-line: #435d80;
+  --skin-hover: #2c3340;
+  --skin-accent-hover: #8fc4ff;
+  --skin-accent-active: #a3cfff;
+  --skin-glass-base: #14181f;
+  --skin-glass-blue: #36465c;
+  --skin-glass-pink: #2a3548;
+  --skin-glass-shell: #202630cc;
+  --skin-specular: #ffffff40;
+  --skin-energy: #58a6ff;
+  --skin-energy-secondary: #ff6b4a;
+  --skin-radius: 0.5rem;
+}
+
+/* Nebula Neural (Dark: Holographic Spectrum OS) + Nebula Prism White (Light) */
+:is(html[data-desktop-skin="nebula"], [data-skin-preview="nebula"]):not(.dark) {
+  color-scheme: light;
+  --skin-shell: #ebe6f6;
+  --skin-canvas: #faf8fe;
+  --skin-panel: #ffffff;
+  --skin-ink: #1c152e;
+  --skin-muted-ink: #5b5075;
+  --skin-faint-ink: #756991;
+  --skin-primary: #1c152e;
+  --skin-on-primary: #ffffff;
+  --skin-line: #dcd3ee;
+  --skin-accent: #6d35c9;
+  --skin-on-accent: #ffffff;
+  --skin-selection: #ece3fc;
+  --skin-selection-line: #d3bff7;
+  --skin-hover: #f2edfb;
+  --skin-accent-hover: #5e2ab5;
+  --skin-accent-active: #51229f;
+  --skin-glass-base: #e1d8f4;
+  --skin-glass-blue: #c4a5fa;
+  --skin-glass-pink: #99d4fa;
+  --skin-glass-shell: #f7f4ffc2;
+  --skin-specular: #ffffffeb;
+  --skin-energy: #7c3aed;
+  --skin-energy-secondary: #0284c7;
+  --skin-radius: 0.75rem;
+}
+
+:is(html[data-desktop-skin="nebula"], [data-skin-preview="nebula"]).dark {
+  color-scheme: dark;
+  --skin-shell: #0a0715;
+  --skin-canvas: #0f0b1d;
+  --skin-panel: #161129;
+  --skin-ink: #f7f4ff;
+  --skin-muted-ink: #b3a7d1;
+  --skin-faint-ink: #9284b5;
+  --skin-primary: #ece6fa;
+  --skin-on-primary: #110c21;
+  --skin-line: #2d244b;
+  --skin-accent: #c896ff;
+  --skin-on-accent: #1e0d38;
+  --skin-selection: #261b47;
+  --skin-selection-line: #4a3380;
+  --skin-hover: #1d1636;
+  --skin-accent-hover: #d4abff;
+  --skin-accent-active: #dfbeff;
+  --skin-glass-base: #070510;
+  --skin-glass-blue: #4a247a;
+  --skin-glass-pink: #1a456e;
+  --skin-glass-shell: #100c20be;
+  --skin-specular: #c084fc66;
+  --skin-energy: #a855f7;
+  --skin-energy-secondary: #38bdf8;
+  --skin-radius: 0.75rem;
+}
+
+/* ================= CLASSIC SKINS (PRESERVED FOR COMPATIBILITY) ================= */
+
 :is(html[data-desktop-skin="graphite"], [data-skin-preview="graphite"]):not(.dark) {
   color-scheme: light;
   --skin-shell: #eef0f3;
@@ -301,6 +647,8 @@
   --skin-radius: 0.625rem;
 }
 
+/* ================= SHARED BASE & SEMANTIC PRESENTATION ================= */
+
 /* Material and typography change presentation only, never shell geometry. */
 html[data-desktop-skin] body {
   background: var(--page-canvas);
@@ -333,6 +681,7 @@ html[data-desktop-skin="paper"] [data-sidebar="menu-button"][data-active],
 html[data-desktop-skin="nord"] [data-sidebar="menu-button"][data-active] {
   box-shadow: inset 0 0 0 1px var(--skin-selection-line);
 }
+
 /* Syntax ink must remain legible on the warmer/darker preset code canvases.
    Lowlight categories reuse status ink roles, keeping their meaning and hue.
    Shiki emits per-token colors rather than categories: mix its ink toward the
@@ -362,41 +711,389 @@ html[data-desktop-skin].dark :is(.shiki, .shiki span) {
   color: color-mix(in srgb, var(--shiki-dark) 30%, white) !important;
 }
 
+/* ================= OPTICAL CHROME & SPATIAL MATERIALS ================= */
+
 /* No native transparent window: fixed tints inside the application make the
    two small chrome regions translucent without blurring scrolling content. */
 @supports (backdrop-filter: blur(1px)) {
-  html[data-desktop-skin="glass"] [data-desktop-shell] {
-    background: radial-gradient(ellipse at 0% 40%, var(--skin-glass-blue), transparent 65%),
-      radial-gradient(ellipse at 22% 95%, var(--skin-glass-pink), transparent 62%), var(--skin-glass-base);
+  html:is(
+    [data-desktop-skin="glass"],
+    [data-desktop-skin="prism"],
+    [data-desktop-skin="obsidian"],
+    [data-desktop-skin="vanguard"],
+    [data-desktop-skin="hologram"],
+    [data-desktop-skin="titanium"],
+    [data-desktop-skin="nebula"]
+  ) [data-desktop-shell] {
+    background:
+      radial-gradient(ellipse 68% 55% at 0% 30%, var(--skin-glass-blue), transparent 64%),
+      radial-gradient(ellipse 60% 58% at 24% 96%, var(--skin-glass-pink), transparent 62%),
+      var(--skin-glass-base);
   }
-  html[data-desktop-skin="glass"] [data-desktop-shell] > [data-slot="sidebar-wrapper"] {
+  html:is(
+    [data-desktop-skin="glass"],
+    [data-desktop-skin="prism"],
+    [data-desktop-skin="obsidian"],
+    [data-desktop-skin="vanguard"],
+    [data-desktop-skin="hologram"],
+    [data-desktop-skin="titanium"],
+    [data-desktop-skin="nebula"]
+  ) [data-desktop-shell] > [data-slot="sidebar-wrapper"] {
     background: transparent;
   }
-  html[data-desktop-skin="glass"] :is([data-desktop-titlebar], [data-slot="sidebar-inner"]) {
+  html:is(
+    [data-desktop-skin="glass"],
+    [data-desktop-skin="prism"],
+    [data-desktop-skin="obsidian"],
+    [data-desktop-skin="vanguard"],
+    [data-desktop-skin="hologram"],
+    [data-desktop-skin="titanium"],
+    [data-desktop-skin="nebula"]
+  ) :is([data-desktop-titlebar], [data-slot="sidebar-inner"]) {
     background: var(--skin-glass-shell);
-    backdrop-filter: blur(28px) saturate(1.15);
+    backdrop-filter: blur(28px) saturate(1.25);
   }
 }
+
 html[data-desktop-skin="glass"] [data-sidebar="menu-button"][data-active] {
   background: var(--surface);
   color: var(--foreground);
   box-shadow: var(--surface-shadow);
 }
+
+/* Specular top rim across the 6 spatial skins */
+html:is(
+  [data-desktop-skin="prism"],
+  [data-desktop-skin="obsidian"],
+  [data-desktop-skin="vanguard"],
+  [data-desktop-skin="hologram"],
+  [data-desktop-skin="titanium"],
+  [data-desktop-skin="nebula"]
+) [data-desktop-titlebar] {
+  position: relative;
+  box-shadow: inset 0 1px 0 var(--skin-specular);
+}
+
+html[data-desktop-skin="prism"] [data-desktop-titlebar]::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1.5px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent 4%, #38bdf899 30%, #2563eb99 58%, #8b5cf680 84%, transparent 96%);
+}
+
+html[data-desktop-skin="nebula"] [data-desktop-titlebar]::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1.5px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent 4%, #38bdf8b3 26%, #a855f7c2 56%, #ec489999 84%, transparent 96%);
+}
+
+html[data-desktop-skin="vanguard"] [data-desktop-titlebar]::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1.5px;
+  pointer-events: none;
+  background: linear-gradient(90deg, var(--skin-energy) 0%, transparent 45%, var(--skin-energy-secondary) 100%);
+}
+
+html[data-desktop-skin="obsidian"] [data-desktop-titlebar]::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1.5px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent 10%, var(--skin-specular) 38%, color-mix(in srgb, var(--skin-energy) 65%, transparent) 66%, transparent 92%);
+}
+
+html[data-desktop-skin="hologram"] [data-desktop-titlebar]::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1.5px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent 5%, color-mix(in srgb, var(--skin-energy) 72%, transparent) 38%, color-mix(in srgb, var(--skin-energy-secondary) 52%, transparent) 72%, transparent 96%);
+}
+
+/* Precision spatial canvas textures (subtle, zero contrast penalty) */
+html[data-desktop-skin="vanguard"] [data-slot="sidebar-inset"] {
+  background-image: radial-gradient(color-mix(in srgb, var(--skin-muted-ink) 16%, transparent) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+html[data-desktop-skin="hologram"] [data-slot="sidebar-inset"] {
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--skin-energy) 5%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--skin-energy) 5%, transparent) 1px, transparent 1px);
+  background-size: 36px 36px;
+}
+
+/* ================= SPATIAL TAB BAR & ACTIVE ITEM SIGNATURE ================= */
+
+html:is(
+  [data-desktop-skin="prism"],
+  [data-desktop-skin="obsidian"],
+  [data-desktop-skin="vanguard"],
+  [data-desktop-skin="hologram"],
+  [data-desktop-skin="titanium"],
+  [data-desktop-skin="nebula"]
+) [data-tab-frame][data-tab-active="true"] {
+  box-shadow: inset 0 1px 0 var(--skin-specular);
+}
+
+html[data-desktop-skin="obsidian"] [data-tab-frame][data-tab-active="true"]::after {
+  content: "";
+  position: absolute;
+  left: 18%;
+  right: 18%;
+  bottom: 0;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, var(--skin-energy), transparent);
+  pointer-events: none;
+}
+
+html[data-desktop-skin="vanguard"] [data-tab-frame][data-tab-active="true"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  background: var(--skin-energy);
+  pointer-events: none;
+}
+
+html[data-desktop-skin="nebula"] [data-tab-frame][data-tab-active="true"]::after {
+  content: "";
+  position: absolute;
+  left: 10%;
+  right: 10%;
+  top: 0;
+  height: 1.5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #38bdf8, #a855f7, #ec4899);
+  pointer-events: none;
+}
+
+/* Spatial sidebar active items remain distinct even while hovered */
+html:is(
+  [data-desktop-skin="prism"],
+  [data-desktop-skin="obsidian"],
+  [data-desktop-skin="hologram"],
+  [data-desktop-skin="titanium"],
+  [data-desktop-skin="nebula"]
+) :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"])[data-active] {
+  background: var(--surface-selected);
+  color: var(--foreground);
+  font-weight: 600;
+  box-shadow:
+    inset 0 0 0 1px var(--skin-selection-line),
+    inset 0 1px 0 var(--skin-specular);
+}
+
+html[data-desktop-skin="vanguard"] :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"])[data-active] {
+  background: var(--surface-selected);
+  color: var(--foreground);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--skin-selection-line);
+}
+
+html[data-desktop-skin="titanium"] :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"])[data-active] {
+  box-shadow:
+    inset 0 1px 0 var(--skin-specular),
+    inset 0 0 0 1px var(--skin-selection-line),
+    0 1px 3px #00000024;
+}
+
+html[data-desktop-skin="nebula"] :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"])[data-active] {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--skin-energy) 55%, var(--skin-energy-secondary)),
+    0 0 14px color-mix(in srgb, var(--skin-energy) 22%, transparent);
+}
+
+html:is(
+  [data-desktop-skin="prism"],
+  [data-desktop-skin="obsidian"],
+  [data-desktop-skin="vanguard"],
+  [data-desktop-skin="hologram"],
+  [data-desktop-skin="titanium"],
+  [data-desktop-skin="nebula"]
+) :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"])[data-active]:hover {
+  background: color-mix(in srgb, var(--surface-selected) 88%, var(--brand));
+  color: var(--foreground);
+}
+
+/* ================= IN-APP BRAND LOGO & UI ICON SYSTEM ================= */
+
+/* Brand M+ mark adapts to every spatial skin while preserving Web defaults */
+html:is(
+  [data-desktop-skin="prism"],
+  [data-desktop-skin="obsidian"],
+  [data-desktop-skin="vanguard"],
+  [data-desktop-skin="hologram"],
+  [data-desktop-skin="titanium"],
+  [data-desktop-skin="nebula"]
+) svg[data-slot="multica-mark"] [data-slot="multica-accent"] {
+  fill: var(--skin-energy);
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--skin-energy) 55%, transparent));
+}
+
+html[data-desktop-skin="prism"]:not(.dark) svg[data-slot="multica-mark"] [data-slot="multica-m"] {
+  fill: #12234b;
+}
+
+html[data-desktop-skin="prism"].dark svg[data-slot="multica-mark"] [data-slot="multica-m"] {
+  fill: #e0f2fe;
+}
+
+html[data-desktop-skin="hologram"].dark svg[data-slot="multica-mark"] [data-slot="multica-m"] {
+  fill: #d1fae5;
+}
+
+html[data-desktop-skin="nebula"].dark svg[data-slot="multica-mark"] [data-slot="multica-m"] {
+  fill: #ede9fe;
+}
+
+/* Spatial UI iconography layer: crisp stroke precision + skin-aware optical tint */
+html:is(
+  [data-desktop-skin="prism"],
+  [data-desktop-skin="obsidian"],
+  [data-desktop-skin="vanguard"],
+  [data-desktop-skin="hologram"],
+  [data-desktop-skin="titanium"],
+  [data-desktop-skin="nebula"]
+) :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"]) > svg:not([data-slot="multica-mark"]) {
+  stroke-width: 1.75;
+  transition: color 160ms ease, filter 160ms ease, transform 160ms ease;
+}
+
+html:is(
+  [data-desktop-skin="prism"],
+  [data-desktop-skin="obsidian"],
+  [data-desktop-skin="vanguard"],
+  [data-desktop-skin="hologram"],
+  [data-desktop-skin="titanium"],
+  [data-desktop-skin="nebula"]
+) :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"])[data-active] > svg:not([data-slot="multica-mark"]) {
+  color: var(--brand);
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--skin-energy) 48%, transparent));
+}
+
+/* Prism & Hologram: translucent optical glass duotone backing on sidebar icons */
+html:is([data-desktop-skin="prism"], [data-desktop-skin="hologram"]) [data-sidebar="menu-button"] > svg:not([data-slot="multica-mark"]) {
+  padding: 2px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--skin-energy) 8%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--skin-energy) 16%, transparent);
+}
+html:is([data-desktop-skin="prism"], [data-desktop-skin="hologram"]) [data-sidebar="menu-button"][data-active] > svg:not([data-slot="multica-mark"]) {
+  background: color-mix(in srgb, var(--skin-energy) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--skin-energy) 38%, transparent);
+}
+
+/* Vanguard: chamfered avionics reticle framing on sidebar icons */
+html[data-desktop-skin="vanguard"] [data-sidebar="menu-button"] > svg:not([data-slot="multica-mark"]) {
+  padding: 2px;
+  border-radius: 2px;
+  stroke-width: 1.65;
+  background: color-mix(in srgb, var(--skin-muted-ink) 8%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--skin-energy) 18%, transparent);
+}
+html[data-desktop-skin="vanguard"] [data-sidebar="menu-button"][data-active] > svg:not([data-slot="multica-mark"]) {
+  background: color-mix(in srgb, var(--skin-energy) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--skin-energy) 55%, transparent);
+}
+
+/* Titanium: CNC recessed hardware bezel on sidebar icons */
+html[data-desktop-skin="titanium"] [data-sidebar="menu-button"] > svg:not([data-slot="multica-mark"]) {
+  padding: 2px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--skin-panel) 85%, transparent);
+  box-shadow: inset 0 1px 0 var(--skin-specular), inset 0 0 0 1px var(--skin-line);
+}
+html[data-desktop-skin="titanium"] [data-sidebar="menu-button"][data-active] > svg:not([data-slot="multica-mark"]) {
+  box-shadow: inset 0 1px 0 var(--skin-specular), inset 0 0 0 1px color-mix(in srgb, var(--skin-energy) 48%, transparent);
+}
+
+/* Obsidian & Nebula: luminous focus badge on active navigation icons */
+html:is([data-desktop-skin="obsidian"], [data-desktop-skin="nebula"]) [data-sidebar="menu-button"] > svg:not([data-slot="multica-mark"]) {
+  padding: 2px;
+  border-radius: 6px;
+}
+html[data-desktop-skin="obsidian"] [data-sidebar="menu-button"][data-active] > svg:not([data-slot="multica-mark"]) {
+  background: color-mix(in srgb, var(--skin-energy) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--skin-energy) 42%, transparent);
+}
+html[data-desktop-skin="nebula"] [data-sidebar="menu-button"][data-active] > svg:not([data-slot="multica-mark"]) {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--skin-energy) 20%, transparent), color-mix(in srgb, var(--skin-energy-secondary) 18%, transparent));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--skin-energy) 52%, transparent);
+}
+
+/* Toolbar buttons inherit optical framing in spatial skins */
+html:is(
+  [data-desktop-skin="prism"],
+  [data-desktop-skin="obsidian"],
+  [data-desktop-skin="vanguard"],
+  [data-desktop-skin="hologram"],
+  [data-desktop-skin="titanium"],
+  [data-desktop-skin="nebula"]
+) [data-slot="window-toolbar"] button svg {
+  stroke-width: 1.85;
+}
+
+/* ================= ACCESSIBILITY & ENGINE FALLBACKS ================= */
+
 /* Unsupported engines use the opaque semantic shell outside @supports. */
 @media (prefers-reduced-transparency: reduce) {
-  html[data-desktop-skin="glass"] [data-desktop-shell] {
+  html:is(
+    [data-desktop-skin="glass"],
+    [data-desktop-skin="prism"],
+    [data-desktop-skin="obsidian"],
+    [data-desktop-skin="vanguard"],
+    [data-desktop-skin="hologram"],
+    [data-desktop-skin="titanium"],
+    [data-desktop-skin="nebula"]
+  ) [data-desktop-shell] {
     background: var(--app-shell);
   }
-  html[data-desktop-skin="glass"] :is([data-desktop-titlebar], [data-slot="sidebar-inner"]) {
+  html:is(
+    [data-desktop-skin="glass"],
+    [data-desktop-skin="prism"],
+    [data-desktop-skin="obsidian"],
+    [data-desktop-skin="vanguard"],
+    [data-desktop-skin="hologram"],
+    [data-desktop-skin="titanium"],
+    [data-desktop-skin="nebula"]
+  ) :is([data-desktop-titlebar], [data-slot="sidebar-inner"]) {
     background: var(--sidebar);
     backdrop-filter: none;
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-desktop-skin] :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"]) > svg {
+    transition: none;
+  }
+}
+
 @media (forced-colors: active) {
   html[data-desktop-skin] [data-sidebar="menu-button"][data-active] {
     outline: 1px solid Highlight;
   }
-  html[data-desktop-skin="glass"] :is([data-desktop-titlebar], [data-slot="sidebar-inner"]) {
+  html:is(
+    [data-desktop-skin="glass"],
+    [data-desktop-skin="prism"],
+    [data-desktop-skin="obsidian"],
+    [data-desktop-skin="vanguard"],
+    [data-desktop-skin="hologram"],
+    [data-desktop-skin="titanium"],
+    [data-desktop-skin="nebula"]
+  ) :is([data-desktop-titlebar], [data-slot="sidebar-inner"]) {
     backdrop-filter: none;
   }
 }

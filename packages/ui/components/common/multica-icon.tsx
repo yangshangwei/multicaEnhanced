@@ -34,6 +34,7 @@ const borderedSizes = {
 function MulticaMarkSvg({ className }: { className?: string }) {
   return (
     <svg
+      data-slot="multica-mark"
       viewBox="0 0 64 64"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
@@ -41,10 +42,11 @@ function MulticaMarkSvg({ className }: { className?: string }) {
       aria-hidden="true"
     >
       <path
+        data-slot="multica-m"
         d="M10 53V13H20L32 30.5L38.2 22L44 29.6L32 46.2L19.5 29V53H10Z"
         fill="currentColor"
       />
-      <rect x="44.5" y="32" width="9.5" height="21" fill="currentColor" />
+      <rect data-slot="multica-m" x="44.5" y="32" width="9.5" height="21" fill="currentColor" />
       <path
         data-slot="multica-accent"
         d="M46.75 10.5H51.75V16H57.25V21H51.75V26.5H46.75V21H41.25V16H46.75V10.5Z"
