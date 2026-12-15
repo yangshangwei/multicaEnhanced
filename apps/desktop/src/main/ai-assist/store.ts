@@ -54,6 +54,13 @@ function clampInt(value: unknown, fallback: number, min: number, max: number): n
   return Math.max(min, Math.min(max, Math.round(value)));
 }
 
+const ALL_FEATURES = [
+  "prepare_draft",
+  "optimize_description",
+  "recommend_creators",
+  "repair_mermaid",
+] as const;
+
 function normalizeProviderKind(value: unknown): AIAssistProviderKind {
   if (value === "corp_gateway" || value === "ollama" || value === "lm_studio" || value === "openai_compatible") {
     return value;
@@ -114,7 +121,7 @@ export class AIAssistConfigStore {
         const assignments: AIAssistFeatureAssignments = {};
         const rawAssign = parsed.featureAssignments;
         if (rawAssign && typeof rawAssign === "object") {
-          for (const key of ["prepare_draft", "optimize_description", "recommend_creators"] as const) {
+          for (const key of ALL_FEATURES) {
             const targetId = rawAssign[key];
             if (typeof targetId === "string" && validIds.has(targetId)) {
               assignments[key] = targetId;
@@ -153,7 +160,7 @@ export class AIAssistConfigStore {
     if (patch.featureAssignments !== undefined) {
       const validIds = new Set(this.config.providers.map((item) => item.id));
       const next: AIAssistFeatureAssignments = { ...this.config.featureAssignments };
-      for (const key of ["prepare_draft", "optimize_description", "recommend_creators"] as const) {
+      for (const key of ALL_FEATURES) {
         if (key in patch.featureAssignments) {
           const val = patch.featureAssignments[key];
           if (!val) {
@@ -228,7 +235,7 @@ export class AIAssistConfigStore {
 
   async deleteProvider(providerId: string): Promise<AIAssistConfigSnapshot> {
     this.config.providers = this.config.providers.filter((item) => item.id !== providerId);
-    for (const key of ["prepare_draft", "optimize_description", "recommend_creators"] as const) {
+    for (const key of ALL_FEATURES) {
       if (this.config.featureAssignments[key] === providerId) {
         delete this.config.featureAssignments[key];
       }

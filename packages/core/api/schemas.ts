@@ -4114,6 +4114,10 @@ export const OptimizeIssueDescriptionResponseSchema = z.object({
   questions: z.array(z.string()).nullish().transform((questions) => questions ?? []),
 });
 
+export const RepairMermaidResponseSchema = z.object({
+  chart: z.string().refine((chart) => chart.trim().length > 0),
+});
+
 const draftLine = z.string().refine((value) =>
   value.trim().length > 0 && !/[\r\n\u2028\u2029]/u.test(value) && Array.from(value).length <= 500,
 );

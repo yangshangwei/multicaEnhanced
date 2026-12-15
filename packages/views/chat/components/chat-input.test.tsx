@@ -1559,3 +1559,22 @@ describe("ChatInput revoked-access placeholder", () => {
     expect(editorProps.last?.placeholder).toBe("Message Multica…");
   });
 });
+
+describe("ChatInput visual diagram shortcut", () => {
+  it("inserts the visual diagram prompt once from the add menu and focuses the editor", async () => {
+    renderInput({ uploadEnabled: true });
+
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    const item = await screen.findByText("Include visual diagrams");
+    fireEvent.click(item);
+
+    expect(insertMarkdownSpy).toHaveBeenCalledTimes(1);
+    expect(insertMarkdownSpy).toHaveBeenCalledWith(enEditor.slash_command.diagram_prompt);
+    expect(editorState.focused).toBeGreaterThan(0);
+
+    // Clicking a second time does not duplicate the prompt already in the draft.
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(await screen.findByText("Include visual diagrams"));
+    expect(insertMarkdownSpy).toHaveBeenCalledTimes(1);
+  });
+});

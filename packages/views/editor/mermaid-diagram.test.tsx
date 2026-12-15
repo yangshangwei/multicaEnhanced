@@ -26,6 +26,7 @@ vi.mock("mermaid", () => ({
 
 const MOCK_SVG = '<svg viewBox="0 0 1000 500"><g><text>mock diagram</text></g></svg>';
 
+import { registerAIAssistPlatformAdapter } from "@multica/core/api";
 import { MermaidDiagram } from "./mermaid-diagram";
 
 const CHART = "graph LR\n  A[Start] --> B[Done]";
@@ -66,6 +67,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  registerAIAssistPlatformAdapter(null);
   vi.restoreAllMocks();
   document.documentElement.className = "";
   document.querySelector("[data-mermaid-test-theme]")?.remove();
@@ -452,5 +454,55 @@ describe("MermaidDiagram error state", () => {
     await waitFor(() => {
       expect(copyTextMock).toHaveBeenCalledWith(CHART);
     });
+    expect(screen.queryByRole("button", { name: "Fix syntax" })).toBeNull();
+  });
+
+  it("repairs syntax via platform AI assist adapter and re-renders the repaired diagram", async () => {
+    const broken = "graph LR\n  A[bad(label)] --> B[Done]";
+    const fixed = 'graph LR\n  A["bad(label)"] --> B["Done"]';
+    const repairMermaid = vi.fn().mockResolvedValue({ chart: fixed });
+    registerAIAssistPlatformAdapter({
+      canRepairMermaid: () => true,
+      repairMermaid,
+    });
+
+    mermaidRenderMock
+      .mockRejectedValueOnce(new Error("Parse error on line 2"))
+      .mockResolvedValueOnce({ svg: MOCK_SVG });
+
+    render(<MermaidDiagram chart={broken} />);
+
+    const fixBtn = await screen.findByRole("button", { name: "Fix syntax" });
+    fireEvent.click(fixBtn);
+
+    await waitFor(() => {
+      expect(repairMermaid).toHaveBeenCalledWith(
+        { chart: broken, error: "Parse error on line 2" },
+        expect.objectContaining({ serverFallback: expect.any(Function) }),
+      );
+    });
+    await waitFor(() => {
+      expect(document.querySelector(".mermaid-diagram-frame")).not.toBeNull();
+    });
+    expect(mermaidRenderMock).toHaveBeenLastCalledWith(expect.any(String), fixed);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Copy diagram source" }));
+    await waitFor(() => {
+      expect(copyTextMock).toHaveBeenCalledWith(fixed);
+    });
+  });
+
+  it("surfaces an alert message if AI syntax repair fails", async () => {
+    registerAIAssistPlatformAdapter({
+      canRepairMermaid: () => true,
+      repairMermaid: vi.fn().mockRejectedValue(new Error("Local model timed out")),
+    });
+    mermaidRenderMock.mockRejectedValueOnce(new Error("Parse error on line 2"));
+
+    render(<MermaidDiagram chart={CHART} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Fix syntax" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Local model timed out");
   });
 });

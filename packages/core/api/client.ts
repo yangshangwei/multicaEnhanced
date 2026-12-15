@@ -387,6 +387,8 @@ import {
   getAIAssistPlatformAdapter,
   type AIAssistServerPolicyResponse,
   type CreatorRecommendationCatalogResponse,
+  type RepairMermaidRequest,
+  type RepairMermaidResponse,
 } from "./ai-assist-adapter";
 import {
   AI_ASSIST_DRAFT_TIMEOUT_MS,
@@ -397,7 +399,7 @@ import {
   readPrepareDraftStream,
   readRecommendCreatorsStream,
 } from "./ai-assist-stream";
-import { OptimizeIssueDescriptionResponseSchema, PrepareIssueDraftResponseSchema, RecommendIssueCreatorsResponseSchema } from "./schemas";
+import { OptimizeIssueDescriptionResponseSchema, PrepareIssueDraftResponseSchema, RecommendIssueCreatorsResponseSchema, RepairMermaidResponseSchema } from "./schemas";
 import {
   AgentListSchema,
   AgentSchema,
@@ -3621,6 +3623,47 @@ export class ApiClient {
     const adapter = getAIAssistPlatformAdapter();
     if (adapter?.optimizeIssueDescription) {
       return adapter.optimizeIssueDescription(data, { ...options, serverFallback: runServer });
+    }
+    return runServer();
+  }
+
+  async repairMermaid(
+    data: RepairMermaidRequest,
+    options?: {
+      workspaceId?: string;
+      signal?: AbortSignal;
+      timeoutMs?: number;
+    },
+  ): Promise<RepairMermaidResponse> {
+    const runServer = () => {
+      const endpointEpoch = this.endpointEpoch;
+      return withRequestDeadline(
+        { signal: options?.signal, timeoutMs: options?.timeoutMs ?? AI_ASSIST_OPTIMIZE_TIMEOUT_MS },
+        this.endpointController.signal,
+        async (requestSignal) => {
+          const raw = await this.fetch<unknown>("/api/issues/repair-mermaid", {
+            ...workspaceRequestInit({ workspaceId: options?.workspaceId, signal: requestSignal }),
+            method: "POST",
+            body: JSON.stringify(data),
+          });
+          if (endpointEpoch !== this.endpointEpoch) throw new Error("Server session changed");
+          requestSignal.throwIfAborted();
+          const result = parseWithFallback<RepairMermaidResponse | null>(
+            raw,
+            RepairMermaidResponseSchema,
+            null,
+            { endpoint: "POST /api/issues/repair-mermaid", redact: true },
+          );
+          if (!result) {
+            throw new ApiError("Invalid Mermaid repair response", 502, "Bad Gateway", { code: "ai_invalid_output" });
+          }
+          return result;
+        },
+      );
+    };
+    const adapter = getAIAssistPlatformAdapter();
+    if (adapter?.repairMermaid) {
+      return adapter.repairMermaid(data, { ...options, serverFallback: runServer });
     }
     return runServer();
   }

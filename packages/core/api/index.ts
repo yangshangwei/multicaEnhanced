@@ -70,6 +70,35 @@ export type {
   AIAssistStartEvent,
   ClassifiedAIAssistError,
 } from "./ai-assist-stream";
+import {
+  getAIAssistPlatformAdapter,
+  type RepairMermaidRequest,
+  type RepairMermaidResponse,
+} from "./ai-assist-adapter";
+
+export function canRepairMermaidWithAIAssist(): boolean {
+  const adapter = getAIAssistPlatformAdapter();
+  if (adapter?.canRepairMermaid) return adapter.canRepairMermaid();
+  return Boolean(_api);
+}
+
+export function repairMermaidWithAIAssist(
+  request: RepairMermaidRequest,
+  options?: { workspaceId?: string; signal?: AbortSignal },
+): Promise<RepairMermaidResponse> {
+  if (_api) {
+    return _api.repairMermaid(request, options);
+  }
+  const adapter = getAIAssistPlatformAdapter();
+  if (adapter?.repairMermaid) {
+    return adapter.repairMermaid(request, {
+      ...options,
+      serverFallback: () => Promise.reject(new Error("API client is not initialized")),
+    });
+  }
+  return Promise.reject(new Error("Mermaid AI repair is unavailable on this platform"));
+}
+
 export {
   canSwitchAIAssistService,
   getAIAssistPlatformAdapter,
@@ -81,4 +110,6 @@ export type {
   AIAssistServerPolicyResponse,
   CreatorRecommendationCatalogCandidate,
   CreatorRecommendationCatalogResponse,
+  RepairMermaidRequest,
+  RepairMermaidResponse,
 } from "./ai-assist-adapter";

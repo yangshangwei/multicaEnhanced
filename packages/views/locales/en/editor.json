@@ -101,15 +101,18 @@
     "no_skills_configured": "No skills configured",
     "no_results": "No matching skills",
     "commands": {
-      "note": "Add a note — won't trigger any agents"
-    }
+      "note": "Add a note — won't trigger any agents",
+      "diagram": "Request Mermaid diagrams or a self-contained HTML view"
+    },
+    "diagram_prompt": "Please include code-grounded Mermaid diagrams (sequence, flowchart, or state) or a self-contained HTML view to illustrate cross-module interactions and key data nodes."
   },
   "code_block": {
     "html_preview": "HTML preview",
     "copy_code": "Copy code",
     "show_preview": "Show preview",
     "show_source": "Show source",
-    "fullscreen": "Fullscreen"
+    "fullscreen": "Fullscreen",
+    "download_html": "Download .html"
   },
   "file_card": {
     "uploading": "Uploading {{filename}}"
@@ -145,6 +148,9 @@
     "export": "Export",
     "export_png": "Download PNG",
     "export_svg": "Download SVG",
-    "export_source": "Download .mmd"
+    "export_source": "Download .mmd",
+    "repair_syntax": "Fix syntax",
+    "repairing": "Fixing…",
+    "repair_failed": "Couldn't fix Mermaid syntax."
   }
 }

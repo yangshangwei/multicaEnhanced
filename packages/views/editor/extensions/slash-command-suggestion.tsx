@@ -37,7 +37,7 @@ import { isTriggerArmedAt } from "./suggestion-trigger-arming";
 const MAX_ITEMS = 20;
 
 /** Known built-in command ids — the keys under editor `slash_command.commands`. */
-export type BuiltinCommandKey = "note";
+export type BuiltinCommandKey = "note" | "diagram";
 
 export interface SlashCommandItem {
   id: string;
@@ -139,7 +139,9 @@ export const SlashCommandList = forwardRef<
   const describe = (item: SlashCommandItem): string | undefined =>
     item.descriptionKey === "note"
       ? t(($) => $.slash_command.commands.note)
-      : item.description;
+      : item.descriptionKey === "diagram"
+        ? t(($) => $.slash_command.commands.diagram)
+        : item.description;
 
   return (
     // Height budget clamps to min(design max, viewport-aware
@@ -348,8 +350,20 @@ export function createSlashCommandSuggestion(qc: QueryClient): Omit<
  * human-only note that won't trigger the assigned agent — mirrors the backend
  * `noteCommentPrefix` in server/internal/handler/comment.go.
  */
+const FALLBACK_DIAGRAM_PROMPT =
+  "Please include code-grounded Mermaid diagrams (sequence, flowchart, or state) or a self-contained HTML view to illustrate cross-module interactions and key data nodes.";
+
+function resolveDiagramPrompt(): string {
+  const t = getI18n()?.getFixedT(null, "editor");
+  const translated = t?.(($) => $.slash_command.diagram_prompt);
+  return translated && translated !== "slash_command.diagram_prompt"
+    ? translated
+    : FALLBACK_DIAGRAM_PROMPT;
+}
+
 export const BUILTIN_COMMANDS: SlashCommandItem[] = [
   { id: "note", label: "note", descriptionKey: "note" },
+  { id: "diagram", label: "diagram", descriptionKey: "diagram" },
 ];
 
 /** Marks a menu entry as a configured quick action rather than a built-in. */
@@ -466,6 +480,17 @@ export function createBuiltinCommandSuggestion(
             // it by hand; the host surfaces why nothing was inserted.
             options.onRenderError?.(error);
           });
+        return;
+      }
+
+      if (props.id === "diagram") {
+        editor
+          .chain()
+          .focus()
+          .insertContentAt(range, [{ type: "text", text: `${resolveDiagramPrompt()} ` }])
+          .run();
+
+        window.getSelection()?.collapseToEnd();
         return;
       }
 

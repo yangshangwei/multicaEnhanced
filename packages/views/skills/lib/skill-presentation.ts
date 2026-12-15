@@ -19,6 +19,7 @@ const BUILTIN_ROLE_SKILL_NAMES = [
   "multica-migration-review",
   "multica-incident-learning",
   "multica-implementation",
+  "multica-visual-architecture",
 ] as const;
 
 type BuiltinRoleSkillName = (typeof BUILTIN_ROLE_SKILL_NAMES)[number];

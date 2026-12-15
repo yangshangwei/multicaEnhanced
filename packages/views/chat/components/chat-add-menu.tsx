@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef } from "react";
-import { Check, FolderKanban, Image as ImageIcon, Plus, X } from "lucide-react";
+import { Check, FolderKanban, Image as ImageIcon, Plus, Workflow, X } from "lucide-react";
 import { Button } from "@multica/ui/components/ui/button";
 import {
   DropdownMenu,
@@ -28,6 +28,8 @@ interface ChatAddMenuProps {
    *  project description. Selection stays enabled; the submenu only appends
    *  an explanatory hint so the user knows before choosing. */
   projectContextUnsupported?: boolean;
+  /** Optional action to append an explicit visual diagram request to the draft. */
+  onRequestVisualDiagrams?: () => void;
   disabled?: boolean;
 }
 
@@ -43,6 +45,7 @@ export function ChatAddMenu({
   projectId,
   onSelectProject,
   projectContextUnsupported,
+  onRequestVisualDiagrams,
   disabled,
 }: ChatAddMenuProps) {
   const { t } = useT("chat");
@@ -78,6 +81,12 @@ export function ChatAddMenu({
             <DropdownMenuItem onClick={() => inputRef.current?.click()}>
               <ImageIcon />
               {t(($) => $.input.upload_file)}
+            </DropdownMenuItem>
+          )}
+          {onRequestVisualDiagrams && (
+            <DropdownMenuItem onClick={onRequestVisualDiagrams}>
+              <Workflow />
+              {t(($) => $.input.request_visual_diagrams)}
             </DropdownMenuItem>
           )}
           {onSelectProject && (

@@ -10,6 +10,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/agentconfig"
 	"github.com/multica-ai/multica/server/internal/skill"
+	"gopkg.in/yaml.v3"
 )
 
 // The registry is content, and content is what this feature is. These tests pin the
@@ -297,7 +298,7 @@ func TestAgentRoleTemplate_ProgressReporterDefaults(t *testing.T) {
 	}
 }
 
-func TestRoleSkillTemplates_RosterIsFifteen(t *testing.T) {
+func TestRoleSkillTemplates_RosterIsSixteen(t *testing.T) {
 	want := []string{
 		"multica-agent-evaluation", "multica-architecture-decision-record", "multica-code-review",
 		"multica-debugging", "multica-documentation-change", "multica-experience-validation",
@@ -306,6 +307,7 @@ func TestRoleSkillTemplates_RosterIsFifteen(t *testing.T) {
 		"multica-release-check", "multica-reliability-engineering",
 		"multica-requirement-clarification",
 		"multica-security-review", "multica-test-report",
+		"multica-visual-architecture",
 	}
 	templates := RoleSkillTemplates()
 	if len(templates) != len(want) {
@@ -744,6 +746,7 @@ func TestRoleSkillTemplates_PresentationDefaults(t *testing.T) {
 		"multica-implementation":               {"engineering", "code"},
 		"multica-incident-learning":            {"quality", "repeat"},
 		"multica-migration-review":             {"operations", "database"},
+		"multica-visual-architecture":          {"design", "workflow"},
 	}
 	templates := RoleSkillTemplates()
 	if len(templates) != len(want) {
@@ -889,6 +892,54 @@ func TestSpecialistGateRoles_DeliveryVerificationContract(t *testing.T) {
 					t.Errorf("%s (%s) missing %q", tc.roleKey, kind, marker)
 				}
 			}
+		}
+	}
+}
+
+func TestVisualArchitectureSkill_Contract(t *testing.T) {
+	tpl, ok := RoleSkillTemplateByName("multica-visual-architecture")
+	if !ok {
+		t.Fatal("multica-visual-architecture skill missing from registry")
+	}
+	if tpl.Version != 1 {
+		t.Errorf("version = %d, want 1", tpl.Version)
+	}
+	if len(tpl.Description) == 0 || len(tpl.Description) > maxDescriptionChars {
+		t.Errorf("description length = %d, want (0, %d]", len(tpl.Description), maxDescriptionChars)
+	}
+
+	// Verify strict YAML frontmatter (Codex compatibility).
+	rest, ok := strings.CutPrefix(tpl.Content, "---\n")
+	if !ok {
+		t.Fatal("SKILL.md must start with --- frontmatter")
+	}
+	end := strings.Index(rest, "\n---")
+	if end < 0 {
+		t.Fatal("SKILL.md frontmatter missing closing ---")
+	}
+	var fm map[string]any
+	if err := yaml.Unmarshal([]byte(rest[:end]), &fm); err != nil {
+		t.Fatalf("SKILL.md frontmatter is not valid YAML: %v", err)
+	}
+
+	// Verify key authoring and renderer guardrails stay present.
+	for _, marker := range []string{
+		"触发边界", "图型选型映射", "代码事实锚定", "htmlLabels: false",
+		`sandbox="allow-scripts"`, "references/mermaid-guardrails.md", "references/html-template.md",
+	} {
+		if !strings.Contains(tpl.Content, marker) {
+			t.Errorf("SKILL.md missing contract marker %q", marker)
+		}
+	}
+
+	// Verify both supporting reference files are bundled.
+	gotFiles := make(map[string]bool, len(tpl.Files))
+	for _, f := range tpl.Files {
+		gotFiles[f.Path] = true
+	}
+	for _, wantPath := range []string{"references/mermaid-guardrails.md", "references/html-template.md"} {
+		if !gotFiles[wantPath] {
+			t.Errorf("missing bundled reference file %q", wantPath)
 		}
 	}
 }

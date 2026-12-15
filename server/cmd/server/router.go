@@ -2324,6 +2324,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Post("/quick-create", h.QuickCreateIssue)
 				r.Post("/optimize-description", h.OptimizeIssueDescription)
 				r.Post("/prepare-draft", h.PrepareIssueDraft)
+				r.Post("/repair-mermaid", h.RepairMermaid)
 				r.Post("/recommend-creators", h.RecommendIssueCreators)
 				r.Post("/recommend-creators/catalog", h.RecommendIssueCreatorsCatalog)
 				r.Post("/recommend-creators/verify", h.VerifyIssueCreatorRecommendations)

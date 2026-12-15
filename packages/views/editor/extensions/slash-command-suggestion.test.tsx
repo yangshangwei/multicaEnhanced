@@ -774,9 +774,11 @@ describe("buildBuiltinCommandItems", () => {
     expect(buildBuiltinCommandItems("")).toEqual(BUILTIN_COMMANDS);
   });
 
-  it("includes /note while the query is a prefix of the label", () => {
+  it("includes /note and /diagram while the query is a prefix of the label", () => {
     expect(buildBuiltinCommandItems("no").map((c) => c.id)).toEqual(["note"]);
     expect(buildBuiltinCommandItems("NOTE").map((c) => c.id)).toEqual(["note"]);
+    expect(buildBuiltinCommandItems("di").map((c) => c.id)).toEqual(["diagram"]);
+    expect(buildBuiltinCommandItems("DIAGRAM").map((c) => c.id)).toEqual(["diagram"]);
   });
 
   it("matches the label as a prefix only — not the description", () => {
@@ -928,5 +930,26 @@ describe("builtin `/` menu — async quick action rendering", () => {
     });
 
     expect(calls).toHaveLength(0);
+  });
+
+  it("inserts the localized diagram prompt when /diagram is chosen", () => {
+    const { editor, calls } = fakeEditor("/diagram");
+    const suggestion = createBuiltinCommandSuggestion();
+    const diagramItem: SlashCommandItem = {
+      id: "diagram",
+      label: "diagram",
+      descriptionKey: "diagram",
+    };
+
+    suggestion.command!({ editor, range: { from: 0, to: 8 }, props: diagramItem } as never);
+
+    expect(calls).toEqual([
+      {
+        from: 0,
+        to: 8,
+        content: [{ type: "text", text: `${enEditor.slash_command.diagram_prompt} ` }],
+        contentType: undefined,
+      },
+    ]);
   });
 });

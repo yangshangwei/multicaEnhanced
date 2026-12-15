@@ -89,6 +89,13 @@
   gap: 0.5rem;
 }
 
+:is(.rich-text-editor, .docs-diagram) .mermaid-diagram-error-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex: none;
+}
+
 :is(.rich-text-editor, .docs-diagram) .mermaid-diagram-error-head button {
   display: flex;
   align-items: center;
@@ -98,6 +105,21 @@
   border-radius: calc(var(--radius) - 2px);
   color: var(--muted-foreground);
   flex: none;
+}
+
+:is(.rich-text-editor, .docs-diagram) .mermaid-diagram-error-head button.mermaid-diagram-repair-btn {
+  width: auto;
+  gap: 0.25rem;
+  padding: 0 0.5rem;
+  font-size: var(--text-caption);
+  border: 1px solid var(--border);
+  background: var(--background);
+  color: var(--foreground);
+}
+
+:is(.rich-text-editor, .docs-diagram) .mermaid-diagram-error-head button.mermaid-diagram-repair-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
 }
 
 :is(.rich-text-editor, .docs-diagram) .mermaid-diagram-error-head button:hover {

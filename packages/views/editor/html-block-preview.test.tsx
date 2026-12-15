@@ -11,6 +11,7 @@ vi.mock("../i18n", () => ({
           show_preview: "Show preview",
           show_source: "Show source",
           fullscreen: "Fullscreen",
+          download_html: "Download .html",
         },
       }),
   }),
@@ -25,7 +26,8 @@ vi.mock("./code-block-static", () => ({
   ),
 }));
 
-import { HtmlBlockPreview } from "./html-block-preview";
+import { HtmlBlockPreview, htmlBlockFilename } from "./html-block-preview";
+import * as mermaidExport from "./utils/mermaid-export";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -87,5 +89,29 @@ describe("HtmlBlockPreview — Maximize → Dialog", () => {
       expect(srcdoc).toContain("scrollIntoView");
       expect(f.getAttribute("sandbox")).toBe("allow-scripts");
     }
+  });
+});
+
+describe("HtmlBlockPreview — download standalone .html", () => {
+  it("derives filename from <title> and falls back to preview.html", () => {
+    expect(htmlBlockFilename("<title>Task Flow Overview</title><p>ok</p>")).toBe(
+      "task-flow-overview.html",
+    );
+    expect(htmlBlockFilename("<title>核心链路总览</title>")).toBe("核心链路总览.html");
+    expect(htmlBlockFilename("<p>no title</p>")).toBe("preview.html");
+  });
+
+  it("downloads the raw HTML source as a UTF-8 .html blob", () => {
+    const downloadSpy = vi.spyOn(mermaidExport, "downloadBlob").mockImplementation(() => {});
+    const html = "<!doctype html><title>Arch Map</title><p>body</p>";
+    render(<HtmlBlockPreview html={html} />);
+
+    fireEvent.click(screen.getByTitle("Download .html"));
+
+    expect(downloadSpy).toHaveBeenCalledTimes(1);
+    const [blob, filename] = downloadSpy.mock.calls[0]!;
+    expect(blob).toBeInstanceOf(Blob);
+    expect(blob.type).toBe("text/html;charset=utf-8");
+    expect(filename).toBe("arch-map.html");
   });
 });

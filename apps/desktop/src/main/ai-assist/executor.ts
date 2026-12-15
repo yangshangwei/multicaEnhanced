@@ -31,6 +31,9 @@ const DRAFT_SYSTEM_PROMPT =
 const RECOMMEND_SYSTEM_PROMPT =
   "You select up to 3 best-matching candidates for a task from the provided candidates list. Return strict JSON: {\"recommendations\": [{\"ref\": string, \"evidence\": string}]} where evidence is an exact substring from that candidate's description_excerpt.";
 
+const REPAIR_MERMAID_SYSTEM_PROMPT =
+  "You repair syntax errors in a Mermaid diagram while preserving its original meaning, nodes, and edges. Target renderer uses htmlLabels: false and securityLevel: \"strict\": remove HTML tags such as <br/> or <b> from labels, quote labels containing special characters (parentheses, brackets, colons, slashes), and avoid click directives. Return strict JSON: {\"chart\": string} containing only the repaired Mermaid source without markdown fences.";
+
 function normalizeBaseUrl(raw: string): string {
   return raw.trim().replace(/\/+$/, "");
 }
@@ -239,12 +242,15 @@ export async function executeProviderAIAssist(args: {
   const systemPrompt =
     feature === "prepare_draft" ? DRAFT_SYSTEM_PROMPT
     : feature === "recommend_creators" ? RECOMMEND_SYSTEM_PROMPT
+    : feature === "repair_mermaid" ? REPAIR_MERMAID_SYSTEM_PROMPT
     : OPTIMIZE_SYSTEM_PROMPT;
 
   const userPayload =
     feature === "recommend_creators"
       ? JSON.stringify({ text: input.text, candidates: input.candidates ?? [] })
-      : JSON.stringify({ text: input.text, title: input.title, mode: input.mode ?? "manual" });
+      : feature === "repair_mermaid"
+        ? JSON.stringify({ chart: input.text, error: input.error ?? "" })
+        : JSON.stringify({ text: input.text, title: input.title, mode: input.mode ?? "manual" });
 
   const totalTimeoutMs = Math.max(5_000, provider.timeoutSec * 1000);
   const firstTokenTimeoutMs = feature === "recommend_creators" ? 8_000 : 15_000;
@@ -480,6 +486,30 @@ export async function executeProviderAIAssist(args: {
         emit({ requestId, type: "criterion", payload: { index, text: c.text, source: c.source } });
       });
       emit({ requestId, type: "done", payload: result });
+      return;
+    }
+
+    if (feature === "repair_mermaid") {
+      const obj = parsed as { chart?: unknown };
+      const rawChart = typeof obj?.chart === "string" ? obj.chart.trim() : "";
+      const chart = rawChart
+        .replace(/^```(?:mermaid)?\s*/i, "")
+        .replace(/\s*```$/i, "")
+        .trim();
+      if (!chart) {
+        emit({
+          requestId,
+          type: "error",
+          payload: {
+            code: "ai_invalid_output",
+            error: "Model output did not include a repaired Mermaid chart",
+            retryable: !emittedOutput,
+            stage: emittedOutput ? "after_output" : "before_output",
+          },
+        });
+        return;
+      }
+      emit({ requestId, type: "done", payload: { chart } });
       return;
     }
 

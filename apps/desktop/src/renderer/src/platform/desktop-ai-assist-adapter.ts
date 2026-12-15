@@ -39,6 +39,7 @@ function runDesktopIpcStream<T>(
   policy: AIAssistDataBoundaryPolicy,
   input: {
     text: string;
+    error?: string;
     title?: string;
     mode?: "manual" | "agent";
     candidates?: Array<{ ref: string; actor_type: "agent" | "squad"; description_excerpt: string }>;
@@ -216,6 +217,52 @@ export function installDesktopAIAssistAdapter(): () => void {
       const enabledCount = cachedSnapshot.providers.filter((p) => p.enabled).length;
       if (cachedSnapshot.mode === "local") return enabledCount >= 2;
       return enabledCount >= 1;
+    },
+
+    canRepairMermaid() {
+      return true;
+    },
+
+    async repairMermaid(request, options) {
+      const state = await bridge.getState();
+      refreshCache(state);
+      const hasEnabledLocal = state.providers.some((p) => p.enabled);
+
+      if (state.mode === "server") {
+        return runServerTracked("repair_mermaid", () => options.serverFallback());
+      }
+
+      const runLocal = async () => {
+        const policy = options.workspaceId
+          ? await fetchEffectivePolicy(options.workspaceId, options.signal)
+          : DEFAULT_AI_ASSIST_BOUNDARY_POLICY;
+        return runDesktopIpcStream<{ chart: string }>(
+          "repair_mermaid",
+          policy,
+          { text: request.chart, error: request.error },
+          { signal: options.signal },
+        );
+      };
+
+      if (await shouldSkipServer(state.mode)) {
+        if (hasEnabledLocal) return runLocal();
+        return runServerTracked("repair_mermaid", () => options.serverFallback());
+      }
+
+      // Auto mode: prefer server API first, failover to local provider when server fails or is unconfigured.
+      try {
+        return await runServerTracked("repair_mermaid", () => options.serverFallback());
+      } catch (err) {
+        const classified = classifyAIAssistError(err);
+        if (
+          !hasEnabledLocal
+          || classified.kind === "aborted"
+          || (!classified.retryable && classified.kind !== "unavailable")
+        ) {
+          throw err;
+        }
+        return runLocal();
+      }
     },
 
     async optimizeIssueDescription(data, options) {

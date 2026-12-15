@@ -77,6 +77,11 @@
       "name": "multica-implementation",
       "description": "Use when implementing features or bug fixes on an isolated branch: follow upstream acceptance criteria and design decisions, keep changes minimal with tests, address must-fix IDs, and hand off verifiable candidate commits.",
       "summary": "Implement minimal changes with tests and hand off verifiable commits."
+    },
+    "multica-visual-architecture": {
+      "name": "multica-visual-architecture",
+      "description": "Use when designing technical solutions, analyzing complex root causes, or explaining cross-module flows and key data nodes: emit code-grounded Mermaid diagrams or self-contained HTML views, skipping trivial edits.",
+      "summary": "Emit code-grounded Mermaid diagrams or self-contained HTML views."
     }
   },
   "welcome": {

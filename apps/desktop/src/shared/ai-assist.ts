@@ -31,7 +31,8 @@ export type AIAssistProviderKind =
 export type AIAssistFeature =
   | "prepare_draft"
   | "optimize_description"
-  | "recommend_creators";
+  | "recommend_creators"
+  | "repair_mermaid";
 
 export interface AIAssistDataBoundaryPolicy {
   allow_local_models: boolean;
@@ -152,6 +153,7 @@ export interface AIAssistStreamStartPayload {
   policy: AIAssistDataBoundaryPolicy;
   input: {
     text: string;
+    error?: string;
     title?: string;
     mode?: "manual" | "agent";
     candidates?: Array<{ ref: string; actor_type: "agent" | "squad"; description_excerpt: string }>;

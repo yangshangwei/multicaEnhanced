@@ -28,7 +28,11 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { Check, Copy, Maximize2 } from "lucide-react";
+import { Check, Copy, Loader2, Maximize2, Sparkles } from "lucide-react";
+import {
+  canRepairMermaidWithAIAssist,
+  repairMermaidWithAIAssist,
+} from "@multica/core/api";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { useT } from "../i18n";
 import { useDragToScroll } from "./hooks/use-drag-to-scroll";
@@ -379,8 +383,18 @@ export function MermaidDiagram({ chart }: { chart: string }) {
   // current session, the cached layout lets us reserve correct space on the
   // very first paint — eliminating the 0px → real-height shift that breaks
   // deep-link scroll positioning and ambient reading position.
+  const [repairedChart, setRepairedChart] = useState<string | null>(null);
+  const [repairing, setRepairing] = useState(false);
+  const [repairError, setRepairError] = useState<string | null>(null);
+  const activeChart = repairedChart ?? chart;
+
+  useEffect(() => {
+    setRepairedChart(null);
+    setRepairError(null);
+  }, [chart]);
+
   const [skeletonLayout, setSkeletonLayout] = useState<Size | null>(() =>
-    readCachedLayout(chart),
+    readCachedLayout(activeChart),
   );
   const [error, setError] = useState<string | null>(null);
   const [viewerOpen, setViewerOpen] = useState(false);
@@ -397,7 +411,7 @@ export function MermaidDiagram({ chart }: { chart: string }) {
         // closing it, and with it the user's zoom and position. Keeping the
         // previous diagram on screen until the new one is ready also removes
         // a flash of the loading skeleton on every theme toggle.
-        setSkeletonLayout(readCachedLayout(chart));
+        setSkeletonLayout(readCachedLayout(activeChart));
         const mermaid = await getMermaid();
         mermaid.initialize({
           startOnLoad: false,
@@ -416,13 +430,13 @@ export function MermaidDiagram({ chart }: { chart: string }) {
           // pass over valid charts.
           suppressErrorRendering: true,
         });
-        const { svg: renderedSvg } = await mermaid.render(diagramId, chart);
+        const { svg: renderedSvg } = await mermaid.render(diagramId, activeChart);
         if (cancelled) return;
 
         const measured = getMermaidLayout(renderedSvg);
         const viewerLayout = measured ?? VIEWER_FALLBACK_LAYOUT;
         const exportStyle = getExportStyle(containerRef.current);
-        writeCachedLayout(chart, measured);
+        writeCachedLayout(activeChart, measured);
         setSkeletonLayout(measured);
         setRendered({
           svg: renderedSvg,
@@ -452,38 +466,87 @@ export function MermaidDiagram({ chart }: { chart: string }) {
     return () => {
       cancelled = true;
     };
-  }, [chart, diagramId, themeVersion]);
+  }, [activeChart, diagramId, themeVersion]);
 
   const overflow = useHorizontalOverflow(scrollRef, [rendered?.inlineDocument]);
   const openViewer = useCallback(() => setViewerOpen(true), []);
   const dragToScroll = useDragToScroll({ onTap: openViewer });
 
   const handleCopySource = useCallback(async () => {
-    if (await copyText(chart)) {
+    if (await copyText(activeChart)) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     }
-  }, [chart]);
+  }, [activeChart]);
+
+  const canRepair = canRepairMermaidWithAIAssist();
+  const handleRepairSyntax = useCallback(async () => {
+    if (!error || repairing) return;
+    setRepairing(true);
+    setRepairError(null);
+    try {
+      const result = await repairMermaidWithAIAssist({ chart: activeChart, error });
+      if (result.chart.trim()) {
+        setRepairedChart(result.chart);
+      } else {
+        setRepairError(t(($) => $.mermaid.repair_failed));
+      }
+    } catch (err) {
+      setRepairError(
+        err instanceof Error && err.message ? err.message : t(($) => $.mermaid.repair_failed),
+      );
+    } finally {
+      setRepairing(false);
+    }
+  }, [activeChart, error, repairing, t]);
 
   if (error) {
     return (
       <div ref={containerRef} className="mermaid-diagram mermaid-diagram-error">
         <div className="mermaid-diagram-error-head">
           <p>{t(($) => $.mermaid.render_error)}</p>
-          <button
-            type="button"
-            onClick={handleCopySource}
-            title={t(($) => $.mermaid.copy_source)}
-            aria-label={t(($) => $.mermaid.copy_source)}
-          >
-            {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-          </button>
+          <div className="mermaid-diagram-error-actions">
+            {canRepair && (
+              <button
+                type="button"
+                className="mermaid-diagram-repair-btn"
+                onClick={handleRepairSyntax}
+                disabled={repairing}
+                title={t(($) => $.mermaid.repair_syntax)}
+                aria-label={
+                  repairing ? t(($) => $.mermaid.repairing) : t(($) => $.mermaid.repair_syntax)
+                }
+              >
+                {repairing ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="size-3.5" />
+                )}
+                <span>
+                  {repairing ? t(($) => $.mermaid.repairing) : t(($) => $.mermaid.repair_syntax)}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleCopySource}
+              title={t(($) => $.mermaid.copy_source)}
+              aria-label={t(($) => $.mermaid.copy_source)}
+            >
+              {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+            </button>
+          </div>
         </div>
         {/* The parser message is the only clue about which line is wrong;
             without it the fallback is just an unexplained code block. */}
         <p className="mermaid-diagram-error-detail">{error}</p>
+        {repairError && (
+          <p className="mermaid-diagram-error-detail" role="alert">
+            {repairError}
+          </p>
+        )}
         <pre>
-          <code>{chart}</code>
+          <code>{activeChart}</code>
         </pre>
       </div>
     );
@@ -553,7 +616,7 @@ export function MermaidDiagram({ chart }: { chart: string }) {
           <MermaidViewer
             open={viewerOpen}
             onOpenChange={setViewerOpen}
-            chart={chart}
+            chart={activeChart}
             svg={rendered.svg}
             viewerDocument={rendered.viewerDocument}
             layout={rendered.viewerLayout}

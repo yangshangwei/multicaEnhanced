@@ -21,6 +21,7 @@ import {
   Check,
   Code as CodeIcon,
   Copy,
+  Download,
   Eye,
   Maximize2,
 } from "lucide-react";
@@ -33,6 +34,7 @@ import {
 import { useT } from "../i18n";
 import { CodeBlockStatic } from "./code-block-static";
 import { HtmlPreviewBody } from "./html-preview-body";
+import { downloadBlob } from "./utils/mermaid-export";
 
 const CODE_BLOCK_IFRAME_HEIGHT = "h-[480px]";
 
@@ -47,6 +49,18 @@ export const HTML_BLOCK_PREVIEW_HEIGHT_PX = 480;
 // Label shown in the code-block header. Not a translatable string — it's a
 // language identifier (matches the `lang === "html"` token below).
 const HTML_LANGUAGE_LABEL = "html";
+
+export function htmlBlockFilename(html: string): string {
+  const match = /<title[^>]*>([^<]+)<\/title>/i.exec(html);
+  const slug = (match?.[1] ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48)
+    .replace(/-+$/g, "");
+  return `${slug || "preview"}.html`;
+}
 
 interface HtmlBlockPreviewProps {
   html: string;
@@ -65,6 +79,12 @@ export function HtmlBlockPreview({ html, className }: HtmlBlockPreviewProps) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     }
+  };
+
+  const handleDownload = () => {
+    if (!html) return;
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    downloadBlob(blob, htmlBlockFilename(html));
   };
 
   const toggleView = () =>
@@ -108,6 +128,15 @@ export function HtmlBlockPreview({ html, className }: HtmlBlockPreviewProps) {
             <Maximize2 className="h-3.5 w-3.5" />
           </button>
         )}
+        <button
+          type="button"
+          onClick={handleDownload}
+          className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+          title={t(($) => $.code_block.download_html)}
+          aria-label={t(($) => $.code_block.download_html)}
+        >
+          <Download className="h-3.5 w-3.5" />
+        </button>
         <button
           type="button"
           onClick={handleCopy}

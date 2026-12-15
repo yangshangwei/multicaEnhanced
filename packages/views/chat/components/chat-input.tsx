@@ -707,6 +707,21 @@ export function ChatInput({
         : t(($) => $.input.placeholder_default);
 
   const uploadEnabled = !!uploadAllowed && !disabled && !noAgent;
+  const visualPromptEnabled = !disabled && !noAgent;
+  const handleRequestVisualDiagrams = useCallback(() => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    const prompt = tEditor(($) => $.slash_command.diagram_prompt);
+    const current = editor.getMarkdown();
+    if (!current.includes(prompt)) {
+      if (editor.insertMarkdownAtEnd(prompt)) {
+        const merged = editor.getMarkdown();
+        commitDraft(editorDraftKeyRef.current, merged);
+        setIsEmpty(!merged.trim());
+      }
+    }
+    editor.focus();
+  }, [commitDraft, tEditor]);
   // Lock only while the send request itself is creating/resolving the target
   // session. Once accepted, its project can still be detached while agent work
   // continues: changing session metadata does not cancel or move that task.
@@ -843,6 +858,7 @@ export function ChatInput({
                 projectId={projectId}
                 onSelectProject={projectSelectionEnabled ? onProjectChange : undefined}
                 projectContextUnsupported={projectContextUnsupported}
+                onRequestVisualDiagrams={visualPromptEnabled ? handleRequestVisualDiagrams : undefined}
               />
             )}
             {leftAdornment}

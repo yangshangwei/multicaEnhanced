@@ -34,9 +34,30 @@ export interface CreatorRecommendationCatalogResponse {
   catalog_token: string;
 }
 
+export interface RepairMermaidRequest {
+  chart: string;
+  error: string;
+}
+
+export interface RepairMermaidResponse {
+  chart: string;
+}
+
 export interface AIAssistPlatformAdapter {
   /** Returns true when at least one alternate desktop provider can be switched to. */
   canSwitchService?: () => boolean;
+
+  /** Returns true when AI assist can attempt Mermaid syntax repair. */
+  canRepairMermaid?: () => boolean;
+
+  repairMermaid?: (
+    request: RepairMermaidRequest,
+    options: {
+      workspaceId?: string;
+      signal?: AbortSignal;
+      serverFallback: () => Promise<RepairMermaidResponse>;
+    },
+  ) => Promise<RepairMermaidResponse>;
 
   optimizeIssueDescription?: (
     request: OptimizeIssueDescriptionRequest,

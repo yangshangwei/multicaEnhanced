@@ -72,6 +72,7 @@ var builtinRoleSkillVersions = map[string]int32{
 	"multica-experience-validation":        2,
 	"multica-incident-learning":            2,
 	"multica-migration-review":             3,
+	"multica-visual-architecture":          1,
 }
 
 // RoleSkillTemplateByName loads one role skill from the binary.
