@@ -73,7 +73,9 @@ v0.9.0 已采用人工协作模式，本次保留退役状态并通过迁移 `92
 | `MULTICA_COLLABORATION_MEMORY_MAX_BYTES` | `131072`（128 KiB） | 协作上下文文档上限，按 UTF-8 字节计算；可调范围 `32768`–`524288`，越界时 API 启动失败 |
 | `MULTICA_KNOWLEDGE_CONTEXT_ENABLED`（可选） | `true` | 未设置或空值默认开启，字面值 `true` 开启，`false` 和其他非空值关闭；保留原环境中的显式 `false`。新版本支持知识 v1/v2 严格读取、自动知识暂停和精确会话授权；先升级所有服务端读者及匹配客户端、守护进程，再允许新形态写入，不混用旧 API 实例 |
 | `MULTICA_COLLABORATION_DIRECTORY_ENABLED`（可选） | `true` | 接收人选择器列出本 Server 全部可用账号的姓名和头像；只有设为 `false` 时改为只列出共享工作空间或共同参与过协作单的人，其他人仍可精确查找。开启且未关闭 `ALLOW_SIGNUP` 时，API 启动日志会警告 |
-| `MULTICA_AI_ASSIST_ALLOW_LOCAL_MODELS` / `_ALLOW_EXTERNAL_MODELS` / `_ALLOWED_EXTERNAL_HOSTS`（v0.9.6 新增，可选） | 允许本地模型；禁止外部模型；外部主机白名单为空 | Desktop AI 服务中心的数据边界。工作空间设置只能进一步收紧，不能放宽；需要外部模型时同时设置允许开关与逗号分隔的主机白名单，修改后重建后端 |
+| `MULTICA_AI_ASSIST_ALLOW_LOCAL_MODELS` | `true` | 允许桌面端连接本机回环地址上的模型服务，如 `127.0.0.1` 和 `localhost` |
+| `MULTICA_AI_ASSIST_ALLOW_EXTERNAL_MODELS` | `true` | 桌面端默认允许外部模型服务，包括内网 IP 和企业域名。要保留升级前默认禁止外部模型的行为，请在升级前将此项设为 `false` 并清空下方白名单。修改后重建后端容器 |
+| `MULTICA_AI_ASSIST_ALLOWED_EXTERNAL_HOSTS` | 空 | 允许外部模型时，留空表示不限制主机。要限定主机，请填写用英文逗号分隔的主机名或 IP，例如 `llm.example.com,192.168.1.100`。工作空间可进一步限制访问 |
 | `MULTICA_AI_ASSIST_{RECOMMEND,OPTIMIZE,DRAFT}_{FIRST_TOKEN,IDLE,TOTAL}_TIMEOUT`（v0.9.6 新增，可选） | 推荐 5s/8s/15s；优化 10s/15s/45s；草稿 15s/15s/45s | 服务端 AI 辅助流式预算，接受 `20s` 等 Go 时长或正整数秒；非法值回落默认 |
 | `MULTICA_FEATURE_DELIVERY_GATE_PROJECT` / `_GITHUB_REPOSITORY` / `_REQUIRED_CHECKS`（v0.9.6 新增，可选） | 空，门禁关闭 | 仅用于单个软件开发试点项目；三项须一起配置，所有 API 副本保持一致，并先在非生产项目验证。后端启动日志会报告已启用的门禁或被拒绝的取值 |
 | `FF_SQUAD_REVIEW_RETURN_SQUADS`（v0.9.7 新增，可选） | 空（仅 `security-remediation` 与试点项目回传） | 逗号分隔的内置小队模板键（`review-gate`、`docs`、`maintenance`、`release`），控制受限审查者结果回传原队长；`true`/`on`、未知/重复/非法值均不启用并在启动日志报告 |

@@ -210,6 +210,10 @@ services:
       MULTICA_LLM_BASE_URL: ${MULTICA_LLM_BASE_URL:-}
       MULTICA_LLM_DEFAULT_MODEL: ${MULTICA_LLM_DEFAULT_MODEL:-}
       MULTICA_LLM_MAX_RETRIES: ${MULTICA_LLM_MAX_RETRIES:-}
+      # Desktop AI assistance. An empty host list allows any external host by default.
+      MULTICA_AI_ASSIST_ALLOW_LOCAL_MODELS: ${MULTICA_AI_ASSIST_ALLOW_LOCAL_MODELS:-true}
+      MULTICA_AI_ASSIST_ALLOW_EXTERNAL_MODELS: ${MULTICA_AI_ASSIST_ALLOW_EXTERNAL_MODELS:-true}
+      MULTICA_AI_ASSIST_ALLOWED_EXTERNAL_HOSTS: ${MULTICA_AI_ASSIST_ALLOWED_EXTERNAL_HOSTS:-}
       # Disable external messaging on isolated networks. This overrides all
       # five providers' keys and leaves self-hosted Git available independently.
       MULTICA_MESSAGING_INTEGRATIONS_ENABLED: ${MULTICA_MESSAGING_INTEGRATIONS_ENABLED:-true}

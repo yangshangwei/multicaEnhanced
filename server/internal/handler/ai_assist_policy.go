@@ -90,7 +90,7 @@ func normalizeAllowedHosts(raw []string) []string {
 
 func platformAIAssistPolicy() AIAssistDataBoundaryPolicy {
 	allowLocal := parseAssistBoolEnv("MULTICA_AI_ASSIST_ALLOW_LOCAL_MODELS", true)
-	allowExternal := parseAssistBoolEnv("MULTICA_AI_ASSIST_ALLOW_EXTERNAL_MODELS", false)
+	allowExternal := parseAssistBoolEnv("MULTICA_AI_ASSIST_ALLOW_EXTERNAL_MODELS", true)
 	var hosts []string
 	if rawHosts := strings.TrimSpace(os.Getenv("MULTICA_AI_ASSIST_ALLOWED_EXTERNAL_HOSTS")); rawHosts != "" {
 		hosts = normalizeAllowedHosts(strings.Split(rawHosts, ","))
@@ -131,11 +131,15 @@ func mergeWorkspaceAIAssistPolicy(platform AIAssistDataBoundaryPolicy, settingsJ
 	}
 	if ws.AllowExternalModels != nil && !*ws.AllowExternalModels {
 		merged.AllowExternalModels = false
+		merged.AllowedExternalHosts = []string{}
+		return merged
 	}
-	if ws.AllowedExternalHosts != nil {
+	if len(ws.AllowedExternalHosts) > 0 {
 		wsHosts := normalizeAllowedHosts(ws.AllowedExternalHosts)
 		if len(platform.AllowedExternalHosts) == 0 {
-			merged.AllowedExternalHosts = []string{}
+			if platform.AllowExternalModels {
+				merged.AllowedExternalHosts = wsHosts
+			}
 		} else {
 			allowed := make(map[string]struct{}, len(platform.AllowedExternalHosts))
 			for _, h := range platform.AllowedExternalHosts {
@@ -148,6 +152,10 @@ func mergeWorkspaceAIAssistPolicy(platform AIAssistDataBoundaryPolicy, settingsJ
 				}
 			}
 			merged.AllowedExternalHosts = intersect
+		}
+		// Desktop interprets an empty list with the switch on as unrestricted.
+		if len(merged.AllowedExternalHosts) == 0 {
+			merged.AllowExternalModels = false
 		}
 	}
 	return merged

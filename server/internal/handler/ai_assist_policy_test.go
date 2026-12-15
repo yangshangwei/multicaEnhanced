@@ -101,6 +101,38 @@ func TestOptimizeDescriptionStreamFirstTokenAndIdleTimeouts(t *testing.T) {
 	})
 }
 
+func TestAIAssistExternalModelsDefault(t *testing.T) {
+	t.Setenv("MULTICA_AI_ASSIST_ALLOW_EXTERNAL_MODELS", "")
+	t.Setenv("MULTICA_AI_ASSIST_ALLOWED_EXTERNAL_HOSTS", "")
+	h := &Handler{Queries: testHandler.Queries}
+	var cfg AIAssistPublicConfig
+	testutil.Call(t, h.GetAIAssistPolicy, newRequest(http.MethodGet, "/api/issues/ai-assist-policy", nil)).Want(http.StatusOK).JSON(&cfg)
+	if !cfg.Policy.AllowExternalModels || cfg.Policy.AllowedExternalHosts == nil || len(cfg.Policy.AllowedExternalHosts) != 0 {
+		t.Fatalf("default workspace should allow external hosts, got %+v", cfg.Policy)
+	}
+
+	platform := platformAIAssistPolicy()
+	restricted := mergeWorkspaceAIAssistPolicy(platform, []byte(`{"ai_assist_policy":{"allowed_external_hosts":["LLM.corp.internal"]}}`))
+	if !restricted.AllowExternalModels || len(restricted.AllowedExternalHosts) != 1 || restricted.AllowedExternalHosts[0] != "llm.corp.internal" {
+		t.Fatalf("workspace should limit the default policy to one host, got %+v", restricted)
+	}
+	disabled := mergeWorkspaceAIAssistPolicy(platform, []byte(`{"ai_assist_policy":{"allow_external_models":false}}`))
+	if disabled.AllowExternalModels || len(disabled.AllowedExternalHosts) != 0 {
+		t.Fatalf("workspace should be able to disable external models, got %+v", disabled)
+	}
+}
+
+func TestMergeWorkspaceAIAssistPolicyDisjointHosts(t *testing.T) {
+	platform := AIAssistDataBoundaryPolicy{
+		AllowExternalModels:  true,
+		AllowedExternalHosts: []string{"llm.corp.internal"},
+	}
+	merged := mergeWorkspaceAIAssistPolicy(platform, []byte(`{"ai_assist_policy":{"allowed_external_hosts":["other.corp.internal"]}}`))
+	if merged.AllowExternalModels || len(merged.AllowedExternalHosts) != 0 {
+		t.Fatalf("disjoint host lists must not allow unrestricted access, got %+v", merged)
+	}
+}
+
 func TestMergeWorkspaceAIAssistPolicyOnlyTightens(t *testing.T) {
 	platform := AIAssistDataBoundaryPolicy{
 		AllowLocalModels:     true,
