@@ -28,7 +28,7 @@ vi.mock("electron", () => ({
     removeListener: () => { mock.state.updated = () => {}; },
   },
 }));
-import { registerAppearanceController } from "./appearance";
+import { registerAppearanceController, resolveSkinIconPath } from "./appearance";
 function windowFixture() {
   const window = Object.assign(new EventEmitter(), {
     isDestroyed: () => false,
@@ -75,14 +75,34 @@ describe("native appearance controller", () => {
     await expect(set(foreign.event, { skin: "paper" })).rejects.toThrow();
     await expect(set({ ...a.event, senderFrame: {} }, { skin: "paper" })).rejects.toThrow();
     await expect(set(a.event, { skin: "unknown" })).rejects.toThrow();
-    expect(controller.getSnapshot().skin).toBe("graphite");
+    expect(controller.getSnapshot().skin).toBe("prism");
   });
   it("returns migrated preferences before first renderer paint and ignores later legacy values", async () => {
     const a = windowFixture(); controller.attachWindow(a.window);
     const initialize = mock.listeners.get(APPEARANCE_CHANNELS.initialize)!;
     await initialize(a.event, "dark");
-    expect(a.event.returnValue).toMatchObject({ colorMode: "dark", resolvedTheme: "dark", backgroundColor: "#1e2127" });
+    expect(a.event.returnValue).toMatchObject({ colorMode: "dark", resolvedTheme: "dark", backgroundColor: "#0e1525" });
     await initialize(a.event, "light");
     expect(a.event.returnValue).toMatchObject({ colorMode: "dark" });
+  });
+  it("resolves spatial skin icons by mode and notifies host callbacks on updates", async () => {
+    const resourcesDir = "/tmp/multica-resources";
+    expect(resolveSkinIconPath(resourcesDir, "prism", "dark", () => true)).toBe("/tmp/multica-resources/skin-icons/prism-dark.png");
+    expect(resolveSkinIconPath(resourcesDir, "prism", "light", () => false)).toBe("/tmp/multica-resources/icon.png");
+    expect(resolveSkinIconPath(resourcesDir, "graphite", "dark", () => true)).toBe("/tmp/multica-resources/icon.png");
+
+    const onAppearanceChange = vi.fn();
+    const customProfile = await mkdtemp(join(tmpdir(), "multica-native-appearance-hook-"));
+    const hooked = await registerAppearanceController(customProfile, { onAppearanceChange });
+    try {
+      expect(onAppearanceChange).toHaveBeenLastCalledWith(expect.objectContaining({ skin: "prism", resolvedTheme: "light" }));
+      const win = windowFixture();
+      hooked.attachWindow(win.window);
+      await mock.handlers.get(APPEARANCE_CHANNELS.set)!(win.event, { skin: "nebula", colorMode: "dark" });
+      expect(onAppearanceChange).toHaveBeenLastCalledWith(expect.objectContaining({ skin: "nebula", resolvedTheme: "dark" }));
+    } finally {
+      hooked.dispose();
+      await rm(customProfile, { recursive: true, force: true });
+    }
   });
 });

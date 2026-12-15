@@ -943,20 +943,17 @@ html:is(
   filter: drop-shadow(0 0 4px color-mix(in srgb, var(--skin-energy) 55%, transparent));
 }
 
-html[data-desktop-skin="prism"]:not(.dark) svg[data-slot="multica-mark"] [data-slot="multica-m"] {
-  fill: #12234b;
-}
-
-html[data-desktop-skin="prism"].dark svg[data-slot="multica-mark"] [data-slot="multica-m"] {
-  fill: #e0f2fe;
-}
-
-html[data-desktop-skin="hologram"].dark svg[data-slot="multica-mark"] [data-slot="multica-m"] {
-  fill: #d1fae5;
-}
-
-html[data-desktop-skin="nebula"].dark svg[data-slot="multica-mark"] [data-slot="multica-m"] {
-  fill: #ede9fe;
+html:is(
+  [data-desktop-skin="prism"],
+  [data-desktop-skin="obsidian"],
+  [data-desktop-skin="vanguard"],
+  [data-desktop-skin="hologram"],
+  [data-desktop-skin="titanium"],
+  [data-desktop-skin="nebula"]
+) span:has(> span > svg[data-slot="multica-mark"]) {
+  box-shadow:
+    inset 0 1px 0 var(--skin-specular),
+    0 0 0 1px color-mix(in srgb, var(--skin-energy) 38%, transparent);
 }
 
 /* Spatial UI iconography layer: crisp stroke precision + skin-aware optical tint */

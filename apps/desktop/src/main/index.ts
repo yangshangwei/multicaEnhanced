@@ -1,4 +1,5 @@
-import { registerAppearanceController } from "./appearance";
+import { registerAppearanceController, resolveSkinIconPath } from "./appearance";
+import type { AppearanceSnapshot } from "../shared/appearance";
 import { registerAIAssistController } from "./ai-assist/controller";
 import { parseAccountDeepLink, parseDesktopAccountPath } from "../shared/account-navigation";
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, Notification, screen } from "electron";
@@ -125,10 +126,11 @@ function installDownloadSaveDialogHandler(window: BrowserWindow): void {
 // asar), so swap the segment — same pattern as bundledCliPath() in
 // daemon-manager.ts. In dev `__dirname` has no `app.asar`, so the replace
 // is a no-op.
-const BUNDLED_ICON_PATH = join(__dirname, "../../resources/icon.png").replace(
+const BUNDLED_RESOURCES_DIR = join(__dirname, "../../resources").replace(
   "app.asar",
   "app.asar.unpacked",
 );
+const BUNDLED_ICON_PATH = join(BUNDLED_RESOURCES_DIR, "icon.png");
 
 // macOS/Linux GUI launches inherit a minimal PATH from launchd that omits
 // the user's shell config (~/.zshrc, Homebrew, nvm, ~/.local/bin, etc.).
@@ -744,14 +746,6 @@ if (!gotTheLock) {
       is.dev ? "ai.multica.desktop.dev" : "ai.multica.desktop",
     );
 
-    // macOS: replace the default Electron dock icon with the bundled logo
-    // so the Canary dev build is visually distinct from a stock Electron
-    // run. `app.dock` is macOS-only — guard the call.
-    if (is.dev && process.platform === "darwin" && app.dock) {
-      const icon = nativeImage.createFromPath(BUNDLED_ICON_PATH);
-      if (!icon.isEmpty()) app.dock.setIcon(icon);
-    }
-
     app.on("browser-window-created", (_, window) => {
       optimizer.watchWindowShortcuts(window);
     });
@@ -1094,7 +1088,21 @@ if (!gotTheLock) {
       },
     );
 
-    appearance = await registerAppearanceController(app.getPath("userData"));
+    const syncDockIcon = (snapshot: AppearanceSnapshot) => {
+      if (process.platform !== "darwin" || !app.dock) return;
+      const iconPath = resolveSkinIconPath(
+        BUNDLED_RESOURCES_DIR,
+        snapshot.skin,
+        snapshot.resolvedTheme,
+      );
+      if (!is.dev && iconPath === BUNDLED_ICON_PATH) return;
+      const icon = nativeImage.createFromPath(iconPath);
+      if (!icon.isEmpty()) app.dock.setIcon(icon);
+    };
+
+    appearance = await registerAppearanceController(app.getPath("userData"), {
+      onAppearanceChange: syncDockIcon,
+    });
     app.once("will-quit", () => appearance.dispose());
     aiAssist = await registerAIAssistController(app.getPath("userData"));
     app.once("will-quit", () => aiAssist?.dispose());

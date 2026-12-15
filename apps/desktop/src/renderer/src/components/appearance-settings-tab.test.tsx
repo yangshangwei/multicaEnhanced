@@ -37,11 +37,14 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("AppearanceSettingsTab", () => {
-  it("exposes five named skin radios and the independent system color mode", () => {
+  it("exposes spatial and classic skin radios and the independent system color mode", () => {
     renderTab("zh-Hans");
     expect(screen.getByRole("group", { name: "皮肤" })).toBeInTheDocument();
-    expect(screen.getAllByRole("radio")).toHaveLength(5);
+    expect(screen.getByText("次世代空间系")).toBeInTheDocument();
+    expect(screen.getByText("经典系")).toBeInTheDocument();
+    expect(screen.getAllByRole("radio")).toHaveLength(11);
     expect(screen.getByRole("radio", { name: "石墨 Graphite" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "棱镜白昼空间 Prism" })).toHaveAccessibleDescription("日间冰晶光学玻璃，夜间苍穹光波导折射。");
     expect(screen.getByRole("radio", { name: "暖纸 Paper" })).toHaveAccessibleDescription("温暖纸色与陶土点缀，阅读舒适。");
     expect(screen.getByRole("combobox", { name: "明暗模式" })).toHaveTextContent("跟随系统");
     expect(screen.getByText(/窗口不会透出桌面壁纸/)).toBeInTheDocument();

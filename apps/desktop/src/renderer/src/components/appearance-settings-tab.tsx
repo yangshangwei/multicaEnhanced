@@ -140,6 +140,7 @@ export function AppearanceSettingsTab({ introduction }: SettingsIntroductionProp
       toast.success(t(($) => $.auto_save.toast_saved), { id: "desktop-appearance-saved" });
     } catch {
       setSaveFailed(true);
+      toast.error?.(t(($) => $.desktop.appearance.save_failed), { id: "desktop-appearance-saved" });
     } finally {
       savingRef.current = false;
       setSaving(false);
