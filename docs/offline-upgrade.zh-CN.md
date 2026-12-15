@@ -22,26 +22,26 @@
 
 v0.9.0 已采用人工协作模式，本次保留退役状态并通过迁移 `925_collaboration_creation_enable` 确保“新建协作任务”在全新安装及升级后默认开放；共享 AI 执行已永久移除：成员可以新建协作任务，但智能体不会运行这些任务。新建开关保存在数据库中，不由 `.env` 控制。需要关闭或核对状态时，在升级完成后按[8.3 节](#collaboration-gates)处理。
 
-## V0.9.6 升级范围
+## V0.9.7 升级范围
 
-本手册对应 V0.9.6（SemVer `0.9.6`，标签 `v0.9.6`），目标交付为 Linux `amd64`（x86_64）服务端离线升级包和 Windows x64 桌面端。公开 backend/web 镜像另外包含 `arm64` manifest，但不表示本次提供 ARM64 离线包或其他桌面安装包。最终源码提交、镜像来源与 digest、安装器和升级包 SHA-256，以及实际通过和未完成的验收项，以本次发布记录为准。版本专项说明位于文档 ZIP 的 `docs/releases/v0.9.6-upgrade.zh-CN.md`。
+本手册对应 V0.9.7（SemVer `0.9.7`，标签 `v0.9.7`），目标交付为 Linux `amd64`（x86_64）服务端离线升级包和 Windows x64 桌面端。公开 backend/web 镜像另外包含 `arm64` manifest，但不表示本次提供 ARM64 离线包或其他桌面安装包。最终源码提交、镜像来源与 digest、安装器和升级包 SHA-256，以及实际通过和未完成的验收项，以本次发布记录为准。版本专项说明位于文档 ZIP 的 `docs/releases/v0.9.7-upgrade.zh-CN.md`。
 
-本次比较基线为真实公开的 **v0.9.5**，源码提交为 `d1b1cea9de88c67473978c2e8bcca4a547a739df`，于 2026-12-10 公开发布。GitHub 当前仓库为 `yangshangwei/multicaEnhanced`，历史 changelog 的 `yangshangwei/multica-0.4.37` 身份保持不变。升级前用现有镜像、`/health` 返回的版本、`/healthz` 和完整迁移记录确认真实起点；其他旧版或定制部署需要另外核对差异。
+本次比较基线为真实公开的 **v0.9.6**，源码提交为 `a739354d5de0d40925603fb9bcf076bc81aa8e9a`，于 2026-12-13 公开发布。GitHub 当前仓库为 `yangshangwei/multicaEnhanced`，历史 changelog 的 `yangshangwei/multica-0.4.37` 身份保持不变。升级前用现有镜像、`/health` 返回的版本、`/healthz` 和完整迁移记录确认真实起点；其他旧版或定制部署需要另外核对差异。
 
-### v0.9.5 → v0.9.6 的数据库与配置变化
+### v0.9.6 → v0.9.7 的数据库与配置变化
 
-| 项目 | v0.9.5 | v0.9.6 | 本次变化 |
+| 项目 | v0.9.6 | v0.9.7 | 本次变化 |
 | --- | ---: | ---: | --- |
-| up SQL | 902 | 907 | 新增 `915`～`919` 共 5 份迁移（任务最新执行状态索引、模板升级回执表及索引、AI 对话延后列及到期索引） |
-| down SQL | 902 | 907 | 新增对应 down；`916`/`917` 在存在模板升级回执时拒绝执行，`918` 删列不作为生产回退 |
-| 应用查询 SQL | 151 | 153 | 新增 `feature_delivery.sql`、`template_upgrade.sql`，更新 7 份查询 |
-| 迁移最大数字前缀 | 914 | 919 | 前缀上限不是文件数量 |
-| 运行时部署环境变量及模板默认值 | 保留现有配置 | 保留现有配置 | 无新增必填业务环境变量；新增可选 `MULTICA_AI_ASSIST_*` 与 `MULTICA_FEATURE_DELIVERY_*`，未设置时保持安全默认 |
+| up SQL | 907 | 915 | 新增 `920`～`927` 共 8 份迁移（PR Webhook 持久化队列及三索引、子评论交付报告删除保护函数、新建协作任务升级开放、协作工作台置顶/延后/归档列及到期索引） |
+| down SQL | 907 | 915 | 新增对应 down；`920` 删队列表、`926` 删工作台分拣列不作为生产回退，`925` down 为 no-op |
+| 应用查询 SQL | 153 | 154 | 新增 `pr_webhook_delivery.sql`，更新 5 份查询 |
+| 迁移最大数字前缀 | 919 | 927 | 前缀上限不是文件数量 |
+| 运行时部署环境变量及模板默认值 | 保留现有配置 | 保留现有配置 | 无新增必填业务环境变量；新增可选 `FF_SQUAD_REVIEW_RETURN_SQUADS`，未设置时保持默认 |
 | 主运行 Compose、覆盖模板及桌面下载服务配置 | 原配置 | 原配置 | 保留原配置；构建溯源与依赖补丁另见发布记录 |
 
-后端容器先执行 `migrate up`，成功后才启动 API，不需要手工逐条执行 SQL。完整 `v0.9.5` 部署应新增 **5 条**迁移记录（`915_agent_task_queue_issue_latest_status` 至 `919_chat_session_snooze_due_idx`），原有 `902` 条记录及 `applied_at` 应保持原样；并发索引 `idx_agent_task_queue_issue_latest_status`、`idx_template_upgrade_identity`、`idx_chat_session_snooze_due` 须满足 `indisvalid = true` 且 `indisready = true`。`915` 在 `agent_task_queue` 上并发建索引，数据量大时耗时较长，不要中途停止后端容器。
+后端容器先执行 `migrate up`，成功后才启动 API，不需要手工逐条执行 SQL。完整 `v0.9.6` 部署应新增 **8 条**迁移记录（`920_pr_webhook_delivery` 至 `927_collaboration_workbench_snooze_due_idx`），原有 `907` 条记录及 `applied_at` 应保持原样；须核对函数 `comment_subtree_has_delivery_report(uuid,uuid)` 及四个并发索引 `uq_pr_webhook_delivery_event`、`idx_pr_webhook_delivery_queue`、`idx_pr_webhook_delivery_finished`、`idx_issue_participant_workbench_snooze_due` 满足 `indisvalid = true` 且 `indisready = true`。
 
-**禁止在生产环境直接执行 `migrate down` 降级。** `916`/`917` 在 `template_upgrade` 存在任何回执时会拒绝执行；`918` 的 down 会删除 AI 对话的延后时间、备注与提醒列；既有 `909` 置顶保护与 `907` 输入快照保护继续有效。不得删除数据或账本绕过保护，恢复旧版本必须按第四节验证完整协调备份恢复流程。
+**禁止在生产环境直接执行 `migrate down` 降级。** `920` 的 down 会删除 `pr_webhook_delivery` 队列表；`926` 的 down 会删除协作工作台的置顶、延后提醒与归档列；`925` 的 down 为 no-op 不回写开关；既有 `916`/`917` 模板升级保护、`918` AI 对话延后删列风险、`909` 置顶保护与 `907` 输入快照保护继续有效。不得删除数据或账本绕过保护，恢复旧版本必须按第四节验证完整协调备份恢复流程。
 
 发布时逐项比较基线、最终源码和构件内的完整文件名及 SHA-256；完整清单和实际隔离升级结果以随包验证记录为准。历史编号存在间隙和同数字前缀，不能只看最大编号。实际部署若使用定制 SQL、缺少基线迁移或存在额外账本记录，先在隔离数据库核对。条件跳过的迁移也可能已记入 `schema_migrations`，还需核对实际表、列以及索引的 `indisvalid`、`indisready`；不得手工补账本来跳过缺失对象。
 
@@ -51,7 +51,7 @@ v0.9.0 已采用人工协作模式，本次保留退役状态并通过迁移 `92
 
 ### 已有配置与更早版本的历史说明
 
-以下配置已在 v0.9.5 基线中存在，**不是 v0.9.6 的新增项**。从更早的版本升级时，应另行比较实际基线并验证，不把本表当作完整升级差异。
+以下配置已在 v0.9.6 基线中存在，**不是 v0.9.7 的新增项**（除标注 `v0.9.7 新增` 的条目外）。从更早的版本升级时，应另行比较实际基线并验证，不把本表当作完整升级差异。
 
 `MULTICA_DESKTOP_DOWNLOAD_URL` 是可选项。Web 不自带 `/download` 页面：未配置时，登录页、上手引导和首页不显示桌面端下载入口。历史迁移 745 会删除停用的 Cloud 等候名单字段 `cloud_waitlist_email`、`cloud_waitlist_reason`；尚未执行该迁移且仍需这些数据的旧部署，应先导出。完整 v0.9.0 部署不会在本次再次执行它。首次初始化管理员时，部署目录所在的 Linux 内核及文件系统必须支持独占原子重命名，见 7.5.3 节。
 
@@ -76,6 +76,7 @@ v0.9.0 已采用人工协作模式，本次保留退役状态并通过迁移 `92
 | `MULTICA_AI_ASSIST_ALLOW_LOCAL_MODELS` / `_ALLOW_EXTERNAL_MODELS` / `_ALLOWED_EXTERNAL_HOSTS`（v0.9.6 新增，可选） | 允许本地模型；禁止外部模型；外部主机白名单为空 | Desktop AI 服务中心的数据边界。工作空间设置只能进一步收紧，不能放宽；需要外部模型时同时设置允许开关与逗号分隔的主机白名单，修改后重建后端 |
 | `MULTICA_AI_ASSIST_{RECOMMEND,OPTIMIZE,DRAFT}_{FIRST_TOKEN,IDLE,TOTAL}_TIMEOUT`（v0.9.6 新增，可选） | 推荐 5s/8s/15s；优化 10s/15s/45s；草稿 15s/15s/45s | 服务端 AI 辅助流式预算，接受 `20s` 等 Go 时长或正整数秒；非法值回落默认 |
 | `MULTICA_FEATURE_DELIVERY_GATE_PROJECT` / `_GITHUB_REPOSITORY` / `_REQUIRED_CHECKS`（v0.9.6 新增，可选） | 空，门禁关闭 | 仅用于单个软件开发试点项目；三项须一起配置，所有 API 副本保持一致，并先在非生产项目验证。后端启动日志会报告已启用的门禁或被拒绝的取值 |
+| `FF_SQUAD_REVIEW_RETURN_SQUADS`（v0.9.7 新增，可选） | 空（仅 `security-remediation` 与试点项目回传） | 逗号分隔的内置小队模板键（`review-gate`、`docs`、`maintenance`、`release`），控制受限审查者结果回传原队长；`true`/`on`、未知/重复/非法值均不启用并在启动日志报告 |
 | 协作开关（数据库，非环境变量） | 新建协作任务开放，AI 执行关闭 | 迁移 925 在全新安装和升级时均确保开放新建协作任务；如需关闭可在升级后于平台管理后台修改，见 [8.3 节](#collaboration-gates) |
 
 `JWT_SECRET`、数据库账号密码、各集成加密密钥、公开 URL、端口及客户端身份文件均须保留。Web 和 Windows Desktop 应配套更新：新版 Desktop 的浏览器登录需要兼容 Web 返回一次性 `desktop_state`。先完成服务端/Web 升级与登录验收，再发布桌面更新。
@@ -84,7 +85,7 @@ v0.9.0 已采用人工协作模式，本次保留退役状态并通过迁移 `92
 
 ### 独立 CLI 与 daemon 的升级
 
-本次 fork 的发布目标是 `yangshangwei/multicaEnhanced`。当前 `multica update` 及桌面端缺少内置 CLI 时的公网下载仍指向上游 `multica-ai/multica`，不会因发布本 fork 的 GitHub Release 自动改为本次版本。内网不要用该公网自更新取得 V0.9.6。
+本次 fork 的发布目标是 `yangshangwei/multicaEnhanced`。当前 `multica update` 及桌面端缺少内置 CLI 时的公网下载仍指向上游 `multica-ai/multica`，不会因发布本 fork 的 GitHub Release 自动改为本次版本。内网不要用该公网自更新取得 V0.9.7。
 
 先完成服务端/Web、数据库和登录验收，再校验本次交付的对应平台 CLI 摘要，在维护窗口停止现有 daemon，备份原二进制并受控替换，随后沿用原账号、配置、身份和启动方式重启。运行 `multica version --output json`，核对版本、平台架构和源码提交。不要覆盖 `.multica` 配置目录或重新注册设备。自托管 daemon 默认关闭公网自动更新；保持该设置，需要明确禁止时在 daemon 的实际运行环境设置 `MULTICA_DAEMON_AUTO_UPDATE=false` 或沿用 `--no-auto-update`。
 
@@ -110,7 +111,7 @@ uname -m
 | 附件及资源 | `backend_uploads` 卷或实际对象存储、启用时的完整 `managed_resources` 卷、手工投放的 skill/MCP 目录及原权限 |
 | 部署配置 | `.env`、主 Compose、全部覆盖文件及顺序、命令记录、端口/公开地址、固定部署 UUID、`changelog` 目录 |
 | 密钥与身份 | `JWT_SECRET`、数据库和集成密钥、认证模式及限流配置、密钥托管引用；桌面 `desktop.json`、用户数据目录及设备身份，CLI/daemon 配置、身份和本地执行证据 |
-| 恢复材料 | 真正 v0.9.5 的原镜像及摘要、安装器、完整更新文件、原配置和同一备份点的校验清单；必要的私有初始化凭据文件须与数据库状态一致 |
+| 恢复材料 | 真正 v0.9.6 的原镜像及摘要、安装器、完整更新文件、原配置和同一备份点的校验清单；必要的私有初始化凭据文件须与数据库状态一致 |
 
 备份包含敏感数据，应放入访问受限的存储，不得加入公开发布附件、普通日志或测试报告。不要用 `source .env` 加载配置。关闭客户端后再备份其用户数据目录，保留已有草稿和偏好。使用 Web 的用户还应保留原站点的浏览器持久数据和必要草稿；服务端 dump 不包含浏览器本地状态。
 
@@ -119,9 +120,9 @@ uname -m
 假设当前部署目录是 `/opt/multica`：
 
 ```bash
-sha256sum -c multica-server-upgrade-v0.9.6-linux-amd64.tar.gz.sha256
+sha256sum -c multica-server-upgrade-v0.9.7-linux-amd64.tar.gz.sha256
 mkdir -p /opt/multica-upgrade
-tar -xzf multica-server-upgrade-v0.9.6-linux-amd64.tar.gz -C /opt/multica-upgrade --strip-components=1
+tar -xzf multica-server-upgrade-v0.9.7-linux-amd64.tar.gz -C /opt/multica-upgrade --strip-components=1
 
 cd /opt/multica-upgrade
 ./offline-upgrade.sh \
@@ -173,7 +174,7 @@ cd /opt/multica-upgrade
   --deployment-dir /opt/multica \
   --backend-image registry.intra.example.com/multica-backend \
   --web-image registry.intra.example.com/multica-web \
-  --image-tag v0.9.6 \
+  --image-tag v0.9.7 \
   --yes
 ```
 
@@ -190,7 +191,7 @@ curl -fsS http://127.0.0.1:8080/healthz
 
 确认镜像列表中的后端和前端标签是本次升级版本。如果后端端口不是 `8080`，使用现有 `.env` 中配置的端口。
 
-除标签外，还要按发布记录核对实际镜像 ID、`linux/amd64` 平台、应用版本及完整源码提交。保留升级前后的完整 `schema_migrations` 导出；完整 v0.9.5 应只增加 `915`～`919` 共 5 条迁移记录，旧 902 条记录与时间戳不变。核对真实表/列和索引状态（含 `idx_agent_task_queue_issue_latest_status`、`idx_template_upgrade_identity`、`idx_chat_session_snooze_due` 的 `indisvalid`/`indisready`），不能只看最大编号。
+除标签外，还要按发布记录核对实际镜像 ID、`linux/amd64` 平台、应用版本及完整源码提交。保留升级前后的完整 `schema_migrations` 导出；完整 v0.9.6 应只增加 `920`～`927` 共 8 条迁移记录，旧 907 条记录与时间戳不变。核对真实表/列、函数 `comment_subtree_has_delivery_report(uuid,uuid)` 和四个并发索引（`uq_pr_webhook_delivery_event`、`idx_pr_webhook_delivery_queue`、`idx_pr_webhook_delivery_finished`、`idx_issue_participant_workbench_snooze_due`）的 `indisvalid`/`indisready`，不能只看最大编号。
 
 使用原认证方式验证原账号、工作空间、任务、评论、附件、通知（含置顶、延后与关注分组）、协作、交接说明、个人任务提醒及 AI 对话；验证已有草稿和偏好。完成一次沿用原覆盖文件的普通 Compose 重启，确认版本、认证配置和数据仍保留。以上检查成功后才开放普通写入和桌面更新。
 
@@ -221,7 +222,7 @@ ls -lh /opt/multica/backups/
 
 保留旧镜像和旧 Compose 文件，不要立即删除。不能只改 `MULTICA_IMAGE_TAG` 就认定完成回滚，也不能凭“up 只加了一列”认定旧版本可以继续写入。
 
-**v0.9.6 新增的 `915`～`919` 不作为生产降级手段：** `916`/`917` 在 `template_upgrade` 存在回执时拒绝回滚，`918` 的 down 会删列并丢失 AI 对话延后与提醒数据；v0.9.5 已有的 `909` 置顶保护、`907` 输入快照与 `personal_work_inputs_create` 保护继续生效。不要直接执行 down、删除数据或清理迁移账本强行降级。
+**v0.9.7 新增的 `920`～`927` 不作为生产降级手段：** `920` 的 down 会删表并丢失 PR Webhook 队列，`926` 的 down 会删列并丢失协作工作台置顶、延后提醒与归档数据，`925` 的 down 为 no-op 不回写开关；既有 `916`/`917` 模板升级保护、`918` AI 对话延后删列风险、`909` 置顶保护、`907` 输入快照与 `personal_work_inputs_create` 保护继续生效。不要直接执行 down、删除数据或清理迁移账本强行降级。
 
 以下为早于 v0.9.0 的历史迁移保护，本次不会重新执行这些迁移。V0.6.5 新增的 568—570 down migration 会拒绝删除已有平台管理员初始化记录；567 的 down 仅恢复列默认值，不改写已保存的工作空间选择。此前 P1/I1 的 down migration 也会保护已使用的历史、进展、请求、通知、版本、规划时区和迭代安排。关闭功能开关不会清空这些数据。
 
@@ -229,13 +230,13 @@ ls -lh /opt/multica/backups/
 
 迁移 745 的 down 只重建两个空的等候名单字段，不恢复已删除的数据；需要原数据时从升级前的 `database.sql` 取回。
 
-生产环境优先向前修复。必须恢复 v0.9.5 时，按以下流程执行；任一步未通过都不能切换回旧版本：
+生产环境优先向前修复。必须恢复 v0.9.6 时，按以下流程执行；任一步未通过都不能切换回旧版本：
 
 1. 停止所有 API、副本、daemon 派发及其他写入方，保留当前失败现场和升级后的独立备份。盘点升级前备份点之后的写入，确认恢复会舍弃哪些任务、评论、文件及其他变更，并安排补录；不得把新快照或回执直接拼接进旧结构。
 2. 找到第二节所述的同一时间点完整备份，校验数据库、附件/资源、配置、密钥引用和旧镜像的摘要。缺少实际业务数据库或关联文件时，先补足恢复方案。
 3. 在与生产隔离、没有其他写入方的全新目标库和卷中恢复，先准备恢复所需的角色、扩展、表空间和空库。脚本生成的 `database.sql` 是普通 SQL dump，使用与原 PostgreSQL/扩展匹配的工具并让 SQL 错误立即终止；不能直接导入已经迁移的非空数据库作为“降级”。外部数据库遵循该实例已验证的完整恢复流程。
 4. 恢复同一备份点的配置、覆盖文件及顺序、附件/资源、变更说明、固定部署 UUID 和必要客户端配置。沿用原认证模式、`JWT_SECRET` 和密钥，密码部署不能靠开启设备登录恢复。初始化凭据文件应与恢复后的数据库状态一致；数据库恢复到初始化前时，妥善隔离升级后产生的文件，避免意图冲突。
-5. 用原始 v0.9.5 镜像在隔离环境启动，验证完整迁移账本（902 条）和旧对象、原账号登录、任务/评论/附件读取、通知与协作历史，以及普通重启。记录结果；“导入无报错”或 `/health` 成功不足以通过恢复验收。
+5. 用原始 v0.9.6 镜像在隔离环境启动，验证完整迁移账本（907 条）和旧对象、原账号登录、任务/评论/附件读取、通知与协作历史，以及普通重启。记录结果；“导入无报错”或 `/health` 成功不足以通过恢复验收。
 6. 全部验证通过后，在持续停写的维护窗口切换到已验证的恢复目标，使用同一套旧版本和匹配客户端重新验收，再开放写入。保留故障现场、备份和恢复证据，不删除生产卷作为清理手段。
 
 不要手工删表、删迁移记录或删数据卷绕过保护。并发索引迁移不能包在总事务中；失败后核对索引的 `indisvalid`、`indisready`，由同版本迁移工具按实际状态恢复，不要仅凭迁移记录或 `IF NOT EXISTS` 判断索引有效。
@@ -513,12 +514,12 @@ SQL
 - [ ] 本次交付说明写明：保持原认证模式，还是计划从设备模式迁移到密码模式。
 - [ ] 升级文档包含两组配置、限流选择、旧账号迁移、应用配置和验收步骤；首次开启后台时，按 7.5 节验证自动初始化、私有密码文件、首次改密和后台访问。
 - [ ] 使用 `scripts/build-offline-upgrade.sh` 或 `make offline-upgrade-bundle` 打包。脚本会把本文件复制为包内的 `README.md` 和 `操作文档.md`；解包确认两份均与源文档一致，包含认证迁移及“旧环境首次开启平台管理后台”完整步骤。
-- [ ] 管理配置使用目标部署已有或首次生成的固定 UUID；示例中没有开发机的真实 UUID、账号凭据或数据库密码。从 v0.9.5 普通升级仍保持原认证方式、后台开关和协作新建状态；更早版本的历史规则见下一项。
+- [ ] 管理配置使用目标部署已有或首次生成的固定 UUID；示例中没有开发机的真实 UUID、账号凭据或数据库密码。从 v0.9.6 普通升级仍保持原认证方式和后台开关；协作新建开关受迁移 `925` 影响，详见下一项。
 - [ ] 交付说明写明：升级执行迁移 `925_collaboration_creation_enable` 后“新建协作任务”默认开放、共享 AI 执行已永久移除；部署需要关闭新建时，在升级完成后按 8.3 节关闭，并把结果写入交付记录。
 - [ ] 升级包包含独立初始化脚本及其辅助文件，不包含 `admin-initial-password.txt` 或 `.admin-initial-password.*` 暂存文件；验证重复升级保留既有凭据。
 - [ ] 仅发布桌面安装包时，随交付说明附上本节或对应服务端升级手册，并明确桌面升级不会自行切换认证模式。
 - [ ] 记录切换前后 `/api/config`、实际登录验收和需要迁移的账号处理结果。迁移窗口使用本次部署确定的时间，不沿用过期示例。
-- [ ] `MULTICA_KNOWLEDGE_CONTEXT_ENABLED` 默认 `true`；保留部署已有的显式 `false`，记录实际容器配置，分别在隔离环境验收开/关。保留知识候选、来源与交付历史，不用 down migration 清除数据或冒充版本回退。v0.9.5 → v0.9.6 新增 `915`～`919`；`916`/`917` 在存在模板升级回执时 down 必须拒绝。按第四节验证完整备份恢复方案。
+- [ ] `MULTICA_KNOWLEDGE_CONTEXT_ENABLED` 默认 `true`；保留部署已有的显式 `false`，记录实际容器配置，分别在隔离环境验收开/关。保留知识候选、来源与交付历史，不用 down migration 清除数据或冒充版本回退。v0.9.6 → v0.9.7 新增 `920`～`927`（含 `924` 子评论交付报告保护函数与 4 个并发索引）；既有 `916`/`917`、`909`、`907` 保护继续生效。按第四节验证完整备份恢复方案。
 - [ ] 最终升级包中的 `README.md` 与 `操作文档.md` 均与本文件逐字节一致；记录两份指南、镜像、内置 CLI 及外层包的哈希。服务端完成迁移检查、健康与原认证登录验收后，再升级 daemon；更早的 daemon 接新 API 可能持续返回 `knowledge_context_changed`，应升级 daemon，不能反复重试同一输入绕过拒绝。
 
 ## 八、可选功能配置
@@ -555,7 +556,7 @@ P1 的项目概览和进展默认可用。V0.6.5 中，没有保存过设置的�
 
 迁移 `925_collaboration_creation_enable` 会确保新建协作任务在全新部署和版本升级后均为开放状态，同时保留共享 AI 执行的永久退役边界。需要关闭时，超级管理员在升级完成后进入 **设置 → 部署设置 → 协作** 填写原因并关闭；设备认证模式不提供平台管理后台，升级后默认开放新建。关闭创建不影响现有人工任务。
 
-以下是早于 v0.9.0、仍有旧共享执行的部署退役步骤。v0.9.5 → v0.9.6 的迁移 `915`～`919` 不重新执行退役，保留现有关闭状态；若仍有等待退出证明的历史运行，继续按原身份收尾。需要从更早版本升级时，在同一维护窗口完成以下步骤：
+以下是早于 v0.9.0、仍有旧共享执行的部署退役步骤。v0.9.6 → v0.9.7 的迁移 `920`～`927` 不重新执行退役，保留共享 AI 执行关闭状态；若仍有等待退出证明的历史运行，继续按原身份收尾。需要从更早版本升级时，在同一维护窗口完成以下步骤：
 
 1. 停止所有旧 API 和后台派发进程，确认没有其他旧版本写入同一数据库。
 2. 备份并盘点等待、准备、已领取、已许可、运行中及终止未知的旧协作运行和有效授权。
