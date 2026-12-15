@@ -640,6 +640,8 @@
     "assistTitleLimit": "AI 完善支持最多 500 字的标题，仍可直接创建任务。",
     "entry": "新建协作任务",
     "title": "新建协作任务",
+    "properties": "任务属性",
+    "sharing": "仅共享此任务和所选附件",
     "help": "在来源工作空间创建任务，并共享给已确认的账号。",
     "source": "来源工作空间",
     "chooseSource": "选择工作空间",

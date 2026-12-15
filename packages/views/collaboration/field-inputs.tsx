@@ -91,12 +91,34 @@ function CollaborationActorPropertyInput({ scope, issueId, sourceId, labelId, pi
 
 export interface CollaborationSourceSelection { projectId: string | null; parentIssueId: string | null; stage: number | null }
 
-export function CollaborationSourceInputs({ options, value, onChange, current, parentSearch, onParentSearch, parentsPending = false, parentsError, onRetryParents, stageError, disabled }: {
+interface SourceInputProps {
   options: CollaborationSourceOptions; value: CollaborationSourceSelection; onChange: (value: CollaborationSourceSelection) => void;
   current?: CollaborationSourceStructure; parentSearch: string; onParentSearch: (search: string) => void; disabled: boolean;
   parentsPending?: boolean; parentsError?: unknown; onRetryParents?: () => void;
   stageError?: string;
-}) {
+}
+
+export function CollaborationProjectSelect({ id, options, value, onChange, current }: Pick<SourceInputProps, "options" | "value" | "onChange" | "current"> & { id: string }) {
+  const { t } = useT("collaboration");
+  return <select id={id} value={value.projectId ?? ""} className={collaborationSelectClass} onChange={(event) => onChange({ ...value, projectId: event.target.value || null })}>
+    <option value="">{t(($) => $.fields.none)}</option>
+    {value.projectId && !options.projects.some((item) => item.id === value.projectId) && <option value={value.projectId}>{current?.project?.id === value.projectId ? current.project.name || value.projectId : value.projectId}</option>}
+    {options.projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+  </select>;
+}
+
+export function CollaborationSourceInputs(props: SourceInputProps) {
+  const { t } = useT("collaboration");
+  const id = useId();
+  return <fieldset disabled={props.disabled} className="min-w-0 space-y-4">
+    <div className="space-y-2"><label htmlFor={id} className="text-body">{t(($) => $.fields.project)}</label>
+      <CollaborationProjectSelect id={id} {...props} />
+    </div>
+    <CollaborationParentInputs {...props} />
+  </fieldset>;
+}
+
+export function CollaborationParentInputs({ options, value, onChange, current, parentSearch, onParentSearch, parentsPending = false, parentsError, onRetryParents, stageError, disabled }: SourceInputProps) {
   const { t } = useT("collaboration");
   const id = useId();
   const [parentOpen, setParentOpen] = useState(false);
@@ -114,13 +136,6 @@ export function CollaborationSourceInputs({ options, value, onChange, current, p
   };
   const parentsReady = !parentsPending && !parentsError;
   return <fieldset disabled={disabled} className="min-w-0 space-y-4">
-    <div className="space-y-2"><label htmlFor={`${id}-project`} className="text-body">{t(($) => $.fields.project)}</label>
-      <select id={`${id}-project`} value={value.projectId ?? ""} className={collaborationSelectClass} onChange={(event) => onChange({ ...value, projectId: event.target.value || null })}>
-        <option value="">{t(($) => $.fields.none)}</option>
-        {value.projectId && !options.projects.some((item) => item.id === value.projectId) && <option value={value.projectId}>{current?.project?.id === value.projectId ? current.project.name || value.projectId : value.projectId}</option>}
-        {options.projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-      </select>
-    </div>
     <div className="min-w-0 space-y-2"><p className="text-body">{t(($) => $.fields.parent)}</p>
       <PropertyPicker open={!disabled && parentOpen} onOpenChange={setParentOpen} searchable onSearchChange={onParentSearch}
         searchPlaceholder={t(($) => $.fields.findParent)} searchMaxLength={200} searchInputRef={searchInput} contentClassName={collaborationPickerContentClass} align="start" width="w-[min(24rem,calc(100vw-2rem))]"

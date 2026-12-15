@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, LoaderCircle, Search } from "lucide-react";
+import { ChevronDown, LoaderCircle, Search, UserRound } from "lucide-react";
 import {
   collaborationCreationRecipientOptions,
   collaborationRecipientOptions,
@@ -15,7 +15,6 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { ActorAvatar } from "@multica/ui/components/common/actor-avatar";
 import { useT } from "../i18n";
-import { PillButton } from "../common/pill-button";
 import { CollaborationQueryState } from "./query-state";
 import { PickerItem, PickerSection, PropertyPicker } from "../issues/components/pickers/property-picker";
 import { collaborationFocusWithinClass, collaborationPickerContentClass } from "./form-styles";
@@ -28,10 +27,8 @@ export interface CollaborationAccountPickerProps {
   onSelect: (account: CollaborationRecipientAccount | null) => void;
   label: string;
   disabled?: boolean;
-  /** Render the trigger as a toolbar pill. */
+  /** Show the creation dialog's recipient endpoint, with the ID in its title. */
   compact?: boolean;
-  /** Visible trigger text for a single selection; defaults to the account name. */
-  triggerLabel?: string;
   allowSelf?: boolean;
   selfName?: string;
   membersOnly?: boolean;
@@ -63,7 +60,6 @@ export function CollaborationAccountPicker({
   label,
   disabled = false,
   compact = false,
-  triggerLabel,
   allowSelf = false,
   selfName,
   membersOnly = false,
@@ -189,18 +185,24 @@ export function CollaborationAccountPicker({
   </div>;
 
   const accountIdText = display && (!multiple || selectedAccounts.length <= 1) ? t(($) => $.recipientPicker.accountId, { id: accountIdentity(display) }) : null;
-  const name = multiple && selectedAccounts.length > 1 ? t(($) => $.recipientPicker.selectedCount, { count: selectedAccounts.length }) : triggerLabel ?? displayName;
+  const name = multiple && selectedAccounts.length > 1 ? t(($) => $.recipientPicker.selectedCount, { count: selectedAccounts.length }) : displayName;
   const externalBadge = display?.external === true && <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-caption text-muted-foreground">{t(($) => $.recipientPicker.external)}</span>;
   // Compact controls keep the selected account ID in the native hover title.
   const triggerRender = compact
-    ? <PillButton aria-label={label} disabled={disabled} title={accountIdText ?? undefined} className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50" />
+    ? <button type="button" aria-label={label} disabled={disabled} title={accountIdText ?? undefined} className="flex min-h-11 w-full min-w-0 items-center gap-2 rounded-lg p-1 text-left hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 sm:gap-3 sm:p-2" />
     : <button type="button" aria-label={label} disabled={disabled} className="flex min-h-11 w-full min-w-0 items-center gap-2 rounded-md border border-input bg-background px-3 py-2 text-left text-body hover:bg-accent/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50" />;
   const trigger = compact
-    ? <span className="flex min-w-0 items-center gap-1.5 text-left">
-      {display && <ActorAvatar name={display.name} initials={initials(display.name)} avatarUrl={display.avatar_url} size="xs" />}
-      <span className="min-w-0 truncate">{name}</span>
-      {externalBadge}
-    </span>
+    ? <>
+      {selfSelected ? <span className="grid size-7 shrink-0 place-items-center rounded-full bg-accent text-accent-foreground sm:size-10"><UserRound aria-hidden className="size-4 sm:size-5" /></span>
+        : display && <ActorAvatar name={display.name} initials={initials(display.name)} avatarUrl={display.avatar_url} size="xl"
+        className="bg-accent text-accent-foreground ring-1 ring-ring/60 ring-offset-2 ring-offset-background max-sm:size-7! max-sm:text-label!" />}
+      <span className="min-w-0">
+        <span className="flex flex-wrap items-center gap-1 text-caption text-muted-foreground">{label}{externalBadge}</span>
+        <span className="flex min-w-0 items-center gap-1 text-body font-semibold sm:gap-2 sm:text-title-sm">
+          <span className="truncate">{selfSelected ? t(($) => $.recipientPicker.sections.self) : name}</span><ChevronDown aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+        </span>
+      </span>
+    </>
     : <span className="flex min-w-0 flex-1 items-center gap-2">
       {display && <ActorAvatar name={display.name} initials={initials(display.name)} avatarUrl={display.avatar_url} size="sm" />}
       <span className="min-w-0 flex-1"><span className="block truncate">{name}</span>

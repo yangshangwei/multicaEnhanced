@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode, type CSSProperties } from "react";
-import { ChevronRight, Maximize2, Minimize2, SlidersHorizontal, XIcon } from "lucide-react";
+import { Box, CalendarDays, ChevronDown, ChevronRight, Layers3, Maximize2, Minimize2, MonitorCheck, Send, ShieldCheck, SlidersHorizontal, Waypoints, XIcon } from "lucide-react";
 import { keepPreviousData, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { collaborationCreationOptions, collaborationDeliveryKey, collaborationDeliveryRevision, collaborationKeys,
   CollaborationCreationRejectedError,
@@ -19,10 +19,13 @@ import { useT } from "../i18n";
 import { CollaborationQueryState } from "./query-state";
 import { CollaborationAccountPicker } from "./account-picker";
 import { CollaborationAttachmentPicker } from "./attachment-picker";
-import { CollaborationIterationInput, CollaborationLabelInput, CollaborationPropertyInputs, CollaborationSourceInputs, collaborationSelectClass } from "./field-inputs";
+import { CollaborationIterationInput, CollaborationLabelInput, CollaborationPropertyInputs, CollaborationParentInputs, CollaborationProjectSelect, type CollaborationSourceSelection, collaborationSelectClass } from "./field-inputs";
 import { useCollaborationLabels } from "./labels";
 import { collaborationFocusWithinClass } from "./form-styles";
-import { PillButton } from "../common/pill-button";
+import { PriorityIcon } from "../issues/components/priority-icon";
+import { StatusIcon } from "../issues/components/status-icon";
+import { CollaborationCreationSignal } from "./creation-signal";
+import styles from "./creation-form.module.css";
 import { recoverFocus } from "./focus";
 import { CollaborationCreationDescriptionAssist } from "./creation-description-assist";
 
@@ -82,10 +85,14 @@ export function CollaborationCreationEntry({ scope, sourceWorkspaceId, initialIt
         });
         return false;
       }}
-      className={`group/collaboration-creation flex w-[calc(100vw-1.5rem)] max-w-[calc(100vw-1.5rem)] flex-col gap-0 overflow-hidden bg-background p-0 motion-reduce:animate-none ${size === "assist" ? "h-[min(600px,90dvh)]" : "h-[min(34rem,90dvh)]"} max-h-[90dvh] sm:max-w-2xl ${collaborationFocusWithinClass}`} closeLabel={t(($) => $.creation.close)}>
-      <DialogTitle className="sr-only">{t(($) => $.creation.title)}</DialogTitle>
+      className={`${styles.dialog} flex w-[calc(100vw-1.5rem)] max-w-[calc(100vw-1.5rem)] flex-col gap-0 overflow-hidden rounded-2xl bg-background p-0 motion-reduce:animate-none ${size === "assist" ? "h-[min(48rem,92dvh)]" : "h-[min(41rem,92dvh)]"} max-h-[92dvh] sm:max-w-[62.5rem] ${collaborationFocusWithinClass}`} closeLabel={t(($) => $.creation.close)}>
+      <header className="flex shrink-0 items-center gap-2.5 border-b px-4 py-2 sm:px-8 sm:py-4">
+        <Waypoints aria-hidden className={styles.symbol} />
+        <DialogTitle className="min-w-0 flex-1 text-title-sm font-semibold tracking-normal sm:text-title">{t(($) => $.creation.title)}</DialogTitle>
+        {headerActions}
+      </header>
       <DialogDescription className="sr-only">{t(($) => $.creation.help)}</DialogDescription>
-      {open && <CollaborationCreationPanel scope={scope} sourceWorkspaceId={sourceWorkspaceId} initialIteration={initialIteration} constrained headerActions={headerActions}
+      {open && <CollaborationCreationPanel scope={scope} sourceWorkspaceId={sourceWorkspaceId} initialIteration={initialIteration} constrained
         onNeedsSpace={() => { if (!explicitlySized.current) setSize((current) => current === "default" ? "assist" : current); }} onCancel={dismiss} onCreated={(issue) => {
         setOpen(false); navigation.push(accountPath({ view: "participating", issueId: issue.id }));
       }} />}
@@ -93,8 +100,8 @@ export function CollaborationCreationEntry({ scope, sourceWorkspaceId, initialIt
   </Dialog>;
 }
 
-export function CollaborationCreationPanel({ scope, sourceWorkspaceId, initialIteration, onCreated, constrained = false, onCancel, headerActions, onNeedsSpace }: {
-  scope: CollaborationScope; sourceWorkspaceId?: string; initialIteration?: CollaborationInitialIteration; onCreated: (issue: CollaborationIssue) => void; constrained?: boolean; onCancel?: () => void; headerActions?: ReactNode; onNeedsSpace?: () => void;
+export function CollaborationCreationPanel({ scope, sourceWorkspaceId, initialIteration, onCreated, constrained = false, onCancel, onNeedsSpace }: {
+  scope: CollaborationScope; sourceWorkspaceId?: string; initialIteration?: CollaborationInitialIteration; onCreated: (issue: CollaborationIssue) => void; constrained?: boolean; onCancel?: () => void; onNeedsSpace?: () => void;
 }) {
   const { t } = useT("collaboration");
   const client = useQueryClient();
@@ -136,31 +143,42 @@ export function CollaborationCreationPanel({ scope, sourceWorkspaceId, initialIt
       {sources.data.sources.length === 0 && <p className="text-body text-muted-foreground">{t(($) => $.creation.noSources)}</p>}
     </>}
   </>;
-  const availableSource = !draftError && sources.data?.sources.some((source) => source.id === sourceId);
-  return <div className={`min-w-0 ${constrained ? "flex min-h-0 flex-1 flex-col" : "space-y-5"} ${collaborationFocusWithinClass}`}>
-    {!constrained && notices}
-    <div className={constrained ? "flex shrink-0 items-start gap-2 px-5 pb-3 pt-3" : undefined}>
-      <div className={constrained ? "flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-1.5 text-caption max-sm:min-h-11 pointer-coarse:min-h-11" : "space-y-2"}>
-        {sources.data && <>
-          <label htmlFor={selectId} data-required={!constrained ? "true" : undefined} className={constrained ? "sr-only" : "block text-body font-medium"}>{t(($) => $.creation.source)}</label>
-          <select ref={sourceSelect} required data-creation-source-empty={!sourceId ? "" : undefined} id={selectId} value={sourceId} disabled={sourceLocked} onChange={(event) => { if (!sourceLocked) setSelection(event.target.value); }}
-            className={`min-w-0 rounded-md bg-background text-body focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${constrained ? "min-h-8 min-w-32 max-w-full flex-1 basis-32 py-1 pr-1 text-caption sm:max-w-64 pointer-coarse:min-h-11" : "min-h-11 w-full border border-input px-3"}`}>
-            <option value="">{t(($) => $.creation.chooseSource)}</option>{sources.data.sources.map((source) => <option key={source.id} value={source.id}>{source.name}</option>)}
-          </select>
-        </>}
-        {constrained && <span className="flex min-w-0 items-center gap-1.5 font-medium"><ChevronRight aria-hidden className="size-3 shrink-0 text-faint-foreground" /><span>{t(($) => $.creation.title)}</span></span>}
+  const currentSource = sources.data?.sources.find((source) => source.id === sourceId);
+  const availableSource = !draftError && currentSource;
+  return <div className={`${styles.panel} ${collaborationFocusWithinClass}`}>
+    {sources.data && <div className={styles.route}>
+      <div className={styles.source}>
+        <span className={styles.workspace}><Layers3 aria-hidden className="size-4 sm:size-6" /></span>
+        <div className="min-w-0">
+          <label htmlFor={selectId} className="block truncate text-caption text-muted-foreground">{t(($) => $.creation.source)}</label>
+          <span aria-hidden className="flex items-center gap-1 text-body font-semibold sm:gap-2 sm:text-title-sm">
+            <span className="truncate">{currentSource?.name ?? t(($) => $.creation.chooseSource)}</span>
+            <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+          </span>
+        </div>
+        <select ref={sourceSelect} required data-creation-source-empty={!sourceId ? "" : undefined} id={selectId}
+          title={currentSource?.name ?? t(($) => $.creation.chooseSource)} value={sourceId} disabled={sourceLocked}
+          onChange={(event) => { if (!sourceLocked) setSelection(event.target.value); }}
+          className="absolute inset-0 size-full cursor-pointer opacity-0 disabled:cursor-not-allowed">
+          <option value="">{t(($) => $.creation.chooseSource)}</option>
+          {sources.data.sources.map((source) => <option key={source.id} value={source.id}>{source.name}</option>)}
+        </select>
       </div>
-      {headerActions}
-    </div>
+      {availableSource && <CollaborationCreationSignal />}
+    </div>}
     {availableSource ? <SelectedCreationSource key={`${scope.apiScope}:${scope.userId}:${sourceId}`} scope={scope} sourceId={sourceId} initialIteration={initialIteration} onCreated={onCreated}
-      constrained={constrained} onCancel={onCancel} onNeedsSpace={onNeedsSpace} notices={constrained ? notices : null} />
-      : constrained && <CreationContents constrained actions={onCancel && <CancelCreation onCancel={onCancel} />}>{notices}</CreationContents>}
+      constrained={constrained} onCancel={onCancel} onNeedsSpace={onNeedsSpace} notices={notices} />
+      : <CreationContents constrained={constrained} actions={onCancel && <CancelCreation onCancel={onCancel} />}>
+          {notices}
+          {!draftError && sources.data?.creation_enabled && sources.data.sources.length > 0 &&
+            <p className="text-body text-muted-foreground">{t(($) => $.creation.help)}</p>}
+        </CreationContents>}
   </div>;
 }
 
-function CreationContents({ constrained, children, properties, actions }: { constrained: boolean; children: ReactNode; properties?: ReactNode; actions?: ReactNode }) {
+function CreationContents({ constrained, children, properties, actions, advanced }: { constrained: boolean; children: ReactNode; properties?: ReactNode; actions?: ReactNode; advanced?: ReactNode }) {
   return <>
-    <div data-collaboration-creation-body className={`min-w-0 ${constrained ? "flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto [&>*]:shrink-0 overscroll-contain scroll-py-1 px-5 pb-4 pt-1 [&_:is(input,textarea,select,button,summary)]:scroll-my-1" : "space-y-4"}`}
+    <div data-collaboration-creation-body className={`${styles.body} ${constrained ? "overflow-y-auto overscroll-contain scroll-py-1 [&_:is(input,textarea,select,button,summary)]:scroll-my-1" : ""}`}
       onFocusCapture={constrained ? (event) => {
         const body = event.currentTarget;
         const target = event.target;
@@ -170,15 +188,31 @@ function CreationContents({ constrained, children, properties, actions }: { cons
         const focused = target.getBoundingClientRect();
         if (body.clientHeight <= 0 || visible.height <= 0 || focused.height <= 0) return;
         if (focused.top < visible.top + 4 || focused.bottom > visible.bottom - 4) target.scrollIntoView({ block: "nearest" });
-      } : undefined}>{children}</div>
-    {properties && <div data-collaboration-creation-properties className={`flex min-w-0 flex-wrap items-center gap-1.5 [&_:is(button,select)]:max-sm:min-h-11 [&_:is(button,select)]:pointer-coarse:min-h-11 ${constrained ? "shrink-0 px-5 py-2" : ""}`}>{properties}</div>}
-    {actions && <div data-collaboration-creation-actions className={`flex flex-wrap items-center justify-between gap-2 ${constrained ? "shrink-0 border-t px-5 py-3" : ""}`}>{actions}</div>}
+      } : undefined}>
+      <div className={styles.columns}>
+        <div className={styles.editor}>{children}</div>
+        {properties && <aside data-collaboration-creation-properties className={styles.properties}>{properties}</aside>}
+      </div>
+      {advanced}
+    </div>
+    {actions && <footer data-collaboration-creation-actions className={styles.footer}>{actions}</footer>}
   </>;
+}
+
+function CreationProperty({ id, label, icon, date, children }: {
+  id: string; label: string; icon: ReactNode; date?: boolean; children: ReactNode;
+}) {
+  return <div className={styles.row}>
+    <label htmlFor={id}>{label}</label>
+    <span aria-hidden>{icon}</span>
+    {children}
+    {!date && <ChevronDown aria-hidden className="pointer-events-none size-3.5 text-muted-foreground" />}
+  </div>;
 }
 
 function CancelCreation({ onCancel }: { onCancel: () => void }) {
   const { t } = useT("collaboration");
-  return <Button type="button" variant="outline" className="pointer-coarse:min-h-11" onClick={onCancel}>{t(($) => $.creation.cancel)}</Button>;
+  return <Button type="button" variant="outline" className="min-h-10 px-5 pointer-coarse:min-h-11" onClick={onCancel}>{t(($) => $.creation.cancel)}</Button>;
 }
 
 function SelectedCreationSource({ scope, sourceId, initialIteration, onCreated, constrained, onCancel, notices, onNeedsSpace }: {
@@ -205,22 +239,23 @@ function SelectedCreationSource({ scope, sourceId, initialIteration, onCreated, 
   const loaded = isCollaborationDenied(query.error) ? undefined : query.data ?? retained;
   const options = loaded?.stage_policy_observation?.state === "known" && loaded.stage_policy_observation.project_id !== projectId
     ? { ...loaded, stage_policy_observation: undefined } : loaded;
+  const fields = loaded?.fields;
   const prefillChecked = useRef<string | null>(null);
   useEffect(() => {
-    if (!initialIteration || initialIteration.sourceWorkspaceId !== sourceId || !options?.fields || prefillChecked.current === draft.form.draftId) return;
+    if (!initialIteration || initialIteration.sourceWorkspaceId !== sourceId || !fields || prefillChecked.current === draft.form.draftId) return;
     prefillChecked.current = draft.form.draftId;
     // Only an untouched new draft accepts entry defaults; stored intent wins.
     let saved: ReturnType<typeof readCollaborationDeliveryRecords>;
     try { saved = readCollaborationDeliveryRecords({ ...scope, context: { kind: "creation", sourceWorkspaceId: sourceId } }); } catch { return; }
-    const period = options.fields.source_options.iterations.find(item => item.id === initialIteration.id);
+    const period = fields.source_options.iterations.find(item => item.id === initialIteration.id);
     if (saved.length || draft.form.title || draft.form.content || draft.form.initialFields || draft.error || !period || period.revision !== initialIteration.revision) return;
     draft.update({ initialFields: { current_iteration_id: initialIteration.id, expected_iteration_revision: initialIteration.revision } });
-  }, [initialIteration, sourceId, options, draft, scope]);
-  if (!options?.source) return <div className={constrained ? "flex min-h-0 flex-1 flex-col" : undefined}>
+  }, [initialIteration, sourceId, fields, draft, scope]);
+  if (!options?.source) return <>
     <CreationContents constrained={constrained} actions={onCancel && <CancelCreation onCancel={onCancel} />}>{notices}
       {query.isPending && !options ? <p role="status">{t(($) => $.page.loading)}</p> : <CollaborationQueryState error={query.error} retry={() => void query.refetch()} />}
     </CreationContents>
-  </div>;
+  </>;
   return <CreationForm scope={scope} options={options} draft={draft} initialIteration={initialIteration?.sourceWorkspaceId === sourceId ? initialIteration : undefined} onCreated={onCreated} parentSearch={parentSearch} onParentSearch={setParentSearch}
     optionsPending={parentSearch.trim() !== parentQuery || query.isFetching || query.isPlaceholderData} optionsError={query.error} onRetryOptions={() => void query.refetch()}
     sourceAccessCurrent={() => !isCollaborationDenied(client.getQueryState(queryOptions.queryKey)?.error)}
@@ -278,6 +313,11 @@ function CreationForm({ scope, options, draft, initialIteration, onCreated, pare
   const initial = form.initialFields ?? {};
   const fields = options.fields;
   const updateFields = (value: Partial<CollaborationCreationFields>) => draft.update({ initialFields: { ...initial, ...value } });
+  const status = initial.status ?? fields?.default_status ?? "todo";
+  const sourceInputs = {
+    value: { projectId: initial.project_id ?? null, parentIssueId: initial.parent_issue_id ?? null, stage: initial.stage ?? null },
+    onChange: (value: CollaborationSourceSelection) => updateFields({ project_id: value.projectId, parent_issue_id: value.parentIssueId, stage: value.stage }),
+  };
   const updateProperty = (propertyId: string, value: IssuePropertyValue | undefined) => {
     const next = { ...initial.properties };
     if (value === undefined) delete next[propertyId]; else next[propertyId] = value;
@@ -300,7 +340,6 @@ function CreationForm({ scope, options, draft, initialIteration, onCreated, pare
   const initialSection = useRef<HTMLElement>(null);
   const [fieldsOpen, setFieldsOpen] = useState(false);
   useEffect(() => { if (!initialValid) setFieldsOpen(true); }, [initialValid, fields]);
-  // Opening from the bottom bar must reveal the section inside the scroll body.
   useEffect(() => { if (fieldsOpen) initialSection.current?.scrollIntoView?.({ block: "nearest" }); }, [fieldsOpen]);
   const configuredCount = [
     initial.status && initial.status !== fields?.default_status,
@@ -311,117 +350,132 @@ function CreationForm({ scope, options, draft, initialIteration, onCreated, pare
   const submitHint = draft.uploads.length > 0 && !uploading ? t(($) => $.creation.uploadRecoveryHint)
     : editable && initialValid && !form.title.trim() ? t(($) => $.creation.titleRequired) : null;
   const canSubmit = editable && catalogCurrent && form.title.trim() !== "" && initialValid;
-  return <form className={`min-w-0 ${constrained ? "flex min-h-0 flex-1 flex-col" : "space-y-5"}`}
+  const quickProperties = fields && <>
+    <h3 className="text-body-lg font-semibold max-md:sr-only">{t(($) => $.creation.properties)}</h3>
+    <fieldset disabled={!editable} className={styles.rows}>
+      <CreationProperty id={`${id}-status`} label={t(($) => $.detail.status)}
+        icon={<StatusIcon status={status} category={fields.statuses.find((item) => item.key === status)?.category} />}>
+        <select id={`${id}-status`} value={initial.status ?? fields.default_status} disabled={!catalogCurrent} className={collaborationSelectClass} onChange={(event) => updateFields({ status: event.target.value })}>
+          {initial.status && !fields.statuses.some((item) => item.key === initial.status) && <option value={initial.status}>{t(($) => $.fields.unavailableSelection, { value: initial.status })}</option>}
+          {fields.statuses.map((status) => <option key={status.key} value={status.key}>{labels.status(status.key) === status.key ? status.name : labels.status(status.key)}</option>)}
+        </select>
+      </CreationProperty>
+      <CreationProperty id={`${id}-priority`} label={t(($) => $.workflow.priority)}
+        icon={<PriorityIcon priority={initial.priority ?? "none"} className="size-4" />}>
+        <select id={`${id}-priority`} value={initial.priority ?? "none"} className={collaborationSelectClass} onChange={(event) => updateFields({ priority: event.target.value as CollaborationCreationFields["priority"] })}>
+          {(["none", "low", "medium", "high", "urgent"] as const).map((value) => <option key={value} value={value}>{t(($) => $.priorities[value])}</option>)}
+        </select>
+      </CreationProperty>
+      <CreationProperty id={`${id}-project`} label={t(($) => $.fields.project)} icon={<Box className={styles.project} />}>
+        <CollaborationProjectSelect {...sourceInputs} id={`${id}-project`} options={fields.source_options} />
+      </CreationProperty>
+      <CreationProperty id={`${id}-due`} label={t(($) => $.workflow.dueDate)} icon={<CalendarDays className="size-4" />} date>
+        <Input id={`${id}-due`} type="date" value={initial.due_date ?? ""} onChange={(event) => updateFields({ due_date: event.target.value || null })} className="pointer-coarse:min-h-11" />
+      </CreationProperty>
+    </fieldset>
+    <button type="button" aria-expanded={fieldsOpen} aria-controls={`${id}-initial`} onClick={() => setFieldsOpen((open) => !open)} className={styles.advanced}>
+      <SlidersHorizontal aria-hidden className="size-4 shrink-0" /><span>{t(($) => $.fields.initial)}</span>
+      {configuredCount > 0 && <span className="text-caption text-muted-foreground">{t(($) => $.fields.configured, { count: configuredCount })}</span>}
+      <ChevronRight aria-hidden className="ml-auto size-4 shrink-0" />
+    </button>
+    <p className="mt-auto flex items-center gap-2 text-caption text-muted-foreground"><ShieldCheck aria-hidden className="size-4 shrink-0" />{t(($) => $.creation.sharing)}</p>
+  </>;
+
+  const advanced = fields && <section ref={initialSection} id={`${id}-initial`} aria-label={t(($) => $.fields.initial)} hidden={!fieldsOpen} className="min-w-0 border-t p-5 sm:p-8">
+    <fieldset disabled={!editable} className="min-w-0 space-y-5">
+      <div className="space-y-2"><label htmlFor={`${id}-start`} className="text-body">{t(($) => $.workflow.startDate)}</label><Input id={`${id}-start`} type="date" value={initial.start_date ?? ""} onChange={(event) => updateFields({ start_date: event.target.value || null })} className="pointer-coarse:min-h-11" /></div>
+      <CollaborationLabelInput labels={fields.labels} selectedIds={initial.label_ids ?? []} onChange={(label_ids) => updateFields({ label_ids })} disabled={!editable} />
+      <CollaborationPropertyInputs scope={scope} sourceId={sourceId} definitions={fields.properties} values={properties} disabled={!editable}
+        onChange={updateProperty} />
+      {Object.keys(properties).filter((propertyId) => !fields.properties.some((definition) => definition.id === propertyId)).map((propertyId) => <div key={propertyId} className="flex min-w-0 flex-wrap items-center gap-2">
+        <p className="text-caption [overflow-wrap:anywhere]">{t(($) => $.fields.unavailableSelection, { value: propertyId })}</p>
+        <Button type="button" variant="outline" className="pointer-coarse:min-h-11" disabled={!editable} onClick={() => updateProperty(propertyId, undefined)}>{t(($) => $.fields.clear)}</Button>
+      </div>)}
+      <CollaborationParentInputs {...sourceInputs} options={fields.source_options} parentSearch={parentSearch} onParentSearch={onParentSearch}
+        parentsPending={optionsPending} parentsError={optionsError} onRetryParents={onRetryOptions} stageError={stageError} disabled={!editable} />
+      {initial.parent_issue_id && !initial.project_id && <p className="text-caption text-muted-foreground">{t(($) => $.fields.parentProjectHint)}</p>}
+      <CollaborationIterationInput options={fields.source_options} selectedId={initial.current_iteration_id ?? null} disabled={!editable || optionsPending} allowClearWhenDisabled
+        onChange={(iterationId) => updateFields({ current_iteration_id: iterationId, expected_iteration_revision: fields.source_options.iterations.find((period) => period.id === iterationId)?.revision })} />
+      {iterationChanged && <div className="space-y-2"><p role="status" className="text-caption">{t(($) => $.fields.changed)}</p><Button type="button" variant="outline" className="h-auto min-h-8 max-w-full whitespace-normal py-1.5 pointer-coarse:min-h-11" disabled={!editable || optionsPending}
+        onClick={() => updateFields({ expected_iteration_revision: fields.source_options.iterations.find((period) => period.id === initial.current_iteration_id)?.revision })}>{t(($) => $.fields.useCurrentVersion)}</Button></div>}
+    </fieldset>
+  </section>;
+
+  const actions = <>
+    {!draft.error && <p className="flex items-center gap-2 text-caption text-muted-foreground">
+      <MonitorCheck aria-hidden className={styles.symbol} />{t(($) => $.creation.saved)}
+    </p>}
+    <div className="ml-auto flex min-w-0 items-center justify-end gap-2 max-sm:w-full">{onCancel && <CancelCreation onCancel={onCancel} />}
+      <Button type="submit" disabled={!canSubmit} aria-describedby={submitHint ? `${id}-submit-hint` : undefined}
+        aria-busy={create.isPending || undefined} className={styles.submit}>
+        <Send aria-hidden className="size-4" />{t(($) => $.creation.submit)}
+      </Button>
+    </div>
+  </>;
+
+  return <form className="contents"
     onKeyDownCapture={(event) => { if (event.key === "Enter" && isImeComposing(event)) event.preventDefault(); }}
     onSubmit={(event) => {
     if (event.target !== event.currentTarget) return;
     event.preventDefault(); if (!canSubmit) return;
     create.mutate({ value: prepareCollaborationCreation(form, crypto.randomUUID()), recovery: false });
   }}>
-    <CollaborationAttachmentPicker scope={scope} form={form} update={draft.update} uploads={draft.uploads}
+    <CollaborationAttachmentPicker compact scope={scope} form={form} update={draft.update} uploads={draft.uploads}
       disabled={create.isPending || draft.creations.length > 0 || Boolean(draft.error) || !options.creation_enabled} onBusyChange={setUploading}
-      renderComposer={({ trigger, details }) => <CreationContents constrained={constrained} properties={<>
-        <CollaborationAccountPicker scope={scope} context={context} selected={form.recipient} allowSelf compact selfName={t(($) => $.creation.self)} label={t(($) => $.creation.recipient)} disabled={!editable}
-          triggerLabel={form.recipient ? t(($) => $.creation.assignedTo, { name: form.recipient.name }) : t(($) => $.creation.assignedSelf)}
-          onSelect={(account) => draft.update({ recipient: account ? { ...account, external: account.external === true } : null, recipientQuery: "" })} />
-        {/* Keep field-summary growth from adding a fixed-toolbar row. */}
-        <div className="flex min-w-0 max-w-full basis-80 grow items-center gap-1.5">
-          {fields && <PillButton aria-expanded={fieldsOpen} aria-controls={`${id}-initial`} onClick={() => setFieldsOpen((open) => !open)}
-            className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-accent aria-expanded:text-accent-foreground">
-            <SlidersHorizontal aria-hidden className="size-3.5 shrink-0" /><span className="truncate">{t(($) => $.fields.initial)}</span>
-            {configuredCount > 0 && <span className="shrink-0 text-muted-foreground">{t(($) => $.fields.configured, { count: configuredCount })}</span>}
-          </PillButton>}
+      renderComposer={({ trigger, details }) => <>
+        <div className={styles.recipient}>
+          <CollaborationAccountPicker scope={scope} context={context} selected={form.recipient} allowSelf compact
+            selfName={t(($) => $.creation.self)} label={t(($) => $.creation.recipient)} disabled={!editable}
+            onSelect={(account) => draft.update({ recipient: account ? { ...account, external: account.external === true } : null, recipientQuery: "" })} />
+          <p className="sr-only" role="status">{form.recipient ? t(($) => $.creation.assignedTo, { name: form.recipient.name }) : t(($) => $.creation.assignedSelf)}</p>
         </div>
-      </>} actions={<>
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 max-sm:w-full">
-          {trigger}
-          <p className="text-caption text-muted-foreground">{t(($) => $.creation.saved)}</p>
-        </div>
-        <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5 max-sm:w-full">{onCancel && <CancelCreation onCancel={onCancel} />}
-          <Button type="submit" disabled={!canSubmit} aria-describedby={submitHint ? `${id}-submit-hint` : undefined}
-            aria-busy={create.isPending || undefined} className="max-w-full whitespace-normal text-caption pointer-coarse:min-h-11">{t(($) => $.creation.submit)}</Button>
-        </div>
-      </>}>
-    {notices}
-        {fields && initialIteration && initial.current_iteration_id !== initialIteration.id && <div className="space-y-2">
-          <p className="text-caption text-muted-foreground">{t(($) => $.creation.iterationDraftKept, { name: initialIteration.name })}</p>
-          <Button type="button" variant="outline" disabled={!editable || optionsPending || !fields.source_options.iterations.some(item => item.id === initialIteration.id)}
-            onClick={() => updateFields({ current_iteration_id: initialIteration.id, expected_iteration_revision: fields.source_options.iterations.find(item => item.id === initialIteration.id)?.revision })}>
-            {t(($) => $.creation.applyIteration)}</Button>
-        </div>}
-    {Boolean(optionsError) && <CollaborationQueryState error={optionsError} retry={onRetryOptions} />}
-    <div className="space-y-1">
-      {/* The hint sits at the far end so it reads as a status, not as part of the label. */}
-      <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-caption text-muted-foreground">
-        <span className="flex items-baseline gap-0.5">
-          <label htmlFor={`${id}-title`}>{t(($) => $.creation.titleLabel)}</label>
-          <span aria-hidden className="text-destructive">*</span>
-        </span>
-        {submitHint && <p id={`${id}-submit-hint`}>{submitHint}</p>}
-      </div>
-      <Input ref={titleInput} data-creation-title id={`${id}-title`} value={form.title} maxLength={1000} disabled={!editable} onChange={(event) => draft.update({ title: event.target.value })} required aria-describedby={submitHint ? `${id}-submit-hint` : undefined} placeholder={t(($) => $.creation.titlePlaceholder)} className="min-h-11 rounded-none border-0 border-b border-transparent bg-transparent px-0 text-title-lg font-semibold shadow-none placeholder:text-body placeholder:font-normal focus-visible:border-ring focus-visible:ring-0 md:text-title-lg dark:bg-transparent" />
-    </div>
-    {/* The description owns the spare height of the dialog body at every size. */}
-    <div className={constrained ? "flex grow basis-auto flex-col gap-1 [&>*]:shrink-0" : "space-y-1"}><label htmlFor={`${id}-description`} className="block text-caption text-muted-foreground">{t(($) => $.creation.description)}</label>
-      <Textarea ref={descriptionInput} id={`${id}-description`} value={form.content} maxLength={1_000_000} disabled={!editable} onChange={(event) => draft.update({ content: event.target.value })} placeholder={t(($) => $.creation.descriptionPlaceholder)} className={`min-h-16 ${constrained ? "grow basis-auto" : ""} -mx-2 w-[calc(100%+1rem)] resize-none rounded-md border-0 bg-transparent px-2 text-body shadow-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring dark:bg-transparent`} />
-      <CollaborationCreationDescriptionAssist key={form.draftId} textareaRef={descriptionInput} sourceId={sourceId} value={form.content} title={form.title}
-        uploading={uploading || draft.uploads.length > 0} submitting={create.isPending || draft.creations.length > 0}
-        isBlocked={assistBlocked} isCurrent={assistCurrent} onChange={(content) => draft.update({ content })} onNeedsSpace={onNeedsSpace} />
-    </div>
-    <div className="min-w-0 space-y-1 text-caption text-muted-foreground [overflow-wrap:anywhere]">
-      <p role="status">{form.recipient ? t(($) => $.creation.assignedTo, { name: form.recipient.name }) : t(($) => $.creation.assignedSelf)}</p>
-    </div>
-    {details}
-    {fields && <section ref={initialSection} id={`${id}-initial`} aria-label={t(($) => $.fields.initial)} hidden={!fieldsOpen} className="min-w-0">
-      <fieldset disabled={!editable} className="min-w-0 space-y-5">
-        <div className="grid min-w-0 gap-4 sm:grid-cols-2">
-          <div className="space-y-2"><label htmlFor={`${id}-status`} className="text-body">{t(($) => $.detail.status)}</label>
-            <select id={`${id}-status`} value={initial.status ?? fields.default_status} disabled={!catalogCurrent} className={collaborationSelectClass} onChange={(event) => updateFields({ status: event.target.value })}>
-              {initial.status && !fields.statuses.some((item) => item.key === initial.status) && <option value={initial.status}>{t(($) => $.fields.unavailableSelection, { value: initial.status })}</option>}
-              {fields.statuses.map((status) => <option key={status.key} value={status.key}>{labels.status(status.key) === status.key ? status.name : labels.status(status.key)}</option>)}
-            </select>
+        <CreationContents constrained={constrained} properties={quickProperties} advanced={advanced} actions={actions}>
+          {notices}
+          {fields && initialIteration && initial.current_iteration_id !== initialIteration.id && <div className="space-y-2">
+            <p className="text-caption text-muted-foreground">{t(($) => $.creation.iterationDraftKept, { name: initialIteration.name })}</p>
+            <Button type="button" variant="outline" disabled={!editable || optionsPending || !fields.source_options.iterations.some(item => item.id === initialIteration.id)}
+              onClick={() => updateFields({ current_iteration_id: initialIteration.id, expected_iteration_revision: fields.source_options.iterations.find(item => item.id === initialIteration.id)?.revision })}>
+              {t(($) => $.creation.applyIteration)}</Button>
+          </div>}
+          {Boolean(optionsError) && <CollaborationQueryState error={optionsError} retry={onRetryOptions} />}
+          <div className="space-y-1">
+            {/* The hint sits at the far end so it reads as a status, not as part of the label. */}
+            <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-caption text-muted-foreground">
+              <span className="flex items-baseline gap-0.5">
+                <label htmlFor={`${id}-title`}>{t(($) => $.creation.titleLabel)}</label>
+                <span aria-hidden className="text-destructive">*</span>
+              </span>
+              {submitHint && <p id={`${id}-submit-hint`}>{submitHint}</p>}
+            </div>
+            <Input ref={titleInput} data-creation-title id={`${id}-title`} value={form.title} maxLength={1000} disabled={!editable} onChange={(event) => draft.update({ title: event.target.value })} required aria-describedby={submitHint ? `${id}-submit-hint` : undefined} placeholder={t(($) => $.creation.titlePlaceholder)} className="min-h-11 rounded-none border-0 border-b border-transparent bg-transparent px-0 text-title-lg font-semibold shadow-none placeholder:text-body placeholder:font-normal focus-visible:border-ring focus-visible:ring-0 md:text-display-sm dark:bg-transparent" />
           </div>
-          <div className="space-y-2"><label htmlFor={`${id}-priority`} className="text-body">{t(($) => $.workflow.priority)}</label>
-            <select id={`${id}-priority`} value={initial.priority ?? "none"} className={collaborationSelectClass} onChange={(event) => updateFields({ priority: event.target.value as CollaborationCreationFields["priority"] })}>
-              {(["none", "low", "medium", "high", "urgent"] as const).map((value) => <option key={value} value={value}>{t(($) => $.priorities[value])}</option>)}
-            </select>
+          <div className="flex grow flex-col gap-1 [&>*]:shrink-0">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <label htmlFor={`${id}-description`} className="block text-caption text-muted-foreground">{t(($) => $.creation.description)}</label>
+              <CollaborationCreationDescriptionAssist key={form.draftId} textareaRef={descriptionInput} sourceId={sourceId} value={form.content} title={form.title}
+              uploading={uploading || draft.uploads.length > 0} submitting={create.isPending || draft.creations.length > 0}
+              isBlocked={assistBlocked} isCurrent={assistCurrent} onChange={(content) => draft.update({ content })} onNeedsSpace={onNeedsSpace} />
+            </div>
+            <Textarea ref={descriptionInput} id={`${id}-description`} value={form.content} maxLength={1_000_000} disabled={!editable} onChange={(event) => draft.update({ content: event.target.value })} placeholder={t(($) => $.creation.descriptionPlaceholder)} className={`min-h-16 ${constrained ? "grow basis-auto" : ""} w-full resize-none rounded-md border-0 bg-transparent px-0 text-body shadow-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring dark:bg-transparent`} />
           </div>
-          <div className="space-y-2"><label htmlFor={`${id}-start`} className="text-body">{t(($) => $.workflow.startDate)}</label><Input id={`${id}-start`} type="date" value={initial.start_date ?? ""} onChange={(event) => updateFields({ start_date: event.target.value || null })} className="pointer-coarse:min-h-11" /></div>
-          <div className="space-y-2"><label htmlFor={`${id}-due`} className="text-body">{t(($) => $.workflow.dueDate)}</label><Input id={`${id}-due`} type="date" value={initial.due_date ?? ""} onChange={(event) => updateFields({ due_date: event.target.value || null })} className="pointer-coarse:min-h-11" /></div>
-        </div>
-        <CollaborationLabelInput labels={fields.labels} selectedIds={initial.label_ids ?? []} onChange={(label_ids) => updateFields({ label_ids })} disabled={!editable} />
-        <CollaborationPropertyInputs scope={scope} sourceId={sourceId} definitions={fields.properties} values={properties} disabled={!editable}
-          onChange={updateProperty} />
-        {Object.keys(properties).filter((propertyId) => !fields.properties.some((definition) => definition.id === propertyId)).map((propertyId) => <div key={propertyId} className="flex min-w-0 flex-wrap items-center gap-2">
-          <p className="text-caption [overflow-wrap:anywhere]">{t(($) => $.fields.unavailableSelection, { value: propertyId })}</p>
-          <Button type="button" variant="outline" className="pointer-coarse:min-h-11" disabled={!editable} onClick={() => updateProperty(propertyId, undefined)}>{t(($) => $.fields.clear)}</Button>
-        </div>)}
-        <CollaborationSourceInputs options={fields.source_options} value={{ projectId: initial.project_id ?? null, parentIssueId: initial.parent_issue_id ?? null, stage: initial.stage ?? null }}
-          onChange={(value) => updateFields({ project_id: value.projectId, parent_issue_id: value.parentIssueId, stage: value.stage })} parentSearch={parentSearch} onParentSearch={onParentSearch}
-          parentsPending={optionsPending} parentsError={optionsError} onRetryParents={onRetryOptions} stageError={stageError} disabled={!editable} />
-        {initial.parent_issue_id && !initial.project_id && <p className="text-caption text-muted-foreground">{t(($) => $.fields.parentProjectHint)}</p>}
-        <CollaborationIterationInput options={fields.source_options} selectedId={initial.current_iteration_id ?? null} disabled={!editable || optionsPending} allowClearWhenDisabled
-          onChange={(iterationId) => updateFields({ current_iteration_id: iterationId, expected_iteration_revision: fields.source_options.iterations.find((period) => period.id === iterationId)?.revision })} />
-        {iterationChanged && <div className="space-y-2"><p role="status" className="text-caption">{t(($) => $.fields.changed)}</p><Button type="button" variant="outline" className="h-auto min-h-8 max-w-full whitespace-normal py-1.5 pointer-coarse:min-h-11" disabled={!editable || optionsPending}
-          onClick={() => updateFields({ expected_iteration_revision: fields.source_options.iterations.find((period) => period.id === initial.current_iteration_id)?.revision })}>{t(($) => $.fields.useCurrentVersion)}</Button></div>}
-      </fieldset>
-    </section>}
-    {invalidSelection && <div className="space-y-2"><p role="alert" className="text-body">{t(($) => $.fields.invalidSelection)}</p>
-      {!fields && <Button type="button" variant="outline" className="pointer-coarse:min-h-11" disabled={!editable} onClick={() => draft.update({ initialFields: {} })}>{t(($) => $.fields.clearInitial)}</Button>}</div>}
-    {Boolean(draft.error) && <p role="alert">{t(($) => $.workflow.storageError)}</p>}
-    {(create.isPending || Boolean(create.error) || draft.creations.length > 0) && <div className="space-y-5">
-    {create.error instanceof CollaborationCreationRejectedError && <div ref={feedback} role="status" className="space-y-2 text-body text-muted-foreground">
-      <p>{t(($) => $.creation.rejected)}</p><p>{labels.creationRejection(create.error.code)}</p>
-    </div>}
-    {create.error && !(create.error instanceof CollaborationCreationRejectedError) && <div ref={pendingRequest ? undefined : feedback}>
-      <p role="alert" className="text-body text-muted-foreground">{t(($) => $.creation.error)}</p>
-    </div>}
-    {create.isPending && <p role="status">{t(($) => $.creation.submitting)}</p>}
-    {draft.creations.map((value) => <div key={value.requestId} className="space-y-3"><p role="status" className="text-body text-muted-foreground">{t(($) => $.creation.unknown)}</p>
-      <div ref={value.requestId === pendingRequest?.requestId ? feedback : undefined} className="flex flex-wrap gap-2"><Button type="button" variant="outline" className="pointer-coarse:min-h-11" disabled={create.isPending} onClick={() => create.mutate({ value, recovery: true })}>{t(($) => $.creation.recover)}</Button>
-        <Button type="button" variant="outline" className="pointer-coarse:min-h-11" disabled={create.isPending || !options.creation_enabled} onClick={() => create.mutate({ value, recovery: false })}>{t(($) => $.creation.retry)}</Button></div>
-    </div>)}
-    </div>}
-    </CreationContents>} />
+          <div className={styles.attachments}>{details}{trigger}</div>
+          {invalidSelection && <div className="space-y-2"><p role="alert" className="text-body">{t(($) => $.fields.invalidSelection)}</p>
+            {!fields && <Button type="button" variant="outline" className="pointer-coarse:min-h-11" disabled={!editable} onClick={() => draft.update({ initialFields: {} })}>{t(($) => $.fields.clearInitial)}</Button>}</div>}
+          {Boolean(draft.error) && <p role="alert">{t(($) => $.workflow.storageError)}</p>}
+          {(create.isPending || Boolean(create.error) || draft.creations.length > 0) && <div className="space-y-5">
+          {create.error instanceof CollaborationCreationRejectedError && <div ref={feedback} role="status" className="space-y-2 text-body text-muted-foreground">
+            <p>{t(($) => $.creation.rejected)}</p><p>{labels.creationRejection(create.error.code)}</p>
+          </div>}
+          {create.error && !(create.error instanceof CollaborationCreationRejectedError) && <div ref={pendingRequest ? undefined : feedback}>
+            <p role="alert" className="text-body text-muted-foreground">{t(($) => $.creation.error)}</p>
+          </div>}
+          {create.isPending && <p role="status">{t(($) => $.creation.submitting)}</p>}
+          {draft.creations.map((value) => <div key={value.requestId} className="space-y-3"><p role="status" className="text-body text-muted-foreground">{t(($) => $.creation.unknown)}</p>
+            <div ref={value.requestId === pendingRequest?.requestId ? feedback : undefined} className="flex flex-wrap gap-2"><Button type="button" variant="outline" className="pointer-coarse:min-h-11" disabled={create.isPending} onClick={() => create.mutate({ value, recovery: true })}>{t(($) => $.creation.recover)}</Button>
+              <Button type="button" variant="outline" className="pointer-coarse:min-h-11" disabled={create.isPending || !options.creation_enabled} onClick={() => create.mutate({ value, recovery: false })}>{t(($) => $.creation.retry)}</Button></div>
+          </div>)}
+          </div>}
+        </CreationContents>
+      </>} />
   </form>;
 }

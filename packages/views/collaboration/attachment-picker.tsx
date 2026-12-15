@@ -20,11 +20,12 @@ export function CollaborationAttachmentFailure({ error }: { error: unknown }) {
   return <p role="alert" className="text-body text-muted-foreground">{message}</p>;
 }
 
-export function CollaborationAttachmentPicker({ scope, form, update, uploads, disabled = false, onBusyChange, onChange, renderComposer, triggerLabel }: {
+export function CollaborationAttachmentPicker({ scope, form, update, uploads, disabled = false, onBusyChange, onChange, renderComposer, triggerLabel, compact = false }: {
   scope: CollaborationScope; form: CollaborationDeliveryForm;
   update: (fields: Partial<Pick<CollaborationDeliveryForm, "selectedAttachmentIds">>) => void;
   uploads: CollaborationUploadDraft[]; disabled?: boolean; onBusyChange?: (busy: boolean) => void; onChange?: () => void;
   triggerLabel?: string;
+  compact?: boolean;
   renderComposer?: (parts: { trigger: ReactNode; details: ReactNode; hasActivity: boolean }) => ReactNode;
 }) {
   const { t } = useT("collaboration");
@@ -85,6 +86,7 @@ export function CollaborationAttachmentPicker({ scope, form, update, uploads, di
     onChange={(event) => { const files = Array.from(event.target.files ?? []); event.target.value = ""; if (files.length) upload.mutate({ files }); }} />;
   const trigger = <>
     <Button ref={triggerButton} type="button" size="sm" variant="ghost" aria-disabled={addDisabled} aria-busy={upload.isPending || undefined}
+      title={compact ? t(($) => $.attachments.multipleHint) : undefined} aria-describedby={compact ? `${inputId}-help` : undefined}
       className="shrink-0 max-sm:min-h-11 pointer-coarse:min-h-11 aria-disabled:opacity-50 aria-disabled:cursor-not-allowed"
       onClick={() => { if (!addDisabled) input.current?.click(); }}>
       <Paperclip aria-hidden className="size-4" />{triggerLabel ?? t(($) => $.attachments.add)}
@@ -93,10 +95,12 @@ export function CollaborationAttachmentPicker({ scope, form, update, uploads, di
   </>;
   const emptyComposer = Boolean(renderComposer) && form.selectedAttachmentIds.length === 0 && uploads.length === 0
     && !query.data?.attachments.length && !query.isFetching && !query.error && !submissionBlocked && !upload.error && !remove.error;
-  const details = <fieldset className={emptyComposer ? "min-w-0" : "min-w-0 space-y-3"}>
-    <legend className={emptyComposer ? "sr-only" : "mb-2 text-body font-medium"}>{t(($) => $.attachments.title)}</legend>
-    <p className="text-caption text-muted-foreground">{t(($) => $.attachments.help)}</p>
-    <p className="text-caption text-muted-foreground">{t(($) => $.attachments.multipleHint)}</p>
+  const details = <fieldset className={compact && emptyComposer ? "sr-only" : emptyComposer ? "min-w-0" : "min-w-0 space-y-3"}>
+    <legend className={emptyComposer || compact ? "sr-only" : "mb-2 text-body font-medium"}>{t(($) => $.attachments.title)}</legend>
+    <div id={`${inputId}-help`} className={compact ? "sr-only" : "text-caption text-muted-foreground"}>
+      <p>{t(($) => $.attachments.help)}</p>
+      <p>{t(($) => $.attachments.multipleHint)}</p>
+    </div>
     {!renderComposer && <>
       <label htmlFor={inputId} className="block text-caption font-medium">{t(($) => $.attachments.add)}</label>
       {fileInput}

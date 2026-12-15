@@ -1,0 +1,21 @@
+declare const styles: {
+  readonly dialog: string;
+  readonly symbol: string;
+  readonly project: string;
+  readonly panel: string;
+  readonly route: string;
+  readonly source: string;
+  readonly workspace: string;
+  readonly recipient: string;
+  readonly body: string;
+  readonly columns: string;
+  readonly editor: string;
+  readonly attachments: string;
+  readonly properties: string;
+  readonly rows: string;
+  readonly row: string;
+  readonly advanced: string;
+  readonly footer: string;
+  readonly submit: string;
+};
+export default styles;

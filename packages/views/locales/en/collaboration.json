@@ -648,6 +648,8 @@
     "assistTitleLimit": "AI assistance supports titles up to 500 characters. You can still create this issue.",
     "entry": "New collaboration issue",
     "title": "New collaboration issue",
+    "properties": "Issue properties",
+    "sharing": "Only this issue and selected files are shared",
     "help": "Create an issue in a source workspace and share it with a confirmed account.",
     "source": "Source workspace",
     "chooseSource": "Choose a workspace",

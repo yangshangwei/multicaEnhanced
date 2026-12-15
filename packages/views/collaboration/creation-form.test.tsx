@@ -705,21 +705,26 @@ for (const constrained of [true, false]) it(`reveals clipped body focus without 
 });
 
 
-it("summarizes retained non-default fields on the collapsed toolbar toggle", async () => {
+it("keeps common properties editable and restores the draft without opening advanced settings", async () => {
   vi.stubGlobal("fetch", withHumanDeliveryContract(vi.fn(async (input: string) => new URL(input).searchParams.has("source_workspace_id") ? json(parentOptions()) : json(options))));
   const user = userEvent.setup();
   let view = mount(vi.fn(), source, "en", true);
   await screen.findByLabelText("Title");
-  await user.click(screen.getByText("Advanced settings"));
+  expect(screen.getByLabelText("Status")).toBeVisible();
+  expect(screen.getByLabelText("Project")).toBeVisible();
+  expect(screen.getByLabelText("Priority")).toBeVisible();
+  expect(screen.getByLabelText("Due date")).toBeVisible();
+  expect(screen.getByLabelText("Start date")).not.toBeVisible();
   await user.selectOptions(screen.getByLabelText("Priority"), "high");
   await user.type(screen.getByLabelText("Due date"), "2026-12-01");
   view.unmount();
   view = mount(vi.fn(), source, "en", true);
   const summary = await screen.findByText("2 fields set");
   expect(summary.closest("button")).toHaveAttribute("aria-expanded", "false");
-  expect(screen.getByLabelText("Priority")).not.toBeVisible();
+  expect(screen.getByLabelText("Priority")).toBeVisible();
   expect(summary).toBeVisible();
   await user.click(summary);
+  expect(screen.getByLabelText("Start date")).toBeVisible();
   expect(screen.getByLabelText("Priority")).toHaveValue("high");
   expect(screen.getByLabelText("Due date")).toHaveValue("2026-12-01");
   await user.selectOptions(screen.getByLabelText("Priority"), "none");
