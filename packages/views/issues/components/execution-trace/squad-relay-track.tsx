@@ -109,7 +109,7 @@ function RoleCard({
       disabled={!clickable}
       onClick={clickable ? onSelect : undefined}
       className={cn(
-        "flex min-w-[92px] flex-1 flex-col gap-1 rounded-lg border px-2 py-1.5 text-left transition-colors",
+        "grid min-w-0 grid-cols-[auto_minmax(0,1fr)_fit-content(40%)] items-center gap-1.5 rounded-lg border px-2 py-1.5 text-left transition-colors @[384px]/trace:flex @[384px]/trace:flex-col @[384px]/trace:items-stretch @[384px]/trace:gap-1",
         ROLE_CARD_TONE[role.status],
         clickable && "cursor-pointer hover:border-foreground/30",
         !clickable && "cursor-default",
@@ -120,12 +120,12 @@ function RoleCard({
         <ActorAvatar actorType="agent" actorId={role.agentId} size="xs" />
         <RoleStatusGlyph status={role.status} />
       </div>
-      <div className="truncate text-micro font-semibold text-foreground">
+      <div className="text-micro font-semibold text-foreground">
         {role.roleLabel}
       </div>
       <div
         className={cn(
-          "truncate text-micro leading-tight",
+          "text-micro leading-tight",
           role.status === "active"
             ? "font-medium text-info"
             : role.status === "returned"
@@ -147,7 +147,7 @@ function RoleCard({
   return (
     <Tooltip>
       <TooltipTrigger render={card} />
-      <TooltipContent side="bottom" className="max-w-[220px]">
+      <TooltipContent side="bottom" className="max-w-[220px] wrap-anywhere">
         <div className="font-medium">{role.name}</div>
         {role.roleDescription ? (
           <div className="mt-0.5 text-micro opacity-85">{role.roleDescription}</div>
@@ -175,7 +175,7 @@ export function SquadRelayTrack({
   return (
     <div className="rounded-xl border border-border bg-card p-3 shadow-2xs">
       {/* Squad header */}
-      <div className="flex items-start justify-between gap-2">
+      <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <SquadAvatar
             name={squad.name}
@@ -186,7 +186,7 @@ export function SquadRelayTrack({
           />
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="truncate text-caption font-semibold text-foreground">
+              <span className="text-caption font-semibold text-foreground">
                 {squad.name}
               </span>
               {relay.isCustomOrder && (
@@ -195,7 +195,7 @@ export function SquadRelayTrack({
                 </span>
               )}
             </div>
-            <div className="mt-0.5 truncate text-micro text-muted-foreground">
+            <div className="mt-0.5 text-micro text-muted-foreground">
               {t(($) => $.execution_trace.lead_orchestrated, {
                 lead: relay.leaderName,
                 count: relay.turns.length,
@@ -203,15 +203,15 @@ export function SquadRelayTrack({
             </div>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           {runtimeLabel && (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-success/30 bg-success/10 px-2 py-0.5 text-micro font-medium text-success">
+            <span className="inline-flex min-w-0 items-center gap-1 rounded-lg border border-success/30 bg-success/10 px-2 py-0.5 text-micro font-medium text-success">
               {runtime?.runtime_mode === "cloud" ? (
-                <Cloud className="size-3" />
+                <Cloud className="size-3 shrink-0" />
               ) : (
-                <Laptop className="size-3" />
+                <Laptop className="size-3 shrink-0" />
               )}
-              <span className="max-w-[96px] truncate">{runtimeLabel}</span>
+              <span>{runtimeLabel}</span>
             </span>
           )}
           {onOpenTopology && (
@@ -229,9 +229,9 @@ export function SquadRelayTrack({
         </div>
       </div>
 
-      {/* Role relay strip — scrolls horizontally on narrow sidebars without squishing */}
+      {/* The trace container excludes the sidebar's 16px gutter on each side. */}
       {roles.length > 0 && (
-        <div className="mt-2.5 flex gap-1.5 overflow-x-auto pb-1">
+        <div className="mt-2.5 grid grid-cols-1 gap-1.5 @[384px]/trace:grid-cols-3 @[639px]/trace:grid-cols-5">
           {roles.map((role) => (
             <RoleCard
               key={role.agentId}
@@ -251,7 +251,7 @@ export function SquadRelayTrack({
       {reworkLoop && fromRole && toRole && (
         <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-micro text-warning-foreground">
           <Undo2 className="size-3.5 shrink-0" />
-          <span className="min-w-0 truncate font-medium">
+          <span className="min-w-0 font-medium">
             {t(($) => $.execution_trace.rework_return_banner, {
               from: fromRole.roleLabel,
               to: toRole.roleLabel,

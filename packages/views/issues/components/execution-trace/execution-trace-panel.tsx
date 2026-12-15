@@ -106,7 +106,7 @@ function StepItemRow({
   return (
     <div
       className={cn(
-        "flex items-center justify-between gap-2 rounded-md border px-2 py-1 text-micro",
+        "flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-md border px-2 py-1 text-micro",
         item.status === "running"
           ? "border-info/40 bg-info/10 text-foreground"
           : item.status === "error"
@@ -114,7 +114,7 @@ function StepItemRow({
             : "border-border/70 bg-muted/35 text-muted-foreground",
       )}
     >
-      <div className="flex min-w-0 items-center gap-1.5">
+      <div className="flex min-w-0 flex-[1_1_10rem] items-center gap-1.5">
         {item.status === "running" ? (
           <span className="size-1.5 shrink-0 rounded-full bg-info animate-pulse" />
         ) : item.status === "error" ? (
@@ -122,9 +122,9 @@ function StepItemRow({
         ) : (
           <Check className="size-3 shrink-0 text-success" />
         )}
-        <span className="min-w-0 truncate font-mono text-micro">{item.label}</span>
+        <span className="min-w-0 whitespace-pre-wrap font-mono text-micro">{item.label}</span>
       </div>
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className="ml-auto flex shrink-0 items-center gap-1.5">
         {item.durationMs !== undefined && item.durationMs > 0 && (
           <span className="font-mono text-micro tabular-nums opacity-75">
             {formatCompactDuration(item.durationMs)}
@@ -199,7 +199,7 @@ function StageCard({
         disabled={!hasDetail}
         onClick={() => setManualOpen(!expanded)}
         className={cn(
-          "flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left",
+          "flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2.5 py-2 text-left",
           hasDetail ? "cursor-pointer" : "cursor-default",
         )}
       >
@@ -221,7 +221,7 @@ function StageCard({
           )}
           <span
             className={cn(
-              "truncate text-caption font-medium",
+              "text-caption font-medium",
               stage.status === "active"
                 ? "text-info"
                 : stage.status === "pending"
@@ -233,19 +233,19 @@ function StageCard({
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5 text-micro text-muted-foreground">
+        <div className="ml-auto flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground">
           {metaParts.length > 0 && (
-            <span className="hidden truncate sm:inline">{metaParts.join(" · ")}</span>
+            <span>{metaParts.join(" · ")}</span>
           )}
           {stage.durationMs > 0 && (
-            <span className="font-mono tabular-nums">
+            <span className="shrink-0 font-mono tabular-nums">
               {formatCompactDuration(stage.durationMs)}
             </span>
           )}
           {hasDetail && (
             <ChevronRight
               className={cn(
-                "size-3 transition-transform",
+                "size-3 shrink-0 transition-transform",
                 expanded && "rotate-90",
               )}
             />
@@ -327,14 +327,14 @@ function FocusedRunMicroSteps({
 
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center justify-between text-micro text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-micro text-muted-foreground">
         <span>
           {t(($) => $.execution_trace.folded_raw_events, {
             count: traceModel.totalRawSteps,
           })}
         </span>
         {traceModel.currentAction.label && (
-          <span className="max-w-[55%] truncate font-mono text-micro text-info">
+          <span className="whitespace-pre-wrap font-mono text-micro text-info">
             {traceModel.currentAction.label}
           </span>
         )}
@@ -480,7 +480,7 @@ function SquadTurnRow({
             <div className="flex flex-wrap items-center gap-1.5">
               <span
                 className={cn(
-                  "truncate text-caption font-semibold",
+                  "text-caption font-semibold",
                   isFocused ? "text-info" : "text-foreground",
                 )}
               >
@@ -509,7 +509,7 @@ function SquadTurnRow({
               )}
             </div>
             {(terminalReason || turn.summaryText) && !isFocused && (
-              <div className="mt-0.5 truncate text-micro text-muted-foreground">
+              <div className="mt-0.5 text-micro text-muted-foreground">
                 {terminalReason ?? turn.summaryText}
               </div>
             )}
@@ -572,13 +572,13 @@ function SquadTurnRow({
                 <>
                   <span>·</span>
                   <span className="inline-flex items-center gap-0.5 font-mono">
-                    <GitBranch className="size-3" />
+                    <GitBranch className="size-3 shrink-0" />
                     {turn.task.branch_name}
                   </span>
                 </>
               )}
             </div>
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {commentId && onJumpToComment && (
                 <button
                   type="button"
@@ -675,15 +675,15 @@ function SquadTimeBreakdown({
       </div>
       <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-micro text-muted-foreground">
         {relay.roleTimeSlices.map((slice) => (
-          <span key={slice.id} className="inline-flex items-center gap-1">
+          <span key={slice.id} className="inline-flex min-w-0 items-center gap-1">
             <span
               className={cn(
-                "size-2 rounded-[2px]",
+                "size-2 shrink-0 rounded-[2px]",
                 ROLE_SLICE_BG[slice.colorIndex % ROLE_SLICE_BG.length],
               )}
             />
-            <span className="max-w-[90px] truncate">{slice.label}</span>
-            <span className="font-mono tabular-nums opacity-80">
+            <span>{slice.label}</span>
+            <span className="shrink-0 font-mono tabular-nums opacity-80">
               {formatCompactDuration(slice.durationMs)}
             </span>
           </span>
@@ -846,7 +846,7 @@ export function ExecutionTracePanel({
         : null;
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="@container/trace flex min-w-0 flex-col gap-3 wrap-anywhere">
       {/* Mode 1: AI Squad relay + nested active member steps */}
       {squadRelay ? (
         <>
@@ -882,7 +882,7 @@ export function ExecutionTracePanel({
                       })}
                     </span>
                     {skipped.reason && (
-                      <div className="mt-0.5 truncate text-micro opacity-85">
+                      <div className="mt-0.5 text-micro opacity-85">
                         {skipped.reason}
                       </div>
                     )}
@@ -922,7 +922,7 @@ export function ExecutionTracePanel({
             {upcomingRoles.length > 0 && (
               <div className="flex items-center gap-1.5 rounded-lg border border-dashed border-border/80 bg-muted/20 px-2.5 py-1.5 text-micro text-muted-foreground">
                 <CircleDashed className="size-3 shrink-0" />
-                <span className="truncate">
+                <span>
                   {t(($) => $.execution_trace.upcoming_handoff, {
                     roles: upcomingRoles.map((r) => r.roleLabel).join(" → "),
                   })}
@@ -942,17 +942,17 @@ export function ExecutionTracePanel({
           {/* Compact 3-node topology strip */}
           <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-border bg-card px-2.5 py-2 text-micro">
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-              <span className="max-w-[110px] truncate rounded-md border border-border bg-muted/50 px-1.5 py-0.5 text-muted-foreground">
+              <span className="rounded-md border border-border bg-muted/50 px-1.5 py-0.5 text-muted-foreground">
                 {triggerText}
               </span>
               <ArrowRight className="size-3 shrink-0 text-faint-foreground" />
               <span className="inline-flex min-w-0 items-center gap-1 rounded-md border border-info/35 bg-info/10 px-1.5 py-0.5 font-medium text-info">
                 <ActorAvatar actorType="agent" actorId={focusTask.agent_id} size="xs" />
-                <span className="max-w-[120px] truncate">
+                <span>
                   {focusAgent?.name ?? t(($) => $.execution_trace.agent_fallback)}
                 </span>
                 {focusAgent?.model && (
-                  <span className="hidden opacity-75 sm:inline">· {focusAgent.model}</span>
+                  <span className="opacity-75">· {focusAgent.model}</span>
                 )}
               </span>
               {(runtimeLabel || focusTask.branch_name) && (
@@ -964,7 +964,7 @@ export function ExecutionTracePanel({
                     ) : (
                       <Laptop className="size-3 shrink-0" />
                     )}
-                    <span className="max-w-[110px] truncate">
+                    <span>
                       {runtimeLabel ?? focusTask.branch_name}
                     </span>
                   </span>
@@ -994,7 +994,7 @@ export function ExecutionTracePanel({
 
           {focusTerminalReason && (
             <div className="flex items-center justify-between gap-2 rounded-lg border border-destructive/35 bg-destructive/5 px-2.5 py-1.5 text-micro text-destructive">
-              <span className="min-w-0 truncate">{focusTerminalReason}</span>
+              <span className="min-w-0">{focusTerminalReason}</span>
               {focusCanRetry && (
                 <button
                   type="button"
@@ -1069,11 +1069,11 @@ export function ExecutionTracePanel({
             {focusTask.branch_name && (
               <span className="inline-flex items-center gap-1">
                 <GitBranch className="size-3 shrink-0" />
-                <span className="truncate">{focusTask.branch_name}</span>
+                <span>{focusTask.branch_name}</span>
               </span>
             )}
             {focusTask.relative_work_dir && (
-              <span className="truncate opacity-80">
+              <span className="opacity-80">
                 {focusTask.relative_work_dir}
               </span>
             )}

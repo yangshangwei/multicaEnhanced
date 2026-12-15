@@ -495,6 +495,10 @@
       "hint_close": "关闭"
     },
     "sidebar_tooltip": "切换右侧边栏",
+    "sidebar_widen": "加宽",
+    "sidebar_restore": "还原",
+    "sidebar_reset": "复位",
+    "sidebar_resize": "调整右侧栏宽度，双击恢复默认宽度",
     "actions_tooltip": "任务操作",
     "find": {
       "placeholder": "在任务中查找...",

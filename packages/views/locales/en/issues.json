@@ -503,6 +503,10 @@
       "hint_close": "close"
     },
     "sidebar_tooltip": "Toggle right sidebar",
+    "sidebar_widen": "Widen",
+    "sidebar_restore": "Restore",
+    "sidebar_reset": "Reset width",
+    "sidebar_resize": "Resize right sidebar. Double-click to reset width.",
     "actions_tooltip": "Issue actions",
     "find": {
       "placeholder": "Find in issue...",

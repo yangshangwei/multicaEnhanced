@@ -27,7 +27,10 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
   CircleCheck,
+  GripVertical,
   Milestone,
   MoreHorizontal,
   PanelRight,
@@ -159,6 +162,7 @@ import { ProgressRing } from "./progress-ring";
 import { matchesPinyin } from "../../editor/extensions/pinyin-match";
 import { useT } from "../../i18n";
 import { useIssueDetailScrollRestore } from "../hooks/use-issue-detail-scroll-restore";
+import { DEFAULT_SIDEBAR_WIDTH, useIssueSidebarWidth } from "../hooks/use-issue-sidebar-width";
 import { useInPageFind } from "../hooks/use-in-page-find";
 import { useStickyComposer } from "../hooks/use-sticky-composer";
 import { FindBar } from "./find-bar";
@@ -2485,6 +2489,15 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
   const activeSidebarTab: "trace" | "properties" = showTraceTab
     ? (sidebarTabChoice ?? (liveExecutionTrace.hasActiveTask ? "trace" : "properties"))
     : "properties";
+  const sidebarWidth = useIssueSidebarWidth({
+    layoutId, tab: activeSidebarTab, panelRef: sidebarRef,
+    open: desktopSidebarOpen, defaultLayout, onLayoutChanged,
+  });
+  const widthLabel = sidebarWidth.action === "widen"
+    ? t(($) => $.detail.sidebar_widen)
+    : sidebarWidth.action === "restore"
+      ? t(($) => $.detail.sidebar_restore)
+      : t(($) => $.detail.sidebar_reset);
 
   const revealSidebarTrace = useCallback(() => {
     window.requestAnimationFrame(() => {
@@ -2613,20 +2626,37 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
   const descriptionServer = api.getBaseUrl();
   const descriptionDraftKey = issueDescriptionDraftKey(descriptionServer, user?.id ?? "", wsId, issue.id);
 
+  const widthButton = !isMobile && (
+    <Button
+      variant="outline"
+      size="sm"
+      className="shrink-0 gap-1 px-2 text-caption"
+      aria-label={widthLabel}
+      title={widthLabel}
+      onClick={sidebarWidth.toggleWidth}
+    >
+      {sidebarWidth.action === "widen" ? <ChevronsLeft /> : <ChevronsRight />}
+      <span className="hidden @min-[340px]:inline">{widthLabel}</span>
+    </Button>
+  );
+
   const propertiesSidebarBody = (
     <div className="space-y-5">
       {/* Properties */}
       <div>
-        <button
-          type="button"
-          className={`flex w-full items-center gap-1 rounded-md px-2 py-1 text-caption font-medium transition-colors mb-2 hover:bg-accent/70 ${propertiesOpen ? "" : "text-muted-foreground hover:text-foreground"}`}
-          onClick={() => setPropertiesOpen(!propertiesOpen)}
-          aria-expanded={propertiesOpen}
-          aria-controls={`${disclosureId}-properties`}
-        >
-          {t(($) => $.detail.section_properties)}
-          <ChevronRight className={`!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-transform ${propertiesOpen ? "rotate-90" : ""}`} />
-        </button>
+        <div className="@container mb-2 flex items-center gap-2">
+          <button
+            type="button"
+            className={`flex w-full items-center gap-1 rounded-md px-2 py-1 text-caption font-medium transition-colors hover:bg-accent/70 ${propertiesOpen ? "" : "text-muted-foreground hover:text-foreground"}`}
+            onClick={() => setPropertiesOpen(!propertiesOpen)}
+            aria-expanded={propertiesOpen}
+            aria-controls={`${disclosureId}-properties`}
+          >
+            {t(($) => $.detail.section_properties)}
+            <ChevronRight className={`!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-transform ${propertiesOpen ? "rotate-90" : ""}`} />
+          </button>
+          {!showTraceTab && widthButton}
+        </div>
         {propertiesOpen && <div id={`${disclosureId}-properties`} className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 pl-2">
           {/* Core props — always rendered. */}
           <PropRow label={t(($) => $.detail.prop_status)}>
@@ -2964,46 +2994,49 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
 
   const sidebarContent = showTraceTab ? (
     <div className="space-y-3">
-      <div
-        role="tablist"
-        aria-label={t(($) => $.execution_trace.sidebar_tabs_aria)}
-        className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-muted/45 p-0.5"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeSidebarTab === "trace"}
-          onClick={() => setSidebarTabChoice("trace")}
-          className={cn(
-            "flex items-center justify-center gap-1.5 rounded-md px-2 py-1 text-caption font-medium transition-colors",
-            activeSidebarTab === "trace"
-              ? "bg-background text-foreground shadow-2xs"
-              : "text-muted-foreground hover:text-foreground",
-          )}
+      <div className="@container flex items-center gap-2">
+        <div
+          role="tablist"
+          aria-label={t(($) => $.execution_trace.sidebar_tabs_aria)}
+          className="grid min-w-0 flex-1 grid-cols-[1.6fr_1fr] gap-1 rounded-lg border border-border bg-muted/45 p-0.5 @min-[340px]:grid-cols-2"
         >
-          {liveExecutionTrace.hasActiveTask && (
-            <span className="size-1.5 shrink-0 rounded-full bg-info animate-pulse" />
-          )}
-          <span className="truncate">
-            {liveExecutionTrace.squadRelay
-              ? t(($) => $.execution_trace.tab_squad_trace)
-              : t(($) => $.execution_trace.tab_live_trace)}
-          </span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeSidebarTab === "properties"}
-          onClick={() => setSidebarTabChoice("properties")}
-          className={cn(
-            "flex items-center justify-center rounded-md px-2 py-1 text-caption font-medium transition-colors",
-            activeSidebarTab === "properties"
-              ? "bg-background text-foreground shadow-2xs"
-              : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          <span className="truncate">{t(($) => $.detail.section_properties)}</span>
-        </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSidebarTab === "trace"}
+            onClick={() => setSidebarTabChoice("trace")}
+            className={cn(
+              "flex min-w-0 items-center justify-center gap-1.5 rounded-md px-1 py-1 text-caption font-medium transition-colors",
+              activeSidebarTab === "trace"
+                ? "bg-background text-foreground shadow-2xs"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {liveExecutionTrace.hasActiveTask && (
+              <span className="size-1.5 shrink-0 rounded-full bg-info animate-pulse" />
+            )}
+            <span className="truncate">
+              {liveExecutionTrace.squadRelay
+                ? t(($) => $.execution_trace.tab_squad_trace)
+                : t(($) => $.execution_trace.tab_live_trace)}
+            </span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSidebarTab === "properties"}
+            onClick={() => setSidebarTabChoice("properties")}
+            className={cn(
+              "flex min-w-0 items-center justify-center rounded-md px-1 py-1 text-caption font-medium transition-colors",
+              activeSidebarTab === "properties"
+                ? "bg-background text-foreground shadow-2xs"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <span className="truncate">{t(($) => $.detail.section_properties)}</span>
+          </button>
+        </div>
+        {widthButton}
       </div>
       {activeSidebarTab === "trace" ? (
         <div
@@ -4008,19 +4041,39 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
   }
 
   return (
-    <ResizablePanelGroup orientation="horizontal" className="flex-1 min-h-0" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}>
-      <ResizablePanel id="content" minSize="50%">
+    <ResizablePanelGroup
+      orientation="horizontal"
+      className="flex-1 min-h-0"
+      defaultLayout={defaultLayout}
+      resizeTargetMinimumSize={{ fine: 12, coarse: 28 }}
+      {...sidebarWidth.groupProps}
+    >
+      <ResizablePanel id="content" minSize={sidebarWidth.contentMin}>
         {detailContent}
         {highlightRunId && executionAllowed && <IssueRunAnchor key={highlightRunId} issueId={id} workspaceId={wsId} runId={highlightRunId} />}
       </ResizablePanel>
-      <ResizableHandle />
+      <ResizableHandle
+        {...sidebarWidth.handleProps}
+        aria-label={t(($) => $.detail.sidebar_resize)}
+        className="group/grip z-10 after:w-3 hover:before:bg-info focus-visible:before:bg-info data-[separator=active]:before:bg-info"
+      >
+        {desktopSidebarOpen && (
+          <span className="pointer-events-none relative z-10 flex h-11 w-3 shrink-0 items-center justify-center rounded-full border border-border bg-background text-muted-foreground group-hover/grip:border-info group-hover/grip:text-info group-focus-visible/grip:border-info group-data-[separator=active]/grip:border-info group-data-[separator=active]/grip:bg-info group-data-[separator=active]/grip:text-primary-foreground">
+            <GripVertical className="size-3.5 shrink-0" />
+            <span
+              ref={sidebarWidth.measurement}
+              aria-hidden
+              className="absolute bottom-full mb-2 hidden whitespace-nowrap rounded-md bg-foreground px-2 py-1 text-caption tabular-nums text-background group-hover/grip:block group-focus-visible/grip:block group-data-[separator=active]/grip:block"
+            />
+          </span>
+        )}
+      </ResizableHandle>
       <ResizablePanel
         id="sidebar"
         {...rightSidebarPanelMotionProps}
         data-right-sidebar-motion={desktopSidebarMotionEnabled ? "enabled" : undefined}
-        defaultSize={desktopSidebarOpen ? 320 : 0}
-        minSize={260}
-        maxSize={520}
+        defaultSize={desktopSidebarOpen ? DEFAULT_SIDEBAR_WIDTH : 0}
+        minSize={sidebarWidth.sidebarMin}
         collapsible
         groupResizeBehavior="preserve-pixel-size"
         panelRef={sidebarRef}

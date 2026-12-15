@@ -138,7 +138,8 @@ afterEach(cleanup);
 
 describe("ExecutionTracePanel & IssueExecutionBanner", () => {
   it("renders single-agent semantic stages and drills down with initialSeq", () => {
-    const task = makeTask({ id: "t-single", agent_id: "a-1" });
+    const workDir = "polaris-fkx-5a4bc733949c/pola-22-e8b269257c94/workdir";
+    const task = makeTask({ id: "t-single", agent_id: "a-1", relative_work_dir: workDir });
     const agent = makeAgent({ id: "a-1", name: "Codex" });
     const items: TimelineItem[] = [
       {
@@ -198,7 +199,8 @@ describe("ExecutionTracePanel & IssueExecutionBanner", () => {
     );
 
     // Displays runtime custom display name rather than raw daemon name
-    expect(screen.getByText("Cloud Box 1")).toBeTruthy();
+    expect(screen.getByText("Cloud Box 1")).not.toHaveClass("truncate");
+    expect(screen.getByText(workDir)).not.toHaveClass("truncate");
     expect(screen.queryByText("Codex (cloud-raw)")).toBeNull();
     // Active stage is auto-expanded with the live command and drill-down button
     expect(screen.getAllByText("go test ./pkg/quota/...").length).toBeGreaterThan(0);
@@ -299,6 +301,19 @@ describe("ExecutionTracePanel & IssueExecutionBanner", () => {
     expect(screen.getByText("Growth Squad")).toBeTruthy();
     expect(screen.getByText("Dynamic order")).toBeTruthy();
     expect(screen.getByText(/Reviewer returned to Builder \(1\)/)).toBeTruthy();
+
+    // The same role appears in the selector and the duration legend.
+    for (const label of screen.getAllByText("Reviewer")) {
+      expect(label).not.toHaveClass("truncate");
+    }
+    const role = screen.getByRole("button", { name: "Reviewer Returned" });
+    expect(role.parentElement).toHaveClass("grid", "grid-cols-1");
+    expect(role.parentElement).not.toHaveClass("overflow-x-auto");
+    expect(role.parentElement?.className).toMatch(/@\S+:grid-cols-3/);
+    expect(role.parentElement?.className).toMatch(/@\S+:grid-cols-5/);
+    fireEvent.click(role);
+    expect(onSelectTask).toHaveBeenCalledWith("t2");
+    onSelectTask.mockClear();
 
     fireEvent.click(screen.getByRole("button", { name: /#2 · Reviewer/ }));
     expect(onSelectTask).toHaveBeenCalledWith("t2");

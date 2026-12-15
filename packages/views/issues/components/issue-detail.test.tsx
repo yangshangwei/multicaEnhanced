@@ -567,13 +567,15 @@ const mockSidebarPanel = vi.hoisted(() => ({
   isCollapsed: vi.fn(() => false),
   expand: vi.fn(),
   collapse: vi.fn(),
+  resize: vi.fn(),
+  getSize: () => ({ inPixels: 320, asPercentage: 25 }),
 }));
 
 // Mock react-resizable-panels (used by @multica/ui/components/ui/resizable)
 vi.mock("react-resizable-panels", () => ({
-  Group: ({ children, ...props }: any) => <div data-testid="panel-group" {...props}>{children}</div>,
-  Panel: ({ children, ...props }: any) => <div data-testid="panel" {...props}>{children}</div>,
-  Separator: ({ children, ...props }: any) => <div data-testid="panel-handle" {...props}>{children}</div>,
+  Group: ({ children, elementRef }: any) => <div data-testid="panel-group" ref={elementRef}>{children}</div>,
+  Panel: ({ children, id }: any) => <div data-testid="panel" id={id}>{children}</div>,
+  Separator: ({ children, elementRef, ...props }: any) => <div data-testid="panel-handle" ref={elementRef} {...props}>{children}</div>,
   useDefaultLayout: () => ({ defaultLayout: undefined, onLayoutChanged: vi.fn() }),
   usePanelRef: () => ({ current: mockSidebarPanel }),
 }));
@@ -3029,6 +3031,63 @@ describe("IssueDetail (shared)", () => {
       created_at: "2026-06-08T08:00:00Z",
       trigger_summary: "Assigned to agent",
     };
+
+    it("widens and restores the trace independently of properties and resets on double click", async ({ onTestFinished }) => {
+      mockApiObj.listTasksByIssue.mockResolvedValue([runningTask]);
+      const size = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1360);
+      const layoutId = "test-issue-width";
+      onTestFinished(() => {
+        size.mockRestore();
+        localStorage.removeItem(`${layoutId}:width:trace`);
+      });
+      const view = renderIssueDetail("issue-1", { layoutId });
+      await screen.findByRole("tab", { name: "Live trace" });
+      const handle = screen.getByTestId("panel-handle");
+      fireEvent.keyDown(handle, { key: "ArrowLeft", shiftKey: true });
+      expect(mockSidebarPanel.resize).toHaveBeenLastCalledWith(360);
+      fireEvent.click(screen.getByRole("button", { name: "Widen" }));
+      expect(mockSidebarPanel.resize).toHaveBeenLastCalledWith(816);
+      fireEvent.click(screen.getByRole("tab", { name: "Properties" }));
+      expect(mockSidebarPanel.resize).toHaveBeenLastCalledWith(320);
+      fireEvent.click(screen.getByRole("tab", { name: "Live trace" }));
+      expect(mockSidebarPanel.resize).toHaveBeenLastCalledWith(816);
+      view.unmount();
+      renderIssueDetail("issue-1", { layoutId });
+      await screen.findByRole("tab", { name: "Live trace" });
+      expect(mockSidebarPanel.resize).toHaveBeenLastCalledWith(816);
+      fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+      expect(mockSidebarPanel.resize).toHaveBeenLastCalledWith(360);
+      fireEvent.doubleClick(screen.getByTestId("panel-handle"));
+      expect(mockSidebarPanel.resize).toHaveBeenLastCalledWith(320);
+    });
+
+    it("remembers widths chosen with Home and End across tabs and remounts", async ({ onTestFinished }) => {
+      mockApiObj.listTasksByIssue.mockResolvedValue([runningTask]);
+      const size = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1360);
+      const layoutId = "test-issue-keyboard-width";
+      onTestFinished(() => {
+        size.mockRestore();
+        localStorage.removeItem(`${layoutId}:width:trace`);
+      });
+      let view = renderIssueDetail("issue-1", { layoutId });
+      await screen.findByRole("tab", { name: "Live trace" });
+      fireEvent.keyDown(screen.getByTestId("panel-handle"), { key: "ArrowLeft", shiftKey: true });
+      fireEvent.keyDown(screen.getByTestId("panel-handle"), { key: "Home" });
+      expect(mockSidebarPanel.resize).toHaveBeenLastCalledWith(880);
+      fireEvent.click(screen.getByRole("tab", { name: "Properties" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Live trace" }));
+      expect(mockSidebarPanel.resize).toHaveBeenLastCalledWith(880);
+      view.unmount();
+      view = renderIssueDetail("issue-1", { layoutId });
+      await screen.findByRole("tab", { name: "Live trace" });
+      expect(mockSidebarPanel.resize).toHaveBeenLastCalledWith(880);
+      fireEvent.keyDown(screen.getByTestId("panel-handle"), { key: "End" });
+      expect(mockSidebarPanel.resize).toHaveBeenLastCalledWith(260);
+      view.unmount();
+      renderIssueDetail("issue-1", { layoutId });
+      await screen.findByRole("tab", { name: "Live trace" });
+      expect(mockSidebarPanel.resize).toHaveBeenLastCalledWith(260);
+    });
 
     it("opens the execution topology dialog when the trace sidebar tab is already open", async () => {
       mockApiObj.listTasksByIssue.mockResolvedValue([runningTask]);
