@@ -1527,7 +1527,11 @@
       "skin_hint": "选择一套预设，每套皮肤都支持浅色和深色。",
       "groups": {
         "spatial": "次世代空间系",
-        "classic": "经典系"
+        "spatial_badge": "光学玻璃 · 昼夜双态",
+        "spatial_hint": "悬浮舞台 + 专属光学纹理 + 昼夜斜切棱线",
+        "classic": "经典系",
+        "classic_badge": "实色扁平 · 纯净阅读",
+        "classic_hint": "贴边无光晕平面窗口，体现纸墨、松林侧栏等经典特征"
       },
       "glass_hint": "次世代空间系与磨砂皮肤的半透明效果仅用于应用内的标题栏和侧栏，正文保持不透明；减少透明效果时改用实色表面。窗口不会透出桌面壁纸。",
       "save_failed": "无法保存皮肤，请重新选择皮肤重试。",
@@ -1535,26 +1539,32 @@
       "skins": {
         "prism": {
           "name": "棱镜白昼空间 Prism",
+          "tag": "光学折射",
           "description": "日间冰晶光学玻璃，夜间苍穹光波导折射。"
         },
         "obsidian": {
           "name": "黑曜脉动 Obsidian",
+          "tag": "熔金算力",
           "description": "墨曜硬件质感与熔金算力脉冲，浅色呈现晨曦暖玉。"
         },
         "vanguard": {
           "name": "先锋遥测 Vanguard",
+          "tag": "航电 HUD",
           "description": "精密航电微网格与雷达青准星，工程底蕴鲜明。"
         },
         "hologram": {
           "name": "量子光波导 Hologram",
+          "tag": "532nm 激光",
           "description": "532nm 激光翠青光学玻璃，静谧通透的实验室质感。"
         },
         "titanium": {
           "name": "钛空舱 Titanium",
+          "tag": "CNC 喷砂钛",
           "description": "航空喷砂钛灰与高光倒角，搭配蓝宝石冰蓝焦点。"
         },
         "nebula": {
           "name": "星云晶格 Nebula",
+          "tag": "全息光谱",
           "description": "深空紫韵玻璃与 1px 全息光谱干涉描边。"
         },
         "graphite": {

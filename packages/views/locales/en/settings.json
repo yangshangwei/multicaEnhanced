@@ -1530,7 +1530,11 @@
       "skin_hint": "Choose a preset. Each skin supports both light and dark mode.",
       "groups": {
         "spatial": "Spatial & AR",
-        "classic": "Classic"
+        "spatial_badge": "Optical Glass · Day & Night",
+        "spatial_hint": "Floating stage, optical textures & day/night prism split",
+        "classic": "Classic",
+        "classic_badge": "Solid Flat · Pure Reading",
+        "classic_hint": "Edge-to-edge solid surfaces with crisp typography"
       },
       "glass_hint": "Spatial and Glass skins use a translucent title bar and sidebar within the app. Content stays opaque; reduced transparency uses solid surfaces. It does not show the desktop behind the window.",
       "save_failed": "Could not save the skin. Select a skin to try again.",
@@ -1538,26 +1542,32 @@
       "skins": {
         "prism": {
           "name": "Prism Lab",
+          "tag": "Optics",
           "description": "Daylight optical crystal by day, deep waveguide optics by night."
         },
         "obsidian": {
           "name": "Obsidian Pulse",
+          "tag": "Plasma",
           "description": "Matte obsidian with molten-orange compute energy and warm daylight ceramics."
         },
         "vanguard": {
           "name": "Vanguard HUD",
+          "tag": "Avionics",
           "description": "Precision avionics grid, radar teal signals, and crisp blueprint clarity."
         },
         "hologram": {
           "name": "Hologram Matrix",
+          "tag": "532nm",
           "description": "532nm laser waveguide emerald optics with translucent lab glass."
         },
         "titanium": {
           "name": "Titanium Aero",
+          "tag": "Titanium",
           "description": "Brushed aerospace titanium, machined bevels, and sapphire accents."
         },
         "nebula": {
           "name": "Nebula Neural",
+          "tag": "Spectrum",
           "description": "Deep latent-space violet glass framed by 1px holographic spectrum lines."
         },
         "graphite": {

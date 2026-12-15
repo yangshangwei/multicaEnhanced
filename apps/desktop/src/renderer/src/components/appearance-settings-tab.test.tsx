@@ -50,6 +50,16 @@ describe("AppearanceSettingsTab", () => {
     expect(screen.getByText(/窗口不会透出桌面壁纸/)).toBeInTheDocument();
   });
 
+  it("renders dual-polarity spatial stages distinct from flat classic previews", () => {
+    const { container } = renderTab("zh-Hans");
+    expect(container.querySelectorAll("[data-skin-stage]")).toHaveLength(6);
+    expect(container.querySelectorAll('[data-polarity="night"]')).toHaveLength(6);
+    expect(container.querySelectorAll('[data-polarity="day"]')).toHaveLength(6);
+    expect(screen.getByText("光学玻璃 · 昼夜双态")).toBeInTheDocument();
+    expect(screen.getByText("实色扁平 · 纯净阅读")).toBeInTheDocument();
+    expect(screen.getByText("光学折射")).toBeInTheDocument();
+  });
+
   it("waits for persistence before confirming a skin change and keeps the focused radio enabled", async () => {
     let finish!: () => void;
     mocks.setSkin.mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
