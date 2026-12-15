@@ -109,7 +109,7 @@ export function IssueExecutionBanner({
           type="button"
           onClick={onOpenTrace}
           className={cn(
-            "flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-left text-caption transition-colors",
+            "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-left text-caption transition-colors",
             isWarning
               ? "border-warning/50 bg-warning/10 hover:bg-warning/15"
               : "border-info/30 bg-info/5 hover:bg-info/10",
@@ -212,7 +212,7 @@ export function IssueExecutionBanner({
         type="button"
         onClick={onOpenTrace}
         className={cn(
-          "flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-left text-caption transition-colors",
+          "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-left text-caption transition-colors",
           isWaitingDir || stall
             ? "border-warning/50 bg-warning/10 hover:bg-warning/15"
             : "border-info/30 bg-info/5 hover:bg-info/10",

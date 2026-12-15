@@ -341,6 +341,7 @@ const mockApiObj = vi.hoisted(() => ({
   listChildIssues: vi.fn().mockResolvedValue({ issues: [] }),
   getChildIssueProgress: vi.fn().mockResolvedValue({ progress: [] }),
   getAgentTaskSnapshot: vi.fn().mockResolvedValue([]),
+  getIssueExecutionSummaries: vi.fn().mockResolvedValue([]),
   // The sub-issues header chip reads this narrowed to the parent issue.
   getWorkspaceWorkingAgents: vi.fn().mockResolvedValue([]),
   listProperties: vi.fn().mockResolvedValue({ properties: [], total: 0 }),
@@ -562,13 +563,19 @@ vi.mock("sonner", () => ({
   toast: { error: vi.fn(), success: vi.fn() },
 }));
 
+const mockSidebarPanel = vi.hoisted(() => ({
+  isCollapsed: vi.fn(() => false),
+  expand: vi.fn(),
+  collapse: vi.fn(),
+}));
+
 // Mock react-resizable-panels (used by @multica/ui/components/ui/resizable)
 vi.mock("react-resizable-panels", () => ({
   Group: ({ children, ...props }: any) => <div data-testid="panel-group" {...props}>{children}</div>,
   Panel: ({ children, ...props }: any) => <div data-testid="panel" {...props}>{children}</div>,
   Separator: ({ children, ...props }: any) => <div data-testid="panel-handle" {...props}>{children}</div>,
   useDefaultLayout: () => ({ defaultLayout: undefined, onLayoutChanged: vi.fn() }),
-  usePanelRef: () => ({ current: { isCollapsed: () => false, expand: vi.fn(), collapse: vi.fn() } }),
+  usePanelRef: () => ({ current: mockSidebarPanel }),
 }));
 
 // ---------------------------------------------------------------------------
@@ -736,6 +743,9 @@ describe("IssueDetail (shared)", () => {
     navigationParticipation.store = null;
     contentEditorMounts.count = 0;
     mockViewport.isMobile = false;
+    mockSidebarPanel.isCollapsed.mockReturnValue(false);
+    mockSidebarPanel.expand.mockReset();
+    mockSidebarPanel.collapse.mockReset();
     // Default: issue loads successfully
     mockApiObj.getIssue.mockResolvedValue(mockIssue);
     // /timeline returns the entries flat in chronological order (oldest first).
@@ -745,6 +755,7 @@ describe("IssueDetail (shared)", () => {
     mockApiObj.listChildIssues.mockResolvedValue({ issues: [] });
     mockApiObj.getChildIssueProgress.mockResolvedValue({ progress: [] });
     mockApiObj.getAgentTaskSnapshot.mockResolvedValue([]);
+    mockApiObj.getIssueExecutionSummaries.mockResolvedValue([]);
     mockApiObj.getWorkspaceWorkingAgents.mockResolvedValue([]);
     mockApiObj.listProperties.mockResolvedValue({ properties: [], total: 0 });
     mockApiObj.listIssues.mockResolvedValue({ issues: [], total: 0 });
@@ -2999,6 +3010,70 @@ describe("IssueDetail (shared)", () => {
           "member",
          { workspaceId: "ws-1" }),
       );
+    });
+  });
+
+  describe("IssueExecutionBanner view trace action", () => {
+    const runningTask = {
+      id: "task-live-1",
+      agent_id: "agent-1",
+      runtime_id: "runtime-1",
+      issue_id: "issue-1",
+      status: "running",
+      priority: 0,
+      dispatched_at: "2026-06-08T08:00:00Z",
+      started_at: "2026-06-08T08:00:05Z",
+      completed_at: null,
+      result: null,
+      error: null,
+      created_at: "2026-06-08T08:00:00Z",
+      trigger_summary: "Assigned to agent",
+    };
+
+    it("opens the execution topology dialog when the trace sidebar tab is already open", async () => {
+      mockApiObj.listTasksByIssue.mockResolvedValue([runningTask]);
+      renderIssueDetail();
+
+      const traceBannerButton = (await screen.findByText("Trace")).closest("button")!;
+      // Active task defaults the open right sidebar to the trace tab.
+      expect(screen.getByRole("tab", { name: "Live trace" })).toHaveAttribute("aria-selected", "true");
+
+      fireEvent.click(traceBannerButton);
+
+      expect(await screen.findByRole("dialog")).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: /TES-1 · Implement authentication/ })).toBeInTheDocument();
+    });
+
+    it("switches from properties to trace on first click and opens topology on second click", async () => {
+      mockApiObj.listTasksByIssue.mockResolvedValue([runningTask]);
+      renderIssueDetail();
+
+      const traceBannerButton = (await screen.findByText("Trace")).closest("button")!;
+      fireEvent.click(screen.getByRole("tab", { name: "Properties" }));
+      expect(screen.getByRole("tab", { name: "Properties" })).toHaveAttribute("aria-selected", "true");
+
+      // First click switches the open sidebar back to the trace tab.
+      fireEvent.click(traceBannerButton);
+      expect(screen.getByRole("tab", { name: "Live trace" })).toHaveAttribute("aria-selected", "true");
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+      // Second click (now that trace is already visible) opens the full topology dialog.
+      fireEvent.click(traceBannerButton);
+      expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    });
+
+    it("expands a collapsed right sidebar onto the trace tab when clicking the banner", async () => {
+      mockSidebarPanel.isCollapsed.mockReturnValue(true);
+      mockApiObj.listTasksByIssue.mockResolvedValue([runningTask]);
+      renderIssueDetail();
+
+      const traceBannerButton = (await screen.findByText("Trace")).closest("button")!;
+      fireEvent.click(traceBannerButton);
+
+      await waitFor(() => {
+        expect(mockSidebarPanel.expand).toHaveBeenCalledTimes(1);
+      });
+      expect(screen.getByRole("tab", { name: "Live trace" })).toHaveAttribute("aria-selected", "true");
     });
   });
 });

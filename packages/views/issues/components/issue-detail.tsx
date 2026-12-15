@@ -2425,12 +2425,27 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
   const [selectedTraceTaskId, setSelectedTraceTaskId] = useState<string | null>(null);
   const [commentPrefill, setCommentPrefill] = useState<{ id: number; markdown: string } | null>(null);
   const [topologyOpen, setTopologyOpen] = useState(false);
+  const sidebarTraceContainerRef = useRef<HTMLDivElement>(null);
+  const [traceHighlightPulse, setTraceHighlightPulse] = useState(false);
+  const traceHighlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     setSidebarTabChoice(null);
     setSelectedTraceTaskId(null);
     setCommentPrefill(null);
     setTopologyOpen(false);
+    setTraceHighlightPulse(false);
+    if (traceHighlightTimerRef.current) {
+      clearTimeout(traceHighlightTimerRef.current);
+      traceHighlightTimerRef.current = null;
+    }
   }, [id]);
+  useEffect(() => {
+    return () => {
+      if (traceHighlightTimerRef.current) {
+        clearTimeout(traceHighlightTimerRef.current);
+      }
+    };
+  }, []);
 
   const liveExecutionTrace = useLiveExecutionTrace({
     issue: issue ?? { id, assignee_type: null, assignee_id: null },
@@ -2471,19 +2486,84 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
     ? (sidebarTabChoice ?? (liveExecutionTrace.hasActiveTask ? "trace" : "properties"))
     : "properties";
 
+  const revealSidebarTrace = useCallback(() => {
+    window.requestAnimationFrame(() => {
+      const el = sidebarTraceContainerRef.current;
+      if (!el) return;
+      const scrollParent = el.closest<HTMLElement>(".overflow-y-auto");
+      if (scrollParent) {
+        if (typeof scrollParent.scrollTo === "function") {
+          scrollParent.scrollTo({ top: 0, behavior: "smooth" });
+        } else {
+          scrollParent.scrollTop = 0;
+        }
+      } else if (typeof el.scrollIntoView === "function") {
+        el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      }
+    });
+    setTraceHighlightPulse(true);
+    if (traceHighlightTimerRef.current) {
+      clearTimeout(traceHighlightTimerRef.current);
+    }
+    traceHighlightTimerRef.current = setTimeout(() => {
+      setTraceHighlightPulse(false);
+      traceHighlightTimerRef.current = null;
+    }, 900);
+  }, []);
+
   const handleOpenExecutionTrace = useCallback(() => {
-    setSidebarTabChoice("trace");
-    if (isMobile) {
-      setMobileSidebarOpen(true);
+    if (!showTraceTab) {
+      setTopologyOpen(true);
       return;
     }
+
+    if (isMobile) {
+      if (mobileSidebarOpen && activeSidebarTab === "trace") {
+        setTopologyOpen(true);
+        return;
+      }
+      setSidebarTabChoice("trace");
+      setMobileSidebarOpen(true);
+      revealSidebarTrace();
+      return;
+    }
+
     const panel = sidebarRef.current;
-    if (!panel || !panel.isCollapsed()) return;
-    beginDesktopSidebarToggle(true);
-    window.requestAnimationFrame(() => {
-      panel.expand();
-    });
-  }, [beginDesktopSidebarToggle, isMobile, sidebarRef]);
+    const sidebarCollapsed = panel ? panel.isCollapsed() : !desktopSidebarOpen;
+
+    // When the right sidebar is already expanded on the trace tab, clicking
+    // "View trace" on the top banner opens the full execution topology dialog
+    // instead of acting as a no-op.
+    if (!sidebarCollapsed && activeSidebarTab === "trace") {
+      setTopologyOpen(true);
+      return;
+    }
+
+    setSidebarTabChoice("trace");
+    if (sidebarCollapsed) {
+      if (panel) {
+        beginDesktopSidebarToggle(true);
+        window.requestAnimationFrame(() => {
+          panel.expand();
+          revealSidebarTrace();
+        });
+        return;
+      }
+      setTopologyOpen(true);
+      return;
+    }
+
+    revealSidebarTrace();
+  }, [
+    activeSidebarTab,
+    beginDesktopSidebarToggle,
+    desktopSidebarOpen,
+    isMobile,
+    mobileSidebarOpen,
+    revealSidebarTrace,
+    showTraceTab,
+    sidebarRef,
+  ]);
 
   useRightSidebarShortcut(rightSidebarShortcutTargetRef, handleToggleSidebar);
 
@@ -2926,15 +3006,23 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
         </button>
       </div>
       {activeSidebarTab === "trace" ? (
-        <ExecutionTracePanel
-          issueId={id}
-          workspaceId={wsId}
-          trace={liveExecutionTrace}
-          onSelectTask={setSelectedTraceTaskId}
-          onJumpToComment={handleJumpToTraceComment}
-          onPrefillComment={handlePrefillTraceComment}
-          onOpenTopology={() => setTopologyOpen(true)}
-        />
+        <div
+          ref={sidebarTraceContainerRef}
+          className={cn(
+            "rounded-xl transition-shadow duration-300",
+            traceHighlightPulse && "ring-2 ring-info/45 ring-offset-2 ring-offset-background",
+          )}
+        >
+          <ExecutionTracePanel
+            issueId={id}
+            workspaceId={wsId}
+            trace={liveExecutionTrace}
+            onSelectTask={setSelectedTraceTaskId}
+            onJumpToComment={handleJumpToTraceComment}
+            onPrefillComment={handlePrefillTraceComment}
+            onOpenTopology={() => setTopologyOpen(true)}
+          />
+        </div>
       ) : (
         propertiesSidebarBody
       )}
