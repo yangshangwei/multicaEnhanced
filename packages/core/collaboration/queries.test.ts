@@ -26,7 +26,7 @@ it("discards a denied account list rather than showing its warm private titles",
   setApiInstance(new ApiClient("https://server.example"));
   const scope = collaborationScope(id);
   const options = collaborationWorkbenchOptions(client, scope, "current");
-  client.setQueryData(options.queryKey, { pages: [{ items: [{ ...collaborationIssueFixture, title: "Old private title", updated_at: "2026-10-18T00:00:00Z" }], total: 1, next_cursor: null }], pageParams: [undefined] });
+  client.setQueryData(options.queryKey, { pages: [{ items: [{ ...collaborationIssueFixture, title: "Old private title", updated_at: "2026-10-18T00:00:00Z", pinned_at: null, snoozed_until: null, snooze_note: "", reminded_at: null, archived_at: null }], total: 1, next_cursor: null }], pageParams: [undefined] });
   vi.stubGlobal("fetch", withHumanDeliveryContract(vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: "forbidden" }), { status: 403 }))));
   await expect(client.fetchInfiniteQuery(options)).rejects.toThrow();
   expect(client.getQueryData(options.queryKey)).toBeUndefined();

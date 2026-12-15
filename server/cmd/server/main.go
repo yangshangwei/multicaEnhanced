@@ -720,6 +720,7 @@ func main() {
 	go h.RunTriageNotifications(sweepCtx)
 	go h.RunInboxSnoozes(sweepCtx)
 	go h.RunChatSessionSnoozes(sweepCtx)
+	go h.RunCollaborationWorkbenchSnoozes(sweepCtx)
 	go h.RunIssueReminders(sweepCtx)
 	go h.RunProjectUpdateNotifications(sweepCtx)
 	iterationNotifications := &service.IterationService{

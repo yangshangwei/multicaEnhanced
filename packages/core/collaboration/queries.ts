@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from "react";
-import { infiniteQueryOptions, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import { infiniteQueryOptions, queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, getApi } from "../api";
 import { z } from "zod";
 import { withQueryAccessBoundary } from "../query-access";
@@ -45,12 +45,62 @@ export function collaborationIssueRecoveryOptions(client: ReturnType<typeof useQ
   return issueOptions(client, scope, issueId, true);
 }
 
-export function collaborationWorkbenchOptions(client: ReturnType<typeof useQueryClient>, scope: CollaborationScope, view: AccountView) {
+export type CollaborationWorkbenchFilter = "active" | "snoozed" | "archived";
+
+export function collaborationWorkbenchOptions(
+  client: ReturnType<typeof useQueryClient>,
+  scope: CollaborationScope,
+  view: AccountView,
+  filter: CollaborationWorkbenchFilter = "active",
+) {
+  const effectiveFilter = view === "current" ? filter : "active";
+  const queryKey = effectiveFilter === "active"
+    ? collaborationKeys.workbench(scope, view)
+    : ([...collaborationKeys.workbench(scope, view), effectiveFilter] as const);
   return infiniteQueryOptions({
-    queryKey: collaborationKeys.workbench(scope, view), ...freshness,
+    queryKey, ...freshness,
     initialPageParam: undefined as string | undefined,
-    queryFn: (context) => withQueryAccessBoundary(() => protectCollaborationRead(client, scope, null, () => getApi().getCollaborationWorkbench({ view, cursor: context.pageParam, limit: 50 }, { signal: context.signal })))(context),
+    queryFn: (context) => withQueryAccessBoundary(() => protectCollaborationRead(client, scope, null, () =>
+      getApi().getCollaborationWorkbench(
+        { view, filter: effectiveFilter === "active" ? undefined : effectiveFilter, cursor: context.pageParam, limit: 50 },
+        { signal: context.signal },
+      ),
+    ))(context),
     getNextPageParam: (page) => page.next_cursor ?? undefined,
+  });
+}
+
+export type CollaborationWorkbenchTriageInput =
+  | { issueId: string; action: "pin"; pinned: boolean }
+  | { issueId: string; action: "snooze"; snoozedUntil: string; note?: string }
+  | { issueId: string; action: "unsnooze" }
+  | { issueId: string; action: "archive"; archived: boolean };
+
+export function useCollaborationWorkbenchTriage(scope: CollaborationScope) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: [...collaborationKeys.workbench(scope, "current"), "triage"],
+    retry: false,
+    networkMode: "always",
+    mutationFn: (input: CollaborationWorkbenchTriageInput) =>
+      protectCollaborationRead(client, scope, input.issueId, () => {
+        switch (input.action) {
+          case "pin":
+            return getApi().setCollaborationWorkbenchPin(input.issueId, input.pinned);
+          case "snooze":
+            return getApi().snoozeCollaborationWorkbenchIssue(input.issueId, {
+              snoozed_until: input.snoozedUntil,
+              note: input.note,
+            });
+          case "unsnooze":
+            return getApi().unsnoozeCollaborationWorkbenchIssue(input.issueId);
+          case "archive":
+            return getApi().setCollaborationWorkbenchArchive(input.issueId, input.archived);
+        }
+      }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: collaborationKeys.workbench(scope, "current") });
+    },
   });
 }
 

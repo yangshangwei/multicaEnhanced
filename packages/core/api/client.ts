@@ -56,7 +56,7 @@ import { COLLABORATION_ATTACHMENT_MAX_BYTES, CollaborationAttachmentUploadInputS
 import { PersonalAccessTokenListSchema, CreatePersonalAccessTokenResponseSchema } from "./personal-access-token-schemas";
 import { IssueBudgetSchema, type IssueBudget } from "./issue-budget-schemas";
 import {
-  parseCollaborationIssue, parseCollaborationOperation, parseCollaborationWorkbench, parseCollaborationStatusOptions, parseCollaborationRecipient, parseCollaborationRecipientSearch, parseCollaborationFieldOptions,
+  parseCollaborationIssue, parseCollaborationOperation, parseCollaborationWorkbench, parseCollaborationWorkbenchTriage, parseCollaborationStatusOptions, parseCollaborationRecipient, parseCollaborationRecipientSearch, parseCollaborationFieldOptions,
   type CollaborationWriteInput, type CollaborationParticipantInput, type CollaborationHandoffInput,
   type CollaborationInformationReturnInput, type CollaborationAcceptanceInput, type CollaborationAcceptanceReturnInput, type CollaborationEditInput, type CollaborationIterationInput, type CollaborationRecipientInput, type CollaborationRecipientSearchInput,
   type CollaborationStatusAction, type CollaborationLifecycleAction, type CollaborationStatusInput, type CollaborationLifecycleInput,
@@ -1437,12 +1437,60 @@ export class ApiClient {
       next_cursor: result.source_member ? result.next_cursor : null };
   }
 
-  async getCollaborationWorkbench(params: { view?: "current" | "participating"; cursor?: string; limit?: number } = {}, options?: { signal?: AbortSignal }) {
+  async getCollaborationWorkbench(params: { view?: "current" | "participating"; filter?: "active" | "snoozed" | "archived"; cursor?: string; limit?: number } = {}, options?: { signal?: AbortSignal }) {
     const query = new URLSearchParams({ view: params.view ?? "current" });
+    if (params.filter && params.filter !== "active") query.set("filter", params.filter);
     if (params.limit !== undefined) query.set("limit", String(params.limit));
     if (params.cursor !== undefined) query.set("cursor", params.cursor);
     const raw = await this.fetchCollaboration(`/api/me/workbench?${query}`, { signal: options?.signal });
     return parseCollaborationWorkbench(raw);
+  }
+
+  async setCollaborationWorkbenchPin(issueId: string, pinned: boolean) {
+    const raw = await this.fetchCollaboration(`/api/me/workbench/issues/${encodeURIComponent(issueId)}/pin`, {
+      method: "PUT",
+      body: JSON.stringify({ pinned }),
+    });
+    const parsed = parseCollaborationWorkbenchTriage(raw);
+    if (!parsed || !sameResourceIdentity(parsed.issue_id, issueId)) {
+      throw new Error("Invalid collaboration workbench pin response");
+    }
+    return parsed;
+  }
+
+  async snoozeCollaborationWorkbenchIssue(issueId: string, data: { snoozed_until: string; note?: string }) {
+    const raw = await this.fetchCollaboration(`/api/me/workbench/issues/${encodeURIComponent(issueId)}/snooze`, {
+      method: "POST",
+      body: JSON.stringify(data.note ? { snoozed_until: data.snoozed_until, note: data.note } : { snoozed_until: data.snoozed_until }),
+    });
+    const parsed = parseCollaborationWorkbenchTriage(raw);
+    if (!parsed || !sameResourceIdentity(parsed.issue_id, issueId)) {
+      throw new Error("Invalid collaboration workbench snooze response");
+    }
+    return parsed;
+  }
+
+  async unsnoozeCollaborationWorkbenchIssue(issueId: string) {
+    const raw = await this.fetchCollaboration(`/api/me/workbench/issues/${encodeURIComponent(issueId)}/unsnooze`, {
+      method: "POST",
+    });
+    const parsed = parseCollaborationWorkbenchTriage(raw);
+    if (!parsed || !sameResourceIdentity(parsed.issue_id, issueId)) {
+      throw new Error("Invalid collaboration workbench unsnooze response");
+    }
+    return parsed;
+  }
+
+  async setCollaborationWorkbenchArchive(issueId: string, archived: boolean) {
+    const raw = await this.fetchCollaboration(`/api/me/workbench/issues/${encodeURIComponent(issueId)}/archive`, {
+      method: "PUT",
+      body: JSON.stringify({ archived }),
+    });
+    const parsed = parseCollaborationWorkbenchTriage(raw);
+    if (!parsed || !sameResourceIdentity(parsed.issue_id, issueId)) {
+      throw new Error("Invalid collaboration workbench archive response");
+    }
+    return parsed;
   }
 
   async getCollaborationComments(id: string, params: { cursor?: string; limit?: number; maxBytes?: number } = {}, options?: { signal?: AbortSignal }) {

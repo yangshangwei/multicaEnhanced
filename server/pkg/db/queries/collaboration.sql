@@ -117,8 +117,19 @@ WITH viewer AS MATERIALIZED (
     WHERE u.id=sqlc.arg(viewer_id)::uuid AND u.disabled_at IS NULL
       AND (sqlc.narg(expected_auth_version)::bigint IS NULL
            OR (credential.session_version=sqlc.narg(expected_auth_version)::bigint AND NOT credential.must_change_password))
-), visible AS MATERIALIZED (
-    SELECT i.id, i.updated_at
+), base AS MATERIALIZED (
+    SELECT i.id, i.updated_at,
+           p.workbench_pinned_at AS pinned_at,
+           CASE WHEN p.workbench_archived_at IS NULL AND p.workbench_snoozed_until IS NOT NULL AND p.workbench_snoozed_until > now()
+                THEN p.workbench_snoozed_until ELSE NULL::timestamptz END AS snoozed_until,
+           CASE WHEN p.workbench_archived_at IS NULL
+                THEN p.workbench_snooze_note ELSE ''::text END AS snooze_note,
+           CASE WHEN p.workbench_archived_at IS NULL
+                THEN COALESCE(p.workbench_reminded_at,
+                     CASE WHEN p.workbench_snoozed_until IS NOT NULL AND p.workbench_snoozed_until <= now()
+                          THEN p.workbench_snoozed_until ELSE NULL::timestamptz END)
+                ELSE NULL::timestamptz END AS reminded_at,
+           p.workbench_archived_at AS archived_at
     FROM issue i
     JOIN issue_collaboration c ON c.issue_id = i.id
     JOIN issue_participant p ON p.issue_id = i.id AND p.user_id = sqlc.arg(viewer_id)::uuid AND p.revoked_at IS NULL
@@ -127,8 +138,27 @@ WITH viewer AS MATERIALIZED (
     WHERE sqlc.arg(view_kind)::text = 'participating'
        OR (i.assignee_type = 'member' AND i.assignee_id = p.user_id
            AND COALESCE(st.category, i.status) IN ('backlog', 'todo', 'in_progress', 'in_review', 'blocked'))
+), visible AS MATERIALIZED (
+    SELECT *
+    FROM base
+    WHERE sqlc.arg(view_kind)::text = 'participating'
+       OR (sqlc.arg(triage_filter)::text = 'active' AND archived_at IS NULL AND snoozed_until IS NULL)
+       OR (sqlc.arg(triage_filter)::text = 'snoozed' AND archived_at IS NULL AND snoozed_until IS NOT NULL)
+       OR (sqlc.arg(triage_filter)::text = 'archived' AND archived_at IS NOT NULL)
 ), page AS (
-    SELECT i.id, i.title, i.status, i.priority, i.updated_at, i.number,
+    SELECT ROW_NUMBER() OVER (
+               ORDER BY
+                 CASE WHEN sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'snoozed' THEN v.snoozed_until END ASC NULLS LAST,
+                 CASE WHEN sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'snoozed' THEN v.id END ASC NULLS LAST,
+                 CASE WHEN sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'archived' THEN v.archived_at END DESC NULLS LAST,
+                 CASE WHEN sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'archived' THEN v.id END DESC NULLS LAST,
+                 CASE WHEN sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'active' THEN (v.pinned_at IS NOT NULL) END DESC NULLS LAST,
+                 CASE WHEN sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'active' THEN v.pinned_at END DESC NULLS LAST,
+                 v.updated_at DESC,
+                 v.id DESC
+           )::bigint AS row_ord,
+           i.id, i.title, i.status, i.priority, i.updated_at, i.number,
+           v.pinned_at, v.snoozed_until, v.snooze_note, v.reminded_at, v.archived_at,
            c.revision, w.id AS source_workspace_id, w.name AS source_name, w.issue_prefix AS source_prefix,
            COALESCE(st.category, i.status)::text AS status_category,
            i.assignee_id AS handler_user_id, handler.name AS handler_name, handler.avatar_url AS handler_avatar_url,
@@ -138,22 +168,108 @@ WITH viewer AS MATERIALIZED (
     JOIN workspace w ON w.id=i.workspace_id
     LEFT JOIN issue_status st ON st.workspace_id=i.workspace_id AND st.key=i.status
     LEFT JOIN "user" handler ON handler.id=i.assignee_id
-    WHERE sqlc.narg(cursor_updated_at)::timestamptz IS NULL
-       OR (v.updated_at,v.id) < (sqlc.narg(cursor_updated_at)::timestamptz,sqlc.narg(cursor_id)::uuid)
-    ORDER BY v.updated_at DESC,v.id DESC
+    WHERE sqlc.narg(cursor_id)::uuid IS NULL
+       OR (
+            sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'snoozed'
+            AND (v.snoozed_until, v.id) > (sqlc.narg(cursor_snoozed_until)::timestamptz, sqlc.narg(cursor_id)::uuid)
+          )
+       OR (
+            sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'archived'
+            AND (v.archived_at, v.id) < (sqlc.narg(cursor_archived_at)::timestamptz, sqlc.narg(cursor_id)::uuid)
+          )
+       OR (
+            sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'active'
+            AND (
+                (sqlc.narg(cursor_pinned_at)::timestamptz IS NOT NULL AND (
+                    v.pinned_at IS NULL
+                    OR (v.pinned_at, v.updated_at, v.id) < (sqlc.narg(cursor_pinned_at)::timestamptz, sqlc.narg(cursor_updated_at)::timestamptz, sqlc.narg(cursor_id)::uuid)
+                ))
+                OR (sqlc.narg(cursor_pinned_at)::timestamptz IS NULL AND v.pinned_at IS NULL
+                    AND (v.updated_at, v.id) < (sqlc.narg(cursor_updated_at)::timestamptz, sqlc.narg(cursor_id)::uuid))
+            )
+          )
+       OR (
+            sqlc.arg(view_kind)::text = 'participating'
+            AND (v.updated_at, v.id) < (sqlc.narg(cursor_updated_at)::timestamptz, sqlc.narg(cursor_id)::uuid)
+          )
+    ORDER BY
+      CASE WHEN sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'snoozed' THEN v.snoozed_until END ASC NULLS LAST,
+      CASE WHEN sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'snoozed' THEN v.id END ASC NULLS LAST,
+      CASE WHEN sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'archived' THEN v.archived_at END DESC NULLS LAST,
+      CASE WHEN sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'archived' THEN v.id END DESC NULLS LAST,
+      CASE WHEN sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'active' THEN (v.pinned_at IS NOT NULL) END DESC NULLS LAST,
+      CASE WHEN sqlc.arg(view_kind)::text = 'current' AND sqlc.arg(triage_filter)::text = 'active' THEN v.pinned_at END DESC NULLS LAST,
+      v.updated_at DESC,
+      v.id DESC
     LIMIT sqlc.arg(page_limit)::int
-), total AS (SELECT count(*)::bigint AS total_count FROM visible)
+), total AS (
+    SELECT
+        (SELECT count(*)::bigint FROM visible) AS total_count,
+        CASE WHEN sqlc.arg(view_kind)::text = 'current'
+             THEN (SELECT count(*)::bigint FROM base WHERE archived_at IS NULL AND snoozed_until IS NOT NULL)
+             ELSE 0::bigint END AS snoozed_count,
+        CASE WHEN sqlc.arg(view_kind)::text = 'current'
+             THEN (SELECT count(*)::bigint FROM base WHERE archived_at IS NOT NULL)
+             ELSE 0::bigint END AS archived_count
+)
 SELECT (EXISTS (SELECT 1 FROM viewer))::boolean AS viewer_active,
-       total.total_count, page.id, COALESCE(page.title,'')::text AS title,
+       total.total_count, total.snoozed_count, total.archived_count,
+       page.id, COALESCE(page.title,'')::text AS title,
        COALESCE(page.status,'')::text AS status, COALESCE(page.status_category,'')::text AS status_category,
        COALESCE(page.priority,'')::text AS priority, page.updated_at,
+       page.pinned_at, page.snoozed_until, COALESCE(page.snooze_note,'')::text AS snooze_note,
+       page.reminded_at, page.archived_at,
        COALESCE(page.number,0)::int AS number, COALESCE(page.revision,0)::bigint AS revision,
        page.source_workspace_id, COALESCE(page.source_name,'')::text AS source_name,
        COALESCE(page.source_prefix,'')::text AS source_prefix, page.handler_user_id,
        COALESCE(page.handler_name,'Unavailable account')::text AS handler_name,
        COALESCE(page.handler_avatar_url,'')::text AS handler_avatar_url,
        COALESCE(page.handler_external,false)::boolean AS handler_external
-FROM total LEFT JOIN page ON true ORDER BY page.updated_at DESC,page.id DESC;
+FROM total LEFT JOIN page ON true ORDER BY page.row_ord ASC NULLS LAST;
+
+-- name: SetCollaborationWorkbenchPin :one
+UPDATE issue_participant
+SET workbench_pinned_at = CASE WHEN sqlc.arg(pinned)::boolean THEN COALESCE(workbench_pinned_at, clock_timestamp()) ELSE NULL::timestamptz END
+WHERE issue_id = sqlc.arg(issue_id)::uuid AND user_id = sqlc.arg(user_id)::uuid AND revoked_at IS NULL
+  AND (NOT sqlc.arg(pinned)::boolean OR workbench_archived_at IS NULL)
+RETURNING *;
+
+-- name: SnoozeCollaborationWorkbenchIssue :one
+UPDATE issue_participant
+SET workbench_snoozed_until = sqlc.arg(snoozed_until)::timestamptz,
+    workbench_snooze_note = sqlc.arg(snooze_note)::text,
+    workbench_reminded_at = NULL
+WHERE issue_id = sqlc.arg(issue_id)::uuid AND user_id = sqlc.arg(user_id)::uuid AND revoked_at IS NULL
+  AND workbench_archived_at IS NULL
+RETURNING *;
+
+-- name: UnsnoozeCollaborationWorkbenchIssue :one
+UPDATE issue_participant
+SET workbench_snoozed_until = NULL,
+    workbench_reminded_at = now()
+WHERE issue_id = sqlc.arg(issue_id)::uuid AND user_id = sqlc.arg(user_id)::uuid AND revoked_at IS NULL
+  AND workbench_archived_at IS NULL
+RETURNING *;
+
+-- name: SetCollaborationWorkbenchArchive :one
+UPDATE issue_participant
+SET workbench_archived_at = CASE WHEN sqlc.arg(archived)::boolean THEN COALESCE(workbench_archived_at, now()) ELSE NULL::timestamptz END,
+    workbench_pinned_at = CASE WHEN sqlc.arg(archived)::boolean THEN NULL::timestamptz ELSE workbench_pinned_at END,
+    workbench_snoozed_until = CASE WHEN sqlc.arg(archived)::boolean THEN NULL::timestamptz ELSE workbench_snoozed_until END,
+    workbench_snooze_note = CASE WHEN sqlc.arg(archived)::boolean THEN ''::text ELSE workbench_snooze_note END,
+    workbench_reminded_at = CASE WHEN sqlc.arg(archived)::boolean THEN NULL::timestamptz ELSE workbench_reminded_at END
+WHERE issue_id = sqlc.arg(issue_id)::uuid AND user_id = sqlc.arg(user_id)::uuid AND revoked_at IS NULL
+RETURNING *;
+
+-- name: ExpireDueCollaborationWorkbenchSnoozes :many
+UPDATE issue_participant
+SET workbench_snoozed_until = NULL,
+    workbench_reminded_at = now()
+WHERE workbench_snoozed_until IS NOT NULL
+  AND workbench_snoozed_until <= now()
+  AND workbench_archived_at IS NULL
+  AND revoked_at IS NULL
+RETURNING issue_id, user_id;
 
 -- Queue mutations borrow the same transaction as current object authorization.
 -- Locking the source issue, permanent session and target serializes input order,

@@ -310,14 +310,32 @@ export const CollaborationWorkbenchSchema = z.object({
     status_category: z.string(), priority: z.string(),
     collaboration_revision: positiveVersion,
     updated_at: z.string().datetime({ offset: true }),
+    pinned_at: z.string().datetime({ offset: true }).nullish().transform((value) => value ?? null),
+    snoozed_until: z.string().datetime({ offset: true }).nullish().transform((value) => value ?? null),
+    snooze_note: z.string().nullish().transform((value) => value ?? ""),
+    reminded_at: z.string().datetime({ offset: true }).nullish().transform((value) => value ?? null),
+    archived_at: z.string().datetime({ offset: true }).nullish().transform((value) => value ?? null),
     source_workspace: sourceWorkspaceSummary,
     handler: accountSummary,
   })),
   total: z.number().int().nonnegative().safe(),
+  snoozed_count: z.number().int().nonnegative().safe().optional(),
+  archived_count: z.number().int().nonnegative().safe().optional(),
   next_cursor: z.string().max(512).nullable(),
 });
 
 export type CollaborationWorkbench = z.infer<typeof CollaborationWorkbenchSchema>;
+
+export const CollaborationWorkbenchTriageSchema = z.object({
+  issue_id: z.string().uuid(),
+  pinned_at: z.string().datetime({ offset: true }).nullable(),
+  snoozed_until: z.string().datetime({ offset: true }).nullable(),
+  snooze_note: z.string().nullish().transform((value) => value ?? ""),
+  reminded_at: z.string().datetime({ offset: true }).nullable(),
+  archived_at: z.string().datetime({ offset: true }).nullable(),
+});
+
+export type CollaborationWorkbenchTriage = z.infer<typeof CollaborationWorkbenchTriageSchema>;
 
 export const LegacyCollaborationStatusOptionsSchema = z.object({
   action: legacyStatusAction,
@@ -475,6 +493,13 @@ export function parseCollaborationIssue(data: unknown): CollaborationIssue | nul
 export function parseCollaborationWorkbench(data: unknown): CollaborationWorkbench | null {
   return parseWithFallback<CollaborationWorkbench | null>(data, CollaborationWorkbenchSchema, null, {
     endpoint: "GET account workbench",
+    redact: true,
+  });
+}
+
+export function parseCollaborationWorkbenchTriage(data: unknown): CollaborationWorkbenchTriage | null {
+  return parseWithFallback<CollaborationWorkbenchTriage | null>(data, CollaborationWorkbenchTriageSchema, null, {
+    endpoint: "collaboration workbench triage",
     redact: true,
   });
 }

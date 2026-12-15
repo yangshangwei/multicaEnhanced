@@ -148,9 +148,11 @@ func (q *Queries) CreateCollaborationHandoff(ctx context.Context, arg CreateColl
 const enrollCollaborationParticipant = `-- name: EnrollCollaborationParticipant :one
 INSERT INTO issue_participant (issue_id, user_id) VALUES ($1, $2)
 ON CONFLICT (issue_id, user_id) DO UPDATE
-SET epoch = issue_participant.epoch + 1, joined_at = now(), revoked_at = NULL, revocation_reason = NULL
+SET epoch = issue_participant.epoch + 1, joined_at = now(), revoked_at = NULL, revocation_reason = NULL,
+    workbench_pinned_at = NULL, workbench_snoozed_until = NULL, workbench_snooze_note = '',
+    workbench_reminded_at = NULL, workbench_archived_at = NULL
 WHERE issue_participant.revoked_at IS NOT NULL
-RETURNING issue_id, user_id, epoch, joined_at, revoked_at, revocation_reason
+RETURNING issue_id, user_id, epoch, joined_at, revoked_at, revocation_reason, workbench_pinned_at, workbench_snoozed_until, workbench_snooze_note, workbench_reminded_at, workbench_archived_at
 `
 
 type EnrollCollaborationParticipantParams struct {
@@ -168,6 +170,11 @@ func (q *Queries) EnrollCollaborationParticipant(ctx context.Context, arg Enroll
 		&i.JoinedAt,
 		&i.RevokedAt,
 		&i.RevocationReason,
+		&i.WorkbenchPinnedAt,
+		&i.WorkbenchSnoozedUntil,
+		&i.WorkbenchSnoozeNote,
+		&i.WorkbenchRemindedAt,
+		&i.WorkbenchArchivedAt,
 	)
 	return i, err
 }
@@ -459,7 +466,7 @@ func (q *Queries) RevokeCollaborationOwnerGrants(ctx context.Context, arg Revoke
 const revokeCollaborationParticipant = `-- name: RevokeCollaborationParticipant :one
 UPDATE issue_participant SET epoch = epoch + 1, revoked_at = now(), revocation_reason = $1::text
 WHERE issue_id = $2::uuid AND user_id = $3::uuid AND revoked_at IS NULL
-RETURNING issue_id, user_id, epoch, joined_at, revoked_at, revocation_reason
+RETURNING issue_id, user_id, epoch, joined_at, revoked_at, revocation_reason, workbench_pinned_at, workbench_snoozed_until, workbench_snooze_note, workbench_reminded_at, workbench_archived_at
 `
 
 type RevokeCollaborationParticipantParams struct {
@@ -478,6 +485,11 @@ func (q *Queries) RevokeCollaborationParticipant(ctx context.Context, arg Revoke
 		&i.JoinedAt,
 		&i.RevokedAt,
 		&i.RevocationReason,
+		&i.WorkbenchPinnedAt,
+		&i.WorkbenchSnoozedUntil,
+		&i.WorkbenchSnoozeNote,
+		&i.WorkbenchRemindedAt,
+		&i.WorkbenchArchivedAt,
 	)
 	return i, err
 }

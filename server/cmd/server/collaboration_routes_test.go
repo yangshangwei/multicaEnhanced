@@ -52,15 +52,19 @@ func TestCollaborationRoutesUseAuthenticatedAccountWithoutSourceMembership(t *te
 		"user_id": external, "name": "Collaboration route human PAT", "token_hash": auth.HashToken(pat),
 		"token_prefix": pat[:12], "expires_at": time.Now().Add(time.Hour),
 	})
-	call := func(token, method, path string) *testutil.Response {
+	callBody := func(token, method, path string, body any) *testutil.Response {
 		t.Helper()
-		req := testutil.JSONRequest(method, path, nil)
+		req := testutil.JSONRequest(method, path, body)
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("X-Workspace-ID", "invalid-ambient-workspace")
 		req.Header.Set("X-Workspace-Slug", "unrelated-space")
 		req.Header.Set("X-Actor-Type", "member")
 		req.Header.Set("X-Actor-ID", testUserID)
 		return testutil.Call(t, testServer.Config.Handler.ServeHTTP, req)
+	}
+	call := func(token, method, path string) *testutil.Response {
+		t.Helper()
+		return callBody(token, method, path, nil)
 	}
 	path := "/api/collaboration/issues/" + issueID
 	for _, token := range []string{externalJWT, pat} {
@@ -77,6 +81,16 @@ func TestCollaborationRoutesUseAuthenticatedAccountWithoutSourceMembership(t *te
 			t.Fatalf("independent account lost current responsibility: %v", workbench)
 		}
 	}
+	triageBase := "/api/me/workbench/issues/" + issueID
+	callBody(externalJWT, http.MethodPut, triageBase+"/pin", map[string]any{"pinned": true}).Want(http.StatusOK)
+	callBody(externalJWT, http.MethodPost, triageBase+"/snooze", map[string]any{"snoozed_until": time.Now().Add(time.Hour).UTC().Format(time.RFC3339), "note": "route check"}).Want(http.StatusOK)
+	if snoozed := call(externalJWT, http.MethodGet, "/api/me/workbench?view=current&filter=snoozed").Want(http.StatusOK).Map(); snoozed["snoozed_count"] != float64(1) {
+		t.Fatalf("expected snoozed_count=1 on route: %v", snoozed)
+	}
+	call(externalJWT, http.MethodPost, triageBase+"/unsnooze").Want(http.StatusOK)
+	callBody(externalJWT, http.MethodPut, triageBase+"/archive", map[string]any{"archived": true}).Want(http.StatusOK)
+	callBody(externalJWT, http.MethodPut, triageBase+"/archive", map[string]any{"archived": false}).Want(http.StatusOK)
+	callBody(externalJWT, http.MethodPut, triageBase+"/pin", map[string]any{"pinned": false}).Want(http.StatusOK)
 	if fx.Count(t, `SELECT count(*) FROM member WHERE workspace_id=$1 AND user_id=$2`, testWorkspaceID, external) != 0 {
 		t.Fatal("account read fabricated source membership")
 	}

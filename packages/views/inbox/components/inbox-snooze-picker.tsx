@@ -208,7 +208,7 @@ export function InboxSnoozePicker({
               if (anchor?.isConnected) return anchor;
               const scope = targetRef.current?.focusScope;
               return scope?.isConnected
-                ? scope.querySelector<HTMLElement>('[data-tab-scroll-root="list"], [data-tab-scroll-root="account-notifications-list"]') ?? scope.querySelector<HTMLElement>("button[data-inbox-snoozed-entry]") ?? false
+                ? scope.querySelector<HTMLElement>('[data-tab-scroll-root="list"], [data-tab-scroll-root="account-notifications-list"], [data-tab-scroll-root="account-list"]') ?? scope.querySelector<HTMLElement>("button[data-inbox-snoozed-entry]") ?? false
                 : false;
             }}
             className="flex w-80 max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-2rem)] flex-col gap-2 overflow-y-auto rounded-lg bg-surface-raised p-2.5 text-body text-popover-foreground shadow-[var(--menu-shadow)] ring-1 ring-surface-border outline-none"

@@ -1,9 +1,16 @@
 "use client";
 import { PageGuideEntry } from "../help/page-guide-entry";
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpDown, ChevronDown, Plus, Search, UsersRound, X } from "lucide-react";
+import { Archive, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, Clock, Plus, Search, UsersRound, X } from "lucide-react";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import { collaborationWorkbenchOptions, useCollaborationScope } from "@multica/core/collaboration";
+import { toast } from "sonner";
+import { compareInboxInstants } from "@multica/core/inbox";
+import {
+  collaborationWorkbenchOptions,
+  useCollaborationScope,
+  useCollaborationWorkbenchTriage,
+  type CollaborationWorkbenchFilter,
+} from "@multica/core/collaboration";
 import { useCollaborationRealtime } from "@multica/core/realtime";
 import { accountPath, accountRouteKey, type AccountDestination, type AccountWorkbenchDestination } from "@multica/core/paths";
 import type { IssueStatusCategory } from "@multica/core/types";
@@ -18,6 +25,9 @@ import { CollaborationSelectionHost } from "./collaboration-selection-host";
 import { CollaborationNotifications } from "./notifications";
 import { CollaborationNotificationsPage } from "./notifications-page";
 import { UnifiedInboxPage } from "../inbox/unified-inbox-page";
+import { InboxSectionHeading } from "../inbox/components/inbox-section-heading";
+import { InboxSnoozePicker, type SnoozePickerTarget } from "../inbox/components/inbox-snooze-picker";
+import { formatInboxReminderTime } from "../inbox/components/inbox-reminder-time";
 import { CollaborationCreationEntry } from "./creation-form";
 import { CollaborationWelcome } from "./collaboration-welcome";
 import {
@@ -25,6 +35,7 @@ import {
   WorkbenchStatusFilterBar,
   buildStatusFilterBuckets,
   resolveWorkbenchStatusCategory,
+  type CollaborationWorkbenchItem,
 } from "./workbench-list-item";
 import { recoverFocus } from "./focus";
 import { cn } from "@multica/ui/lib/utils";
@@ -53,6 +64,18 @@ function CollaborationWorkbenchPage({ destination, administrationHref, navigatio
   const { t } = useT("collaboration");
   const scope = useCollaborationScope();
   useCollaborationRealtime(scope, destination.issueId);
+  const currentScopeKey = `${scope.apiScope}:${scope.userId}`;
+  const [triageFilterState, setTriageFilterState] = useState<{ scopeKey: string; filter: CollaborationWorkbenchFilter }>({
+    scopeKey: currentScopeKey,
+    filter: "active",
+  });
+  const triageFilter: CollaborationWorkbenchFilter =
+    destination.view === "current" && triageFilterState.scopeKey === currentScopeKey
+      ? triageFilterState.filter
+      : "active";
+  const setTriageFilter = (next: CollaborationWorkbenchFilter) => {
+    setTriageFilterState({ scopeKey: currentScopeKey, filter: next });
+  };
   return <main className="relative flex h-full min-h-0 min-w-0 flex-col bg-background text-foreground">
     <header className="flex shrink-0 flex-col border-b border-border bg-background">
       <div className="flex min-h-12 flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2">
@@ -83,20 +106,51 @@ function CollaborationWorkbenchPage({ destination, administrationHref, navigatio
       </p>
     </header>
     <CollaborationSelectionHost scope={scope} issueId={destination.issueId}>
-      <WorkbenchBody key={`${scope.apiScope}:${scope.userId}:${accountRouteKey(accountPath(destination))}`} scope={scope} destination={destination} />
+      <WorkbenchBody
+        key={`${scope.apiScope}:${scope.userId}:${accountRouteKey(accountPath(destination))}`}
+        scope={scope}
+        destination={destination}
+        triageFilter={triageFilter}
+        onTriageFilterChange={setTriageFilter}
+      />
     </CollaborationSelectionHost>
   </main>;
 }
 
-function WorkbenchBody({ scope, destination }: { scope: ReturnType<typeof useCollaborationScope>; destination: AccountWorkbenchDestination }) {
+function WorkbenchBody({
+  scope,
+  destination,
+  triageFilter,
+  onTriageFilterChange,
+}: {
+  scope: ReturnType<typeof useCollaborationScope>;
+  destination: AccountWorkbenchDestination;
+  triageFilter: CollaborationWorkbenchFilter;
+  onTriageFilterChange: (filter: CollaborationWorkbenchFilter) => void;
+}) {
   const { t } = useT("collaboration");
+  const { t: inboxT, i18n } = useT("inbox");
   const labels = useCollaborationLabels();
   const client = useQueryClient();
-  const list = useInfiniteQuery({ ...collaborationWorkbenchOptions(client, scope, destination.view), enabled: scope.userId !== "" });
+  const isCurrentView = destination.view === "current";
+  const effectiveFilter: CollaborationWorkbenchFilter = isCurrentView ? triageFilter : "active";
+  const list = useInfiniteQuery({
+    ...collaborationWorkbenchOptions(client, scope, destination.view, effectiveFilter),
+    enabled: scope.userId !== "",
+  });
+  const triage = useCollaborationWorkbenchTriage(scope);
   const savedSearch = useRestoredViewState("account-search");
   const savedSort = useRestoredViewState("account-sort");
   const [search, setSearch] = useState(savedSearch ?? "");
   const [statusFilter, setStatusFilter] = useState<IssueStatusCategory | "all">("all");
+  const [pinnedCollapsed, setPinnedCollapsed] = useState(false);
+  const [otherCollapsed, setOtherCollapsed] = useState(false);
+  const [pendingIssueId, setPendingIssueId] = useState<string | null>(null);
+  const [snoozeTarget, setSnoozeTarget] = useState<SnoozePickerTarget | null>(null);
+  const snoozeTargetRef = useRef<SnoozePickerTarget | null>(null);
+  useEffect(() => {
+    snoozeTargetRef.current = snoozeTarget;
+  }, [snoozeTarget]);
   const searchInput = useRef<HTMLInputElement>(null);
   const welcomeAction = useRef<HTMLElement>(null);
   const [creationOpen, setCreationOpen] = useState(false);
@@ -124,6 +178,12 @@ function WorkbenchBody({ scope, destination }: { scope: ReturnType<typeof useCol
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
   const rows = [...new Map((list.data?.pages.flatMap((page) => page.items) ?? []).map((item) => [item.id, item])).values()];
+  useEffect(() => {
+    if (!isCurrentView || effectiveFilter === "active") return;
+    if (list.isSuccess && !list.isFetching && !list.hasNextPage && rows.length === 0) {
+      onTriageFilterChange("active");
+    }
+  }, [isCurrentView, effectiveFilter, list.isSuccess, list.isFetching, list.hasNextPage, rows.length, onTriageFilterChange]);
   const searchTerm = search.trim().toLocaleLowerCase();
   const searchMatched = rows.filter((item) =>
     `${item.title} ${item.handler.name} ${item.source_workspace.name} ${item.source_workspace.identifier}`.toLocaleLowerCase().includes(searchTerm),
@@ -133,9 +193,245 @@ function WorkbenchBody({ scope, destination }: { scope: ReturnType<typeof useCol
     .filter((item) => statusFilter === "all" || resolveWorkbenchStatusCategory(item.status, item.status_category) === statusFilter)
     .sort((a, b) => sort === "title" ? a.title.localeCompare(b.title) : b.updated_at.localeCompare(a.updated_at));
   const total = list.data?.pages[0]?.total;
+  const snoozedCount = list.data?.pages[0]?.snoozed_count ?? 0;
+  const archivedCount = list.data?.pages[0]?.archived_count ?? 0;
   const hasActiveFilter = searchTerm !== "" || statusFilter !== "all";
   const selectedOutside = list.isSuccess && !list.hasNextPage && destination.issueId !== null && !rows.some((item) => item.id === destination.issueId);
-  const showWelcome = list.isSuccess && !list.hasNextPage && rows.length === 0 && total === 0 && destination.issueId === null && searchTerm === "";
+  const showWelcome =
+    effectiveFilter === "active" &&
+    list.isSuccess &&
+    !list.hasNextPage &&
+    rows.length === 0 &&
+    total === 0 &&
+    snoozedCount === 0 &&
+    archivedCount === 0 &&
+    destination.issueId === null &&
+    searchTerm === "";
+
+  const isGroupedActive = isCurrentView && effectiveFilter === "active";
+  const pinnedItems = isGroupedActive
+    ? visible
+        .filter((item) => item.pinned_at !== null)
+        .sort((a, b) => compareInboxInstants(b.pinned_at, a.pinned_at) || b.updated_at.localeCompare(a.updated_at))
+    : [];
+  const unpinnedItems = isGroupedActive
+    ? visible.filter((item) => item.pinned_at === null)
+    : visible;
+
+  async function handleTogglePin(item: CollaborationWorkbenchItem) {
+    if (!isCurrentView || pendingIssueId !== null) return;
+    const nextPinned = item.pinned_at === null;
+    setPendingIssueId(item.id);
+    try {
+      await triage.mutateAsync({ issueId: item.id, action: "pin", pinned: nextPinned });
+      if (nextPinned) setPinnedCollapsed(false);
+      await list.refetch({ cancelRefetch: false });
+    } catch {
+      toast.error(t(($) => $.page.triage.pinFailed));
+    } finally {
+      setPendingIssueId((current) => (current === item.id ? null : current));
+    }
+  }
+
+  function handleOpenSnooze(item: CollaborationWorkbenchItem, anchor: HTMLElement | null) {
+    if (!isCurrentView || pendingIssueId !== null || item.archived_at !== null) return;
+    setSnoozeTarget({
+      key: item.id,
+      snoozedUntil: item.snoozed_until,
+      snoozeNote: item.snooze_note || null,
+      anchor,
+      focusScope: listRoot.current,
+    });
+  }
+
+  async function handleSaveSnooze(until: string, note?: string) {
+    const target = snoozeTarget;
+    if (!target) return;
+    setPendingIssueId(target.key);
+    try {
+      const receipt = await triage.mutateAsync({
+        issueId: target.key,
+        action: "snooze",
+        snoozedUntil: until,
+        ...(note ? { note } : {}),
+      });
+      if (snoozeTargetRef.current === target) setSnoozeTarget(null);
+      await list.refetch({ cancelRefetch: false });
+      const formattedTime = receipt.snoozed_until
+        ? formatInboxReminderTime(receipt.snoozed_until, i18n?.language ?? "en")
+        : "";
+      const prevUntil = target.snoozedUntil;
+      const prevNote = target.snoozeNote ?? "";
+      const hasFuturePrev =
+        prevUntil !== null && prevUntil !== undefined && new Date(prevUntil).getTime() > Date.now();
+      toast.success(
+        formattedTime
+          ? inboxT(($) => $.snooze.saved, { time: formattedTime })
+          : t(($) => $.page.triage.restoredToast),
+        {
+          action: {
+            label: t(($) => $.page.triage.undo),
+            onClick: () => {
+              void (
+                hasFuturePrev
+                  ? triage.mutateAsync({
+                      issueId: target.key,
+                      action: "snooze",
+                      snoozedUntil: prevUntil,
+                      ...(prevNote ? { note: prevNote } : {}),
+                    })
+                  : triage.mutateAsync({ issueId: target.key, action: "unsnooze" })
+              ).then(
+                async () => {
+                  await list.refetch({ cancelRefetch: false });
+                },
+                () => {
+                  toast.error(t(($) => $.page.triage.unsnoozeFailed));
+                },
+              );
+            },
+          },
+        },
+      );
+    } finally {
+      setPendingIssueId((current) => (current === target.key ? null : current));
+    }
+  }
+
+  async function handleRefreshSnooze() {
+    const target = snoozeTargetRef.current;
+    if (!target) return;
+    const result = await list.refetch({ cancelRefetch: false });
+    if (result.isError) throw result.error;
+    const refreshed = result.data?.pages
+      .flatMap((page) => page.items)
+      .find((item) => item.id === target.key);
+    if (!refreshed || refreshed.archived_at !== null) {
+      throw new Error(inboxT(($) => $.snooze.unavailable));
+    }
+    if (snoozeTargetRef.current?.key !== target.key) return;
+    setSnoozeTarget({
+      ...target,
+      snoozedUntil: refreshed.snoozed_until,
+      snoozeNote: refreshed.snooze_note || null,
+    });
+  }
+
+  async function handleUnsnooze(item: CollaborationWorkbenchItem) {
+    if (!isCurrentView || pendingIssueId !== null) return;
+    const prevUntil = item.snoozed_until;
+    const prevNote = item.snooze_note;
+    const hasFuturePrev = prevUntil !== null && new Date(prevUntil).getTime() > Date.now();
+    setPendingIssueId(item.id);
+    try {
+      await triage.mutateAsync({ issueId: item.id, action: "unsnooze" });
+      await list.refetch({ cancelRefetch: false });
+      toast.success(
+        t(($) => $.page.triage.restoredToast),
+        hasFuturePrev
+          ? {
+              action: {
+                label: t(($) => $.page.triage.undo),
+                onClick: () => {
+                  void triage
+                    .mutateAsync({
+                      issueId: item.id,
+                      action: "snooze",
+                      snoozedUntil: prevUntil,
+                      ...(prevNote ? { note: prevNote } : {}),
+                    })
+                    .then(
+                      async () => {
+                        await list.refetch({ cancelRefetch: false });
+                      },
+                      () => {
+                        toast.error(t(($) => $.page.triage.snoozeFailed));
+                      },
+                    );
+                },
+              },
+            }
+          : undefined,
+      );
+    } catch {
+      toast.error(t(($) => $.page.triage.unsnoozeFailed));
+    } finally {
+      setPendingIssueId((current) => (current === item.id ? null : current));
+    }
+  }
+
+  async function handleToggleArchive(item: CollaborationWorkbenchItem) {
+    if (!isCurrentView || pendingIssueId !== null) return;
+    const nextArchived = effectiveFilter !== "archived";
+    setPendingIssueId(item.id);
+    try {
+      await triage.mutateAsync({ issueId: item.id, action: "archive", archived: nextArchived });
+      await list.refetch({ cancelRefetch: false });
+      toast.success(
+        nextArchived ? t(($) => $.page.triage.archivedToast) : t(($) => $.page.triage.unarchivedToast),
+        {
+          action: {
+            label: t(($) => $.page.triage.undo),
+            onClick: () => {
+              void triage
+                .mutateAsync({ issueId: item.id, action: "archive", archived: !nextArchived })
+                .then(
+                  async () => {
+                    await list.refetch({ cancelRefetch: false });
+                  },
+                  () => {
+                    toast.error(
+                      nextArchived
+                        ? t(($) => $.page.triage.unarchiveFailed)
+                        : t(($) => $.page.triage.archiveFailed),
+                    );
+                  },
+                );
+            },
+          },
+        },
+      );
+    } catch {
+      toast.error(
+        nextArchived ? t(($) => $.page.triage.archiveFailed) : t(($) => $.page.triage.unarchiveFailed),
+      );
+    } finally {
+      setPendingIssueId((current) => (current === item.id ? null : current));
+    }
+  }
+
+  const renderListItem = (item: CollaborationWorkbenchItem) => (
+    <WorkbenchListItem
+      key={item.id}
+      item={item}
+      view={destination.view}
+      selected={item.id === destination.issueId}
+      isCurrentUserHandler={scope.userId !== "" && item.handler.user_id.toLowerCase() === scope.userId.toLowerCase()}
+      labels={labels}
+      triageActions={
+        isCurrentView
+          ? {
+              filter: effectiveFilter,
+              pending: pendingIssueId === item.id,
+              snoozeOpen: snoozeTarget?.key === item.id,
+              onTogglePin: (entry) => void handleTogglePin(entry),
+              onSnooze: handleOpenSnooze,
+              onUnsnooze: (entry) => void handleUnsnooze(entry),
+              onToggleArchive: (entry) => void handleToggleArchive(entry),
+            }
+          : undefined
+      }
+    />
+  );
+
+  const emptyListMessage = !isCurrentView
+    ? t(($) => $.page.emptyParticipating)
+    : effectiveFilter === "snoozed"
+      ? t(($) => $.page.triage.snoozedEmpty)
+      : effectiveFilter === "archived"
+        ? t(($) => $.page.triage.archivedEmpty)
+        : t(($) => $.page.emptyCurrent);
+
   return <>
     {destination.view === "participating" && <CollaborationCreationEntry scope={scope} hideTrigger open={creationOpen} onOpenChange={setCreationOpen}
       returnFocus={welcomeAction} onDismiss={() => recoverFocus(() => welcomeAction.current, () => searchInput.current)} />}
@@ -233,6 +529,25 @@ function WorkbenchBody({ scope, destination }: { scope: ReturnType<typeof useCol
         )}
       </div>
 
+      {isCurrentView && effectiveFilter !== "active" && (
+        <button
+          type="button"
+          onClick={() => onTriageFilterChange("active")}
+          aria-label={t(($) => $.page.triage.backToCurrent)}
+          className="flex min-h-10 w-full shrink-0 items-center gap-1.5 border-b border-border px-3 py-2 text-left text-caption font-medium text-muted-foreground outline-none transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring pointer-coarse:min-h-11"
+        >
+          <ChevronLeft aria-hidden="true" className="size-4 shrink-0" />
+          <span className="truncate">
+            {effectiveFilter === "snoozed" ? t(($) => $.page.triage.snoozedTitle) : t(($) => $.page.triage.archivedTitle)}
+          </span>
+          {total !== undefined && (
+            <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">
+              {total}
+            </span>
+          )}
+        </button>
+      )}
+
       {/* Telemetry Task List */}
       <div ref={listRoot} data-tab-scroll-root="account-list" className="min-h-0 flex-1 overflow-y-auto px-2 py-2 pb-6">
         {list.isPending && (
@@ -256,8 +571,8 @@ function WorkbenchBody({ scope, destination }: { scope: ReturnType<typeof useCol
         {list.error && <CollaborationQueryState error={list.error} retry={() => void list.refetch()} />}
         {list.isSuccess && !list.hasNextPage && rows.length === 0 && (
           <div className="space-y-2 rounded-lg border border-dashed border-surface-border bg-app-shell/40 px-3 py-6 text-body text-muted-foreground">
-            <p>{destination.view === "current" ? t(($) => $.page.emptyCurrent) : t(($) => $.page.emptyParticipating)}</p>
-            {destination.view === "current" && (
+            <p>{emptyListMessage}</p>
+            {isCurrentView && effectiveFilter === "active" && (
               <AppLink
                 href={accountPath({ ...destination, view: "participating" })}
                 className="inline-flex min-h-11 items-center rounded-md text-label font-medium text-foreground underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -283,18 +598,46 @@ function WorkbenchBody({ scope, destination }: { scope: ReturnType<typeof useCol
           </div>
         )}
         {visible.length > 0 && (
-          <ul className="space-y-1">
-            {visible.map((item) => (
-              <WorkbenchListItem
-                key={item.id}
-                item={item}
-                view={destination.view}
-                selected={item.id === destination.issueId}
-                isCurrentUserHandler={scope.userId !== "" && item.handler.user_id.toLowerCase() === scope.userId.toLowerCase()}
-                labels={labels}
-              />
-            ))}
-          </ul>
+          pinnedItems.length > 0 ? (
+            <div className="space-y-1">
+              <div>
+                <InboxSectionHeading
+                  source="collaboration"
+                  section="pinned"
+                  label={inboxT(($) => $.pin.pinned)}
+                  count={pinnedItems.length}
+                  collapsed={pinnedCollapsed}
+                  onCollapsedChange={setPinnedCollapsed}
+                />
+                {!pinnedCollapsed && (
+                  <ul className="space-y-1">
+                    {pinnedItems.map(renderListItem)}
+                  </ul>
+                )}
+              </div>
+              {unpinnedItems.length > 0 && (
+                <div>
+                  <InboxSectionHeading
+                    source="collaboration"
+                    section="other"
+                    label={t(($) => $.page.triage.otherHeading)}
+                    count={unpinnedItems.length}
+                    collapsed={otherCollapsed}
+                    onCollapsedChange={setOtherCollapsed}
+                  />
+                  {!otherCollapsed && (
+                    <ul className="space-y-1">
+                      {unpinnedItems.map(renderListItem)}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : (
+            <ul className="space-y-1">
+              {visible.map(renderListItem)}
+            </ul>
+          )
         )}
         {list.hasNextPage && (
           <Button
@@ -308,6 +651,51 @@ function WorkbenchBody({ scope, destination }: { scope: ReturnType<typeof useCol
           </Button>
         )}
       </div>
+
+      {isCurrentView && effectiveFilter === "active" && (snoozedCount > 0 || archivedCount > 0) && (
+        <div className="flex shrink-0 flex-col gap-1 border-t border-border bg-background px-2 py-2">
+          {snoozedCount > 0 && (
+            <button
+              type="button"
+              data-collaboration-snoozed-entry=""
+              onClick={() => onTriageFilterChange("snoozed")}
+              aria-label={`${t(($) => $.page.triage.snoozedTitle)} ${snoozedCount}`}
+              className="flex h-9 w-full items-center gap-2 rounded-md px-2 text-left text-caption text-muted-foreground outline-none transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring pointer-coarse:h-11"
+            >
+              <span className="flex size-6 shrink-0 items-center justify-center">
+                <Clock aria-hidden="true" className="size-4" />
+              </span>
+              <span className="min-w-0 flex-1 truncate font-medium">
+                {t(($) => $.page.triage.snoozedTitle)}
+              </span>
+              <span className="shrink-0 tabular-nums text-muted-foreground">
+                {snoozedCount}
+              </span>
+              <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-faint-foreground" />
+            </button>
+          )}
+          {archivedCount > 0 && (
+            <button
+              type="button"
+              data-collaboration-archived-entry=""
+              onClick={() => onTriageFilterChange("archived")}
+              aria-label={`${t(($) => $.page.triage.archivedTitle)} ${archivedCount}`}
+              className="flex h-9 w-full items-center gap-2 rounded-md px-2 text-left text-caption text-muted-foreground outline-none transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring pointer-coarse:h-11"
+            >
+              <span className="flex size-6 shrink-0 items-center justify-center">
+                <Archive aria-hidden="true" className="size-4" />
+              </span>
+              <span className="min-w-0 flex-1 truncate font-medium">
+                {t(($) => $.page.triage.archivedTitle)}
+              </span>
+              <span className="shrink-0 tabular-nums text-muted-foreground">
+                {archivedCount}
+              </span>
+              <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-faint-foreground" />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Compact Telemetry Footer */}
       {total !== undefined && rows.length > 0 && (
@@ -326,5 +714,15 @@ function WorkbenchBody({ scope, destination }: { scope: ReturnType<typeof useCol
       </> : <p className="m-auto max-w-prose py-16 text-body text-muted-foreground">{t(($) => $.page.select)}</p>}
     </section>
   </div>}
+    {isCurrentView && (
+      <InboxSnoozePicker
+        target={snoozeTarget}
+        busy={pendingIssueId !== null}
+        hint={t(($) => $.page.triage.snoozeHint)}
+        onClose={() => setSnoozeTarget(null)}
+        onSave={handleSaveSnooze}
+        onRefresh={handleRefreshSnooze}
+      />
+    )}
   </>;
 }

@@ -370,4 +370,200 @@ it("highlights issues currently handled by the signed-in user in the participati
   const otherLink = within(list).getByRole("link", { name: /Waiting on teammate issue/ });
   expect(within(myLink).getByText("待我处理")).toBeInTheDocument();
   expect(within(otherLink).queryByText("待我处理")).not.toBeInTheDocument();
+  expect(within(list).queryByRole("button", { name: "任务操作" })).not.toBeInTheDocument();
+  expect(within(list).queryByRole("button", { name: /已延后/ })).not.toBeInTheDocument();
+  expect(within(list).queryByRole("button", { name: /已归档/ })).not.toBeInTheDocument();
+});
+
+it("supports pinning, snoozing with notes, reminding now, and archiving in the current workbench list", async () => {
+  const idA = "00000000-0000-4000-8000-000000000031";
+  const idB = "00000000-0000-4000-8000-000000000032";
+  type TriageState = {
+    pinned_at: string | null;
+    snoozed_until: string | null;
+    snooze_note: string;
+    reminded_at: string | null;
+    archived_at: string | null;
+  };
+  const records = [
+    {
+      ...issue,
+      id: idA,
+      title: "Alpha workbench task",
+      status: "in_progress",
+      status_category: "in_progress",
+      priority: "high",
+      source_workspace: { id, name: "Core", identifier: "CORE-31" },
+      handler: { ...account, name: "Viewer", external: false },
+      updated_at: "2026-12-14T15:00:00Z",
+      pinned_at: null,
+      snoozed_until: null,
+      snooze_note: "",
+      reminded_at: null,
+      archived_at: null,
+    },
+    {
+      ...issue,
+      id: idB,
+      title: "Beta workbench task",
+      status: "in_review",
+      status_category: "in_review",
+      priority: "medium",
+      source_workspace: { id, name: "Core", identifier: "CORE-32" },
+      handler: { ...account, name: "Viewer", external: false },
+      updated_at: "2026-12-14T16:00:00Z",
+      pinned_at: null,
+      snoozed_until: null,
+      snooze_note: "",
+      reminded_at: null,
+      archived_at: null,
+    },
+  ];
+  const stateById = new Map<string, TriageState>(
+    records.map((item) => [
+      item.id,
+      { pinned_at: null, snoozed_until: null, snooze_note: "", reminded_at: null, archived_at: null },
+    ]),
+  );
+  const calls: Array<{ method: string; url: string; body: unknown }> = [];
+
+  const fetch = vi.fn(async (input: string, init?: RequestInit) => {
+    const method = (init?.method ?? "GET").toUpperCase();
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
+    calls.push({ method, url: input, body });
+    const parsed = new URL(input);
+
+    const triageMatch = parsed.pathname.match(/\/api\/me\/workbench\/issues\/([^/]+)\/(pin|snooze|unsnooze|archive)$/);
+    if (triageMatch) {
+      const [, targetId, action] = triageMatch;
+      const current = stateById.get(targetId!);
+      if (!current) return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+      const nowIso = "2026-12-15T06:00:00Z";
+      if (action === "pin") {
+        current.pinned_at = body?.pinned ? nowIso : null;
+      } else if (action === "snooze") {
+        current.snoozed_until = body?.snoozed_until ?? "2026-12-16T01:00:00Z";
+        current.snooze_note = body?.note ?? "";
+        current.reminded_at = null;
+      } else if (action === "unsnooze") {
+        current.snoozed_until = null;
+        current.snooze_note = "";
+        current.reminded_at = null;
+      } else if (action === "archive") {
+        if (body?.archived) {
+          current.archived_at = nowIso;
+          current.pinned_at = null;
+          current.snoozed_until = null;
+          current.snooze_note = "";
+          current.reminded_at = null;
+        } else {
+          current.archived_at = null;
+        }
+      }
+      return new Response(JSON.stringify({ issue_id: targetId, ...current }), { status: 200 });
+    }
+
+    if (parsed.pathname === "/api/me/workbench") {
+      const filter = parsed.searchParams.get("filter") ?? "active";
+      const enriched = records.map((item) => ({ ...item, ...stateById.get(item.id)! }));
+      const activeItems = enriched
+        .filter((item) => item.archived_at === null && item.snoozed_until === null)
+        .sort((a, b) => {
+          if (a.pinned_at && !b.pinned_at) return -1;
+          if (!a.pinned_at && b.pinned_at) return 1;
+          return b.updated_at.localeCompare(a.updated_at);
+        });
+      const snoozedItems = enriched.filter((item) => item.archived_at === null && item.snoozed_until !== null);
+      const archivedItems = enriched.filter((item) => item.archived_at !== null);
+      const items = filter === "snoozed" ? snoozedItems : filter === "archived" ? archivedItems : activeItems;
+      return new Response(
+        JSON.stringify({
+          items,
+          total: items.length,
+          snoozed_count: snoozedItems.length,
+          archived_count: archivedItems.length,
+          next_cursor: null,
+        }),
+        { status: 200 },
+      );
+    }
+
+    return new Response(JSON.stringify({ items: [], unread_count: 0, next_cursor: null }), { status: 200 });
+  });
+  vi.stubGlobal("fetch", withHumanDeliveryContract(fetch));
+
+  mount("current", "zh-Hans", null, { get: () => undefined }, true);
+  const list = screen.getByRole("region", { name: "协作任务" });
+  const alphaLink = await within(list).findByRole("link", { name: /Alpha workbench task/ });
+  const alphaRow = alphaLink.closest('[role="listitem"]')!;
+
+  // 1. Pin Alpha -> grouped under 已置顶 above 其他任务
+  await userEvent.click(within(alphaRow as HTMLElement).getByRole("button", { name: "置顶" }));
+  expect(await within(list).findByText("已置顶")).toBeInTheDocument();
+  expect(within(list).getByText("其他任务")).toBeInTheDocument();
+  expect(within(list).getAllByRole("link").map((link) => link.textContent)).toEqual([
+    expect.stringContaining("Alpha workbench task"),
+    expect.stringContaining("Beta workbench task"),
+  ]);
+  expect(calls.some((c) => c.method === "PUT" && c.url.endsWith(`/api/me/workbench/issues/${idA}/pin`))).toBe(true);
+
+  // 2. Snooze Alpha with a note -> moves to 已延后 sub-view
+  const pinnedAlphaRow = within(list).getByRole("link", { name: /Alpha workbench task/ }).closest('[role="listitem"]')!;
+  await userEvent.click(within(pinnedAlphaRow as HTMLElement).getByRole("button", { name: "延后" }));
+  const snoozeDialog = await screen.findByRole("dialog");
+  await userEvent.type(within(snoozeDialog).getByRole("textbox", { name: "延后备注（可选）" }), "等明日接口联调");
+  await userEvent.click(within(snoozeDialog).getByRole("button", { name: /1 小时后/ }));
+  expect(calls.some((c) => c.method === "POST" && c.url.endsWith(`/api/me/workbench/issues/${idA}/snooze`) && (c.body as { note?: string })?.note === "等明日接口联调")).toBe(true);
+
+  await waitFor(() => {
+    expect(within(list).queryByRole("link", { name: /Alpha workbench task/ })).not.toBeInTheDocument();
+  });
+  const snoozedEntry = await within(list).findByRole("button", { name: "已延后 1" });
+  await userEvent.click(snoozedEntry);
+  expect(await within(list).findByRole("button", { name: "返回当前处理" })).toBeInTheDocument();
+  expect(await within(list).findByText(/将在 .* 提醒 · 等明日接口联调/)).toBeInTheDocument();
+
+  // 3. Remind now -> returns Alpha to active list
+  const snoozedAlphaRow = (await within(list).findByRole("link", { name: /Alpha workbench task/ })).closest('[role="listitem"]')!;
+  await userEvent.click(within(snoozedAlphaRow as HTMLElement).getByRole("button", { name: "现在提醒" }));
+  expect(calls.some((c) => c.method === "POST" && c.url.endsWith(`/api/me/workbench/issues/${idA}/unsnooze`))).toBe(true);
+  expect(await within(list).findByRole("link", { name: /Alpha workbench task/ })).toBeInTheDocument();
+
+  // 4. Archive Alpha -> moves to 已归档 sub-view and unarchive restores it
+  const activeAlphaRow = (await within(list).findByRole("link", { name: /Alpha workbench task/ })).closest('[role="listitem"]')!;
+  await userEvent.click(within(activeAlphaRow as HTMLElement).getByRole("button", { name: "归档" }));
+  expect(calls.some((c) => c.method === "PUT" && c.url.endsWith(`/api/me/workbench/issues/${idA}/archive`))).toBe(true);
+  await waitFor(() => {
+    expect(within(list).queryByRole("link", { name: /Alpha workbench task/ })).not.toBeInTheDocument();
+  });
+  const archivedEntry = await within(list).findByRole("button", { name: "已归档 1" });
+  await userEvent.click(archivedEntry);
+  const archivedAlphaRow = (await within(list).findByRole("link", { name: /Alpha workbench task/ })).closest('[role="listitem"]')!;
+  await userEvent.click(within(archivedAlphaRow as HTMLElement).getByRole("button", { name: "取消归档" }));
+  expect(await within(list).findByRole("link", { name: /Alpha workbench task/ })).toBeInTheDocument();
+});
+
+it("keeps the workbench list visible instead of welcome when active queue is empty but archived or snoozed items exist", async () => {
+  vi.stubGlobal(
+    "fetch",
+    withHumanDeliveryContract(
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            items: [],
+            total: 0,
+            snoozed_count: 1,
+            archived_count: 2,
+            next_cursor: null,
+          }),
+        ),
+      ),
+    ),
+  );
+  mount("current", "zh-Hans", null, { get: () => undefined }, true);
+  const list = screen.getByRole("region", { name: "协作任务" });
+  expect(await within(list).findByText("暂无需要你处理的任务。")).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "一起推进，始终有迹可循" })).not.toBeInTheDocument();
+  expect(within(list).getByRole("button", { name: "已延后 1" })).toBeInTheDocument();
+  expect(within(list).getByRole("button", { name: "已归档 2" })).toBeInTheDocument();
 });

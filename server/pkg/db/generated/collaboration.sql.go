@@ -370,7 +370,7 @@ func (q *Queries) CreateCollaborationOperation(ctx context.Context, arg CreateCo
 
 const createCollaborationParticipant = `-- name: CreateCollaborationParticipant :one
 INSERT INTO issue_participant (issue_id, user_id) VALUES ($1, $2)
-ON CONFLICT (issue_id, user_id) DO NOTHING RETURNING issue_id, user_id, epoch, joined_at, revoked_at, revocation_reason
+ON CONFLICT (issue_id, user_id) DO NOTHING RETURNING issue_id, user_id, epoch, joined_at, revoked_at, revocation_reason, workbench_pinned_at, workbench_snoozed_until, workbench_snooze_note, workbench_reminded_at, workbench_archived_at
 `
 
 type CreateCollaborationParticipantParams struct {
@@ -388,6 +388,11 @@ func (q *Queries) CreateCollaborationParticipant(ctx context.Context, arg Create
 		&i.JoinedAt,
 		&i.RevokedAt,
 		&i.RevocationReason,
+		&i.WorkbenchPinnedAt,
+		&i.WorkbenchSnoozedUntil,
+		&i.WorkbenchSnoozeNote,
+		&i.WorkbenchRemindedAt,
+		&i.WorkbenchArchivedAt,
 	)
 	return i, err
 }
@@ -447,6 +452,42 @@ func (q *Queries) EnsureCollaborationAccountFence(ctx context.Context, userID pg
 	var i CollaborationAccountFence
 	err := row.Scan(&i.UserID, &i.Epoch, &i.UpdatedAt)
 	return i, err
+}
+
+const expireDueCollaborationWorkbenchSnoozes = `-- name: ExpireDueCollaborationWorkbenchSnoozes :many
+UPDATE issue_participant
+SET workbench_snoozed_until = NULL,
+    workbench_reminded_at = now()
+WHERE workbench_snoozed_until IS NOT NULL
+  AND workbench_snoozed_until <= now()
+  AND workbench_archived_at IS NULL
+  AND revoked_at IS NULL
+RETURNING issue_id, user_id
+`
+
+type ExpireDueCollaborationWorkbenchSnoozesRow struct {
+	IssueID pgtype.UUID `json:"issue_id"`
+	UserID  pgtype.UUID `json:"user_id"`
+}
+
+func (q *Queries) ExpireDueCollaborationWorkbenchSnoozes(ctx context.Context) ([]ExpireDueCollaborationWorkbenchSnoozesRow, error) {
+	rows, err := q.db.Query(ctx, expireDueCollaborationWorkbenchSnoozes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ExpireDueCollaborationWorkbenchSnoozesRow{}
+	for rows.Next() {
+		var i ExpireDueCollaborationWorkbenchSnoozesRow
+		if err := rows.Scan(&i.IssueID, &i.UserID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const finishCollaborationCommand = `-- name: FinishCollaborationCommand :one
@@ -679,7 +720,7 @@ func (q *Queries) GetCollaborationOperation(ctx context.Context, arg GetCollabor
 }
 
 const getCollaborationParticipant = `-- name: GetCollaborationParticipant :one
-SELECT issue_id, user_id, epoch, joined_at, revoked_at, revocation_reason FROM issue_participant WHERE issue_id = $1 AND user_id = $2
+SELECT issue_id, user_id, epoch, joined_at, revoked_at, revocation_reason, workbench_pinned_at, workbench_snoozed_until, workbench_snooze_note, workbench_reminded_at, workbench_archived_at FROM issue_participant WHERE issue_id = $1 AND user_id = $2
 `
 
 type GetCollaborationParticipantParams struct {
@@ -697,6 +738,11 @@ func (q *Queries) GetCollaborationParticipant(ctx context.Context, arg GetCollab
 		&i.JoinedAt,
 		&i.RevokedAt,
 		&i.RevocationReason,
+		&i.WorkbenchPinnedAt,
+		&i.WorkbenchSnoozedUntil,
+		&i.WorkbenchSnoozeNote,
+		&i.WorkbenchRemindedAt,
+		&i.WorkbenchArchivedAt,
 	)
 	return i, err
 }
@@ -805,8 +851,19 @@ WITH viewer AS MATERIALIZED (
     WHERE u.id=$1::uuid AND u.disabled_at IS NULL
       AND ($2::bigint IS NULL
            OR (credential.session_version=$2::bigint AND NOT credential.must_change_password))
-), visible AS MATERIALIZED (
-    SELECT i.id, i.updated_at
+), base AS MATERIALIZED (
+    SELECT i.id, i.updated_at,
+           p.workbench_pinned_at AS pinned_at,
+           CASE WHEN p.workbench_archived_at IS NULL AND p.workbench_snoozed_until IS NOT NULL AND p.workbench_snoozed_until > now()
+                THEN p.workbench_snoozed_until ELSE NULL::timestamptz END AS snoozed_until,
+           CASE WHEN p.workbench_archived_at IS NULL
+                THEN p.workbench_snooze_note ELSE ''::text END AS snooze_note,
+           CASE WHEN p.workbench_archived_at IS NULL
+                THEN COALESCE(p.workbench_reminded_at,
+                     CASE WHEN p.workbench_snoozed_until IS NOT NULL AND p.workbench_snoozed_until <= now()
+                          THEN p.workbench_snoozed_until ELSE NULL::timestamptz END)
+                ELSE NULL::timestamptz END AS reminded_at,
+           p.workbench_archived_at AS archived_at
     FROM issue i
     JOIN issue_collaboration c ON c.issue_id = i.id
     JOIN issue_participant p ON p.issue_id = i.id AND p.user_id = $1::uuid AND p.revoked_at IS NULL
@@ -815,8 +872,27 @@ WITH viewer AS MATERIALIZED (
     WHERE $3::text = 'participating'
        OR (i.assignee_type = 'member' AND i.assignee_id = p.user_id
            AND COALESCE(st.category, i.status) IN ('backlog', 'todo', 'in_progress', 'in_review', 'blocked'))
+), visible AS MATERIALIZED (
+    SELECT id, updated_at, pinned_at, snoozed_until, snooze_note, reminded_at, archived_at
+    FROM base
+    WHERE $3::text = 'participating'
+       OR ($4::text = 'active' AND archived_at IS NULL AND snoozed_until IS NULL)
+       OR ($4::text = 'snoozed' AND archived_at IS NULL AND snoozed_until IS NOT NULL)
+       OR ($4::text = 'archived' AND archived_at IS NOT NULL)
 ), page AS (
-    SELECT i.id, i.title, i.status, i.priority, i.updated_at, i.number,
+    SELECT ROW_NUMBER() OVER (
+               ORDER BY
+                 CASE WHEN $3::text = 'current' AND $4::text = 'snoozed' THEN v.snoozed_until END ASC NULLS LAST,
+                 CASE WHEN $3::text = 'current' AND $4::text = 'snoozed' THEN v.id END ASC NULLS LAST,
+                 CASE WHEN $3::text = 'current' AND $4::text = 'archived' THEN v.archived_at END DESC NULLS LAST,
+                 CASE WHEN $3::text = 'current' AND $4::text = 'archived' THEN v.id END DESC NULLS LAST,
+                 CASE WHEN $3::text = 'current' AND $4::text = 'active' THEN (v.pinned_at IS NOT NULL) END DESC NULLS LAST,
+                 CASE WHEN $3::text = 'current' AND $4::text = 'active' THEN v.pinned_at END DESC NULLS LAST,
+                 v.updated_at DESC,
+                 v.id DESC
+           )::bigint AS row_ord,
+           i.id, i.title, i.status, i.priority, i.updated_at, i.number,
+           v.pinned_at, v.snoozed_until, v.snooze_note, v.reminded_at, v.archived_at,
            c.revision, w.id AS source_workspace_id, w.name AS source_name, w.issue_prefix AS source_prefix,
            COALESCE(st.category, i.status)::text AS status_category,
            i.assignee_id AS handler_user_id, handler.name AS handler_name, handler.avatar_url AS handler_avatar_url,
@@ -826,42 +902,95 @@ WITH viewer AS MATERIALIZED (
     JOIN workspace w ON w.id=i.workspace_id
     LEFT JOIN issue_status st ON st.workspace_id=i.workspace_id AND st.key=i.status
     LEFT JOIN "user" handler ON handler.id=i.assignee_id
-    WHERE $4::timestamptz IS NULL
-       OR (v.updated_at,v.id) < ($4::timestamptz,$5::uuid)
-    ORDER BY v.updated_at DESC,v.id DESC
-    LIMIT $6::int
-), total AS (SELECT count(*)::bigint AS total_count FROM visible)
+    WHERE $5::uuid IS NULL
+       OR (
+            $3::text = 'current' AND $4::text = 'snoozed'
+            AND (v.snoozed_until, v.id) > ($6::timestamptz, $5::uuid)
+          )
+       OR (
+            $3::text = 'current' AND $4::text = 'archived'
+            AND (v.archived_at, v.id) < ($7::timestamptz, $5::uuid)
+          )
+       OR (
+            $3::text = 'current' AND $4::text = 'active'
+            AND (
+                ($8::timestamptz IS NOT NULL AND (
+                    v.pinned_at IS NULL
+                    OR (v.pinned_at, v.updated_at, v.id) < ($8::timestamptz, $9::timestamptz, $5::uuid)
+                ))
+                OR ($8::timestamptz IS NULL AND v.pinned_at IS NULL
+                    AND (v.updated_at, v.id) < ($9::timestamptz, $5::uuid))
+            )
+          )
+       OR (
+            $3::text = 'participating'
+            AND (v.updated_at, v.id) < ($9::timestamptz, $5::uuid)
+          )
+    ORDER BY
+      CASE WHEN $3::text = 'current' AND $4::text = 'snoozed' THEN v.snoozed_until END ASC NULLS LAST,
+      CASE WHEN $3::text = 'current' AND $4::text = 'snoozed' THEN v.id END ASC NULLS LAST,
+      CASE WHEN $3::text = 'current' AND $4::text = 'archived' THEN v.archived_at END DESC NULLS LAST,
+      CASE WHEN $3::text = 'current' AND $4::text = 'archived' THEN v.id END DESC NULLS LAST,
+      CASE WHEN $3::text = 'current' AND $4::text = 'active' THEN (v.pinned_at IS NOT NULL) END DESC NULLS LAST,
+      CASE WHEN $3::text = 'current' AND $4::text = 'active' THEN v.pinned_at END DESC NULLS LAST,
+      v.updated_at DESC,
+      v.id DESC
+    LIMIT $10::int
+), total AS (
+    SELECT
+        (SELECT count(*)::bigint FROM visible) AS total_count,
+        CASE WHEN $3::text = 'current'
+             THEN (SELECT count(*)::bigint FROM base WHERE archived_at IS NULL AND snoozed_until IS NOT NULL)
+             ELSE 0::bigint END AS snoozed_count,
+        CASE WHEN $3::text = 'current'
+             THEN (SELECT count(*)::bigint FROM base WHERE archived_at IS NOT NULL)
+             ELSE 0::bigint END AS archived_count
+)
 SELECT (EXISTS (SELECT 1 FROM viewer))::boolean AS viewer_active,
-       total.total_count, page.id, COALESCE(page.title,'')::text AS title,
+       total.total_count, total.snoozed_count, total.archived_count,
+       page.id, COALESCE(page.title,'')::text AS title,
        COALESCE(page.status,'')::text AS status, COALESCE(page.status_category,'')::text AS status_category,
        COALESCE(page.priority,'')::text AS priority, page.updated_at,
+       page.pinned_at, page.snoozed_until, COALESCE(page.snooze_note,'')::text AS snooze_note,
+       page.reminded_at, page.archived_at,
        COALESCE(page.number,0)::int AS number, COALESCE(page.revision,0)::bigint AS revision,
        page.source_workspace_id, COALESCE(page.source_name,'')::text AS source_name,
        COALESCE(page.source_prefix,'')::text AS source_prefix, page.handler_user_id,
        COALESCE(page.handler_name,'Unavailable account')::text AS handler_name,
        COALESCE(page.handler_avatar_url,'')::text AS handler_avatar_url,
        COALESCE(page.handler_external,false)::boolean AS handler_external
-FROM total LEFT JOIN page ON true ORDER BY page.updated_at DESC,page.id DESC
+FROM total LEFT JOIN page ON true ORDER BY page.row_ord ASC NULLS LAST
 `
 
 type ListCollaborationWorkbenchParams struct {
 	ViewerID            pgtype.UUID        `json:"viewer_id"`
 	ExpectedAuthVersion pgtype.Int8        `json:"expected_auth_version"`
 	ViewKind            string             `json:"view_kind"`
-	CursorUpdatedAt     pgtype.Timestamptz `json:"cursor_updated_at"`
+	TriageFilter        string             `json:"triage_filter"`
 	CursorID            pgtype.UUID        `json:"cursor_id"`
+	CursorSnoozedUntil  pgtype.Timestamptz `json:"cursor_snoozed_until"`
+	CursorArchivedAt    pgtype.Timestamptz `json:"cursor_archived_at"`
+	CursorPinnedAt      pgtype.Timestamptz `json:"cursor_pinned_at"`
+	CursorUpdatedAt     pgtype.Timestamptz `json:"cursor_updated_at"`
 	PageLimit           int32              `json:"page_limit"`
 }
 
 type ListCollaborationWorkbenchRow struct {
 	ViewerActive      bool               `json:"viewer_active"`
 	TotalCount        int64              `json:"total_count"`
+	SnoozedCount      int64              `json:"snoozed_count"`
+	ArchivedCount     int64              `json:"archived_count"`
 	ID                pgtype.UUID        `json:"id"`
 	Title             string             `json:"title"`
 	Status            string             `json:"status"`
 	StatusCategory    string             `json:"status_category"`
 	Priority          string             `json:"priority"`
 	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
+	PinnedAt          pgtype.Timestamptz `json:"pinned_at"`
+	SnoozedUntil      pgtype.Timestamptz `json:"snoozed_until"`
+	SnoozeNote        string             `json:"snooze_note"`
+	RemindedAt        pgtype.Timestamptz `json:"reminded_at"`
+	ArchivedAt        pgtype.Timestamptz `json:"archived_at"`
 	Number            int32              `json:"number"`
 	Revision          int64              `json:"revision"`
 	SourceWorkspaceID pgtype.UUID        `json:"source_workspace_id"`
@@ -878,8 +1007,12 @@ func (q *Queries) ListCollaborationWorkbench(ctx context.Context, arg ListCollab
 		arg.ViewerID,
 		arg.ExpectedAuthVersion,
 		arg.ViewKind,
-		arg.CursorUpdatedAt,
+		arg.TriageFilter,
 		arg.CursorID,
+		arg.CursorSnoozedUntil,
+		arg.CursorArchivedAt,
+		arg.CursorPinnedAt,
+		arg.CursorUpdatedAt,
 		arg.PageLimit,
 	)
 	if err != nil {
@@ -892,12 +1025,19 @@ func (q *Queries) ListCollaborationWorkbench(ctx context.Context, arg ListCollab
 		if err := rows.Scan(
 			&i.ViewerActive,
 			&i.TotalCount,
+			&i.SnoozedCount,
+			&i.ArchivedCount,
 			&i.ID,
 			&i.Title,
 			&i.Status,
 			&i.StatusCategory,
 			&i.Priority,
 			&i.UpdatedAt,
+			&i.PinnedAt,
+			&i.SnoozedUntil,
+			&i.SnoozeNote,
+			&i.RemindedAt,
+			&i.ArchivedAt,
 			&i.Number,
 			&i.Revision,
 			&i.SourceWorkspaceID,
@@ -1022,7 +1162,7 @@ func (q *Queries) LockCollaborationIssue(ctx context.Context, issueID pgtype.UUI
 }
 
 const lockCollaborationParticipant = `-- name: LockCollaborationParticipant :one
-SELECT issue_id, user_id, epoch, joined_at, revoked_at, revocation_reason FROM issue_participant
+SELECT issue_id, user_id, epoch, joined_at, revoked_at, revocation_reason, workbench_pinned_at, workbench_snoozed_until, workbench_snooze_note, workbench_reminded_at, workbench_archived_at FROM issue_participant
 WHERE issue_id = $1::uuid AND user_id = $2::uuid
 FOR UPDATE
 `
@@ -1042,6 +1182,11 @@ func (q *Queries) LockCollaborationParticipant(ctx context.Context, arg LockColl
 		&i.JoinedAt,
 		&i.RevokedAt,
 		&i.RevocationReason,
+		&i.WorkbenchPinnedAt,
+		&i.WorkbenchSnoozedUntil,
+		&i.WorkbenchSnoozeNote,
+		&i.WorkbenchRemindedAt,
+		&i.WorkbenchArchivedAt,
 	)
 	return i, err
 }
@@ -1253,6 +1398,75 @@ func (q *Queries) RequestCollaborationTerminationStop(ctx context.Context, runID
 	return err
 }
 
+const setCollaborationWorkbenchArchive = `-- name: SetCollaborationWorkbenchArchive :one
+UPDATE issue_participant
+SET workbench_archived_at = CASE WHEN $1::boolean THEN COALESCE(workbench_archived_at, now()) ELSE NULL::timestamptz END,
+    workbench_pinned_at = CASE WHEN $1::boolean THEN NULL::timestamptz ELSE workbench_pinned_at END,
+    workbench_snoozed_until = CASE WHEN $1::boolean THEN NULL::timestamptz ELSE workbench_snoozed_until END,
+    workbench_snooze_note = CASE WHEN $1::boolean THEN ''::text ELSE workbench_snooze_note END,
+    workbench_reminded_at = CASE WHEN $1::boolean THEN NULL::timestamptz ELSE workbench_reminded_at END
+WHERE issue_id = $2::uuid AND user_id = $3::uuid AND revoked_at IS NULL
+RETURNING issue_id, user_id, epoch, joined_at, revoked_at, revocation_reason, workbench_pinned_at, workbench_snoozed_until, workbench_snooze_note, workbench_reminded_at, workbench_archived_at
+`
+
+type SetCollaborationWorkbenchArchiveParams struct {
+	Archived bool        `json:"archived"`
+	IssueID  pgtype.UUID `json:"issue_id"`
+	UserID   pgtype.UUID `json:"user_id"`
+}
+
+func (q *Queries) SetCollaborationWorkbenchArchive(ctx context.Context, arg SetCollaborationWorkbenchArchiveParams) (IssueParticipant, error) {
+	row := q.db.QueryRow(ctx, setCollaborationWorkbenchArchive, arg.Archived, arg.IssueID, arg.UserID)
+	var i IssueParticipant
+	err := row.Scan(
+		&i.IssueID,
+		&i.UserID,
+		&i.Epoch,
+		&i.JoinedAt,
+		&i.RevokedAt,
+		&i.RevocationReason,
+		&i.WorkbenchPinnedAt,
+		&i.WorkbenchSnoozedUntil,
+		&i.WorkbenchSnoozeNote,
+		&i.WorkbenchRemindedAt,
+		&i.WorkbenchArchivedAt,
+	)
+	return i, err
+}
+
+const setCollaborationWorkbenchPin = `-- name: SetCollaborationWorkbenchPin :one
+UPDATE issue_participant
+SET workbench_pinned_at = CASE WHEN $1::boolean THEN COALESCE(workbench_pinned_at, clock_timestamp()) ELSE NULL::timestamptz END
+WHERE issue_id = $2::uuid AND user_id = $3::uuid AND revoked_at IS NULL
+  AND (NOT $1::boolean OR workbench_archived_at IS NULL)
+RETURNING issue_id, user_id, epoch, joined_at, revoked_at, revocation_reason, workbench_pinned_at, workbench_snoozed_until, workbench_snooze_note, workbench_reminded_at, workbench_archived_at
+`
+
+type SetCollaborationWorkbenchPinParams struct {
+	Pinned  bool        `json:"pinned"`
+	IssueID pgtype.UUID `json:"issue_id"`
+	UserID  pgtype.UUID `json:"user_id"`
+}
+
+func (q *Queries) SetCollaborationWorkbenchPin(ctx context.Context, arg SetCollaborationWorkbenchPinParams) (IssueParticipant, error) {
+	row := q.db.QueryRow(ctx, setCollaborationWorkbenchPin, arg.Pinned, arg.IssueID, arg.UserID)
+	var i IssueParticipant
+	err := row.Scan(
+		&i.IssueID,
+		&i.UserID,
+		&i.Epoch,
+		&i.JoinedAt,
+		&i.RevokedAt,
+		&i.RevocationReason,
+		&i.WorkbenchPinnedAt,
+		&i.WorkbenchSnoozedUntil,
+		&i.WorkbenchSnoozeNote,
+		&i.WorkbenchRemindedAt,
+		&i.WorkbenchArchivedAt,
+	)
+	return i, err
+}
+
 const settleNeverLaunchedCollaborationRun = `-- name: SettleNeverLaunchedCollaborationRun :one
 UPDATE collaboration_run
 SET sealed_attempt_seq = 0, proof_state = 'never_launched_proven', progress_state = 'settled', settled_at = now()
@@ -1315,6 +1529,80 @@ func (q *Queries) SettleNeverLaunchedCollaborationRun(ctx context.Context, runID
 		&i.PreparationSnapshot,
 		&i.MemoryMode,
 		&i.MemoryBaseVersion,
+	)
+	return i, err
+}
+
+const snoozeCollaborationWorkbenchIssue = `-- name: SnoozeCollaborationWorkbenchIssue :one
+UPDATE issue_participant
+SET workbench_snoozed_until = $1::timestamptz,
+    workbench_snooze_note = $2::text,
+    workbench_reminded_at = NULL
+WHERE issue_id = $3::uuid AND user_id = $4::uuid AND revoked_at IS NULL
+  AND workbench_archived_at IS NULL
+RETURNING issue_id, user_id, epoch, joined_at, revoked_at, revocation_reason, workbench_pinned_at, workbench_snoozed_until, workbench_snooze_note, workbench_reminded_at, workbench_archived_at
+`
+
+type SnoozeCollaborationWorkbenchIssueParams struct {
+	SnoozedUntil pgtype.Timestamptz `json:"snoozed_until"`
+	SnoozeNote   string             `json:"snooze_note"`
+	IssueID      pgtype.UUID        `json:"issue_id"`
+	UserID       pgtype.UUID        `json:"user_id"`
+}
+
+func (q *Queries) SnoozeCollaborationWorkbenchIssue(ctx context.Context, arg SnoozeCollaborationWorkbenchIssueParams) (IssueParticipant, error) {
+	row := q.db.QueryRow(ctx, snoozeCollaborationWorkbenchIssue,
+		arg.SnoozedUntil,
+		arg.SnoozeNote,
+		arg.IssueID,
+		arg.UserID,
+	)
+	var i IssueParticipant
+	err := row.Scan(
+		&i.IssueID,
+		&i.UserID,
+		&i.Epoch,
+		&i.JoinedAt,
+		&i.RevokedAt,
+		&i.RevocationReason,
+		&i.WorkbenchPinnedAt,
+		&i.WorkbenchSnoozedUntil,
+		&i.WorkbenchSnoozeNote,
+		&i.WorkbenchRemindedAt,
+		&i.WorkbenchArchivedAt,
+	)
+	return i, err
+}
+
+const unsnoozeCollaborationWorkbenchIssue = `-- name: UnsnoozeCollaborationWorkbenchIssue :one
+UPDATE issue_participant
+SET workbench_snoozed_until = NULL,
+    workbench_reminded_at = now()
+WHERE issue_id = $1::uuid AND user_id = $2::uuid AND revoked_at IS NULL
+  AND workbench_archived_at IS NULL
+RETURNING issue_id, user_id, epoch, joined_at, revoked_at, revocation_reason, workbench_pinned_at, workbench_snoozed_until, workbench_snooze_note, workbench_reminded_at, workbench_archived_at
+`
+
+type UnsnoozeCollaborationWorkbenchIssueParams struct {
+	IssueID pgtype.UUID `json:"issue_id"`
+	UserID  pgtype.UUID `json:"user_id"`
+}
+
+func (q *Queries) UnsnoozeCollaborationWorkbenchIssue(ctx context.Context, arg UnsnoozeCollaborationWorkbenchIssueParams) (IssueParticipant, error) {
+	row := q.db.QueryRow(ctx, unsnoozeCollaborationWorkbenchIssue, arg.IssueID, arg.UserID)
+	var i IssueParticipant
+	err := row.Scan(
+		&i.IssueID,
+		&i.UserID,
+		&i.Epoch,
+		&i.JoinedAt,
+		&i.RevokedAt,
+		&i.RevocationReason,
+		&i.WorkbenchPinnedAt,
+		&i.WorkbenchSnoozedUntil,
+		&i.WorkbenchSnoozeNote,
+		&i.WorkbenchRemindedAt,
+		&i.WorkbenchArchivedAt,
 	)
 	return i, err
 }

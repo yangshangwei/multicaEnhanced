@@ -12,7 +12,9 @@ SELECT id FROM (
 -- name: EnrollCollaborationParticipant :one
 INSERT INTO issue_participant (issue_id, user_id) VALUES ($1, $2)
 ON CONFLICT (issue_id, user_id) DO UPDATE
-SET epoch = issue_participant.epoch + 1, joined_at = now(), revoked_at = NULL, revocation_reason = NULL
+SET epoch = issue_participant.epoch + 1, joined_at = now(), revoked_at = NULL, revocation_reason = NULL,
+    workbench_pinned_at = NULL, workbench_snoozed_until = NULL, workbench_snooze_note = '',
+    workbench_reminded_at = NULL, workbench_archived_at = NULL
 WHERE issue_participant.revoked_at IS NOT NULL
 RETURNING *;
 

@@ -357,7 +357,26 @@
     "timeJustNow": "now",
     "timeMinutes": "{{count}}m",
     "timeHours": "{{count}}h",
-    "timeDays": "{{count}}d"
+    "timeDays": "{{count}}d",
+    "triage": {
+      "actions": "Issue actions",
+      "snoozeHint": "Returns to your current handling list at the chosen time.",
+      "snoozedTitle": "Snoozed",
+      "snoozedEmpty": "No snoozed issues.",
+      "archivedTitle": "Archived",
+      "archivedEmpty": "No archived issues.",
+      "backToCurrent": "Back to current handling",
+      "archivedToast": "Issue archived",
+      "unarchivedToast": "Issue unarchived",
+      "restoredToast": "Issue returned to current handling",
+      "archiveFailed": "Could not archive this issue. Try again.",
+      "unarchiveFailed": "Could not unarchive this issue. Try again.",
+      "pinFailed": "Could not save pin state. Try again.",
+      "snoozeFailed": "Could not snooze this issue. Try again.",
+      "unsnoozeFailed": "Could not restore this issue. Try again.",
+      "undo": "Undo",
+      "otherHeading": "Other"
+    }
   },
   "detail": {
     "title": "Issue detail",

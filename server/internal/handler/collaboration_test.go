@@ -1,10 +1,12 @@
 package handler
 
 import (
+	"context"
 	"encoding/base64"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/auth"
@@ -157,4 +159,165 @@ func TestCollaborationWorkbenchWorksWithoutAnyWorkspaceMembership(t *testing.T) 
 	}
 	dbfx.Exec(t, `UPDATE "user" SET disabled_at=now() WHERE id=$1`, viewer)
 	testutil.Call(t, testHandler.GetCollaborationWorkbench, request()).Want(http.StatusForbidden)
+}
+
+func TestCollaborationWorkbenchTriagePinSnoozeArchiveAndSweep(t *testing.T) {
+	issueA := collaborationBoundaryIssue(t, testWorkspaceID)
+	issueB := collaborationBoundaryIssue(t, testWorkspaceID)
+	issueC := collaborationBoundaryIssue(t, testWorkspaceID)
+	dbfx.Exec(t, `UPDATE issue SET updated_at='2026-10-13T01:00:00Z' WHERE id=$1`, issueA)
+	dbfx.Exec(t, `UPDATE issue SET updated_at='2026-10-13T02:00:00Z' WHERE id=$1`, issueB)
+	dbfx.Exec(t, `UPDATE issue SET updated_at='2026-10-13T03:00:00Z' WHERE id=$1`, issueC)
+
+	asUser := func(r *http.Request, userID string) *http.Request {
+		r.Header.Set("X-Workspace-ID", "invalid-ambient-workspace")
+		return r.WithContext(auth.WithAuthenticatedPrincipal(r.Context(), auth.AuthenticatedPrincipal{
+			UserID: userID,
+			Kind:   auth.CredentialJWT,
+		}))
+	}
+	listWorkbench := func(query string) CollaborationWorkbenchResponse {
+		t.Helper()
+		r := asUser(newRequest(http.MethodGet, "/api/me/workbench?"+query, nil), testUserID)
+		var out CollaborationWorkbenchResponse
+		testutil.Call(t, testHandler.GetCollaborationWorkbench, r).Want(http.StatusOK).JSON(&out)
+		return out
+	}
+	setPin := func(issueID string, pinned bool) *testutil.Response {
+		t.Helper()
+		r := asUser(withURLParam(newRequest(http.MethodPut, "/api/me/workbench/issues/"+issueID+"/pin", map[string]any{"pinned": pinned}), "issueId", issueID), testUserID)
+		return testutil.Call(t, testHandler.SetCollaborationWorkbenchPin, r)
+	}
+	snoozeIssue := func(issueID, until, note string) *testutil.Response {
+		t.Helper()
+		r := asUser(withURLParam(newRequest(http.MethodPost, "/api/me/workbench/issues/"+issueID+"/snooze", map[string]any{"snoozed_until": until, "note": note}), "issueId", issueID), testUserID)
+		return testutil.Call(t, testHandler.SnoozeCollaborationWorkbenchIssue, r)
+	}
+	unsnoozeIssue := func(issueID string) *testutil.Response {
+		t.Helper()
+		r := asUser(withURLParam(newRequest(http.MethodPost, "/api/me/workbench/issues/"+issueID+"/unsnooze", nil), "issueId", issueID), testUserID)
+		return testutil.Call(t, testHandler.UnsnoozeCollaborationWorkbenchIssue, r)
+	}
+	setArchive := func(issueID string, archived bool) *testutil.Response {
+		t.Helper()
+		r := asUser(withURLParam(newRequest(http.MethodPut, "/api/me/workbench/issues/"+issueID+"/archive", map[string]any{"archived": archived}), "issueId", issueID), testUserID)
+		return testutil.Call(t, testHandler.SetCollaborationWorkbenchArchive, r)
+	}
+
+	initial := listWorkbench("view=current")
+	if initial.Total != 3 || initial.SnoozedCount != 0 || initial.ArchivedCount != 0 {
+		t.Fatalf("unexpected initial workbench counts: %+v", initial)
+	}
+	if len(initial.Items) != 3 || initial.Items[0].ID != issueC || initial.Items[1].ID != issueB || initial.Items[2].ID != issueA {
+		t.Fatalf("unexpected initial ordering: %+v", initial.Items)
+	}
+
+	// Pinning puts pinned items first sorted by pinned_at DESC, and cursor pagination preserves order.
+	var pinResp CollaborationWorkbenchTriageResponse
+	setPin(issueA, true).Want(http.StatusOK).JSON(&pinResp)
+	if pinResp.PinnedAt == nil {
+		t.Fatal("expected pinned_at to be populated")
+	}
+	setPin(issueB, true).Want(http.StatusOK)
+
+	var pagedIDs []string
+	page := listWorkbench("view=current&filter=active&limit=1")
+	if page.Total != 3 || len(page.Items) != 1 || page.NextCursor == nil {
+		t.Fatalf("unexpected first active page: %+v", page)
+	}
+	pagedIDs = append(pagedIDs, page.Items[0].ID)
+	for page.NextCursor != nil {
+		page = listWorkbench("view=current&filter=active&limit=1&cursor=" + *page.NextCursor)
+		for _, item := range page.Items {
+			pagedIDs = append(pagedIDs, item.ID)
+		}
+	}
+	if strings.Join(pagedIDs, ",") != strings.Join([]string{issueB, issueA, issueC}, ",") {
+		t.Fatalf("expected pinned-first paginated order [%s %s %s], got %v", issueB, issueA, issueC, pagedIDs)
+	}
+
+	// Snooze validation & sub-view pagination (sorted by snoozed_until ASC).
+	snoozeIssue(issueB, time.Now().Add(-time.Minute).UTC().Format(time.RFC3339), "").Want(http.StatusBadRequest)
+	snoozeIssue(issueB, time.Now().Add(time.Hour).UTC().Format(time.RFC3339), strings.Repeat("字", 201)).Want(http.StatusBadRequest)
+
+	untilB := time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)
+	untilC := time.Now().Add(4 * time.Hour).UTC().Format(time.RFC3339)
+	snoozeIssue(issueB, untilB, "  Wait for client reply  ").Want(http.StatusOK)
+	snoozeIssue(issueC, untilC, "Next sprint").Want(http.StatusOK)
+
+	activeAfterSnooze := listWorkbench("view=current")
+	if activeAfterSnooze.Total != 1 || activeAfterSnooze.SnoozedCount != 2 || len(activeAfterSnooze.Items) != 1 || activeAfterSnooze.Items[0].ID != issueA {
+		t.Fatalf("unexpected active list after snooze: %+v", activeAfterSnooze)
+	}
+
+	snoozedPage1 := listWorkbench("view=current&filter=snoozed&limit=1")
+	if snoozedPage1.Total != 2 || snoozedPage1.SnoozedCount != 2 || len(snoozedPage1.Items) != 1 || snoozedPage1.Items[0].ID != issueB || snoozedPage1.Items[0].SnoozeNote != "Wait for client reply" || snoozedPage1.NextCursor == nil {
+		t.Fatalf("unexpected snoozed page 1: %+v", snoozedPage1)
+	}
+	snoozedPage2 := listWorkbench("view=current&filter=snoozed&limit=1&cursor=" + *snoozedPage1.NextCursor)
+	if len(snoozedPage2.Items) != 1 || snoozedPage2.Items[0].ID != issueC || snoozedPage2.NextCursor != nil {
+		t.Fatalf("unexpected snoozed page 2: %+v", snoozedPage2)
+	}
+
+	// Unsnooze (remind now) restores item to active with reminded_at populated and pin preserved.
+	var unsnoozeResp CollaborationWorkbenchTriageResponse
+	unsnoozeIssue(issueB).Want(http.StatusOK).JSON(&unsnoozeResp)
+	if unsnoozeResp.SnoozedUntil != nil || unsnoozeResp.RemindedAt == nil || unsnoozeResp.PinnedAt == nil {
+		t.Fatalf("unexpected unsnooze receipt: %+v", unsnoozeResp)
+	}
+
+	// Due snooze auto-wakes in ListWorkbench and is swept by expireCollaborationWorkbenchSnoozesOnce.
+	dbfx.Exec(t, `UPDATE issue_participant SET workbench_snoozed_until=now()-interval '1 minute' WHERE issue_id=$1 AND user_id=$2`, issueC, testUserID)
+	wokenList := listWorkbench("view=current")
+	if wokenList.Total != 3 || wokenList.SnoozedCount != 0 {
+		t.Fatalf("due snooze did not wake in ListWorkbench: %+v", wokenList)
+	}
+	var wokenC *CollaborationWorkbenchItem
+	for i := range wokenList.Items {
+		if wokenList.Items[i].ID == issueC {
+			wokenC = &wokenList.Items[i]
+			break
+		}
+	}
+	if wokenC == nil || wokenC.SnoozedUntil != nil || wokenC.RemindedAt == nil {
+		t.Fatalf("expected woken item with reminded_at populated, got %+v", wokenC)
+	}
+	if err := testHandler.expireCollaborationWorkbenchSnoozesOnce(context.Background()); err != nil {
+		t.Fatalf("expireCollaborationWorkbenchSnoozesOnce failed: %v", err)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM issue_participant WHERE issue_id=$1 AND user_id=$2 AND workbench_snoozed_until IS NULL AND workbench_reminded_at IS NOT NULL`, issueC, testUserID); n != 1 {
+		t.Fatal("snooze expiry sweep did not clear workbench_snoozed_until and set workbench_reminded_at")
+	}
+
+	// Archiving clears pin/snooze metadata and blocks pin/snooze/unsnooze with 409 until unarchived.
+	var archiveResp CollaborationWorkbenchTriageResponse
+	setArchive(issueB, true).Want(http.StatusOK).JSON(&archiveResp)
+	if archiveResp.ArchivedAt == nil || archiveResp.PinnedAt != nil || archiveResp.SnoozedUntil != nil || archiveResp.SnoozeNote != "" || archiveResp.RemindedAt != nil {
+		t.Fatalf("archiving did not clear pin/snooze state: %+v", archiveResp)
+	}
+	setPin(issueB, true).Want(http.StatusConflict)
+	snoozeIssue(issueB, time.Now().Add(time.Hour).UTC().Format(time.RFC3339), "").Want(http.StatusConflict)
+	unsnoozeIssue(issueB).Want(http.StatusConflict)
+
+	archivedList := listWorkbench("view=current&filter=archived")
+	if archivedList.Total != 1 || archivedList.ArchivedCount != 1 || len(archivedList.Items) != 1 || archivedList.Items[0].ID != issueB {
+		t.Fatalf("unexpected archived list: %+v", archivedList)
+	}
+
+	setArchive(issueB, false).Want(http.StatusOK)
+	restoredList := listWorkbench("view=current")
+	if restoredList.Total != 3 || restoredList.ArchivedCount != 0 {
+		t.Fatalf("unexpected active list after unarchive: %+v", restoredList)
+	}
+
+	// Invalid filter queries and unauthorized/non-collaboration issues are rejected cleanly.
+	for _, query := range []string{"view=current&filter=invalid", "view=participating&filter=snoozed"} {
+		r := asUser(newRequest(http.MethodGet, "/api/me/workbench?"+query, nil), testUserID)
+		testutil.Call(t, testHandler.GetCollaborationWorkbench, r).Want(http.StatusBadRequest)
+	}
+	ordinaryIssue := dbfx.Issue(t, "Ordinary non-collaboration issue")
+	setPin(ordinaryIssue, true).Want(http.StatusNotFound)
+	outsider := dbfx.User(t, "Workbench outsider", "wb-outsider-"+uuid.NewString()+"@example.test")
+	rOutsider := asUser(withURLParam(newRequest(http.MethodPut, "/api/me/workbench/issues/"+issueA+"/pin", map[string]any{"pinned": true}), "issueId", issueA), outsider)
+	testutil.Call(t, testHandler.SetCollaborationWorkbenchPin, rOutsider).Want(http.StatusNotFound)
 }

@@ -1676,6 +1676,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 		r.Get("/api/me", h.GetMe)
 		r.Get("/api/me/workbench", h.GetCollaborationWorkbench)
+		r.Put("/api/me/workbench/issues/{issueId}/pin", h.SetCollaborationWorkbenchPin)
+		r.Post("/api/me/workbench/issues/{issueId}/snooze", h.SnoozeCollaborationWorkbenchIssue)
+		r.Post("/api/me/workbench/issues/{issueId}/unsnooze", h.UnsnoozeCollaborationWorkbenchIssue)
+		r.Put("/api/me/workbench/issues/{issueId}/archive", h.SetCollaborationWorkbenchArchive)
 		r.Get("/api/me/inbox-entry", h.GetUnifiedInboxEntry)
 		r.Get("/api/me/collaboration-notifications", h.ListCollaborationNotifications)
 		r.Post("/api/me/collaboration-notifications/read-all", h.ReadAllCollaborationNotifications)

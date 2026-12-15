@@ -2331,12 +2331,17 @@ type IssueLabel struct {
 }
 
 type IssueParticipant struct {
-	IssueID          pgtype.UUID        `json:"issue_id"`
-	UserID           pgtype.UUID        `json:"user_id"`
-	Epoch            int64              `json:"epoch"`
-	JoinedAt         pgtype.Timestamptz `json:"joined_at"`
-	RevokedAt        pgtype.Timestamptz `json:"revoked_at"`
-	RevocationReason pgtype.Text        `json:"revocation_reason"`
+	IssueID               pgtype.UUID        `json:"issue_id"`
+	UserID                pgtype.UUID        `json:"user_id"`
+	Epoch                 int64              `json:"epoch"`
+	JoinedAt              pgtype.Timestamptz `json:"joined_at"`
+	RevokedAt             pgtype.Timestamptz `json:"revoked_at"`
+	RevocationReason      pgtype.Text        `json:"revocation_reason"`
+	WorkbenchPinnedAt     pgtype.Timestamptz `json:"workbench_pinned_at"`
+	WorkbenchSnoozedUntil pgtype.Timestamptz `json:"workbench_snoozed_until"`
+	WorkbenchSnoozeNote   string             `json:"workbench_snooze_note"`
+	WorkbenchRemindedAt   pgtype.Timestamptz `json:"workbench_reminded_at"`
+	WorkbenchArchivedAt   pgtype.Timestamptz `json:"workbench_archived_at"`
 }
 
 type IssueProperty struct {

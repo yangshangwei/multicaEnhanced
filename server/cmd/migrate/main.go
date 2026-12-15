@@ -120,6 +120,7 @@ var commentContentBigramIndex = usableIndexRequirement{
 // they are still pending: a fresh self-hosted install, which is exactly where an
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
+	"927_collaboration_workbench_snooze_due_idx":            "idx_issue_participant_workbench_snooze_due",
 	"923_pr_webhook_delivery_finished_idx":                  "idx_pr_webhook_delivery_finished",
 	"922_pr_webhook_delivery_queue_idx":                     "idx_pr_webhook_delivery_queue",
 	"921_pr_webhook_delivery_event_idx":                     "uq_pr_webhook_delivery_event",

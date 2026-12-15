@@ -354,7 +354,26 @@
     "timeJustNow": "刚刚",
     "timeMinutes": "{{count}}m",
     "timeHours": "{{count}}h",
-    "timeDays": "{{count}}d"
+    "timeDays": "{{count}}d",
+    "triage": {
+      "actions": "任务操作",
+      "snoozeHint": "到时回到当前处理列表。",
+      "snoozedTitle": "已延后",
+      "snoozedEmpty": "暂无已延后任务。",
+      "archivedTitle": "已归档",
+      "archivedEmpty": "暂无已归档任务。",
+      "backToCurrent": "返回当前处理",
+      "archivedToast": "已归档任务",
+      "unarchivedToast": "已取消归档",
+      "restoredToast": "任务已回到当前处理列表",
+      "archiveFailed": "归档任务失败，请重试。",
+      "unarchiveFailed": "取消归档失败，请重试。",
+      "pinFailed": "无法保存置顶状态，请重试。",
+      "snoozeFailed": "无法延后此任务，请重试。",
+      "unsnoozeFailed": "无法立即提醒此任务，请重试。",
+      "undo": "撤销",
+      "otherHeading": "其他任务"
+    }
   },
   "detail": {
     "title": "任务详情",
