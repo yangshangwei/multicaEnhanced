@@ -68,6 +68,7 @@ import { runNowToastKind, runNowBlockedKey } from "./run-now-toast";
 import { WebhookPayloadPreview } from "./webhook-payload-preview";
 import { WebhookDeliveriesSection } from "./webhook-deliveries-section";
 import { ProjectIcon } from "../../projects/components/project-icon";
+import { PageLoading } from "../../common/page-loading";
 import { useT } from "../../i18n";
 import { PageHeader } from "../../layout/page-header";
 
@@ -668,40 +669,42 @@ export function AutopilotDetailPage({ autopilotId }: { autopilotId: string }) {
 
   if (isLoading) {
     return (
-      <div className="flex h-full flex-col">
-        <PageHeader>
-          <Skeleton className="h-4 w-4" />
-          <span className="text-muted-foreground">/</span>
-          <Skeleton className="h-4 w-32" />
-        </PageHeader>
-        <div className="flex-1 overflow-y-auto">
-          <div className="max-w-4xl mx-auto p-6 space-y-8">
-            <section className="space-y-4">
-              <Skeleton className="h-3 w-20" />
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1">
-                  <Skeleton className="h-3 w-12" />
-                  <Skeleton className="h-5 w-32" />
+      <PageLoading>
+        <div className="flex h-full flex-col">
+          <PageHeader>
+            <Skeleton className="h-4 w-4" />
+            <span className="text-muted-foreground">/</span>
+            <Skeleton className="h-4 w-32" />
+          </PageHeader>
+          <div className="flex-1 overflow-y-auto">
+            <div className="max-w-4xl mx-auto p-6 space-y-8">
+              <section className="space-y-4">
+                <Skeleton className="h-3 w-20" />
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-1">
+                    <Skeleton className="h-3 w-12" />
+                    <Skeleton className="h-5 w-32" />
+                  </div>
+                  <div className="space-y-1">
+                    <Skeleton className="h-3 w-12" />
+                    <Skeleton className="h-5 w-24" />
+                  </div>
                 </div>
-                <div className="space-y-1">
-                  <Skeleton className="h-3 w-12" />
-                  <Skeleton className="h-5 w-24" />
-                </div>
-              </div>
-            </section>
-            <section className="space-y-3">
-              <Skeleton className="h-4 w-16" />
-              <Skeleton className="h-10 w-full rounded-md" />
-            </section>
-            <section className="space-y-3">
-              <Skeleton className="h-4 w-24" />
-              {Array.from({ length: 3 }).map((_, i) => (
-                <Skeleton key={i} className="h-10 w-full" />
-              ))}
-            </section>
+              </section>
+              <section className="space-y-3">
+                <Skeleton className="h-4 w-16" />
+                <Skeleton className="h-10 w-full rounded-md" />
+              </section>
+              <section className="space-y-3">
+                <Skeleton className="h-4 w-24" />
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <Skeleton key={i} className="h-10 w-full" />
+                ))}
+              </section>
+            </div>
           </div>
         </div>
-      </div>
+      </PageLoading>
     );
   }
 
@@ -987,11 +990,13 @@ export function AutopilotDetailPage({ autopilotId }: { autopilotId: string }) {
               {t(($) => $.detail.section_run_history)}
             </h2>
             {runsLoading ? (
-              <div className="space-y-1">
-                {Array.from({ length: 3 }).map((_, i) => (
-                  <Skeleton key={i} className="h-10 w-full" />
-                ))}
-              </div>
+              <PageLoading>
+                <div className="space-y-1">
+                  {Array.from({ length: 3 }).map((_, i) => (
+                    <Skeleton key={i} className="h-10 w-full" />
+                  ))}
+                </div>
+              </PageLoading>
             ) : runs.length === 0 ? (
               <div className="rounded-md border border-dashed p-4 text-center text-body text-muted-foreground">
                 {t(($) => $.detail.no_runs)}

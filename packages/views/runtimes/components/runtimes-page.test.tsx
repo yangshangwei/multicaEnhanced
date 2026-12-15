@@ -109,6 +109,40 @@ describe("RuntimesPage welcome gate", () => {
     expect(await screen.findByRole("heading", { name: heading })).toBeInTheDocument();
   });
 
+  it("shows one desktop loader until both inventories settle, then retains the local machine", async () => {
+    vi.stubGlobal("desktopAPI", { pickDirectory: vi.fn() });
+    try {
+      let resolveProfiles!: (value: RuntimeProfile[]) => void;
+      mocks.listRuntimeProfiles.mockReturnValue(new Promise<RuntimeProfile[]>((resolve) => { resolveProfiles = resolve; }));
+      const { container } = renderPage({ hasLocalMachine: true, localMachineName: "This desktop" });
+      await waitFor(() => expect(container.querySelectorAll('[data-slot="page-loading"]')).toHaveLength(1));
+      expect(container.querySelector('[data-slot="skeleton"]')).toBeNull();
+      await act(async () => resolveProfiles([]));
+      expect(await screen.findByRole("link", { name: /This desktop/ })).toBeInTheDocument();
+      expect(container.querySelector('[data-slot="page-loading"]')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps inventory visible with one compact desktop indicator during a background refresh", async () => {
+    vi.stubGlobal("desktopAPI", { pickDirectory: vi.fn() });
+    try {
+      mocks.listRuntimes.mockResolvedValue([runtime]);
+      const { container, client } = renderPage();
+      const machine = await screen.findByRole("link", { name: /studio-mbp/ });
+      let finish!: (value: AgentRuntime[]) => void;
+      mocks.listRuntimes.mockReturnValue(new Promise<AgentRuntime[]>((resolve) => { finish = resolve; }));
+      void client.invalidateQueries({ queryKey: runtimeKeys.list("ws-1") });
+      await waitFor(() => expect(container.querySelector('[data-slot="page-loading"]')).toHaveAttribute("data-compact", "true"));
+      expect(machine).toBeVisible();
+      await act(async () => finish([runtime]));
+      await waitFor(() => expect(container.querySelector('[data-slot="page-loading"]')).toBeNull());
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each(["runtimes", "profiles"])("shows recovery for failed %s rather than welcome, then retries both inventories", async (failing) => {
     const fail = failing === "runtimes" ? mocks.listRuntimes : mocks.listRuntimeProfiles;
     fail.mockRejectedValueOnce(new Error("Inventory unavailable"));

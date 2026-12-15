@@ -13,6 +13,7 @@
     "./changelog": "./changelog/index.ts",
     "./navigation": "./navigation/index.ts",
     "./common/actor-avatar": "./common/actor-avatar.tsx",
+    "./common/page-loading": "./common/page-loading.tsx",
     "./editor": "./editor/index.ts",
     "./issues/components": "./issues/components/index.ts",
     "./issues/hooks": "./issues/hooks/index.ts",

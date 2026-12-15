@@ -12,6 +12,7 @@ import { isApprovalPending } from "@multica/core/types";
 import { agentListOptions } from "@multica/core/workspace/queries";
 import { Button } from "@multica/ui/components/ui/button";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
+import { PageLoading } from "../../common/page-loading";
 import { useT } from "../../i18n";
 import {
   CollectionPageHeader,
@@ -80,7 +81,7 @@ export function AgentApprovalsPage() {
       />
 
       {isLoading ? (
-        <QueueSkeleton />
+        <PageLoading><QueueSkeleton /></PageLoading>
       ) : isError ? (
         <CollectionPageState
           role="alert"

@@ -15,6 +15,8 @@ import { StatusIcon } from "../issues/components/status-icon";
 import { useT } from "../i18n";
 import { useCollaborationLabels } from "./labels";
 import { CollaborationQueryState } from "./query-state";
+import { CollaborationDetailSkeleton } from "./workbench-skeleton";
+import { PageLoading } from "../common/page-loading";
 import { CollaborationWorkflow } from "./workflow";
 import { CollaborationCommentComposer } from "./comment-composer";
 import { CollaborationCommentList } from "./comment-list";
@@ -163,7 +165,7 @@ export function CollaborationDetail({ scope, destination, returnRestorationKey }
       (initial.stage === "completed" && initial.latestSubmission?.decision?.kind === "accepted") });
   }
   if (!query.data || denied || isCollaborationDenied(query.error)) return <>
-    {query.isPending ? <p role="status" className="py-10 text-body text-muted-foreground">{t(($) => $.page.loading)}</p>
+    {query.isPending ? <PageLoading label={t(($) => $.page.loading)}><CollaborationDetailSkeleton /></PageLoading>
       : <CollaborationQueryState error={query.error} denied={denied} retry={() => void query.refetch()} />}
   </>;
   const issue = query.data;
@@ -221,6 +223,7 @@ export function CollaborationDetail({ scope, destination, returnRestorationKey }
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <h2 className="min-w-0 basis-full text-title-lg font-semibold tracking-tight [overflow-wrap:anywhere] @xl/collaboration-detail:flex-1 @xl/collaboration-detail:text-display-sm">{issue.title}</h2>
         <div className="flex max-w-full flex-wrap items-center gap-1">
+          {query.isRefetching && <PageLoading compact />}
           <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground pointer-coarse:min-h-11" onClick={() => {
             void copyText(navigation.getShareableUrl(accountPath({ ...destination, view: "participating", ...(destination.runId ? { runId: null, anchor: "description" as const } : {}) }))).then((copied) => {
               if (copied) toast.success(tIssues(($) => $.detail.link_copied));
@@ -319,7 +322,7 @@ export function CollaborationDetail({ scope, destination, returnRestorationKey }
       <div ref={setInformationTarget} hidden={visibleDiscussion === "ordinary"} className="min-w-0" />
       <div hidden={visibleDiscussion === "information"} className="min-w-0 space-y-4">
       <h4 className="text-body font-medium">{t(($) => $.information.threads.ordinary)}</h4>
-      {comments.isPending && <p role="status" className="text-body text-muted-foreground">{t(($) => $.page.loading)}</p>}
+      {comments.isPending && <PageLoading compact><p role="status" className="text-body text-muted-foreground">{t(($) => $.page.loading)}</p></PageLoading>}
       {comments.error && <CollaborationQueryState error={comments.error} retry={() => void comments.refetch()} />}
       {restoredCommentQueries.errors.map((result, index) => <CollaborationQueryState key={index} error={result.error} retry={() => void result.refetch()} />)}
       {linkedComment.error && <CollaborationQueryState error={linkedComment.error} retry={() => void linkedComment.refetch()} />}

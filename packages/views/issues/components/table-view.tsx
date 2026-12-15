@@ -128,6 +128,7 @@ import { SourceCollaborationAccount } from "../../collaboration/source-bridge";
 import { StatusIcon } from "./status-icon";
 import { PriorityIcon } from "./priority-icon";
 import type { SourceCollaborationAction } from "@multica/core/issues";
+import { PageLoading } from "../../common/page-loading";
 import { LabelChip } from "../../labels/label-chip";
 import { resolveClickIntent, useIntentNavigate } from "../../navigation";
 import { ProjectPicker } from "../../projects/components/project-picker";
@@ -2436,6 +2437,12 @@ export function TableView({
   };
 
   const rootBranch = serverBranchData[serverBranchKey(null, null)];
+  const loadingTable = usesServerGrouping
+    ? serverGroupsPending
+    : rootBranch?.loading && !rootBranch.headUpdatedAt && !rootBranch.placeholder;
+  const refreshingTable = usesServerGrouping
+    ? serverGroupsQuery.isRefetching
+    : rootBranch?.headFetching && !loadingTable;
   const isConfirmedEmpty = usesServerGrouping
     ? serverGroupsQuery.isSuccess &&
       !serverGroupsQuery.isPlaceholderData &&
@@ -2461,6 +2468,7 @@ export function TableView({
           placeholder={t(($) => $.table.search_placeholder)}
           clearLabel={t(($) => $.table.search_clear)}
         />
+        {refreshingTable && <PageLoading compact />}
         <span className="mr-auto" />
         <DropdownMenu>
           <DropdownMenuTrigger
@@ -2540,6 +2548,16 @@ export function TableView({
               }
               if (row.original.kind === "load_more") {
                 const loadMoreRow = row.original;
+                const footer = (
+                  <ListLoadMoreFooter
+                    hasMore={loadMoreRow.state === "loading" || loadMoreRow.state === "has_more"}
+                    isLoading={loadMoreRow.state === "loading"}
+                    total={loadMoreRow.total}
+                    onLoadMore={() => loadMoreRow.onLoad?.()}
+                    isError={loadMoreRow.state === "error"}
+                    onRetry={loadMoreRow.onLoad}
+                  />
+                );
                 return (
                   <TableRow className="hover:bg-transparent">
                     <TableCell
@@ -2553,17 +2571,9 @@ export function TableView({
                         * end of a paginated branch said nothing at all. The row
                         * only supplies the cell it lives in. */}
                       <div className="sticky left-0 w-full">
-                        <ListLoadMoreFooter
-                          hasMore={
-                            loadMoreRow.state === "loading" ||
-                            loadMoreRow.state === "has_more"
-                          }
-                          isLoading={loadMoreRow.state === "loading"}
-                          total={loadMoreRow.total}
-                          onLoadMore={() => loadMoreRow.onLoad?.()}
-                          isError={loadMoreRow.state === "error"}
-                          onRetry={loadMoreRow.onLoad}
-                        />
+                        {loadingTable && loadMoreRow.state === "loading"
+                          ? <PageLoading>{footer}</PageLoading>
+                          : footer}
                       </div>
                     </TableCell>
                   </TableRow>

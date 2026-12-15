@@ -12,6 +12,7 @@ import {
   EmptyTitle,
 } from "@multica/ui/components/ui/empty";
 import { cn } from "@multica/ui/lib/utils";
+import { PageLoading } from "../common/page-loading";
 import { AppLink } from "../navigation";
 import { PageHeader } from "./page-header";
 import { PageGuideEntry } from "../help/page-guide-entry";
@@ -54,6 +55,7 @@ interface CollectionPageHeaderProps {
   icon: LucideIcon;
   title: ReactNode;
   count?: number;
+  refreshing?: boolean;
   description?: ReactNode;
   guide?: PageGuideContext;
   /**
@@ -81,6 +83,7 @@ export function CollectionPageHeader({
   icon: Icon,
   title,
   count,
+  refreshing,
   description,
   learnMore,
   guide,
@@ -101,6 +104,7 @@ export function CollectionPageHeader({
           </span>
         ) : null}
         {guide ? <PageGuideEntry context={{ ...guide, docsHref: guide.docsHref ?? learnMore?.href }} /> : null}
+        {refreshing && <PageLoading compact />}
         {description ? (
           <p className="ml-2 hidden min-w-0 flex-1 items-baseline gap-1 text-caption text-muted-foreground md:flex">
             <span className="min-w-0 truncate">{description}</span>

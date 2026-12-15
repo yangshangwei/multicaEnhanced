@@ -48,6 +48,7 @@ import {
 import { useT } from "../../i18n";
 import { SettingsSection, SettingsTab } from "./settings-layout";
 import { getSettingsQueryState, SettingsQueryFeedback } from "./settings-query-feedback";
+import { isDesktopShell } from "../../platform/local-directory";
 
 const EXPIRY_KEYS = ["30", "90", "365", "never"] as const;
 
@@ -218,7 +219,7 @@ function TokenSettings({ userId, introduction }: { userId: string | null } & Set
           </CardContent>
         </Card>
 
-        {!tokenState.hasData && !tokenState.failed ? (
+        {!tokenState.hasData && !tokenState.failed && !isDesktopShell() ? (
           <div className="space-y-2">
             {Array.from({ length: 2 }).map((_, i) => (
               <Card key={i}>

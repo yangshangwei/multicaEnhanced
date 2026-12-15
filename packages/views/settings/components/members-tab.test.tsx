@@ -75,12 +75,34 @@ beforeEach(() => {
   requests.deleteMember.mockResolvedValue(undefined);
   requests.revokeInvitation.mockResolvedValue(undefined);
 });
-afterEach(() => { cleanup(); client.clear(); });
+afterEach(() => { cleanup(); client.clear(); vi.unstubAllGlobals(); });
 function renderTab() {
   return renderWithI18n(<QueryClientProvider client={client}><MembersTab /></QueryClientProvider>);
 }
 
 describe("MembersTab read recovery", () => {
+  it("shares one desktop loading indicator across members, invitations and share links", async () => {
+    vi.stubGlobal("desktopAPI", { pickDirectory: vi.fn() });
+    const pendingInvitations = deferred<Invitation[]>();
+    const pendingLinks = deferred<ShareLink[]>();
+    requests.listWorkspaceInvitations.mockReturnValueOnce(pendingInvitations.promise);
+    requests.listShareLinks.mockReturnValueOnce(pendingLinks.promise);
+    const { container } = renderTab();
+    const memberRow = await screen.findByText("Blair");
+    await waitFor(() => expect(container.querySelectorAll('[data-slot="page-loading"]')).toHaveLength(1));
+    await act(async () => pendingInvitations.resolve([invitation]));
+    await waitFor(() => expect(container.querySelectorAll('[data-slot="page-loading"]')).toHaveLength(1));
+    await act(async () => pendingLinks.resolve([shareLink]));
+    await waitFor(() => expect(container.querySelector('[data-slot="page-loading"]')).toBeNull());
+    requests.listMembers.mockReturnValue(new Promise(() => {}));
+    requests.listWorkspaceInvitations.mockReturnValue(new Promise(() => {}));
+    requests.listShareLinks.mockReturnValue(new Promise(() => {}));
+    act(() => { void client.invalidateQueries(); });
+    await waitFor(() => expect(container.querySelectorAll('[data-slot="page-loading"]')).toHaveLength(1));
+    expect(container.querySelector('[data-compact="true"]')).toBeInTheDocument();
+    expect(screen.getByText("Blair")).toBe(memberRow);
+  });
+
   it("keeps cold Retry mounted while fetching and never reports a failed read as an empty list", async () => {
     const retry = deferred<MemberWithUser[]>();
     requests.listMembers.mockRejectedValueOnce(new Error("offline")).mockReturnValueOnce(retry.promise);

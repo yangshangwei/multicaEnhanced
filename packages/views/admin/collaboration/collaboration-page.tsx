@@ -5,6 +5,7 @@ import { adminApiScope, useAdminAccess, useAdminCollaborationIssue, useAdminColl
 import { ApiError, errorCode } from "@multica/core/api";
 import { Button } from "@multica/ui/components/ui/button";
 import { useT } from "../../i18n";
+import { PageLoading } from "../../common/page-loading";
 import { AppLink } from "../../navigation";
 import { useCollaborationLabels } from "../../collaboration/labels";
 import { adminTouchLinkClass } from "../executions/list-controls";
@@ -25,7 +26,7 @@ export function AdminCollaborationEntry({ href }: { href: string }) {
 export function AdminCollaborationPage({ issueId, hrefForIssue }: { issueId?: string | null; hrefForIssue: (id: string | null) => string }) {
   const { t } = useT("admin");
   const access = useAdminAccess();
-  if (access.status === "loading" || access.status === "signed_out") return <p role="status" className="text-body text-muted-foreground">{t($ => $.state.loading)}</p>;
+  if (access.status === "loading" || access.status === "signed_out") return <PageLoading label={t($ => $.state.loading)}><p role="status" className="text-body text-muted-foreground">{t($ => $.state.loading)}</p></PageLoading>;
   if (access.status !== "ready" || !access.identity || access.identity.role !== "super_admin") {
     return <section className="min-w-0 space-y-4">
       <h1 className="text-title font-semibold">{t($ => $.collaboration.title)}</h1>
@@ -79,7 +80,7 @@ function AdminCollaborationList({ scope, hrefForIssue }: { scope: AdminScope; hr
       <Button variant="outline" className={buttonClass} disabled={query.isFetching} onClick={() => { void query.refetch(); }}>{t($ => $.collaboration.refreshList)}</Button>
     </header>
     {query.isError ? <p role="alert" className="text-body">{t($ => $.state.unavailable_description)}</p>
-      : query.isPending ? <p role="status" className="text-body text-muted-foreground">{t($ => $.collaboration.loading)}</p>
+      : query.isPending ? <PageLoading label={t($ => $.collaboration.loading)}><p role="status" className="text-body text-muted-foreground">{t($ => $.collaboration.loading)}</p></PageLoading>
       : !items.length ? <p className="text-body text-muted-foreground">{t($ => $.collaboration.empty)}</p>
       : <ul className="min-w-0 space-y-5">
         {items.map(issue => <li key={issue.issueId} className="min-w-0 space-y-3 rounded-md border border-surface-border p-4 sm:p-5">
@@ -104,7 +105,7 @@ function AdminCollaborationDetail({ scope, issueId, hrefForIssue }: { scope: Adm
     </header>
     {detail ? <IssueMetadata issue={detail} identifiers />
       : query.isError ? <p role="alert" className="max-w-prose text-body text-muted-foreground">{restored ? t($ => $.collaboration.creatorRestored) : t($ => $.collaboration.metadataUnavailable)}</p>
-      : <p role="status" className="text-body text-muted-foreground">{t($ => $.collaboration.loading)}</p>}
+      : <PageLoading label={t($ => $.collaboration.loading)}><p role="status" className="text-body text-muted-foreground">{t($ => $.collaboration.loading)}</p></PageLoading>}
     <AdminCollaborationControls scope={scope} issueId={issueId} detail={detail} refreshing={query.isFetching} />
     <AdminCollaborationMemoryControls scope={scope} issueId={issueId} detail={detail} refreshing={query.isFetching} />
   </>;

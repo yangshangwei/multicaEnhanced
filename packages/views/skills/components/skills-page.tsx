@@ -95,6 +95,7 @@ import {
   SkillRowActions,
   type SkillActionsContext,
 } from "./skill-list-actions";
+import { PageLoading } from "../../common/page-loading";
 import { useLocale, useT, useTimeAgo } from "../../i18n";
 
 // Column template — single source of truth for header, rows, and skeletons.
@@ -203,10 +204,12 @@ function PageHeaderBar({
   onCreate,
   buttonRef,
   showCreate,
+  refreshing,
 }: {
   onCreate: () => void;
   buttonRef: React.Ref<HTMLButtonElement>;
   showCreate: boolean;
+  refreshing: boolean;
 }) {
   const { t } = useT("skills");
   const paths = useWorkspacePaths();
@@ -214,6 +217,7 @@ function PageHeaderBar({
     <CollectionPageHeader guide={{ id: "skills" }}
       icon={SkillIcon}
       title={t(($) => $.page.title)}
+      refreshing={refreshing}
       description={t(($) => $.page.tagline)}
       learnMore={{
         href: paths.docsPage(DOCS_SLUGS.skills),
@@ -696,6 +700,7 @@ export default function SkillsPage() {
   const {
     data: skillData,
     isLoading,
+    isRefetching,
     isSuccess,
     error: listError,
     refetch: refetchList,
@@ -947,6 +952,7 @@ export default function SkillsPage() {
     <div className="relative flex flex-1 min-h-0 flex-col">
       <PageHeaderBar
         buttonRef={createButtonRef}
+        refreshing={isSuccess && isRefetching}
         onCreate={() => setCreation({ triggerRef: createButtonRef })}
         showCreate={!showWelcome}
       />
@@ -976,9 +982,11 @@ export default function SkillsPage() {
       )}
 
       {isLoading || skillData === undefined ? (
-        <div className="flex-1 overflow-y-auto @container">
-          <LoadingSkeleton />
-        </div>
+        <PageLoading>
+          <div className="flex-1 overflow-y-auto @container">
+            <LoadingSkeleton />
+          </div>
+        </PageLoading>
       ) : showWelcome ? (
         <SkillWelcome key={wsId} buttonRef={emptyCreateButtonRef} onCreate={() => setCreation({ triggerRef: emptyCreateButtonRef })} />
       ) : (

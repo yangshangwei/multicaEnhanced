@@ -30,6 +30,9 @@ import { InboxSnoozePicker, type SnoozePickerTarget } from "../inbox/components/
 import { formatInboxReminderTime } from "../inbox/components/inbox-reminder-time";
 import { CollaborationCreationEntry } from "./creation-form";
 import { CollaborationWelcome } from "./collaboration-welcome";
+import { WorkbenchFiltersSkeleton, WorkbenchListSkeleton } from "./workbench-skeleton";
+import { PageLoading } from "../common/page-loading";
+import { isDesktopShell } from "../platform/local-directory";
 import {
   WorkbenchListItem,
   WorkbenchStatusFilterBar,
@@ -441,6 +444,7 @@ function WorkbenchBody({
     {destination.view === "participating" && <CollaborationCreationEntry scope={scope} hideTrigger open={creationOpen} onOpenChange={setCreationOpen}
       returnFocus={welcomeAction} onDismiss={() => recoverFocus(() => welcomeAction.current, () => searchInput.current)} />}
     {showWelcome ? <CollaborationWelcome view={destination.view}
+    refreshing={list.isRefetching}
     emptyMessage={destination.view === "current" ? t(($) => $.page.emptyCurrent) : t(($) => $.page.emptyParticipating)}
     action={destination.view === "current"
       ? <AppLink ref={(node) => { welcomeAction.current = node; }} href={accountPath({ view: "participating" })} className={cn(buttonVariants(), "h-auto min-h-11 gap-2 whitespace-normal px-4")}>
@@ -503,6 +507,7 @@ function WorkbenchBody({
           </div>
         </div>
 
+        {list.isPending && !isDesktopShell() && <WorkbenchFiltersSkeleton />}
         <WorkbenchStatusFilterBar
           totalCount={searchMatched.length}
           buckets={statusBuckets}
@@ -521,6 +526,7 @@ function WorkbenchBody({
                     : t(($) => $.page.count, { count: total })}
                 </p>
               )}
+              {list.isRefetching && <PageLoading compact />}
               {total !== undefined && hasActiveFilter && (
                 <p className="font-mono text-micro font-medium text-info-foreground dark:text-brand">
                   {t(($) => $.page.matchCount, { count: visible.length })}
@@ -556,22 +562,9 @@ function WorkbenchBody({
       {/* Telemetry Task List */}
       <div ref={listRoot} data-tab-scroll-root="account-list" className="min-h-0 flex-1 overflow-y-auto px-2 py-2 pb-6">
         {list.isPending && (
-          <div className="space-y-2 px-1 py-2">
-            <p role="status" className="px-1 text-caption text-muted-foreground">{t(($) => $.page.loading)}</p>
-            {[0, 1, 2, 3].map((slot) => (
-              <div key={slot} aria-hidden="true" className="space-y-2 rounded-lg border border-border/70 bg-surface/60 p-2.5 motion-safe:animate-pulse">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="h-3.5 w-24 rounded-sm bg-muted" />
-                  <div className="h-3 w-10 rounded-sm bg-muted" />
-                </div>
-                <div className="h-4 w-5/6 rounded-sm bg-muted" />
-                <div className="flex items-center justify-between gap-2">
-                  <div className="h-3 w-28 rounded-sm bg-muted" />
-                  <div className="h-3 w-14 rounded-sm bg-muted" />
-                </div>
-              </div>
-            ))}
-          </div>
+          <PageLoading label={t(($) => $.page.loading)} compact={!!destination.issueId} className={destination.issueId ? "mx-auto flex h-full justify-center" : undefined}>
+            <WorkbenchListSkeleton />
+          </PageLoading>
         )}
         {list.error && <CollaborationQueryState error={list.error} retry={() => void list.refetch()} />}
         {list.isSuccess && !list.hasNextPage && rows.length === 0 && (
@@ -716,7 +709,7 @@ function WorkbenchBody({
         <AppLink className="mb-4 inline-flex min-h-11 items-center self-start text-body text-muted-foreground hover:text-foreground md:hidden" href={accountPath({ view: destination.view })}>{t(($) => $.page.back)}</AppLink>
         {selectedOutside && <div className="mb-6 space-y-2 text-caption text-muted-foreground"><p role="status">{t(($) => $.page.filteredOut)}</p>{destination.view === "current" && <AppLink className="underline underline-offset-4" href={accountPath({ ...destination, view: "participating" })}>{t(($) => $.page.openParticipating)}</AppLink>}</div>}
         <CollaborationDetail key={`${scope.apiScope}:${scope.userId}:${destination.issueId}`} scope={scope} destination={destination} />
-      </> : <p className="m-auto max-w-prose py-16 text-body text-muted-foreground">{t(($) => $.page.select)}</p>}
+      </> : (!list.isPending || !isDesktopShell()) && <p className="m-auto max-w-prose py-16 text-body text-muted-foreground">{t(($) => $.page.select)}</p>}
     </section>
   </div>}
     <InboxSnoozePicker

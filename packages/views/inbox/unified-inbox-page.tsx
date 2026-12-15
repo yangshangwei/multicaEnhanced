@@ -1,5 +1,6 @@
 "use client";
 
+import { PageLoading } from "../common/page-loading";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { isCancelledError, useInfiniteQuery, useQuery, useQueryClient, type FetchQueryOptions, type QueryKey } from "@tanstack/react-query";
 import { ChevronDown, Inbox, RefreshCw } from "lucide-react";
@@ -244,7 +245,7 @@ function InboxSession({ destination }: { destination: AccountInboxDestination })
   const showSingleWorkspaceLabel = selectedSource !== "collaboration" && !showWorkspaceSelector && Boolean(workspace);
   const showScopeBar = selectedSource === "collaboration" || showWorkspaceSelector || showSingleWorkspaceLabel || Boolean(workspaceError) || directory.unavailable;
 
-  const renderInboxHeader = (headerActions?: ReactNode, refresh?: { onRefresh: () => void; isFetching: boolean }) => (
+  const renderInboxHeader = (headerActions?: ReactNode, refresh?: { onRefresh: () => void; isFetching: boolean }, workspaceRefreshing = false) => (
     <div className={cn("shrink-0", !hasEmbeddedPanel && "border-b")}>
       <PageHeader>
         <Inbox aria-hidden className="size-4 shrink-0 text-muted-foreground" />
@@ -272,7 +273,13 @@ function InboxSession({ destination }: { destination: AccountInboxDestination })
               }
             }}
           >
-            <RefreshCw aria-hidden className={cn("size-3.5", (entry.isFetching || refresh?.isFetching) && "motion-safe:animate-spin")} />
+            {!auto && (entry.isRefetching || refresh?.isFetching || workspaceRefreshing) ? (
+              <PageLoading compact>
+                <RefreshCw aria-hidden className="size-3.5 motion-safe:animate-spin" />
+              </PageLoading>
+            ) : (
+              <RefreshCw aria-hidden className={cn("size-3.5", (entry.isFetching || refresh?.isFetching) && "motion-safe:animate-spin")} />
+            )}
           </Button>
         </div>
       </PageHeader>
@@ -321,9 +328,10 @@ function InboxSession({ destination }: { destination: AccountInboxDestination })
         </div>
       ))}
       <TabsContent value="workspace" className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        {selectedSource === "workspace" && !workspace && !directory.ready && !directory.unavailable && <PageLoading />}
         {hasWorkspacePanel && workspace && <WorkspaceScopeProvider key={`${owner}:${workspace.id}`} scope={{ id: workspace.id, slug: workspace.slug }}>
           <WorkspaceRealtime workspaceId={workspace.id} />
-          <InboxPage destination={destination} workspaceScope={{ id: workspace.id, slug: workspace.slug }} renderHeader={renderInboxHeader} bypassFilters={bypass} onRestoreFilters={() => {
+          <InboxPage destination={destination} workspaceScope={{ id: workspace.id, slug: workspace.slug }} renderHeader={(actions, refreshing) => renderInboxHeader(actions, undefined, refreshing)} bypassFilters={bypass} onRestoreFilters={() => {
             setBypassPath(null); restoration?.setViewState?.("inbox-bypass-filters", undefined);
           }} />
           <ModalRegistry workspaceOnly />

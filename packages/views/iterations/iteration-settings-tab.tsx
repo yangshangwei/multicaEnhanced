@@ -1,5 +1,8 @@
 "use client";
 
+import { PageLoading } from "../common/page-loading";
+import { SettingsRefreshIndicator } from "../settings/components/settings-query-feedback";
+
 import type { SettingsIntroductionProps } from "../settings/components/settings-layout";
 import { useId, useState } from "react";
 import { useIsMutating, useQuery } from "@tanstack/react-query";
@@ -77,11 +80,14 @@ function WorkspaceIterationSettings({ wsId, introduction }: { wsId: string } & S
 
   return <SettingsTab introduction={introduction} title={t(($) => $.iterations.title)} description={t(($) => $.iterations.description)}>
     <IterationRecovery wsId={wsId} />
+    {readable && (capability.isFetching || settings.isFetching || choices.isRefetching) && <SettingsRefreshIndicator label={t(($) => $.iterations.loading)} />}
     {error && <div className="space-y-2">
       <IterationError error={error} />
       <Button variant="outline" className="pointer-coarse:min-h-11" disabled={capability.isFetching || settings.isFetching} onClick={() => void retry()}>{t(($) => $.iterations.retry)}</Button>
     </div>}
-    {capability.isPending || (supported && settings.isPending) ? <div role="status" className="space-y-5"><span className="sr-only">{t(($) => $.iterations.loading)}</span><Skeleton className="h-16 w-full" /><Skeleton className="h-28 w-full" /></div> :
+    {capability.isPending || (supported && settings.isPending) ? <PageLoading label={t(($) => $.iterations.loading)}>
+      <div role="status" className="space-y-5"><span className="sr-only">{t(($) => $.iterations.loading)}</span><Skeleton className="h-16 w-full" /><Skeleton className="h-28 w-full" /></div>
+    </PageLoading> :
       !supported && !error ? <div className="space-y-3">
         <p role="status" className="text-body text-muted-foreground">{t(($) => $.iterations.unsupported)}</p>
         <Button variant="outline" className="pointer-coarse:min-h-11" disabled={capability.isFetching} onClick={() => void retry()}>{t(($) => $.iterations.retry)}</Button>
@@ -96,7 +102,7 @@ function WorkspaceIterationSettings({ wsId, introduction }: { wsId: string } & S
           </SettingsRow>
           <SettingsRow label={<span id={statusId} role="status">{t(($) => enabled ? $.iterations.enabled : $.iterations.disabled)}</span>} description={enabled ? <>
             {choices.error ? <span role="alert">{t(($) => $.iterations.counts_error)} <Button size="sm" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => void choices.refetch()}>{t(($) => $.iterations.retry)}</Button></span> :
-              choices.data ? t(($) => $.iterations.counts, { active: choices.data.filter((item) => item.status === "active").length, planned: choices.data.filter((item) => item.status === "planned").length }) : <span role="status">{t(($) => $.iterations.loading)}</span>}
+              choices.data ? t(($) => $.iterations.counts, { active: choices.data.filter((item) => item.status === "active").length, planned: choices.data.filter((item) => item.status === "planned").length }) : <PageLoading compact label={t(($) => $.iterations.loading)}><span role="status">{t(($) => $.iterations.loading)}</span></PageLoading>}
           </> : undefined}>
             <AppLink className="inline-flex min-h-11 items-center text-body font-medium underline underline-offset-4" href={paths.iterations()}>{t(($) => enabled ? $.iterations.manage : $.iterations.history)}</AppLink>
           </SettingsRow>

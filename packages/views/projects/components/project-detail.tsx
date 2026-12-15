@@ -1,4 +1,5 @@
 "use client";
+import { PageLoading } from "../../common/page-loading";
 import { ProjectIterations } from "../../iterations/project-iterations";
 
 import { useMemo, useState, useCallback, useRef, useEffect, useId } from "react";
@@ -285,12 +286,14 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 
   if (isLoading) {
     return (
-      <div className="mx-auto w-full max-w-4xl px-8 py-10 space-y-4">
-        <Skeleton className="h-5 w-32" />
-        <Skeleton className="h-8 w-64" />
-        <Skeleton className="h-4 w-96" />
-        <Skeleton className="h-40 w-full mt-8" />
-      </div>
+      <PageLoading label={t(($) => $.management.loading)}>
+        <div className="mx-auto w-full max-w-4xl px-8 py-10 space-y-4">
+          <Skeleton className="h-5 w-32" />
+          <Skeleton className="h-8 w-64" />
+          <Skeleton className="h-4 w-96" />
+          <Skeleton className="h-40 w-full mt-8" />
+        </div>
+      </PageLoading>
     );
   }
 
@@ -562,6 +565,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
             leaf={<span className="truncate font-medium text-foreground">{project.title}</span>}
             actions={
               <>
+              {projectFetching && <PageLoading compact label={t(($) => $.management.loading)} />}
               <Button
                 variant="ghost"
                 size="icon-sm"

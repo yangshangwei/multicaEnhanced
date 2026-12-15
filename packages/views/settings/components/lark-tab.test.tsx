@@ -34,8 +34,10 @@ type MemberRole = "owner" | "admin" | "member" | "guest";
 
 const membersRef = vi.hoisted(() => ({
   current: [{ user_id: "user-1", role: "owner" as MemberRole }],
+  isFetching: false,
 }));
 const installationsRef = vi.hoisted(() => ({
+  isFetching: false,
   current: {
     installations: [] as unknown[],
     configured: true,
@@ -47,9 +49,9 @@ vi.mock("@tanstack/react-query", () => ({
   useQuery: (opts: { queryKey: unknown[]; enabled?: boolean }) => {
     if (opts.enabled === false) return { data: undefined, isLoading: false };
     const key = JSON.stringify(opts.queryKey);
-    if (key.includes("members")) return { data: membersRef.current, isLoading: false };
+    if (key.includes("members")) return { data: membersRef.current, isLoading: false, isFetching: membersRef.isFetching };
     if (key.includes("installations")) {
-      return { data: installationsRef.current, isLoading: false };
+      return { data: installationsRef.current, isLoading: false, isFetching: installationsRef.isFetching };
     }
     return { data: undefined, isLoading: false };
   },
@@ -175,6 +177,8 @@ function StrictModeWrapper({ children }: { children: ReactNode }) {
 
 function resetFixtures() {
   vi.clearAllMocks();
+  membersRef.isFetching = false;
+  installationsRef.isFetching = false;
   membersRef.current = [{ user_id: "user-1", role: "owner" }];
   installationsRef.current = {
     installations: [],
@@ -715,6 +719,16 @@ describe("LarkInstallDialog (polling terminal errors)", () => {
 // rendering so the row never regresses to leaking the cli_ prefix.
 describe("LarkTab connected bots list (agent identity rendering)", () => {
   beforeEach(resetFixtures);
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("keeps one desktop refresh indicator when permissions and installations refetch together", async () => {
+    vi.stubGlobal("desktopAPI", { pickDirectory: vi.fn() });
+    membersRef.isFetching = true;
+    installationsRef.isFetching = true;
+    const { container } = render(<LarkTab />, { wrapper: I18nWrapper });
+    await waitFor(() => expect(container.querySelectorAll('[data-slot="page-loading"]')).toHaveLength(1));
+    expect(container.querySelector('[data-compact="true"]')).toBeInTheDocument();
+  });
 
   it("renders the Multica agent's name and avatar instead of the raw Lark app_id / bot_open_id", () => {
     agentNameByIdRef.current = new Map([["agent-1", "Bohan's Helper"]]);

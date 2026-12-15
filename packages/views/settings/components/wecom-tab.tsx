@@ -37,7 +37,7 @@ import { api } from "@multica/core/api";
 import type { WecomInstallation } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { useT } from "../../i18n";
-import { getSettingsQueryState, SettingsQueryFeedback } from "./settings-query-feedback";
+import { getSettingsLoadingQuery, getSettingsQueryState, SettingsQueryFeedback } from "./settings-query-feedback";
 
 // WecomTab is the workspace settings panel for WeCom smart-bot
 // installations. Listing is member-visible; the disconnect action is
@@ -92,9 +92,11 @@ export function WecomTab() {
     }
   }
 
+  const loadingQuery = getSettingsLoadingQuery([membersQuery, ...(currentMember ? [installationsQuery] : [])]);
   const feedback = <>
     <SettingsQueryFeedback
       query={membersQuery}
+      hideDesktopLoading={loadingQuery !== membersQuery}
       loadingMessage={t(($) => $.query_feedback.permissions_loading)}
       errorMessage={t(($) => $.query_feedback.permissions_load_failed)}
       refreshMessage={t(($) => $.query_feedback.permissions_refresh_failed)}
@@ -102,6 +104,7 @@ export function WecomTab() {
     {currentMember ? (
       <SettingsQueryFeedback
         query={installationsQuery}
+        hideDesktopLoading={loadingQuery !== installationsQuery}
         loadingMessage={t(($) => $.wecom.loading)}
         errorMessage={t(($) => $.integrations.load_failed, { provider: t(($) => $.wecom.section_title) })}
         refreshMessage={t(($) => $.integrations.refresh_failed, { provider: t(($) => $.wecom.section_title) })}

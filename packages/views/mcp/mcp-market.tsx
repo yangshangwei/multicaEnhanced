@@ -8,6 +8,7 @@ import type {
 } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
+import { PageLoading } from "../common/page-loading";
 import { useLocale, useT } from "../i18n";
 import { mcpTransportLabel } from "../common/mcp-transport";
 import { filterMcpTemplates, isUsableMcpTemplate, matchesMcpTemplate, mcpTemplateIdentity, mcpTemplateTransport, type McpCatalogSource } from "./mcp-catalog";
@@ -156,24 +157,29 @@ function McpTemplateCatalogContent({
               </Button>
             ))}
           </div>
-          <p role="status" aria-atomic="true" className="shrink-0 text-caption tabular-nums text-muted-foreground">
-            {templates.data !== undefined
-              ? t(($) => $.mcp.market.results_count, { count: matches.length })
-              : ""}
-          </p>
+          <div className="flex shrink-0 items-center gap-2">
+            {templates.isRefetching && <PageLoading compact label={t(($) => $.mcp.market.catalog_loading)} />}
+            <p role="status" aria-atomic="true" className="text-caption tabular-nums text-muted-foreground">
+              {templates.data !== undefined
+                ? t(($) => $.mcp.market.results_count, { count: matches.length })
+                : ""}
+            </p>
+          </div>
         </div>
       </div>
       {templates.isPending ? (
-        <p
-          role="status"
-          className="flex items-center gap-2 py-8 text-caption text-muted-foreground"
-        >
-          <Loader2
-            className="size-4 animate-spin motion-reduce:animate-none"
-            aria-hidden="true"
-          />
-          {t(($) => $.mcp.market.catalog_loading)}
-        </p>
+        <PageLoading label={t(($) => $.mcp.market.catalog_loading)}>
+          <p
+            role="status"
+            className="flex items-center gap-2 py-8 text-caption text-muted-foreground"
+          >
+            <Loader2
+              className="size-4 animate-spin motion-reduce:animate-none"
+              aria-hidden="true"
+            />
+            {t(($) => $.mcp.market.catalog_loading)}
+          </p>
+        </PageLoading>
       ) : null}
       {templates.isError ? (
         <div

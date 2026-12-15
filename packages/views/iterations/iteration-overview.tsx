@@ -1,5 +1,6 @@
 "use client";
 
+import { PageLoading } from "../common/page-loading";
 import { Fragment, useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, CalendarRange, Check, ListFilter, PauseCircle, Play, Plus, Settings2 } from "lucide-react";
@@ -62,6 +63,7 @@ export function IterationOverview({ wsId, enabled, planningTimezone }: { wsId: s
       }}
       actions={
         <>
+          {catalogue.isRefetching && <PageLoading compact label={t(($) => $.iterations.loading)} />}
           {!firstUseWelcome && (
             <AppLink
               href={settingsHref}
@@ -112,7 +114,7 @@ export function IterationOverview({ wsId, enabled, planningTimezone }: { wsId: s
       </div>}
       {["open", "history", "unknown"].map((value) => <TabsContent key={value} value={value} aria-label={t(($) => value === "open" ? $.iterations.pages.openTab : value === "history" ? $.iterations.pages.historyTab : $.iterations.unknown)}>
         {activeTab === value && <section className="px-4 py-5 sm:px-7" aria-label={t(($) => $.iterations.pages.timeline)}>
-        {catalogue.isPending && <div role="status" className="space-y-7 py-4"><span className="sr-only">{t(($) => $.iterations.loading)}</span><div aria-hidden className="space-y-7">{[0, 1, 2].map((row) => <div key={row} className="grid grid-cols-[3rem_minmax(0,1fr)] gap-5 sm:grid-cols-[4rem_minmax(0,1fr)]"><Skeleton className="h-8 w-8" /><div className="space-y-3"><Skeleton className="h-5 w-2/5" /><Skeleton className="h-4 w-1/4" /><Skeleton className="h-14 w-full" /></div></div>)}</div></div>}
+        {catalogue.isPending && <PageLoading className="min-h-64" label={t(($) => $.iterations.loading)}><div role="status" className="space-y-7 py-4"><span className="sr-only">{t(($) => $.iterations.loading)}</span><div aria-hidden className="space-y-7">{[0, 1, 2].map((row) => <div key={row} className="grid grid-cols-[3rem_minmax(0,1fr)] gap-5 sm:grid-cols-[4rem_minmax(0,1fr)]"><Skeleton className="h-8 w-8" /><div className="space-y-3"><Skeleton className="h-5 w-2/5" /><Skeleton className="h-4 w-1/4" /><Skeleton className="h-14 w-full" /></div></div>)}</div></div></PageLoading>}
         {catalogue.error && <div className="mb-5 space-y-2"><IterationError error={catalogue.error} /><Button variant="outline" className="pointer-coarse:min-h-11" disabled={catalogue.isFetching} onClick={() => void catalogue.refetch()}>{t(($) => $.iterations.retry)}</Button></div>}
         {!enabled && <p className="mb-5 text-body text-muted-foreground">{t(($) => $.iterations.pages.disabledHistory)}</p>}
         {catalogue.data && !catalogue.error && !hasCurrent && activeTab === "open" && !firstUseWelcome && <p className="mb-4 text-caption text-muted-foreground">{t(($) => $.iterations.noActive)}</p>}

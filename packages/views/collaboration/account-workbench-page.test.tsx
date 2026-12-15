@@ -65,6 +65,28 @@ it("offers an account-safe guide and participating entry only after the current 
   expect(fetch.mock.calls.every(([url]) => String(url).includes("/api/me/workbench"))).toBe(true);
 });
 
+it.each(["current", "participating"] as const)("keeps the %s welcome and focus visible with one compact indicator during refresh", async (view) => {
+  const empty = () => new Response(JSON.stringify({ items: [], total: 0, next_cursor: null }));
+  const fetch = vi.fn(async () => empty());
+  vi.stubGlobal("fetch", withHumanDeliveryContract(fetch));
+  vi.stubGlobal("desktopAPI", { pickDirectory: vi.fn() });
+  const { container } = mount(view, "en", null, { get: () => undefined }, true);
+  const action = view === "current"
+    ? await screen.findByRole("link", { name: "View participating issues" })
+    : await screen.findByRole("button", { name: "New collaboration issue" });
+  action.focus();
+  let resolve!: (response: Response) => void;
+  fetch.mockImplementationOnce(() => new Promise<Response>(ready => { resolve = ready; }));
+  act(() => { void clients.at(-1)!.invalidateQueries(); });
+  await waitFor(() => expect(container.querySelectorAll('[data-slot="page-loading"][data-compact="true"]')).toHaveLength(1));
+  expect(container.querySelectorAll('[data-slot="page-loading"]')).toHaveLength(1);
+  expect(action).toBeVisible();
+  expect(action).toHaveFocus();
+  await act(async () => { resolve(empty()); });
+  await waitFor(() => expect(container.querySelector('[data-slot="page-loading"]')).toBeNull());
+  expect(action).toHaveFocus();
+});
+
 it("keeps saved search recovery on an empty queue instead of replacing it with a welcome", async () => {
   vi.stubGlobal("fetch", withHumanDeliveryContract(vi.fn(async () => new Response(JSON.stringify({ items: [], total: 0, next_cursor: null })))));
   mount("current", "en", null, { get: () => undefined, getViewState: (key) => key === "account-search" ? "old search" : undefined }, true);
@@ -187,14 +209,39 @@ it("keeps the initial count unknown and does not call an incomplete empty page a
     : Promise.resolve(new Response(JSON.stringify({ items: [], unread_count: 0, next_cursor: null }))))));
   mount("current", "en", null);
   const list = screen.getByRole("region", { name: "Collaboration issues" });
-  expect(within(list).getByText("Loading collaboration...")).toBeInTheDocument();
+  expect(within(list).getByRole("status")).toHaveTextContent("Loading collaboration...");
+  expect(list.querySelector('[data-slot="skeleton"]')).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "What needs your attention next" })).not.toBeInTheDocument();
   expect(within(list).queryByText("0 issues")).not.toBeInTheDocument();
   await act(async () => resolve(new Response(JSON.stringify({ items: [], total: 1, next_cursor: "next-page" }))));
   expect(await within(list).findByText("0 of 1 issues loaded")).toBeInTheDocument();
+  expect(list.querySelector('[data-slot="skeleton"]')).not.toBeInTheDocument();
   expect(within(list).queryByText("No issues need your handling.")).not.toBeInTheDocument();
   expect(within(list).getByRole("button", { name: "Load more" })).toBeEnabled();
   expect(screen.queryByRole("region", { name: "What needs your attention next" })).not.toBeInTheDocument();
+});
+
+it.each(["current", "participating"] as const)("keeps the %s list usable while the selected detail loads", async view => {
+  let resolve!: (response: Response) => void;
+  const detailResponse = new Promise<Response>(ready => { resolve = ready; });
+  vi.stubGlobal("fetch", withHumanDeliveryContract(vi.fn(async (url: string) => {
+    if (url.includes("/api/me/workbench")) {
+      return new Response(JSON.stringify({ items: [{ ...issue, updated_at: "2026-11-04T10:00:00Z" }], total: 1, next_cursor: null }));
+    }
+    if (new URL(url).pathname.endsWith(`/issues/${id}`)) return detailResponse;
+    return new Response(JSON.stringify({ issue_id: id, items: [], next_cursor: null }));
+  })));
+  mount(view, "zh-Hans", id, { get: () => undefined }, true);
+  const list = screen.getByRole("region", { name: "协作任务" });
+  const detail = screen.getByRole("region", { name: "任务详情" });
+  expect(await within(list).findByRole("link", { name: /Outside current list/ })).toBeInTheDocument();
+  expect(list.querySelector('[data-slot="skeleton"]')).not.toBeInTheDocument();
+  const loading = within(detail).getByRole("status");
+  expect(loading).toHaveTextContent("正在加载协作任务...");
+  expect(loading.querySelector('[data-slot="skeleton"]')).toBeInTheDocument();
+  await act(async () => resolve(new Response(JSON.stringify(issue))));
+  expect(await within(detail).findByRole("heading", { name: issue.title })).toBeInTheDocument();
+  expect(loading).not.toBeInTheDocument();
 });
 
 it("does not hide selected detail or filter rows for whitespace-only Chinese search", async () => {

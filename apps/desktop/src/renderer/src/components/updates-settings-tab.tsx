@@ -4,6 +4,7 @@ import { AlertCircle, ArrowDownToLine, Check, Loader2 } from "lucide-react";
 import { Button } from "@multica/ui/components/ui/button";
 import { Switch } from "@multica/ui/components/ui/switch";
 import { useT } from "@multica/views/i18n";
+import { PageLoading } from "@multica/views/common/page-loading";
 import { SettingsCard, SettingsRow, SettingsTab } from "@multica/views/settings";
 import { toast } from "sonner";
 import type { UpdateStatus } from "../../../shared/updater-types";
@@ -118,12 +119,14 @@ export function UpdatesSettingsTab({ introduction }: SettingsIntroductionProps =
           label={t(($) => $.desktop.updates.automatic_updates_title)}
           description={t(($) => $.desktop.updates.automatic_updates_description)}
         >
-          <Switch
-            checked={automaticUpdates}
-            onCheckedChange={handleAutomaticUpdatesChange}
-            disabled={!preferencesReady || savingPreference}
-            aria-label={t(($) => $.desktop.updates.automatic_updates_title)}
-          />
+          {preferencesReady ? (
+            <Switch
+              checked={automaticUpdates}
+              onCheckedChange={handleAutomaticUpdatesChange}
+              disabled={savingPreference}
+              aria-label={t(($) => $.desktop.updates.automatic_updates_title)}
+            />
+          ) : <PageLoading compact desktop />}
         </SettingsRow>
 
         <SettingsRow

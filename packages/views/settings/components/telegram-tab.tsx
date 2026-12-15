@@ -37,7 +37,7 @@ import type { TelegramInstallation } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { openExternal } from "../../platform";
 import { useT } from "../../i18n";
-import { getSettingsQueryState, SettingsQueryFeedback } from "./settings-query-feedback";
+import { getSettingsLoadingQuery, getSettingsQueryState, SettingsQueryFeedback } from "./settings-query-feedback";
 
 // TelegramTab is the workspace settings panel for Telegram bot installations,
 // mirroring SlackTab: listing is member-visible; the disconnect action is
@@ -90,9 +90,11 @@ export function TelegramTab() {
     }
   }
 
+  const loadingQuery = getSettingsLoadingQuery([membersQuery, ...(currentMember ? [installationsQuery] : [])]);
   const feedback = <>
     <SettingsQueryFeedback
       query={membersQuery}
+      hideDesktopLoading={loadingQuery !== membersQuery}
       loadingMessage={t(($) => $.query_feedback.permissions_loading)}
       errorMessage={t(($) => $.query_feedback.permissions_load_failed)}
       refreshMessage={t(($) => $.query_feedback.permissions_refresh_failed)}
@@ -100,6 +102,7 @@ export function TelegramTab() {
     {currentMember ? (
       <SettingsQueryFeedback
         query={installationsQuery}
+        hideDesktopLoading={loadingQuery !== installationsQuery}
         loadingMessage={t(($) => $.telegram.loading)}
         errorMessage={t(($) => $.telegram.load_failed)}
         refreshMessage={t(($) => $.integrations.refresh_failed, { provider: t(($) => $.telegram.section_title) })}

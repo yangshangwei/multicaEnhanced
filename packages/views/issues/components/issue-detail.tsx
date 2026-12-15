@@ -43,6 +43,7 @@ import {
 } from "lucide-react";
 import { BreadcrumbHeader, type BreadcrumbSegment } from "../../layout/breadcrumb-header";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
+import { PageLoading } from "../../common/page-loading";
 import { Button } from "@multica/ui/components/ui/button";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@multica/ui/components/ui/resizable";
 import { Sheet, SheetContent, SheetTitle } from "@multica/ui/components/ui/sheet";
@@ -1165,6 +1166,7 @@ export function IssueDetailSkeleton({ leading, presentation = "default" }: { lea
           </>
         )}
       </div>
+      <PageLoading>
       <div className="flex flex-1 min-h-0">
         {/* Same scrollbar-gutter as the loaded scroller below, so the skeleton
             column doesn't shift sideways when real content mounts. */}
@@ -1212,6 +1214,7 @@ export function IssueDetailSkeleton({ leading, presentation = "default" }: { lea
           ))}
         </div>
       </div>
+      </PageLoading>
     </div>
   );
 }

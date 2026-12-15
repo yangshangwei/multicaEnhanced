@@ -7,7 +7,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@multica/ui/components/ui/select";
-import { Skeleton } from "@multica/ui/components/ui/skeleton";
+import { DesktopSettingsReadFeedback } from "./desktop-settings-read-feedback";
 import { SettingsCard, SettingsRow, SettingsTab } from "@multica/views/settings";
 import { useT } from "@multica/views/i18n";
 import { toast } from "sonner";
@@ -28,6 +28,8 @@ export function DesktopBehaviorSettingsTab({ introduction }: SettingsIntroductio
   const [behavior, setBehavior] = useState<CloseBehavior | null>(null);
   const [traySupported, setTraySupported] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
+  const [readFailed, setReadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -39,11 +41,13 @@ export function DesktopBehaviorSettingsTab({ introduction }: SettingsIntroductio
       if (cancelled) return;
       setBehavior(b);
       setTraySupported(s);
-    })();
+    })().catch(() => {
+      if (!cancelled) setReadFailed(true);
+    });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [attempt]);
 
   const onChange = async (next: CloseBehavior) => {
     if (next === behavior) return;
@@ -71,15 +75,11 @@ export function DesktopBehaviorSettingsTab({ introduction }: SettingsIntroductio
         title={t(($) => $.close_behavior.title)}
         description={t(($) => $.close_behavior.description)}
       >
-        <SettingsCard>
-          <SettingsRow
-            label={t(($) => $.close_behavior.title)}
-            description={t(($) => $.close_behavior.description)}
-            size="select-wide"
-          >
-            <Skeleton className="h-8 w-full rounded-lg" />
-          </SettingsRow>
-        </SettingsCard>
+        <DesktopSettingsReadFeedback
+          label={t(($) => $.close_behavior.title)}
+          failed={readFailed}
+          retry={() => { setReadFailed(false); setAttempt((n) => n + 1); }}
+        />
       </SettingsTab>
     );
   }

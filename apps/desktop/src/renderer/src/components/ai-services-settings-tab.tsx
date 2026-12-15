@@ -8,6 +8,7 @@ import { Input } from "@multica/ui/components/ui/input";
 import { Label } from "@multica/ui/components/ui/label";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "@multica/views/i18n";
+import { DesktopSettingsReadFeedback } from "./desktop-settings-read-feedback";
 import {
   SettingsCard,
   SettingsSection,
@@ -83,10 +84,17 @@ function providerToForm(provider: AIAssistProviderPublic): ProviderFormState {
   };
 }
 
-export function AIServicesSettingsTab({ introduction }: SettingsIntroductionProps) {
+export function AIServicesSettingsTab(props: SettingsIntroductionProps) {
+  const wsId = useWorkspaceId();
+  return <AIServicesSettingsContent key={wsId} wsId={wsId} {...props} />;
+}
+
+function AIServicesSettingsContent({ wsId, introduction }: SettingsIntroductionProps & { wsId: string }) {
   const { t } = useT("settings");
   const id = useId();
-  const wsId = useWorkspaceId();
+  const [attempt, setAttempt] = useState(0);
+  const [readFailed, setReadFailed] = useState(false);
+  const [healthFailed, setHealthFailed] = useState(false);
   const [snapshot, setSnapshot] = useState<AIAssistConfigSnapshot | null>(null);
   const [health, setHealth] = useState<AIAssistHealthSnapshot | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -106,12 +114,18 @@ export function AIServicesSettingsTab({ introduction }: SettingsIntroductionProp
     let active = true;
     const bridge = window.desktopAPI?.aiAssist;
     if (!bridge) return;
-    void bridge.getState().then((snap) => {
-      if (active) setSnapshot(snap);
-    });
-    void bridge.getHealth().then((snap) => {
-      if (active) setHealth(snap);
-    });
+    void bridge.getState().then(
+      (snap) => {
+        if (active) setSnapshot((current) => current && current.revision >= snap.revision ? current : snap);
+      },
+      () => { if (active) setReadFailed(true); },
+    );
+    void bridge.getHealth().then(
+      (snap) => {
+        if (active) setHealth((current) => current && current.revision >= snap.revision ? current : snap);
+      },
+      () => { if (active) setHealthFailed(true); },
+    );
     const unsub = bridge.onStateChange((snap) => {
       if (active) setSnapshot(snap);
     });
@@ -123,7 +137,7 @@ export function AIServicesSettingsTab({ introduction }: SettingsIntroductionProp
       unsub();
       unsubHealth();
     };
-  }, []);
+  }, [attempt]);
 
   const hasOpenCircuit = Object.values(health?.providers ?? {}).some(
     (entry) => entry.state === "open" && entry.openUntil !== null && entry.openUntil > nowMs,
@@ -153,10 +167,16 @@ export function AIServicesSettingsTab({ introduction }: SettingsIntroductionProp
     if (!wsId) return;
     const controller = new AbortController();
     void api.getAIAssistPolicy({ workspaceId: wsId, signal: controller.signal })
-      .then((res) => setServerPolicy(res))
-      .catch(() => {});
+      .then((res) => { if (!controller.signal.aborted) setServerPolicy(res); })
+      .catch(() => { if (!controller.signal.aborted) setReadFailed(true); });
     return () => controller.abort();
-  }, [wsId]);
+  }, [wsId, attempt]);
+
+  function retryRead() {
+    setReadFailed(false);
+    setHealthFailed(false);
+    setAttempt((n) => n + 1);
+  }
 
   const updateMode = async (mode: AIAssistSourceMode) => {
     const bridge = window.desktopAPI?.aiAssist;
@@ -322,6 +342,19 @@ export function AIServicesSettingsTab({ introduction }: SettingsIntroductionProp
     }
   };
 
+  if (!snapshot || !serverPolicy) return (
+    <SettingsTab introduction={introduction}
+      title={t(($) => $.desktop.ai_services.title)}
+      description={t(($) => $.desktop.ai_services.description)}
+    >
+      <DesktopSettingsReadFeedback
+        label={t(($) => $.desktop.tabs.ai_services)}
+        failed={readFailed || !window.desktopAPI?.aiAssist || !wsId}
+        retry={retryRead}
+      />
+    </SettingsTab>
+  );
+
   const modeLabel = (mode: AIAssistSourceMode) => {
     if (mode === "local") return t(($) => $.desktop.ai_services.mode_local);
     if (mode === "auto") return t(($) => $.desktop.ai_services.mode_auto);
@@ -352,7 +385,7 @@ export function AIServicesSettingsTab({ introduction }: SettingsIntroductionProp
           <div className="min-w-0 space-y-1 text-caption">
             <p className="font-medium text-foreground">{t(($) => $.desktop.ai_services.policy_title)}</p>
             <p className="text-muted-foreground">
-              {serverPolicy?.server_enabled !== false
+              {serverPolicy.server_enabled === true
                 ? t(($) => $.desktop.ai_services.policy_server_enabled)
                 : t(($) => $.desktop.ai_services.policy_server_disabled)}
             </p>
@@ -382,7 +415,7 @@ export function AIServicesSettingsTab({ introduction }: SettingsIntroductionProp
       >
         <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-labelledby={`${id}-mode`}>
           {SOURCE_MODES.map((mode) => {
-            const active = (snapshot?.mode ?? "server") === mode;
+            const active = snapshot.mode === mode;
             return (
               <button
                 key={mode}
@@ -792,8 +825,12 @@ export function AIServicesSettingsTab({ introduction }: SettingsIntroductionProp
         </SettingsCard>
       </SettingsSection>
 
-      {(() => {
-        const mode = snapshot?.mode ?? "server";
+      {!health ? <DesktopSettingsReadFeedback
+        label={t(($) => $.desktop.ai_services.health_heading)}
+        failed={healthFailed}
+        retry={retryRead}
+      /> : (() => {
+        const mode = snapshot.mode;
         const enabledAuthorized = (snapshot?.providers ?? []).filter(
           (item) => item.enabled && evaluateProviderPolicy(item.baseUrl, policy).allowed,
         );

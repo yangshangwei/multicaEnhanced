@@ -58,6 +58,7 @@ beforeEach(() => {
 
 afterEach(() => {
   client.clear();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -84,6 +85,22 @@ function mockReaderGeometry() {
 }
 
 describe("ChangelogPage", () => {
+  it("shows desktop loading only in the reader and keeps the feed visible during refresh", async () => {
+    vi.stubGlobal("desktopAPI", { pickDirectory: vi.fn() });
+    let finishRead!: (feed: ChangelogFeed) => void;
+    query.mockReturnValueOnce(new Promise((resolve) => { finishRead = resolve; }));
+    const { container } = render(page());
+    expect(await screen.findByRole("status")).toHaveTextContent(en.loading);
+    finishRead(fixture);
+    const heading = await screen.findByRole("heading", { name: "Committed improvements" });
+    expect(container.querySelector('[data-slot="page-loading"]')).toBeNull();
+
+    query.mockReturnValueOnce(new Promise(() => {}));
+    fireEvent.click(screen.getByRole("button", { name: en.refresh }));
+    await waitFor(() => expect(container.querySelector('[data-slot="page-loading"][data-compact="true"]')).toBeInTheDocument());
+    expect(heading).toBeInTheDocument();
+  });
+
   it("renders truthful source/status, independent versions, categorized history and plain text", async () => {
     const { container } = render(page());
     expect(await screen.findByRole("heading", { name: "Committed improvements" })).toBeInTheDocument();

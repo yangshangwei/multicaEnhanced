@@ -56,6 +56,7 @@ import {
   AutopilotBatchToolbar,
   AutopilotRowActions,
 } from "./autopilot-list-actions";
+import { PageLoading } from "../../common/page-loading";
 import { useT, useTimeAgo } from "../../i18n";
 
 // Column template — single source of truth for header, rows, and skeletons.
@@ -516,6 +517,7 @@ export function AutopilotsPage() {
   const {
     data: autopilots = [],
     isLoading,
+    isRefetching,
     error: listError,
     refetch: refetchList,
   } = useQuery(autopilotListOptions(wsId));
@@ -671,6 +673,7 @@ export function AutopilotsPage() {
         icon={Zap}
         title={t(($) => $.page.title)}
         count={totalCount}
+        refreshing={isRefetching && !listError}
         description={t(($) => $.page.tagline)}
         learnMore={{
           href: wsPaths.docsPage(DOCS_SLUGS.autopilots),
@@ -705,9 +708,11 @@ export function AutopilotsPage() {
           }
         />
       ) : isLoading ? (
-        <div className="flex-1 overflow-y-auto @container">
-          <LoadingSkeleton />
-        </div>
+        <PageLoading>
+          <div className="flex-1 overflow-y-auto @container">
+            <LoadingSkeleton />
+          </div>
+        </PageLoading>
       ) : showEmpty ? (
         <EmptyAutopilots onStartBlank={() => setCreateOpen(true)} />
       ) : (

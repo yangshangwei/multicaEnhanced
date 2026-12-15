@@ -109,6 +109,20 @@ describe("DaemonSettingsTab sign-in recovery", () => {
 
     await screen.findByText("A usable multica CLI is available to this app.");
     expect(screen.getByRole("button", { name: "Reconnect this device" })).toBeDisabled();
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+    expect(screen.queryByText("Stopped")).not.toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector('[data-slot="page-loading"]')).toBeInTheDocument());
+  });
+
+  it("retries an unreadable preference without showing placeholder switch values", async () => {
+    stubDaemonAPI({ state: "running" });
+    vi.mocked(window.daemonAPI.getPrefs).mockRejectedValueOnce(new Error("Unavailable"));
+    render(settings());
+    await screen.findByRole("alert");
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("switch", { name: "Auto-start on launch" })).toBeChecked();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("allows recovery while a daemon is stuck starting after an inconclusive auth probe", async () => {

@@ -9,6 +9,7 @@ import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { RuntimeDetail } from "./runtime-detail";
 import { buildRuntimeMachines } from "./runtime-machines";
+import { PageLoading } from "../../common/page-loading";
 import { useT } from "../../i18n";
 
 export function RuntimeSettingsPage({
@@ -27,15 +28,17 @@ export function RuntimeSettingsPage({
 
   if (isLoading) {
     return (
-      <div className="flex h-full flex-col p-6">
-        <Skeleton className="h-12 w-1/2" />
-        <div className="mt-6 grid grid-cols-3 gap-3">
-          <Skeleton className="h-20 rounded-lg" />
-          <Skeleton className="h-20 rounded-lg" />
-          <Skeleton className="h-20 rounded-lg" />
+      <PageLoading>
+        <div className="flex h-full flex-col p-6">
+          <Skeleton className="h-12 w-1/2" />
+          <div className="mt-6 grid grid-cols-3 gap-3">
+            <Skeleton className="h-20 rounded-lg" />
+            <Skeleton className="h-20 rounded-lg" />
+            <Skeleton className="h-20 rounded-lg" />
+          </div>
+          <Skeleton className="mt-4 h-48 w-full rounded-lg" />
         </div>
-        <Skeleton className="mt-4 h-48 w-full rounded-lg" />
-      </div>
+      </PageLoading>
     );
   }
 

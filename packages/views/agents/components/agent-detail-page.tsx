@@ -63,6 +63,7 @@ import { AgentPresenceIndicator } from "./agent-presence-indicator";
 import { VisibilityBadge } from "./visibility-badge";
 import { AgentOverviewPane, type DetailTab } from "./agent-overview-pane";
 import { ExpandableDescription } from "../../common/expandable-description";
+import { PageLoading } from "../../common/page-loading";
 import { useT, useTimeAgo } from "../../i18n";
 
 interface AgentDetailPageProps {
@@ -222,7 +223,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
 
   // --- Loading ---
   if (!agent && (agentsLoading || detailQuery.isPending)) {
-    return <DetailLoadingSkeleton />;
+    return <PageLoading><DetailLoadingSkeleton /></PageLoading>;
   }
 
   // --- No permission (private agent the caller is not in allowed_principals for) ---

@@ -8,11 +8,12 @@ import type { Squad, SquadTemplate } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { useSquadTemplates } from "../../agents/create/use-role-templates";
+import { PageLoading } from "../../common/page-loading";
 import { useT } from "../../i18n";
 import { AppLink } from "../../navigation";
 import { UseSquadForProjectDialog } from "../../projects/components/use-squad-for-project-dialog";
 
-export function BuiltinSquadCatalog({ squads, active = true }: { squads: readonly Squad[]; active?: boolean }) {
+export function BuiltinSquadCatalog({ squads, active = true, refreshing = false }: { squads: readonly Squad[]; active?: boolean; refreshing?: boolean }) {
   const { t } = useT("squads");
   const catalog = useSquadTemplates({ enabled: active });
   const paths = useWorkspacePaths();
@@ -39,22 +40,27 @@ export function BuiltinSquadCatalog({ squads, active = true }: { squads: readonl
     <>
       <section
         aria-labelledby={headingId}
-        aria-busy={catalog.isPending}
+        aria-busy={active && (catalog.isPending || catalog.isRefetching || refreshing)}
         className="min-w-0 w-full @container"
       >
         <h2 id={headingId} className="sr-only">{t(($) => $.catalog.title)}</h2>
-        <p className="max-w-[75ch] text-caption text-muted-foreground">{t(($) => $.catalog.description)}</p>
+        <p className="max-w-[75ch] text-caption text-muted-foreground">
+          {t(($) => $.catalog.description)}
+          {active && !catalog.isPending && !catalog.isError && (catalog.isRefetching || refreshing) && <PageLoading compact className="ms-2" label={t(($) => $.catalog.loading)} />}
+        </p>
         {catalog.isError ? (
           <div role="alert" className="mt-4 flex flex-wrap items-center gap-3 text-caption text-muted-foreground">
             <p>{t(($) => $.catalog.error)}</p>
             <Button type="button" size="sm" variant="outline" onClick={() => void catalog.refetch()}>{t(($) => $.catalog.retry)}</Button>
           </div>
         ) : catalog.isPending ? (
-          <div role="status" className="mt-5 space-y-3">
-            <span className="sr-only">{t(($) => $.catalog.loading)}</span>
-            <Skeleton className="h-4 w-40" />
-            <Skeleton className="h-4 w-full max-w-md" />
-          </div>
+          <PageLoading label={t(($) => $.catalog.loading)}>
+            <div role="status" className="mt-5 space-y-3">
+              <span className="sr-only">{t(($) => $.catalog.loading)}</span>
+              <Skeleton className="h-4 w-40" />
+              <Skeleton className="h-4 w-full max-w-md" />
+            </div>
+          </PageLoading>
         ) : templates.length === 0 ? (
           <p className="mt-4 text-caption text-muted-foreground">{t(($) => $.catalog.empty)}</p>
         ) : (

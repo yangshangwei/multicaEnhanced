@@ -9,6 +9,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import { isImeComposing } from "@multica/core/utils";
 import { getShortcut, shortcutMatchesEvent } from "@multica/core/shortcuts";
+import { PageLoading } from "../../common/page-loading";
 import { useTimeAgo } from "../../i18n";
 import { agentListOptions, memberListOptions, squadDetailOptions, squadMembersOptions, squadMemberStatusOptions, workspaceKeys } from "@multica/core/workspace/queries";
 import { useNavigation } from "../../navigation";
@@ -211,7 +212,7 @@ export function SquadDetailPage() {
     </div>;
   }
   if (!squad) {
-    return <SquadDetailSkeleton />;
+    return <PageLoading label={t(($) => $.recovery.loading)}><SquadDetailSkeleton /></PageLoading>;
   }
 
   const availableAgents = agents.filter((a: Agent) => !a.archived_at && !members.some((m) => m.member_type === "agent" && m.member_id === a.id));

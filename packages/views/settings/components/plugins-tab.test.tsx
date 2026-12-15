@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -18,6 +18,8 @@ const data = vi.hoisted(() => ({
   installed: { plugins: [] as Array<Record<string, unknown>> },
   packages: { packages: [] as Array<Record<string, unknown>> },
   role: "owner" as "owner" | "admin" | "member",
+  fetching: false,
+  loading: false,
 }));
 
 vi.mock("@tanstack/react-query", () => ({
@@ -26,8 +28,8 @@ vi.mock("@tanstack/react-query", () => ({
   // other — which is the normal state right after a publish.
   useQuery: (options: { queryKey?: readonly unknown[] }) =>
     options?.queryKey?.[1] === "packages"
-      ? { data: data.packages, isLoading: false, isError: false }
-      : { data: data.installed, isLoading: false, isError: false },
+      ? { data: data.packages, isLoading: data.loading, isFetching: data.fetching, isError: false }
+      : { data: data.installed, isLoading: data.loading, isFetching: data.fetching, isError: false },
 }));
 
 vi.mock("@multica/core/plugins", () => ({
@@ -131,6 +133,8 @@ describe("PluginsTab", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     data.role = "owner";
+    data.fetching = false;
+    data.loading = false;
     data.installed.plugins = [];
     data.packages.packages = [PACKAGE];
     mockPreview.mockResolvedValue(PREVIEW);
@@ -138,6 +142,21 @@ describe("PluginsTab", () => {
     mockConfigure.mockResolvedValue(INSTALLATION);
     mockSetEnabled.mockResolvedValue(INSTALLATION);
     mockUninstall.mockResolvedValue(undefined);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shows one desktop indicator while both package lists load and refresh", async () => {
+    vi.stubGlobal("desktopAPI", { pickDirectory: vi.fn() });
+    data.fetching = true;
+    data.loading = true;
+    const { container, rerender } = render(<PluginsTab />, { wrapper: Wrapper });
+    await waitFor(() => expect(container.querySelectorAll('[data-slot="page-loading"]')).toHaveLength(1));
+    expect(container.querySelector('[data-compact="true"]')).toBeNull();
+    data.loading = false;
+    rerender(<PluginsTab />);
+    await waitFor(() => expect(container.querySelectorAll('[data-slot="page-loading"]')).toHaveLength(1));
+    expect(container.querySelector('[data-compact="true"]')).toBeInTheDocument();
+    expect(screen.getByText("1.0.0")).toBeInTheDocument();
   });
 
   it("shows the scope consent screen before anything is installed", async () => {

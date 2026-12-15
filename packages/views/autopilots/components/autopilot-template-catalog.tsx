@@ -26,6 +26,7 @@ import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
 import { IconTile } from "../../common/icon-tile";
 import { browserTimezone } from "../../common/timezone-select";
+import { PageLoading } from "../../common/page-loading";
 import { useT } from "../../i18n";
 import { AppLink } from "../../navigation";
 import {
@@ -221,10 +222,12 @@ export function AutopilotTemplateCatalog({
               </Button>
             </div>
           ) : loading ? (
-            <div role="status" className={cn(!welcome && "mt-8", gridClass)}>
-              <span className="sr-only">{commonT(($) => $.loading)}</span>
-              {Array.from({ length: welcome ? 6 : 4 }, (_, key) => <Skeleton key={key} className={welcome ? "h-36 rounded-xl" : "h-52 rounded-lg"} />)}
-            </div>
+            <PageLoading>
+              <div role="status" className={cn(!welcome && "mt-8", gridClass)}>
+                <span className="sr-only">{commonT(($) => $.loading)}</span>
+                {Array.from({ length: welcome ? 6 : 4 }, (_, key) => <Skeleton key={key} className={welcome ? "h-36 rounded-xl" : "h-52 rounded-lg"} />)}
+              </div>
+            </PageLoading>
           ) : templates.length === 0 ? (
             <p className={cn("text-body text-muted-foreground", !welcome && "mt-8")}>{t(($) => $.template_picker.empty)}</p>
           ) : (

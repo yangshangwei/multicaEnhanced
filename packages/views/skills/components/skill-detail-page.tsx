@@ -36,6 +36,7 @@ import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
+import { PageLoading } from "../../common/page-loading";
 import { useTimeAgo } from "../../i18n";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
@@ -1174,18 +1175,20 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
 
   if (isLoading) {
     return (
-      <div className="flex flex-1 min-h-0 flex-col">
-        <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
-          <Skeleton className="h-4 w-16" />
-          <Skeleton className="h-3 w-3 rounded" />
-          <Skeleton className="h-4 w-40" />
+      <PageLoading>
+        <div className="flex flex-1 min-h-0 flex-col">
+          <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
+            <Skeleton className="h-4 w-16" />
+            <Skeleton className="h-3 w-3 rounded" />
+            <Skeleton className="h-4 w-40" />
+          </div>
+          <div className="space-y-3 p-6">
+            <Skeleton className="h-4 w-full" />
+            <Skeleton className="h-4 w-5/6" />
+            <Skeleton className="h-4 w-3/4" />
+          </div>
         </div>
-        <div className="space-y-3 p-6">
-          <Skeleton className="h-4 w-full" />
-          <Skeleton className="h-4 w-5/6" />
-          <Skeleton className="h-4 w-3/4" />
-        </div>
-      </div>
+      </PageLoading>
     );
   }
 

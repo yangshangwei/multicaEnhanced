@@ -27,6 +27,7 @@ import { RuntimeProfilesDialog } from "./runtime-profiles-dialog";
 import { pendingRuntimesForProfiles } from "./pending-runtime";
 import { MachineCliSection } from "./machine-cli-section";
 import { HealthIcon, useHealthLabel } from "./shared";
+import { PageLoading } from "../../common/page-loading";
 import { useT, useTimeAgo } from "../../i18n";
 
 export interface RuntimeDetailPageProps {
@@ -175,7 +176,7 @@ export function RuntimeDetailPage({
     };
   }, [machine, isAdmin, currentUserId]);
 
-  if (isLoading) return <MachineDetailSkeleton />;
+  if (isLoading) return <PageLoading><MachineDetailSkeleton /></PageLoading>;
 
   if (!machine) {
     return (

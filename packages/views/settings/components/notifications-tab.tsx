@@ -1,5 +1,8 @@
 "use client";
 
+import { PageLoading } from "../../common/page-loading";
+import { SettingsRefreshIndicator } from "./settings-query-feedback";
+
 import type { SettingsIntroductionProps } from "./settings-layout";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -81,14 +84,16 @@ export function NotificationsTab({ introduction }: SettingsIntroductionProps = {
   if (data === undefined) {
     return (
       <SettingsTab introduction={introduction} title={t(($) => $.page.tabs.notifications)}>
-        {feedback ?? <p role="status" className="text-body text-muted-foreground">{t(($) => $.notifications.loading)}</p>}
+        {feedback ?? <PageLoading label={t(($) => $.notifications.loading)}>
+          <p role="status" className="text-body text-muted-foreground">{t(($) => $.notifications.loading)}</p>
+        </PageLoading>}
       </SettingsTab>
     );
   }
 
   return (
     <SettingsTab introduction={introduction} title={t(($) => $.page.tabs.notifications)}>
-      {feedback}
+      {feedback ?? (query.isFetching && <SettingsRefreshIndicator label={t(($) => $.notifications.loading)} />)}
       <SettingsSection
         title={t(($) => $.notifications.title)}
         description={t(($) => $.notifications.description)}

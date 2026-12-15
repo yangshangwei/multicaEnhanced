@@ -49,7 +49,7 @@ beforeEach(() => {
   f.collab.mockResolvedValue({ items: [], unread_count: 0 });
   f.anchor.mockResolvedValue(collaborationWindow()); f.window.mockResolvedValue(collaborationWindow());
 });
-afterEach(() => { clients.splice(0).forEach((client) => client.clear()); vi.clearAllMocks(); });
+afterEach(() => { clients.splice(0).forEach((client) => client.clear()); vi.clearAllMocks(); vi.unstubAllGlobals(); });
 function snapshot(): InboxEntry {
   const item: InboxItem = { id: id(3), workspace_id: id(2), recipient_id: id(1), recipient_type: "member", actor_id: null, actor_type: "system", issue_id: id(4), type: "new_comment", severity: "info", title: "Ordinary", body: null, issue_status: null, read: false, archived: false, created_at: "2026-12-09T00:00:00Z", details: { comment_id: id(5) } };
   const candidate = { id: id(3), workspace_id: id(2), group_kind: "issue" as const, group_id: id(4), attention_at: item.created_at, attention_order: "1796774400000000", item };
@@ -295,6 +295,20 @@ it("keeps manual collaboration browsing available when workspace discovery fails
   expect(view.push).toHaveBeenCalledWith(inboxPath({ source: "collaboration", inboxFilter: "unread" }));
   expect(view.replace).not.toHaveBeenCalled();
 });
+it("shows desktop loading until the explicitly requested workspace is ready", async () => {
+  vi.stubGlobal("desktopAPI", { pickDirectory: vi.fn() });
+  f.ready = false;
+  const path = inboxPath({ source: "workspace", workspaceId: ws.id });
+  const view = mount(path);
+  expect(await screen.findByRole("status")).toHaveAttribute("data-slot", "page-loading");
+  expect(screen.queryByText("Workspace panel")).not.toBeInTheDocument();
+  f.ready = true;
+  view.navigate(path);
+  expect(await screen.findByText("Workspace panel")).toBeInTheDocument();
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  expect(view.replace).not.toHaveBeenCalled();
+});
+
 it("offers a valid workspace without silently replacing an unavailable explicit workspace", async () => {
   const view = mount(inboxPath({ source: "workspace", workspaceId: id(9) }));
   const picker = await screen.findByRole("combobox");

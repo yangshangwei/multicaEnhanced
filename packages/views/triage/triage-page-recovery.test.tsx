@@ -85,7 +85,7 @@ beforeEach(() => {
     listMembers: vi.fn().mockResolvedValue([]),
   } as unknown as ApiClient);
 });
-afterEach(() => client.clear());
+afterEach(() => { client.clear(); vi.unstubAllGlobals(); });
 function mount() {
   return render(<QueryClientProvider client={client}><TriagePage /></QueryClientProvider>);
 }
@@ -112,6 +112,28 @@ it("waits for unfiltered review history before welcoming a first submission", as
   fireEvent.click(screen.getByRole("button", { name: "Close CSV intake" }));
   fireEvent.click(screen.getByRole("button", { name: en.create }));
   expect(screen.getByRole("dialog", { name: "Task intake form" })).toBeVisible();
+});
+
+it("shows one desktop refresh indicator while retaining a cached empty welcome", async () => {
+  vi.stubGlobal("desktopAPI", { pickDirectory: vi.fn() });
+  listItems.mockResolvedValue(emptyList);
+  listHistory.mockResolvedValue(emptyHistory);
+  const { container } = mount();
+  const heading = await screen.findByRole("heading", { name: welcomeTitle });
+
+  let finishList!: (value: typeof emptyList) => void;
+  listItems.mockImplementationOnce(() => new Promise((resolve) => { finishList = resolve; }));
+  act(() => { void invalidate("queue"); });
+
+  await waitFor(() => expect(container.querySelectorAll('[data-slot="page-loading"]')).toHaveLength(1));
+  expect(container.querySelector('[data-compact="true"]')).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: welcomeTitle })).toBe(heading);
+  expect(screen.getAllByRole("button", { name: en.create })).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: en.import_csv })).toHaveLength(1);
+
+  await act(async () => finishList(emptyList));
+  await waitFor(() => expect(container.querySelector('[data-slot="page-loading"]')).not.toBeInTheDocument());
+  expect(screen.getByRole("heading", { name: welcomeTitle })).toBe(heading);
 });
 
 it("does not reuse invalidated empty history after the last task is reviewed", async () => {

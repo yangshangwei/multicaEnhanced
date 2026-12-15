@@ -38,7 +38,9 @@ import {
   formatTokens,
   todayIso,
 } from "../../runtimes/utils";
+import { PageLoading } from "../../common/page-loading";
 import { useT } from "../../i18n";
+import { isDesktopShell } from "../../platform/local-directory";
 import {
   aggregateAgentFailures,
   aggregateAgentTokens,
@@ -302,6 +304,10 @@ export function DashboardPage() {
     runTimeDailyQuery.isLoading;
   const errorsLoading =
     failuresDailyQuery.isLoading || failuresByAgentQuery.isLoading;
+  const tabRefreshing = tab === "errors"
+    ? !errorsLoading && (failuresDailyQuery.isRefetching || failuresByAgentQuery.isRefetching)
+    : !usageLoading && (dailyQuery.isRefetching || byAgentQuery.isRefetching ||
+      runTimeQuery.isRefetching || runTimeDailyQuery.isRefetching);
 
   const usageHasNoData =
     !usageLoading &&
@@ -495,7 +501,8 @@ export function DashboardPage() {
               onClick={handleRefresh}
               disabled={isRefreshing}
             >
-              <RefreshCw className={isRefreshing ? "animate-spin" : undefined} />
+              {tabRefreshing && <PageLoading compact className="peer" label={t(($) => $.header.refresh)} />}
+              <RefreshCw className={cn("peer-data-[compact=true]:hidden", isRefreshing && !isDesktopShell() && "animate-spin")} />
             </Button>
           </div>
         }
@@ -536,7 +543,7 @@ export function DashboardPage() {
         <div className="mx-auto max-w-6xl p-6">
           <TabsContent value="usage" className="space-y-5">
             {usageLoading ? (
-              <DashboardSkeleton />
+              <PageLoading><DashboardSkeleton /></PageLoading>
             ) : usageHasNoData ? (
               <DashboardEmpty />
             ) : (
@@ -626,7 +633,7 @@ export function DashboardPage() {
 
           <TabsContent value="errors">
             {errorsLoading ? (
-              <DashboardSkeleton />
+              <PageLoading><DashboardSkeleton /></PageLoading>
             ) : (
               <ErrorsTab
                 days={days}

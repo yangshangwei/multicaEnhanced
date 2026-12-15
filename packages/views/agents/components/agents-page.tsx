@@ -90,6 +90,7 @@ import {
   AgentListToolbar,
   countActiveFilterDimensions,
 } from "./agent-list-toolbar";
+import { PageLoading } from "../../common/page-loading";
 import { useT } from "../../i18n";
 import { matchesPinyin } from "../../editor/extensions/pinyin-match";
 
@@ -269,10 +270,12 @@ export interface AgentsPageProps {
 
 function PageHeaderBar({
   totalCount,
+  refreshing,
   onCreate,
   showCreate = true,
 }: {
   totalCount: number;
+  refreshing?: boolean;
   onCreate: () => void;
   showCreate?: boolean;
 }) {
@@ -283,6 +286,7 @@ function PageHeaderBar({
       icon={Bot}
       title={t(($) => $.page.title)}
       count={totalCount}
+      refreshing={refreshing}
       description={t(($) => $.page.tagline)}
       learnMore={{
         href: paths.docsPage(DOCS_SLUGS.agents),
@@ -854,6 +858,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
   const {
     data: agents = [],
     isPending,
+    isRefetching,
     isSuccess,
     error: listError,
     refetch: refetchList,
@@ -1198,14 +1203,17 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
     <div className="relative flex flex-1 min-h-0 flex-col max-md:overflow-y-auto">
       <PageHeaderBar
         totalCount={totalCount}
+        refreshing={isRefetching && (showEmpty || listReady)}
         onCreate={() => navigation.push(paths.newAgent())}
         showCreate={!showEmpty}
       />
 
       {isPending || (!showEmpty && !listReady) ? (
-        <div className="flex-1 overflow-y-auto @container">
-          <LoadingSkeleton />
-        </div>
+        <PageLoading>
+          <div className="flex-1 overflow-y-auto @container">
+            <LoadingSkeleton />
+          </div>
+        </PageLoading>
       ) : showEmpty ? (
         <AgentWelcome key={wsId} runtimeConnected={runtimesSuccess && runtimes.some((runtime) => runtime.status === "online")} />
       ) : (

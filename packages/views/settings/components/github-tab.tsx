@@ -32,7 +32,7 @@ import { AppLink, useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { GitHubMark } from "./github-mark";
 import { buildSettingsHref } from "./settings-integration-navigation";
-import { getSettingsQueryState, SettingsQueryFeedback } from "./settings-query-feedback";
+import { getSettingsLoadingQuery, getSettingsQueryState, SettingsQueryFeedback } from "./settings-query-feedback";
 
 type SettingsKey =
   | "github_enabled"
@@ -142,9 +142,11 @@ export function GitHubTab() {
   if (!workspace) return null;
 
   const repositoriesHref = buildSettingsHref(navigation, "repositories");
+  const loadingQuery = getSettingsLoadingQuery([membersQuery, ...(canView ? [installationsQuery] : [])]);
   const feedback = <>
     <SettingsQueryFeedback
       query={membersQuery}
+      hideDesktopLoading={loadingQuery !== membersQuery}
       loadingMessage={t(($) => $.query_feedback.permissions_loading)}
       errorMessage={t(($) => $.query_feedback.permissions_load_failed)}
       refreshMessage={t(($) => $.query_feedback.permissions_refresh_failed)}
@@ -152,6 +154,7 @@ export function GitHubTab() {
     {canView ? (
       <SettingsQueryFeedback
         query={installationsQuery}
+        hideDesktopLoading={loadingQuery !== installationsQuery}
         loadingMessage={t(($) => $.integrations.loading)}
         errorMessage={t(($) => $.integrations.load_failed, { provider: t(($) => $.github.section_title) })}
         refreshMessage={t(($) => $.integrations.refresh_failed, { provider: t(($) => $.github.section_title) })}

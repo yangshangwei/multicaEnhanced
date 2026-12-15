@@ -22,8 +22,8 @@ export function SettingsTab({
   children: ReactNode;
 }) {
   return (
-    <div className="space-y-8">
-      <header>
+    <div className="group/settings-tab relative space-y-8">
+      <header className="group-has-[.settings-refresh]/settings-tab:pe-6">
         <div className="flex min-w-0 items-center gap-2">
           <h2 className="min-w-0 text-title-lg font-semibold tracking-tight">{title}</h2>
           {introduction}

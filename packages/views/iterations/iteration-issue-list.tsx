@@ -1,5 +1,6 @@
 "use client";
 
+import { PageLoading } from "../common/page-loading";
 import { useId, useState, type ReactNode } from "react";
 import { Circle, CircleAlert, CircleCheck, CirclePlay, CircleX, Filter, UserRound, X } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -191,7 +192,7 @@ function IterationIssueListContent({ wsId, id, historical, phase, emptyState, su
         <span id={`${controlId}-reset-description`} className="sr-only">{t(($) => $.iterations.taskList.resetHint)}</span>
       </div>}
       {data && hasRefinements && <p role="status" className="text-caption text-muted-foreground">{t(($) => $.iterations.filteredCount)}: <span className="tabular-nums">{data.total}</span></p>}
-      {result.isPending && <div role="status" className="space-y-3"><span className="sr-only">{t(($) => $.iterations.loading)}</span><div aria-hidden>{Array.from({ length: 4 }, (_, index) => <div key={index} className="flex items-start gap-3 py-3.5"><Skeleton className="size-4 shrink-0" /><div className="w-full space-y-2"><Skeleton className="h-4 w-2/3" /><Skeleton className="h-3 w-1/2" /></div></div>)}</div></div>}
+      {result.isPending && <PageLoading label={t(($) => $.iterations.loading)}><div role="status" className="space-y-3"><span className="sr-only">{t(($) => $.iterations.loading)}</span><div aria-hidden>{Array.from({ length: 4 }, (_, index) => <div key={index} className="flex items-start gap-3 py-3.5"><Skeleton className="size-4 shrink-0" /><div className="w-full space-y-2"><Skeleton className="h-4 w-2/3" /><Skeleton className="h-3 w-1/2" /></div></div>)}</div></div></PageLoading>}
       {result.error && <div className="space-y-3"><IterationError error={result.error} context="read" /><Button variant="outline" className="pointer-coarse:min-h-11" disabled={result.isFetching} onClick={() => { if (cursor) resetPagination(); else void result.refetch(); }}>{t(($) => $.iterations.retry)}</Button></div>}
       {Array.from(groups, ([key, { label, items }]) => <section key={key}>
         {groupBy !== "none" && <h3 className="font-semibold">{label} ({items.length})</h3>}

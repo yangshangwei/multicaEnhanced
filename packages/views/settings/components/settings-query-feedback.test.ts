@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { ApiError } from "@multica/core/api/client";
-import { getSettingsQueryState } from "./settings-query-feedback";
+import { getSettingsLoadingQuery, getSettingsQueryState } from "./settings-query-feedback";
 
 const saved = {
   data: { name: "Saved settings" }, error: null, isError: false,
@@ -9,6 +9,16 @@ const saved = {
 };
 
 describe("Settings query presentation", () => {
+  it("selects one initial read before cached refreshes without hiding errors", () => {
+    const refresh = { ...saved, isFetching: true };
+    const initial = { ...refresh, data: undefined, dataUpdatedAt: 0 };
+    const failed = { ...initial, isError: true, error: new Error("offline") };
+    expect(getSettingsLoadingQuery([refresh, initial])).toBe(initial);
+    expect(getSettingsLoadingQuery([refresh, saved])).toBe(refresh);
+    expect(getSettingsLoadingQuery([failed, refresh])).toBe(refresh);
+    expect(getSettingsLoadingQuery([saved])).toBeUndefined();
+  });
+
   it("keeps a previous failure visible during a cold pending retry", () => {
     expect(getSettingsQueryState({
       ...saved, data: undefined, dataUpdatedAt: 0, errorUpdatedAt: 2, isFetching: true,

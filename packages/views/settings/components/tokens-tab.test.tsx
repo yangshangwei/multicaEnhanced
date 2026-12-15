@@ -77,6 +77,21 @@ afterEach(() => {
 });
 
 describe("TokensTab", () => {
+  it("shows one desktop loader, then keeps the token list mounted while refreshing", async () => {
+    vi.stubGlobal("desktopAPI", { pickDirectory: vi.fn() });
+    let finish!: (tokens: typeof token[]) => void;
+    mocks.list.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    const { client, container } = renderTab();
+    await waitFor(() => expect(container.querySelectorAll('[data-slot="page-loading"]')).toHaveLength(1));
+    expect(container.querySelector('[data-slot="skeleton"]')).toBeNull();
+    await act(async () => finish([token]));
+    const item = await screen.findByText(token.name);
+    mocks.list.mockReturnValue(new Promise(() => {}));
+    act(() => { void client.invalidateQueries(); });
+    await waitFor(() => expect(container.querySelector('[data-compact="true"]')).toBeInTheDocument());
+    expect(screen.getByText(token.name)).toBe(item);
+  });
+
   it.each(["Escape", "close button", "backdrop", "Done"] as const)(
     "requires acknowledgement on the %s dismissal path", async (path) => {
       const user = userEvent.setup();

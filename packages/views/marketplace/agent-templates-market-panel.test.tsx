@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { WorkspaceSlugProvider } from "@multica/core/paths";
 import type { AgentRoleTemplate } from "@multica/core/types";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NavigationProvider } from "../navigation";
 import { ScrollRestorationProvider, type ScrollRestorationAdapter } from "../platform/scroll-restoration";
 import { renderWithI18n } from "../test/i18n";
@@ -55,8 +55,28 @@ beforeEach(() => {
   mocks.roles.mockResolvedValue([ROLE]);
   mocks.agents.mockRejectedValue(new Error("Agent inventory is unavailable"));
 });
+afterEach(() => vi.unstubAllGlobals());
 
 describe("AgentTemplatesMarketPanel", () => {
+  it("shows one desktop refresh indicator while retaining cached template cards", async () => {
+    vi.stubGlobal("desktopAPI", { pickDirectory: vi.fn() });
+    const view = setup();
+    const card = await screen.findByRole("listitem", { name: "Product Analyst" });
+    let finish!: (templates: AgentRoleTemplate[]) => void;
+    mocks.roles.mockImplementationOnce(() => new Promise<AgentRoleTemplate[]>((resolve) => { finish = resolve; }));
+    act(() => { void view.client.invalidateQueries({ queryKey: ["agent-role-templates", "en"] }); });
+
+    await waitFor(() => expect(view.container.querySelectorAll('[data-slot="page-loading"]')).toHaveLength(1));
+    expect(view.container.querySelector('[data-compact="true"]')).toBeInTheDocument();
+    expect(screen.getByRole("listitem", { name: "Product Analyst" })).toBe(card);
+    view.setActive(false);
+    expect(view.container.querySelector('[data-slot="page-loading"]')).not.toBeInTheDocument();
+    await act(async () => finish([ROLE]));
+    view.setActive(true);
+    expect(screen.getByRole("listitem", { name: "Product Analyst" })).toBe(card);
+    expect(view.container.querySelector('[data-slot="page-loading"]')).not.toBeInTheDocument();
+  });
+
   it("browses templates independently of saved agents and links explicitly to configuration", async () => {
     mocks.roles.mockResolvedValue([ROLE, { ...ROLE, key: "future", title: "Future Role", autonomy_level: "future-policy" }]);
     setup();

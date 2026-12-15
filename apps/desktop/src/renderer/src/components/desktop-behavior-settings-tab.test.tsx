@@ -10,6 +10,18 @@ afterEach(() => {
 });
 
 describe("DesktopBehaviorSettingsTab", () => {
+  it("recovers from a failed initial preference read", async () => {
+    vi.stubGlobal("closeBehaviorAPI", {
+      get: vi.fn().mockRejectedValueOnce(new Error("Unavailable")).mockResolvedValue("quit"),
+      isTraySupported: vi.fn(async () => true),
+    });
+    render(<I18nProvider locale="en" resources={RESOURCES}><DesktopBehaviorSettingsTab /></I18nProvider>);
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("combobox")).toHaveTextContent("Quit");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("keeps the saved minimize label translated when the tray becomes unavailable", async () => {
     const set = vi.fn();
     vi.stubGlobal("closeBehaviorAPI", {

@@ -97,6 +97,7 @@ import {
   CollectionPageHeader,
   CollectionPageState,
 } from "../../layout/collection-page";
+import { PageLoading } from "../../common/page-loading";
 import { useT } from "../../i18n";
 import { PAGE_TOOLBAR } from "../../layout/page-header";
 import { SquadWelcome } from "./squad-welcome";
@@ -794,7 +795,7 @@ export function SquadsPage() {
   }, [legacyTemplateView, marketPath, replace, searchParams, hash]);
   const currentUser = useAuthStore((s) => s.user);
 
-  const { data: squads = [], isSuccess, error: listError, refetch: refetchSquads } = useQuery({
+  const { data: squads = [], isSuccess, isRefetching, error: listError, refetch: refetchSquads } = useQuery({
     ...squadListOptions(wsId),
     enabled: !!wsId && !legacyTemplateView,
   });
@@ -939,6 +940,7 @@ export function SquadsPage() {
         icon={Users}
         title={t(($) => $.page.title)}
         count={squads.length}
+        refreshing={isSuccess && isRefetching}
         description={t(($) => $.page.tagline)}
         learnMore={{ href: p.docsPage(DOCS_SLUGS.squads), label: t(($) => $.page.learn_more) }}
         actions={showWelcome ? undefined : (
@@ -961,7 +963,7 @@ export function SquadsPage() {
           actions={<Button type="button" size="sm" variant="outline" className="pointer-coarse:min-h-11" onClick={() => void refetchSquads()}>{t(($) => $.catalog.retry)}</Button>}
         />
       ) : !isSuccess ? (
-        <LoadingSkeleton />
+        <PageLoading><LoadingSkeleton /></PageLoading>
       ) : showWelcome ? (
         <SquadWelcome key={wsId} />
       ) : (

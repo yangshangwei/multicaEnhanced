@@ -55,7 +55,8 @@ import type {
 } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { useT, useTimeAgo } from "../../i18n";
-import { getSettingsQueryState, SettingsQueryFeedback } from "./settings-query-feedback";
+import { isDesktopShell } from "../../platform/local-directory";
+import { getSettingsLoadingQuery, getSettingsQueryState, SettingsQueryFeedback } from "./settings-query-feedback";
 
 const dingTalkChatManagePermission = "qyapi_chat_manage";
 
@@ -218,6 +219,7 @@ export function DingTalkBotGroups({
   inactiveCount = 0,
   canForget = false,
   query,
+  hideDesktopLoading = false,
   showDescription = true,
   className,
 }: {
@@ -228,6 +230,7 @@ export function DingTalkBotGroups({
   inactiveCount?: number;
   canForget?: boolean;
   query: UseQueryResult<ListDingTalkGroupsResponse>;
+  hideDesktopLoading?: boolean;
   showDescription?: boolean;
   className?: string;
 }) {
@@ -399,6 +402,7 @@ export function DingTalkBotGroups({
       )}
       <SettingsQueryFeedback
         query={query}
+        hideDesktopLoading={hideDesktopLoading || (inactiveExpanded && inactiveQuery.isFetching)}
         loadingMessage={t(($) => $.dingtalk.groups_loading)}
         errorMessage={t(($) => $.dingtalk.groups_error)}
         refreshMessage={t(($) => $.dingtalk.groups_refresh_failed)}
@@ -570,9 +574,18 @@ export function DingTalkTab() {
     }
   }
 
+  const showGroupsFeedback = !!currentMember && installationState.hasData &&
+    (canManage || agentState.hasData) && showGroupDiscovery;
+  const loadingQuery = getSettingsLoadingQuery([
+    membersQuery,
+    ...(currentMember ? [installationsQuery] : []),
+    ...(configured && !canManage && installationState.hasData ? [agentsQuery] : []),
+    ...(showGroupsFeedback ? [groupsQuery] : []),
+  ]);
   const feedback = <>
     <SettingsQueryFeedback
       query={membersQuery}
+      hideDesktopLoading={loadingQuery !== membersQuery}
       loadingMessage={t(($) => $.query_feedback.permissions_loading)}
       errorMessage={t(($) => $.query_feedback.permissions_load_failed)}
       refreshMessage={t(($) => $.query_feedback.permissions_refresh_failed)}
@@ -581,6 +594,7 @@ export function DingTalkTab() {
       <>
         <SettingsQueryFeedback
           query={installationsQuery}
+          hideDesktopLoading={loadingQuery !== installationsQuery}
           loadingMessage={t(($) => $.dingtalk.loading)}
           errorMessage={t(($) => $.integrations.load_failed, { provider: t(($) => $.dingtalk.section_title) })}
           refreshMessage={t(($) => $.integrations.refresh_failed, { provider: t(($) => $.dingtalk.section_title) })}
@@ -588,6 +602,7 @@ export function DingTalkTab() {
         {configured && !canManage && installationState.hasData ? (
           <SettingsQueryFeedback
             query={agentsQuery}
+            hideDesktopLoading={loadingQuery !== agentsQuery}
             loadingMessage={t(($) => $.query_feedback.permissions_loading)}
             errorMessage={t(($) => $.query_feedback.permissions_load_failed)}
             refreshMessage={t(($) => $.query_feedback.permissions_refresh_failed)}
@@ -596,6 +611,14 @@ export function DingTalkTab() {
       </>
     ) : memberState.hasData ? (
       <p role="alert" className="text-body text-muted-foreground">{t(($) => $.query_feedback.access_denied)}</p>
+    ) : null}
+    {loadingQuery === groupsQuery && isDesktopShell() ? (
+      <SettingsQueryFeedback
+        query={groupsQuery}
+        loadingMessage={t(($) => $.dingtalk.groups_loading)}
+        errorMessage={t(($) => $.dingtalk.groups_error)}
+        refreshMessage={t(($) => $.dingtalk.groups_refresh_failed)}
+      />
     ) : null}
   </>;
 
@@ -809,6 +832,7 @@ function InstallationRow({
           inactiveCount={inactiveCount}
           canForget={canManage}
           query={groupsQuery}
+          hideDesktopLoading
           showDescription={false}
           className="space-y-3 pt-5"
         />

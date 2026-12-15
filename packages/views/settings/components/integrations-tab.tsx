@@ -1,5 +1,7 @@
 "use client";
 
+import { PageLoading } from "../../common/page-loading";
+
 import type { SettingsIntroductionProps } from "./settings-layout";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -174,6 +176,11 @@ function ConnectionStatus({ pending, error, connected, configured }: {
 }) {
   const { t } = useT("settings");
   const label = error ? "status_unavailable" : pending ? "loading" : connected ? "connected" : configured ? "not_connected" : "not_configured";
+  if (!error && pending) return (
+    <PageLoading compact label={t(($) => $.integrations.loading)}>
+      <StatusBadge>{t(($) => $.integrations.loading)}</StatusBadge>
+    </PageLoading>
+  );
   return <StatusBadge connected={!pending && !error && connected}>{t(($) => $.integrations[label])}</StatusBadge>;
 }
 

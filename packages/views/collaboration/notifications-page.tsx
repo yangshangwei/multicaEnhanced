@@ -45,6 +45,7 @@ import {
   ResizablePanelGroup,
 } from "@multica/ui/components/ui/resizable";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
+import { PageLoading } from "../common/page-loading";
 import { useIsCompact } from "@multica/ui/hooks/use-mobile";
 import { cn } from "@multica/ui/lib/utils";
 import { StatusPill } from "../issues/components";
@@ -282,7 +283,7 @@ export function CollaborationNotificationsPage({ destination: input, embedded = 
       {hasSelection ? <>
         {selectedOutside && <p role="status" className="mb-6 text-caption text-muted-foreground">{t(($) => $.notifications.filteredOut)}</p>}
         {readableIssueId ? <CollaborationDetail key={`${identity}:${readableIssueId}`} scope={scope} destination={destination} returnRestorationKey={returnRestorationKey} />
-          : (needsAnchor ? anchor.isPending : query.isPending) ? <p role="status" className="py-8 text-body text-muted-foreground">{t(($) => $.notifications.loading)}</p>
+          : (needsAnchor ? anchor.isPending : query.isPending) ? <PageLoading label={t(($) => $.notifications.loading)}><p role="status" className="py-8 text-body text-muted-foreground">{t(($) => $.notifications.loading)}</p></PageLoading>
             : needsAnchor && anchor.error ? <CollaborationQueryState error={anchor.error} retry={() => void anchor.refetch()} />
               : query.error && !query.data ? <CollaborationQueryState error={query.error} retry={() => void query.refetch()} />
               : <p className="py-8 text-body text-muted-foreground">{selected?.kind === "removed" ? notificationLabel("removed") : t(($) => $.page.notificationUnavailable)}</p>}
@@ -609,10 +610,10 @@ function NotificationsList({ scope, query, anchorRead, items, destination, root,
         : cn(destination.notificationId ? "invisible lg:visible" : "visible", "col-start-1 row-start-1 min-h-0 min-w-0 flex-1 overflow-y-auto [overflow-anchor:none] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"),
       !showWelcome && (embedded ? "px-2 pt-2 pb-6" : "px-2 pb-6"),
     )}>
-    {pending && <div role="status" aria-label={t(($) => $.notifications.loading)} className="space-y-4 px-3 py-4">
+    {pending && <PageLoading label={t(($) => $.notifications.loading)} compact={!!destination.notificationId}><div role="status" aria-label={t(($) => $.notifications.loading)} className="space-y-4 px-3 py-4">
       <span className="sr-only">{t(($) => $.notifications.loading)}</span>
       {[0, 1, 2].map((key) => <div key={key} aria-hidden="true" className="space-y-2"><Skeleton className="h-5 w-3/4" /><Skeleton className="h-4 w-1/2" /><Skeleton className="h-4 w-2/3" /></div>)}
-    </div>}
+    </div></PageLoading>}
     {error && <div className="px-3"><CollaborationQueryState error={error} retry={retry} /></div>}
     {showWelcome && <CollaborationWelcome view="notifications" embedded
       emptyMessage={t(($) => $.notifications.empty[destination.inboxFilter])}

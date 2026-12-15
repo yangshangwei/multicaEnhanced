@@ -1,4 +1,5 @@
 "use client";
+import { PageLoading } from "../common/page-loading";
 import { openConversion, useCollaborationScope } from "@multica/core/collaboration";
 import { useDeferredValue, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -453,9 +454,11 @@ function TriageWorkspacePage({ wsId }: { wsId: string }) {
         }}
       >
         {list.isPending && !listFailed && enabled ? (
-          <p className="p-6" role="status">
-            {t(($) => $.loading)}
-          </p>
+          <PageLoading label={t(($) => $.loading)}>
+            <p className="p-6" role="status">
+              {t(($) => $.loading)}
+            </p>
+          </PageLoading>
         ) : listFailed && !hasListData ? null : rows.length === 0 ? (
           <div className="flex h-full min-h-48 flex-col items-center justify-center gap-3 p-6 text-center">
             <Inbox
@@ -824,6 +827,7 @@ function TriageWorkspacePage({ wsId }: { wsId: string }) {
       <CollectionPageHeader guide={{ id: "triage" }}
         icon={Inbox}
         title={t(($) => $.title)}
+        refreshing={!accessLost && (view === "history" ? history.isRefetching : list.isRefetching)}
         description={t(($) => $.tagline)}
         learnMore={{
           href: paths.docsPage(DOCS_SLUGS.triage),
@@ -857,9 +861,11 @@ function TriageWorkspacePage({ wsId }: { wsId: string }) {
         ) : undefined}
       />
       {settings.isPending && !settingsFailed ? (
-        <p role="status" className="p-6">
-          {t(($) => $.loading)}
-        </p>
+        <PageLoading label={t(($) => $.loading)}>
+          <p role="status" className="p-6">
+            {t(($) => $.loading)}
+          </p>
+        </PageLoading>
       ) : settingsFailed && (settings.data === undefined || isTriageUnavailable(settings.error)) ? (
         <TriageLoadError
           message={isTriageUnavailable(settings.error) ? t(($) => $.access_denied) : t(($) => $.settings_load_failed)}
@@ -958,9 +964,11 @@ function TriageWorkspacePage({ wsId }: { wsId: string }) {
                   }}
                 >
                   {history.isPending && !historyFailed ? (
-                    <p role="status" className="p-6">
-                      {t(($) => $.loading)}
-                    </p>
+                    <PageLoading label={t(($) => $.loading)}>
+                      <p role="status" className="p-6">
+                        {t(($) => $.loading)}
+                      </p>
+                    </PageLoading>
                   ) : historyFailed && !hasHistoryData ? null : !history.data?.entries.length ? (
                     <div className="flex min-h-48 flex-col items-center justify-center gap-3 p-6 text-center">
                       <h2

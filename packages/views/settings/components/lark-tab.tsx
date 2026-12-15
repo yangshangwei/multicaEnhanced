@@ -42,7 +42,7 @@ import { api, ApiError } from "@multica/core/api";
 import type { LarkInstallation, LarkInstallStatusResponse } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { useT } from "../../i18n";
-import { getSettingsQueryState, SettingsQueryFeedback } from "./settings-query-feedback";
+import { getSettingsLoadingQuery, getSettingsQueryState, SettingsQueryFeedback } from "./settings-query-feedback";
 
 // MUL-3083: the Lark (international, open.larksuite.com) "connect a Bot"
 // entry is temporarily hidden while its install → inbound pipeline is
@@ -111,9 +111,11 @@ export function LarkTab() {
     }
   }
 
+  const loadingQuery = getSettingsLoadingQuery([membersQuery, ...(currentMember ? [installationsQuery] : [])]);
   const feedback = <>
     <SettingsQueryFeedback
       query={membersQuery}
+      hideDesktopLoading={loadingQuery !== membersQuery}
       loadingMessage={t(($) => $.query_feedback.permissions_loading)}
       errorMessage={t(($) => $.query_feedback.permissions_load_failed)}
       refreshMessage={t(($) => $.query_feedback.permissions_refresh_failed)}
@@ -121,6 +123,7 @@ export function LarkTab() {
     {currentMember ? (
       <SettingsQueryFeedback
         query={installationsQuery}
+        hideDesktopLoading={loadingQuery !== installationsQuery}
         loadingMessage={t(($) => $.lark.loading)}
         errorMessage={t(($) => $.integrations.load_failed, { provider: t(($) => $.lark.section_title) })}
         refreshMessage={t(($) => $.integrations.refresh_failed, { provider: t(($) => $.lark.section_title) })}

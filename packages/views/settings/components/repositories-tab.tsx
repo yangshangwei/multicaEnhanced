@@ -64,7 +64,7 @@ import {
 } from "./settings-layout";
 import { useAutoSave } from "./use-auto-save";
 import { GitHubMark } from "./github-mark";
-import { getSettingsQueryState, SettingsQueryFeedback } from "./settings-query-feedback";
+import { getSettingsLoadingQuery, getSettingsQueryState, SettingsQueryFeedback } from "./settings-query-feedback";
 
 const EMPTY_REPOSITORIES: WorkspaceRepo[] = [];
 
@@ -426,10 +426,12 @@ export function RepositoriesTab({ introduction }: SettingsIntroductionProps = {}
 
   if (!workspace) return null;
 
+  const loadingQuery = getSettingsLoadingQuery([membersQuery, ...(canManageWorkspace ? [githubInstallationsQuery] : [])]);
   return (
     <SettingsTab introduction={introduction} title={t(($) => $.page.tabs.repositories)}>
       <SettingsQueryFeedback
         query={membersQuery}
+        hideDesktopLoading={loadingQuery !== membersQuery}
         loadingMessage={t(($) => $.query_feedback.permissions_loading)}
         errorMessage={t(($) => $.query_feedback.permissions_load_failed)}
         refreshMessage={t(($) => $.query_feedback.permissions_refresh_failed)}
@@ -449,6 +451,7 @@ export function RepositoriesTab({ introduction }: SettingsIntroductionProps = {}
         {canManageWorkspace && (
           <SettingsQueryFeedback
             query={githubInstallationsQuery}
+            hideDesktopLoading={loadingQuery !== githubInstallationsQuery}
             loadingMessage={t(($) => $.repositories.github_installations_loading)}
             errorMessage={t(($) => $.repositories.github_installations_load_failed)}
             refreshMessage={t(($) => $.repositories.github_installations_refresh_failed)}

@@ -95,14 +95,11 @@ describe("UpdatesSettingsTab", () => {
     mocks.setAutomaticUpdates.mockResolvedValue({ automaticUpdates: true });
     render(<UpdatesSettingsTab />);
 
-    const toggle = screen.getByRole("switch", {
+    expect(screen.queryByRole("switch")).toBeNull();
+    const toggle = await screen.findByRole("switch", {
       name: "Automatic background updates",
     });
-    // The switch renders as <span role="switch">, so jest-dom's toBeEnabled()
-    // treats it as always enabled and does not actually wait for getPreferences
-    // to resolve. Wait on the persisted value being reflected instead, which
-    // deterministically holds until the loaded preference (false) is applied.
-    await waitFor(() => expect(toggle).not.toBeChecked());
+    expect(toggle).not.toBeChecked();
 
     fireEvent.click(toggle);
 

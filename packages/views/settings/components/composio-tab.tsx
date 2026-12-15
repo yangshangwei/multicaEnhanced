@@ -191,6 +191,7 @@ export function ComposioTab() {
       />
       <SettingsQueryFeedback
         query={connectionsQuery}
+        hideDesktopLoading={toolkitsQuery.isPending || toolkitsQuery.isFetching}
         loadingMessage={t(($) => $.composio.connections_loading)}
         errorMessage={t(($) => $.composio.connections_load_failed)}
         refreshMessage={t(($) => $.composio.connections_refresh_failed)}

@@ -13,6 +13,7 @@ import { agentListOptions } from "@multica/core/workspace/queries";
 import { Button } from "@multica/ui/components/ui/button";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { AppLink, useBackOrReplace, useNavigation } from "../../navigation";
+import { PageLoading } from "../../common/page-loading";
 import { useT } from "../../i18n";
 import { useRestoredScrollRef, useRestoredViewState, useViewStateWriter } from "../../platform/scroll-restoration";
 import { AgentConfigurationPanel } from "./agent-configuration-panel";
@@ -149,11 +150,13 @@ function RoleTemplatePicker({
         </div>
 
         {loading ? (
-          <div className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {[0, 1, 2, 3, 4, 5].map((key) => (
-              <Skeleton key={key} className="h-40 rounded-xl" />
-            ))}
-          </div>
+          <PageLoading label={t(($) => $.role_templates.market_loading)}>
+            <div className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {[0, 1, 2, 3, 4, 5].map((key) => (
+                <Skeleton key={key} className="h-40 rounded-xl" />
+              ))}
+            </div>
+          </PageLoading>
         ) : failed ? (
           <div role="alert" className="mt-8 flex flex-wrap items-center gap-3 text-body text-muted-foreground">
             <p>{t(($) => $.role_templates.load_failed)}</p>

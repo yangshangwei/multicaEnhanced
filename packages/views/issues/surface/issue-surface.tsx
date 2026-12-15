@@ -1,5 +1,6 @@
 "use client";
 
+import { PageLoading } from "../../common/page-loading";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, FilterX, ListTodo, Plus } from "lucide-react";
 import { Button } from "@multica/ui/components/ui/button";
@@ -307,7 +308,9 @@ function IssueSurfaceContent({
           renderLoading ? (
             renderLoading(renderContext)
           ) : (
-            <IssueSurfaceSkeleton mode={controller.viewMode} />
+            <PageLoading>
+              <IssueSurfaceSkeleton mode={controller.viewMode} />
+            </PageLoading>
           )
         ) : controller.isEmpty || scopeIsEmpty || shouldShowClientEmpty ? (
           // A filtered-empty surface is NOT an empty surface. Claiming "no

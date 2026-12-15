@@ -61,6 +61,7 @@ function WorkspaceMcpMarket({ workspaceId, active }: {
       </p>
       <SettingsQueryFeedback
         query={members}
+        hideDesktopLoading
         loadingMessage={t(($) => $.query_feedback.permissions_loading)}
         errorMessage={t(($) => $.query_feedback.permissions_load_failed)}
         refreshMessage={t(($) => $.query_feedback.permissions_refresh_failed)}
@@ -68,6 +69,7 @@ function WorkspaceMcpMarket({ workspaceId, active }: {
       {member ? (
         <SettingsQueryFeedback
           query={inventory}
+          hideDesktopLoading
           loadingMessage={t(($) => $.mcp.market.workspace_loading)}
           errorMessage={t(($) => $.mcp.market.workspace_error)}
           refreshMessage={t(($) => $.mcp.market.workspace_refresh_error)}

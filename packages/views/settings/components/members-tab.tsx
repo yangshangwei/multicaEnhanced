@@ -77,7 +77,7 @@ import {
 import { api, errorCode } from "@multica/core/api";
 import { useLocale, useT } from "../../i18n";
 import { SettingsCard, SettingsSection, SettingsTab } from "./settings-layout";
-import { getSettingsQueryState, SettingsQueryFeedback } from "./settings-query-feedback";
+import { getSettingsLoadingQuery, getSettingsQueryState, SettingsQueryFeedback } from "./settings-query-feedback";
 import { formatStripeMinorAmount } from "./billing-format";
 import {
   isSingleSeatInvitePreview,
@@ -855,11 +855,18 @@ export function MembersTab({ introduction }: SettingsIntroductionProps = {}) {
 
   if (!workspace) return null;
 
+  const showInvitations = canManageWorkspace && (!invitationsState.hasData || invitationsState.failed || invitations.length > 0);
+  const loadingQuery = getSettingsLoadingQuery([
+    membersQuery,
+    ...(showInvitations ? [invitationsQuery] : []),
+    ...(canManageWorkspace ? [shareLinksQuery] : []),
+  ]);
   return (
     <SettingsTab introduction={introduction} title={t(($) => $.page.tabs.members)}>
       <SettingsSection title={membersState.hasData ? t(($) => $.members.section_title, { count: members.length }) : undefined}>
         <SettingsQueryFeedback
           query={membersQuery}
+          hideDesktopLoading={loadingQuery !== membersQuery}
           loadingMessage={t(($) => $.members.loading)}
           errorMessage={t(($) => $.members.load_failed)}
           refreshMessage={t(($) => $.members.refresh_failed)}
@@ -941,10 +948,11 @@ export function MembersTab({ introduction }: SettingsIntroductionProps = {}) {
         ))}
       </SettingsSection>
 
-      {canManageWorkspace && (!invitationsState.hasData || invitationsState.failed || invitations.length > 0) && (
+      {showInvitations && (
         <SettingsSection title={invitationsState.hasData ? t(($) => $.members.pending_title, { count: invitations.length }) : t(($) => $.members.pending_heading)}>
           <SettingsQueryFeedback
             query={invitationsQuery}
+            hideDesktopLoading={loadingQuery !== invitationsQuery}
             loadingMessage={t(($) => $.members.invitations_loading)}
             errorMessage={t(($) => $.members.invitations_load_failed)}
             refreshMessage={t(($) => $.members.invitations_refresh_failed)}
@@ -970,6 +978,7 @@ export function MembersTab({ introduction }: SettingsIntroductionProps = {}) {
         <SettingsSection title={shareLinksState.hasData ? t(($) => $.members.share_links_title, { count: shareLinks.length }) : t(($) => $.members.share_links_heading)}>
           <SettingsQueryFeedback
             query={shareLinksQuery}
+            hideDesktopLoading={loadingQuery !== shareLinksQuery}
             loadingMessage={t(($) => $.members.share_links_loading)}
             errorMessage={t(($) => $.members.share_links_load_failed)}
             refreshMessage={t(($) => $.members.share_links_refresh_failed)}

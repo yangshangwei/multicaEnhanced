@@ -16,6 +16,7 @@ import { Textarea } from "@multica/ui/components/ui/textarea";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@multica/ui/components/ui/dialog";
 import { useNavigation } from "../navigation";
 import { useT } from "../i18n";
+import { PageLoading } from "../common/page-loading";
 import { CollaborationQueryState } from "./query-state";
 import { CollaborationAccountPicker } from "./account-picker";
 import { CollaborationAttachmentPicker } from "./attachment-picker";
@@ -132,7 +133,7 @@ export function CollaborationCreationPanel({ scope, sourceWorkspaceId, initialIt
     mutationFn: (draft: CollaborationCreationDraft) => executeCollaborationCreation(client, scope, draft, true),
     onSuccess: (issue) => { if (isCollaborationScopeCurrent(scope)) onCreated(issue); } });
   const notices = <>
-    {sources.isPending && <p role="status">{t(($) => $.page.loading)}</p>}
+    {sources.isPending && <PageLoading label={t(($) => $.page.loading)}><p role="status">{t(($) => $.page.loading)}</p></PageLoading>}
     {sources.error && <CollaborationQueryState error={sources.error} retry={() => void sources.refetch()} />}
     {draftError && <p role="alert">{t(($) => $.workflow.storageError)}</p>}
     {recoveries.map((draft) => <div key={draft.requestId} className="space-y-2"><p className="text-caption text-muted-foreground">{t(($) => $.creation.recoveryOnly)}</p>
@@ -253,7 +254,7 @@ function SelectedCreationSource({ scope, sourceId, initialIteration, onCreated, 
   }, [initialIteration, sourceId, fields, draft, scope]);
   if (!options?.source) return <>
     <CreationContents constrained={constrained} actions={onCancel && <CancelCreation onCancel={onCancel} />}>{notices}
-      {query.isPending && !options ? <p role="status">{t(($) => $.page.loading)}</p> : <CollaborationQueryState error={query.error} retry={() => void query.refetch()} />}
+      {query.isPending && !options ? <PageLoading label={t(($) => $.page.loading)}><p role="status">{t(($) => $.page.loading)}</p></PageLoading> : <CollaborationQueryState error={query.error} retry={() => void query.refetch()} />}
     </CreationContents>
   </>;
   return <CreationForm scope={scope} options={options} draft={draft} initialIteration={initialIteration?.sourceWorkspaceId === sourceId ? initialIteration : undefined} onCreated={onCreated} parentSearch={parentSearch} onParentSearch={setParentSearch}

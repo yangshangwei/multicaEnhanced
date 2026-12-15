@@ -1,5 +1,9 @@
 "use client";
 
+import { PageLoading } from "../../common/page-loading";
+import { SettingsRefreshIndicator } from "./settings-query-feedback";
+import { isDesktopShell } from "../../platform/local-directory";
+
 import type { SettingsIntroductionProps } from "./settings-layout";
 import { useId, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -332,9 +336,9 @@ function ConfigField({
  * what makes the consent screen below a statement about the code and not just
  * about the manifest.
  */
-function PublishAndInstall({ wsId, canManage }: { wsId: string; canManage: boolean }) {
+function PublishAndInstall({ wsId, canManage, hideDesktopLoading }: { wsId: string; canManage: boolean; hideDesktopLoading: boolean }) {
   const { t } = useT("settings");
-  const { data, isLoading } = useQuery(pluginPackagesOptions(wsId));
+  const { data, isLoading, isFetching } = useQuery(pluginPackagesOptions(wsId));
   const publishMutation = usePublishPluginPackage(wsId);
   const deleteMutation = useDeletePluginPackage(wsId);
   const previewMutation = usePreviewPlugin(wsId);
@@ -411,10 +415,15 @@ function PublishAndInstall({ wsId, canManage }: { wsId: string; canManage: boole
           </Button>
         </div>
 
+        {isFetching && !isLoading && !hideDesktopLoading && <SettingsRefreshIndicator label={t(($) => $.plugins.loading)} />}
         {isLoading ? (
-          <div className="border-t border-surface-border px-4 py-4">
-            <Skeleton className="h-16 w-full" aria-label={t(($) => $.plugins.loading)} />
-          </div>
+          !hideDesktopLoading || !isDesktopShell() ? (
+            <div className="border-t border-surface-border px-4 py-4">
+              <PageLoading compact label={t(($) => $.plugins.loading)}>
+                <Skeleton className="h-16 w-full" aria-label={t(($) => $.plugins.loading)} />
+              </PageLoading>
+            </div>
+          ) : null
         ) : packages.length === 0 ? (
           <p className="border-t border-surface-border px-4 py-6 text-caption text-muted-foreground">
             {t(($) => $.plugins.publish.empty)}
@@ -689,7 +698,7 @@ export function PluginsTab({ introduction }: SettingsIntroductionProps = {}) {
   const { role } = useCurrentMember(wsId);
   const canManage = role === "owner" || role === "admin";
 
-  const { data, isLoading, isError } = useQuery(pluginInstallationsOptions(wsId));
+  const { data, isLoading, isFetching, isError } = useQuery(pluginInstallationsOptions(wsId));
   const installations = useMemo(() => data?.plugins ?? [], [data]);
 
   return (
@@ -702,11 +711,14 @@ export function PluginsTab({ introduction }: SettingsIntroductionProps = {}) {
         </Alert>
       ) : null}
 
-      {canManage ? <PublishAndInstall wsId={wsId} canManage={canManage} /> : null}
+      {canManage ? <PublishAndInstall wsId={wsId} canManage={canManage} hideDesktopLoading={isLoading || isFetching} /> : null}
 
       <SettingsSection title={t(($) => $.plugins.installed.title)}>
+        {isFetching && !isLoading && <SettingsRefreshIndicator label={t(($) => $.plugins.loading)} />}
         {isLoading ? (
-          <Skeleton className="h-24 w-full" aria-label={t(($) => $.plugins.loading)} />
+          <PageLoading label={t(($) => $.plugins.loading)}>
+            <Skeleton className="h-24 w-full" aria-label={t(($) => $.plugins.loading)} />
+          </PageLoading>
         ) : isError ? (
           <Alert variant="destructive">
             <AlertCircle />

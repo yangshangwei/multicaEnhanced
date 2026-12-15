@@ -7,6 +7,8 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Switch } from "@multica/ui/components/ui/switch";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "@multica/views/i18n";
+import { PageLoading } from "@multica/views/common/page-loading";
+import { DesktopSettingsReadFeedback } from "./desktop-settings-read-feedback";
 import { toast } from "sonner";
 import {
   SettingsCard,
@@ -76,30 +78,40 @@ function DiagnosticCard({ kind, diagnostic }: { kind: "cli" | "connection"; diag
 
 export function DaemonSettingsTab({ introduction }: SettingsIntroductionProps = {}) {
   const { t } = useT("settings");
-  const [prefs, setPrefs] = useState<DaemonPrefs>({ autoStart: true, autoStop: false });
+  const [prefs, setPrefs] = useState<DaemonPrefs | null>(null);
   const [cli, setCli] = useState<
     { state: "checking" } | { state: "failed" } | { state: "ready"; path: string | null }
   >({ state: "checking" });
   const [saving, setSaving] = useState(false);
-  const [status, setStatus] = useState<DaemonStatus>({ state: "stopped" });
-  const [statusLoading, setStatusLoading] = useState(true);
+  const [status, setStatus] = useState<DaemonStatus | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [readFailed, setReadFailed] = useState(false);
   const [reauthLoading, setReauthLoading] = useState(false);
   const user = useAuthStore((state) => state.user);
 
   useEffect(() => {
-    window.daemonAPI.getPrefs().then(setPrefs);
+    let active = true;
+    let receivedStatus = false;
+    window.daemonAPI.getPrefs().then(
+      (next) => { if (active) setPrefs(next); },
+      () => { if (active) setReadFailed(true); },
+    );
+    window.daemonAPI.getStatus().then(
+      (next) => { if (active && !receivedStatus) setStatus(next); },
+      () => { if (active && !receivedStatus) setReadFailed(true); },
+    );
+    const unsubscribe = window.daemonAPI.onStatusChange((next) => {
+      receivedStatus = true;
+      setStatus(next);
+    });
+    return () => { active = false; unsubscribe(); };
+  }, [attempt]);
+
+  useEffect(() => {
     window.daemonAPI.getCliPath().then(
       (path) => setCli({ state: "ready", path }),
       () => setCli({ state: "failed" }),
     );
-    window.daemonAPI.getStatus().then((nextStatus) => {
-      setStatus(nextStatus);
-      setStatusLoading(false);
-    });
-    return window.daemonAPI.onStatusChange((nextStatus) => {
-      setStatus(nextStatus);
-      setStatusLoading(false);
-    });
   }, []);
 
   const handleReauth = useCallback(async () => {
@@ -139,14 +151,14 @@ export function DaemonSettingsTab({ introduction }: SettingsIntroductionProps = 
   // Windows desktop): /health is reachable but the lifecycle CLI can't reach
   // its process. Auto-start/auto-stop can't work, so disable them and say why
   // rather than letting the toggles silently no-op. See #3916.
-  const externallyManaged = status.externallyManaged === true;
+  const externallyManaged = status?.externallyManaged === true;
   const hasSession = Boolean(user && localStorage.getItem("multica_token"));
   const isTransitioning =
-    status.state === "stopping" ||
-    status.state === "installing_cli";
+    status?.state === "stopping" ||
+    status?.state === "installing_cli";
   const reauthDisabled =
-    reauthLoading || statusLoading || externallyManaged || !hasSession || isTransitioning;
-  const uptime = formatUptime(status.uptime).replace(
+    reauthLoading || !status || externallyManaged || !hasSession || isTransitioning;
+  const uptime = formatUptime(status?.uptime).replace(
     /(\d+(?:\.\d+)?)(h|m|s)\b/g,
     (_, value: string, unit: "h" | "m" | "s") =>
       t(($) => $.desktop.daemon.uptime_units[unit], { value }),
@@ -158,7 +170,7 @@ export function DaemonSettingsTab({ introduction }: SettingsIntroductionProps = 
       description={t(($) => $.desktop.daemon.description)}
     >
 
-      {status.state === "auth_expired" && (
+      {status?.state === "auth_expired" && (
         <div className="mt-4 flex items-start gap-3 rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3">
           <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
           <div className="min-w-0 flex-1">
@@ -185,6 +197,7 @@ export function DaemonSettingsTab({ introduction }: SettingsIntroductionProps = 
       )}
 
       <SettingsCard>
+        {prefs && status ? <>
         <SettingsRow
           label={t(($) => $.desktop.daemon.auto_start_title)}
           description={t(($) => $.desktop.daemon.auto_start_description)}
@@ -209,6 +222,12 @@ export function DaemonSettingsTab({ introduction }: SettingsIntroductionProps = 
           />
         </SettingsRow>
 
+        </> : <DesktopSettingsReadFeedback
+          label={t(($) => $.desktop.tabs.daemon)}
+          failed={readFailed}
+          retry={() => { setReadFailed(false); setAttempt((n) => n + 1); }}
+        />}
+
         <SettingsRow
           label={t(($) => $.desktop.daemon.sign_in_again)}
           description={t(($) => $.desktop.daemon.sign_in_again_description)}
@@ -232,7 +251,7 @@ export function DaemonSettingsTab({ introduction }: SettingsIntroductionProps = 
             <>
               <p>
                 {cli.state === "checking"
-                  ? t(($) => $.desktop.daemon.cli_checking)
+                  ? <PageLoading compact desktop label={t(($) => $.desktop.daemon.cli_checking)} />
                   : cli.state === "failed"
                     ? t(($) => $.desktop.daemon.cli_lookup_failed)
                     : cli.path
@@ -270,7 +289,7 @@ export function DaemonSettingsTab({ introduction }: SettingsIntroductionProps = 
       {/* Diagnostics — moved out of the logs panel so the panel can focus
           on logs. These fields matter for support tickets and bug reports,
           not for everyday use. */}
-      <SettingsSection
+      {status && <SettingsSection
         title={t(($) => $.desktop.daemon.diagnostics_title)}
         description={t(($) => $.desktop.daemon.diagnostics_description)}
       >
@@ -331,7 +350,7 @@ export function DaemonSettingsTab({ introduction }: SettingsIntroductionProps = 
           />
           </div>
         </SettingsCard>
-      </SettingsSection>
+      </SettingsSection>}
     </SettingsTab>
   );
 }

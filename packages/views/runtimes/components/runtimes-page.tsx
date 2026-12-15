@@ -65,6 +65,7 @@ import { buildWorkloadIndex, RuntimeList } from "./runtime-list";
 import { pendingRuntimeFromProfile } from "./pending-runtime";
 import { buildRuntimeMachines, type RuntimeMachine } from "./runtime-machines";
 import { HealthDot, HealthIcon, useHealthLabel } from "./shared";
+import { PageLoading } from "../../common/page-loading";
 import { useT, useTimeAgo } from "../../i18n";
 import { daemonRuntimesDocsHref } from "./runtime-docs";
 import { RuntimeWelcome } from "./runtime-welcome";
@@ -112,6 +113,7 @@ export function RuntimesPage({
     isSuccess: runtimesReady,
     isError: runtimesError,
     isFetching: runtimesFetching,
+    isRefetching: runtimesRefreshing,
     refetch: refetchRuntimes,
   } = useQuery(runtimeListOptions(wsId));
   const {
@@ -120,6 +122,7 @@ export function RuntimesPage({
     isSuccess: profilesReady,
     isError: profilesError,
     isFetching: profilesFetching,
+    isRefetching: profilesRefreshing,
     refetch: refetchProfiles,
   } = useQuery(runtimeProfileListOptions(wsId));
   const { data: agents = [], isLoading: agentsLoading } = useQuery(
@@ -176,7 +179,7 @@ export function RuntimesPage({
   }, [machines, runtimeProfiles]);
 
   if (isAuthLoading || runtimesLoading || profilesLoading) {
-    return <RuntimesPageSkeleton />;
+    return <PageLoading><RuntimesPageSkeleton /></PageLoading>;
   }
 
   const showEmpty =
@@ -190,6 +193,7 @@ export function RuntimesPage({
     <div className="flex min-h-0 flex-1 flex-col">
       <PageHeaderBar
         totalCount={machines.length}
+        refreshing={runtimesRefreshing || profilesRefreshing}
         onConnectRemote={() => setShowConnectDialog(true)}
         cloudRuntimeEnabled={cloudRuntimeEnabled}
         onOpenCloudRuntime={() => setShowCloudRuntimeDialog(true)}
@@ -418,11 +422,13 @@ function OrphanRuntimeProfiles({
 
 function PageHeaderBar({
   totalCount,
+  refreshing,
   onConnectRemote,
   cloudRuntimeEnabled,
   onOpenCloudRuntime,
 }: {
   totalCount: number;
+  refreshing: boolean;
   onConnectRemote: () => void;
   cloudRuntimeEnabled: boolean;
   onOpenCloudRuntime: () => void;
@@ -435,6 +441,7 @@ function PageHeaderBar({
       icon={Server}
       title={t(($) => $.page.title)}
       count={totalCount}
+      refreshing={refreshing}
       description={t(($) => $.page.tagline)}
       {...(docsHref
         ? {

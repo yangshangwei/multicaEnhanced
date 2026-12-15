@@ -5,6 +5,7 @@ import { AlertCircle } from "lucide-react";
 import { squadListOptions } from "@multica/core/workspace/queries";
 import { Button } from "@multica/ui/components/ui/button";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
+import { PageLoading } from "../common/page-loading";
 import { useT } from "../i18n";
 import { BuiltinSquadCatalog } from "../squads/components/builtin-squad-catalog";
 
@@ -40,13 +41,15 @@ function SquadTemplatesMarketPanelContent({ workspaceId, active }: {
   if (!squads.isSuccess) {
     if (!active) return null;
     return (
-      <div role="status" className="space-y-3">
-        <span className="sr-only">{t(($) => $.catalog.squads_loading)}</span>
-        <Skeleton className="h-4 w-40" />
-        <Skeleton className="h-4 w-full max-w-md" />
-      </div>
+      <PageLoading label={t(($) => $.catalog.squads_loading)}>
+        <div role="status" className="space-y-3">
+          <span className="sr-only">{t(($) => $.catalog.squads_loading)}</span>
+          <Skeleton className="h-4 w-40" />
+          <Skeleton className="h-4 w-full max-w-md" />
+        </div>
+      </PageLoading>
     );
   }
 
-  return <BuiltinSquadCatalog squads={squads.data ?? []} active={active} />;
+  return <BuiltinSquadCatalog squads={squads.data ?? []} active={active} refreshing={squads.isRefetching} />;
 }

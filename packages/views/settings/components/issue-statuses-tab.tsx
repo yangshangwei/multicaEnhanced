@@ -187,6 +187,7 @@ export function IssueStatusesTab({ introduction }: SettingsIntroductionProps = {
       />
       <SettingsQueryFeedback
         query={memberQuery}
+        hideDesktopLoading={catalogQuery.isPending || catalogQuery.isFetching}
         loadingMessage={t(($) => $.query_feedback.permissions_loading)}
         errorMessage={t(($) => $.query_feedback.permissions_load_failed)}
         refreshMessage={t(($) => $.query_feedback.permissions_refresh_failed)}

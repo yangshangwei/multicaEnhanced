@@ -78,7 +78,44 @@ describe("McpMarketPanel", () => {
     });
   });
 
+  it("shows a single desktop loader while both membership and the catalog are pending", async () => {
+    vi.stubGlobal("desktopAPI", { pickDirectory: vi.fn() });
+    try {
+      api.listMembers.mockReturnValue(new Promise(() => {}));
+      api.listMcpServerTemplates.mockReturnValue(new Promise(() => {}));
+      const { container } = renderPanel();
+      await screen.findByText(enSettings.mcp.market.catalog_loading);
+      expect(container.querySelectorAll('[data-slot="page-loading"]')).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   // Catalog identity/freshness and assignment matrices stay in mcp-market.test.tsx.
+  it("keeps cached catalog cards visible with one compact desktop refresh indicator", async () => {
+    vi.stubGlobal("desktopAPI", { pickDirectory: vi.fn() });
+    try {
+      const { client, container } = renderPanel();
+      const card = await screen.findByRole("button", { name: "View configuration: Playwright" });
+      await waitFor(() => expect(client.isFetching()).toBe(0));
+      let resolveTemplates!: (value: McpServerTemplate[]) => void;
+      api.listMcpServerTemplates.mockReturnValue(new Promise<McpServerTemplate[]>((resolve) => {
+        resolveTemplates = resolve;
+      }));
+      await act(async () => {
+        void client.invalidateQueries({ queryKey: workspaceKeys.mcpServerTemplates("ws", "en", api.getBaseUrl()) });
+      });
+      await waitFor(() => expect(container.querySelectorAll('[data-slot="page-loading"][data-compact]')).toHaveLength(1));
+      expect(card).toBeVisible();
+      expect(container.querySelectorAll('[data-slot="page-loading"]')).toHaveLength(1);
+      await act(async () => { resolveTemplates([recipe]); });
+      await waitFor(() => expect(container.querySelector('[data-slot="page-loading"]')).toBeNull());
+      expect(card).toBeVisible();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   // This suite covers the extracted panel's actual query/mutation lifetimes.
   it.each([
     { locale: "en", guidance: "Save a shared configuration, then assign it to agents." },

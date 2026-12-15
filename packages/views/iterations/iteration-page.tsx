@@ -1,5 +1,6 @@
 "use client";
 
+import { PageLoading } from "../common/page-loading";
 import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CalendarDays, ChevronLeft, Copy, Info, LockKeyhole, MoreHorizontal, Play, Plus, UserRound } from "lucide-react";
@@ -108,6 +109,7 @@ function IterationDetail({ wsId, id, settingsRevision, enabled, atomicHandoff }:
       renderTrigger={() => <Button variant="outline" className="pointer-coarse:min-h-11">{tc(($) => $.creation.newInIteration)}</Button>} /></div>}
     {detail.error && <IterationRefreshError error={detail.error} isFetching={detail.isFetching} onRetry={() => void detail.refetch()} />}
     <div className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-3 sm:px-7"><AppLink href={paths.iterations()} className="inline-flex items-center gap-2 text-caption text-muted-foreground hover:text-foreground pointer-coarse:min-h-11"><ChevronLeft className="size-4" />{t(($) => $.iterations.back)}</AppLink><div className="flex flex-wrap items-center gap-2">
+      {detail.isRefetching && <PageLoading compact label={t(($) => $.iterations.loading)} />}
       {assignable && !isEmptyPlan && <Button size="sm" variant="outline" className="pointer-coarse:min-h-11" onClick={() => { setAssignmentVisited(true); setAssignmentOpen(true); }}><Plus />{t(($) => $.iterations.pages.addExisting)}</Button>}
       {assignable && <Button size="sm" variant={iteration.status === "active" ? "outline" : "default"} className="pointer-coarse:min-h-11" disabled={!operationAvailable(iteration.status === "active" ? "end" : "start")} aria-describedby={startBlocked ? startReasonId : undefined} onClick={() => setOperation(iteration.status === "active" ? "end" : "start")}>{t(($) => iteration.status === "active" ? $.iterations.end : $.iterations.start)}</Button>}
       <Button size="icon-sm" variant="ghost" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" aria-label={t(($) => $.iterations.copyLink)} onClick={() => { void copyText(navigation.getShareableUrl(paths.iterationDetail(iteration.id))).then((ok) => ok ? toast.success(t(($) => $.iterations.copiedLink)) : toast.error(t(($) => $.iterations.copyFailed))); }}><Copy /></Button>
@@ -149,7 +151,7 @@ function IterationDetail({ wsId, id, settingsRevision, enabled, atomicHandoff }:
 }
 function IterationPageSkeleton() {
   const { t } = useT("projects");
-  return <div role="status" className="@container h-full overflow-auto">
+  return <PageLoading label={t(($) => $.iterations.loading)}><div role="status" className="@container h-full overflow-auto">
     <span className="sr-only">{t(($) => $.iterations.loading)}</span>
     <div aria-hidden>
       <div className="flex items-center justify-between gap-4 border-b px-5 py-3 sm:px-7"><Skeleton className="h-7 w-32" /><Skeleton className="h-7 w-28" /></div>
@@ -160,7 +162,7 @@ function IterationPageSkeleton() {
         <div className="space-y-3">{[0, 1, 2].map((row) => <Skeleton key={row} className="h-12 w-full" />)}</div>
       </div>
     </div>
-  </div>;
+  </div></PageLoading>;
 }
 function IterationReadFailure({ error, onRetry, isFetching, returnToIterations = false }: { error: unknown; onRetry: () => void; isFetching: boolean; returnToIterations?: boolean }) {
   const { t } = useT("projects");

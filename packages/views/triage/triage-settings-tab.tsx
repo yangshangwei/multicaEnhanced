@@ -70,6 +70,7 @@ function WorkspaceTriageSettings({ wsId, introduction }: { wsId: string } & Sett
     >
       <SettingsQueryFeedback
         query={members}
+        hideDesktopLoading={settings.isPending || settings.isFetching}
         loadingMessage={settingsT(($) => $.query_feedback.permissions_loading)}
         errorMessage={settingsT(($) => $.query_feedback.permissions_load_failed)}
         refreshMessage={settingsT(($) => $.query_feedback.permissions_refresh_failed)}

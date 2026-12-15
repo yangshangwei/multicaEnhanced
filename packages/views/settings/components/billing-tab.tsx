@@ -63,6 +63,8 @@ import {
   ProgressValue,
 } from "@multica/ui/components/ui/progress";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
+import { PageLoading } from "../../common/page-loading";
+import { SettingsRefreshIndicator } from "./settings-query-feedback";
 import { useLocale, useT } from "../../i18n";
 import { useNavigation } from "../../navigation";
 import { openExternal } from "../../platform";
@@ -735,16 +737,18 @@ function BillingTabContent({ introduction }: SettingsIntroductionProps) {
         title={t(($) => $.workspace.title)}
         description={t(($) => $.workspace.description)}
       >
-        <SettingsCard>
-          <div
-            className="space-y-4 p-4 motion-reduce:[&_[data-slot=skeleton]]:animate-none"
-            aria-label={t(($) => $.workspace.loading)}
-          >
-            <Skeleton className="h-5 w-40" />
-            <Skeleton className="h-4 w-full" />
-            <Skeleton className="h-4 w-2/3" />
-          </div>
-        </SettingsCard>
+        <PageLoading label={t(($) => $.workspace.loading)}>
+          <SettingsCard>
+            <div
+              className="space-y-4 p-4 motion-reduce:[&_[data-slot=skeleton]]:animate-none"
+              aria-label={t(($) => $.workspace.loading)}
+            >
+              <Skeleton className="h-5 w-40" />
+              <Skeleton className="h-4 w-full" />
+              <Skeleton className="h-4 w-2/3" />
+            </div>
+          </SettingsCard>
+        </PageLoading>
       </SettingsTab>
     );
   }
@@ -848,6 +852,7 @@ function BillingTabContent({ introduction }: SettingsIntroductionProps) {
       title={t(($) => $.workspace.title)}
       description={t(($) => $.workspace.description)}
     >
+      {summaryQuery.isFetching && <SettingsRefreshIndicator label={t(($) => $.workspace.loading)} />}
       {returnResult === "cancel" ? (
         <Alert>
           <AlertCircle />
@@ -1092,14 +1097,16 @@ function BillingTabContent({ introduction }: SettingsIntroductionProps) {
                   })}
                 </p>
                 {pricesQuery.isLoading ? (
-                  <div
-                    className="space-y-2 motion-reduce:[&_[data-slot=skeleton]]:animate-none"
-                    role="status"
-                    aria-label={t(($) => $.workspace.upgrade.price_loading)}
-                  >
-                    <Skeleton className="h-5 w-48" />
-                    <Skeleton className="h-4 w-64 max-w-full" />
-                  </div>
+                  <PageLoading compact label={t(($) => $.workspace.upgrade.price_loading)}>
+                    <div
+                      className="space-y-2 motion-reduce:[&_[data-slot=skeleton]]:animate-none"
+                      role="status"
+                      aria-label={t(($) => $.workspace.upgrade.price_loading)}
+                    >
+                      <Skeleton className="h-5 w-48" />
+                      <Skeleton className="h-4 w-64 max-w-full" />
+                    </div>
+                  </PageLoading>
                 ) : hasDisplayableUnitPrice ? (
                   <div className="space-y-1">
                     <p className="text-body font-semibold tabular-nums">
@@ -1209,14 +1216,16 @@ function BillingTabContent({ introduction }: SettingsIntroductionProps) {
                 {t(($) => $.workspace.limits.unlimited)}
               </span>
             ) : quotaUsageQuery.isPending ? (
-              <div
-                className="w-full max-w-72 space-y-2 motion-reduce:[&_[data-slot=skeleton]]:animate-none"
-                role="status"
-                aria-label={t(($) => $.workspace.limits.usage_loading)}
-              >
-                <Skeleton className="h-5 w-full" />
-                <Skeleton className="h-4 w-2/3" />
-              </div>
+              <PageLoading compact label={t(($) => $.workspace.limits.usage_loading)}>
+                <div
+                  className="w-full max-w-72 space-y-2 motion-reduce:[&_[data-slot=skeleton]]:animate-none"
+                  role="status"
+                  aria-label={t(($) => $.workspace.limits.usage_loading)}
+                >
+                  <Skeleton className="h-5 w-full" />
+                  <Skeleton className="h-4 w-2/3" />
+                </div>
+              </PageLoading>
             ) : quotaUsage.kind === "metered" ? (
               <div className="w-full max-w-72 space-y-2">
                 <Progress

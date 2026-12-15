@@ -1,5 +1,6 @@
 "use client";
 
+import { PageLoading } from "../../common/page-loading";
 import { FailureSummary, FailureDetails } from "../../common/task-failure";
 import type { ReactNode } from "react";
 
@@ -127,7 +128,7 @@ export interface InboxPageProps {
   destination?: AccountInboxDestination;
   workspaceScope?: { id: string; slug: string };
   headerSlot?: ReactNode;
-  renderHeader?: (actions: ReactNode) => ReactNode;
+  renderHeader?: (actions: ReactNode, refreshing: boolean) => ReactNode;
   bypassFilters?: boolean;
   onRestoreFilters?: () => void;
 }
@@ -886,7 +887,7 @@ export function InboxPage({ destination, workspaceScope, headerSlot, renderHeade
     </div>
   );
 
-  const resolvedHeader = renderHeader ? renderHeader(listActions) : headerSlot;
+  const resolvedHeader = renderHeader ? renderHeader(listActions, viewQuery.isRefetching) : headerSlot;
 
   const listHeader = embedded ? (
     <div className="flex shrink-0 items-center gap-1 border-b px-3 pb-2">
@@ -1323,17 +1324,19 @@ export function InboxPage({ destination, workspaceScope, headerSlot, renderHeade
         <div data-inbox-page="" className="@container/inbox flex flex-1 flex-col min-h-0">
           {resolvedHeader}
           {listHeader}
-          <div className="flex-1 min-h-0 overflow-y-auto space-y-1 p-2">
-            {Array.from({ length: 5 }).map((_, i) => (
-              <div key={i} className="flex items-center gap-3 px-2 py-2.5">
-                <Skeleton className="h-7 w-7 shrink-0 rounded-full" />
-                <div className="flex-1 space-y-2">
-                  <Skeleton className="h-4 w-3/4" />
-                  <Skeleton className="h-3 w-1/2" />
+          <PageLoading>
+            <div className="flex-1 min-h-0 overflow-y-auto space-y-1 p-2">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <div key={i} className="flex items-center gap-3 px-2 py-2.5">
+                  <Skeleton className="h-7 w-7 shrink-0 rounded-full" />
+                  <div className="flex-1 space-y-2">
+                    <Skeleton className="h-4 w-3/4" />
+                    <Skeleton className="h-3 w-1/2" />
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          </PageLoading>
           {snoozePicker}
         </div>
       );
@@ -1381,17 +1384,19 @@ export function InboxPage({ destination, workspaceScope, headerSlot, renderHeade
           <div className="@container/inbox flex flex-col border-r h-full">
             {resolvedHeader}
             {listHeader}
-            <div className="flex-1 min-h-0 overflow-y-auto space-y-1 p-2">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} className="flex items-center gap-3 px-2 py-2.5">
-                  <Skeleton className="h-7 w-7 shrink-0 rounded-full" />
-                  <div className="flex-1 space-y-2">
-                    <Skeleton className="h-4 w-3/4" />
-                    <Skeleton className="h-3 w-1/2" />
+            <PageLoading>
+              <div className="flex-1 min-h-0 overflow-y-auto space-y-1 p-2">
+                {Array.from({ length: 5 }).map((_, i) => (
+                  <div key={i} className="flex items-center gap-3 px-2 py-2.5">
+                    <Skeleton className="h-7 w-7 shrink-0 rounded-full" />
+                    <div className="flex-1 space-y-2">
+                      <Skeleton className="h-4 w-3/4" />
+                      <Skeleton className="h-3 w-1/2" />
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            </PageLoading>
           </div>
         </ResizablePanel>
         <ResizableHandle />

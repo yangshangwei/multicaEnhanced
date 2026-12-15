@@ -22,6 +22,7 @@ import {
   ChatMessageList,
   ChatMessageSkeleton,
 } from "../../chat/components/chat-message-list";
+import { PageLoading } from "../../common/page-loading";
 import { useT } from "../../i18n";
 import { AppLink } from "../../navigation";
 import { ModelDropdown } from "../components/model-dropdown";
@@ -195,7 +196,7 @@ export function BuilderConversation({
       </header>
 
       {loading ? (
-        <ChatMessageSkeleton />
+        <PageLoading><ChatMessageSkeleton /></PageLoading>
       ) : messages.length > 0 || pending ? (
         <ChatMessageList
           messages={messages}

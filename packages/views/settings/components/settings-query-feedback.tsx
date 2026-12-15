@@ -3,7 +3,13 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import { ApiError } from "@multica/core/api/client";
 import { Button } from "@multica/ui/components/ui/button";
+import { PageLoading } from "../../common/page-loading";
 import { useT } from "../../i18n";
+import { isDesktopShell } from "../../platform/local-directory";
+
+export function SettingsRefreshIndicator({ label }: { label: string }) {
+  return <PageLoading compact label={label} className="settings-refresh pointer-events-none group-[.relative]/settings-tab:absolute group-[.relative]/settings-tab:end-0 group-[.relative]/settings-tab:top-1" />;
+}
 
 type SettingsQuerySnapshot = Pick<
   UseQueryResult<unknown>,
@@ -23,17 +29,27 @@ export function getSettingsQueryState(query: SettingsQuerySnapshot) {
   };
 }
 
+/** Give a page's initial read priority over its background refreshes. */
+export function getSettingsLoadingQuery(queries: readonly SettingsQuerySnapshot[]) {
+  const pending = queries.filter((query) => !getSettingsQueryState(query).failed);
+  return pending.find((query) => !getSettingsQueryState(query).hasData)
+    ?? pending.find((query) => query.isFetching);
+}
+
 /** Render as a stable sibling of content gated by getSettingsQueryState().hasData. */
 export function SettingsQueryFeedback({
   query,
   loadingMessage,
   errorMessage,
   refreshMessage,
+  hideDesktopLoading = false,
 }: {
   query: SettingsQuerySnapshot & Pick<UseQueryResult<unknown>, "refetch">;
   loadingMessage: string;
   errorMessage: string;
   refreshMessage: string;
+  /** Another request already displays the loading state for this section. */
+  hideDesktopLoading?: boolean;
 }) {
   const { t } = useT("settings");
   const { hasData, failed, accessDenied } = getSettingsQueryState(query);
@@ -62,7 +78,11 @@ export function SettingsQueryFeedback({
     );
   }
 
-  return hasData ? null : (
-    <p role="status" className="text-body text-muted-foreground">{loadingMessage}</p>
+  if (hideDesktopLoading && isDesktopShell()) return null;
+  if (hasData) return query.isFetching ? <SettingsRefreshIndicator label={loadingMessage} /> : null;
+  return (
+    <PageLoading label={loadingMessage}>
+      <p role="status" className="text-body text-muted-foreground">{loadingMessage}</p>
+    </PageLoading>
   );
 }

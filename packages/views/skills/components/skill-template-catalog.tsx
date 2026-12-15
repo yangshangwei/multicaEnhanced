@@ -10,6 +10,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
+import { PageLoading } from "../../common/page-loading";
 import { useT } from "../../i18n";
 import { useSkillCategoryLabels } from "../hooks/use-skill-category-labels";
 import { filterSkillMarketItems, getSkillMarketCategories } from "../lib/skill-market";
@@ -74,7 +75,9 @@ function SkillTemplateCatalogContent({ workspaceId, skills, skillsError, active 
       <Button variant="ghost" size="sm" onClick={() => void catalog.refetch()}>{t(($) => $.create.template.retry)}</Button>
     </div>
   ) : hasData && catalog.isFetching ? (
-    <p role="status" className="text-caption text-muted-foreground">{t(($) => $.create.template.refreshing)}</p>
+    <PageLoading compact label={t(($) => $.create.template.refreshing)}>
+      <p role="status" className="text-caption text-muted-foreground">{t(($) => $.create.template.refreshing)}</p>
+    </PageLoading>
   ) : null;
 
   function renderCard(item: (typeof items)[number]) {
@@ -110,7 +113,11 @@ function SkillTemplateCatalogContent({ workspaceId, skills, skillsError, active 
         </div>
         {status}
         {!hasData ? (
-          !catalog.isError && <CatalogSkeleton label={t(($) => $.create.template.loading)} />
+          !catalog.isError && (
+            <PageLoading label={t(($) => $.create.template.loading)}>
+              <CatalogSkeleton label={t(($) => $.create.template.loading)} />
+            </PageLoading>
+          )
         ) : items.length === 0 ? (
           <div className="space-y-3 py-8">
             <h3 className="text-title-sm font-medium">{t(($) => $.market.empty_title)}</h3>

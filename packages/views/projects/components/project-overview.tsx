@@ -1,4 +1,5 @@
 "use client";
+import { PageLoading } from "../../common/page-loading";
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { projectOverviewOptions, projectP1Keys } from "@multica/core/projects";
@@ -50,7 +51,7 @@ export function ProjectOverviewPanel({ project, updatesSupported, onRisk, onProt
     const timer = setInterval(check, 60_000); window.addEventListener("focus", check);
     return () => { clearInterval(timer); window.removeEventListener("focus", check); };
   }, [stats, project.workspace_id, project.id, qc]);
-  if (query.isPending) return <p role="status" className="p-6 text-caption text-muted-foreground">{t(($) => $.management.loading)}</p>;
+  if (query.isPending) return <PageLoading label={t(($) => $.management.loading)}><p role="status" className="p-6 text-caption text-muted-foreground">{t(($) => $.management.loading)}</p></PageLoading>;
   if (!query.data) return <div role="alert" className="p-6"><p>{t(($) => $.management.load_error)}</p><Button onClick={() => void query.refetch()}>{t(($) => $.management.retry)}</Button></div>;
   const overview = query.data; const statistics = overview.statistics;
   const healthLabels = { unavailable: t(($) => $.management.unavailable), empty: t(($) => $.management.empty), risk: t(($) => $.management.risk), attention: t(($) => $.management.attention), clear: t(($) => $.management.clear) };
@@ -96,7 +97,7 @@ export function ProjectOverviewPanel({ project, updatesSupported, onRisk, onProt
   }
   return <div className="flex-1 min-h-0 overflow-y-auto"><div className="mx-auto max-w-5xl space-y-8 px-6 pt-6 pb-28 md:px-8 md:pt-8">
     {query.error && <div role="alert" className="space-y-2 text-caption text-warning"><p>{t(($) => $.management.refresh_failed)}</p><Button size="sm" variant="outline" onClick={() => void query.refetch()}>{t(($) => $.management.retry)}</Button></div>}
-    <section className="space-y-4"><div className="flex items-center justify-between gap-4"><h2 className="text-title-sm font-medium">{t(($) => $.management.overview)}</h2><Button size="sm" variant="outline" onClick={() => void query.refetch()} disabled={query.isFetching}>{t(($) => $.management.refresh)}</Button></div>
+    <section className="space-y-4"><div className="flex items-center justify-between gap-4"><h2 className="text-title-sm font-medium">{t(($) => $.management.overview)}</h2><Button size="sm" variant="outline" onClick={() => void query.refetch()} disabled={query.isFetching}>{query.isFetching && <PageLoading compact label={t(($) => $.management.loading)} />}{t(($) => $.management.refresh)}</Button></div>
       <ProjectStatistics overview={overview} />
       <p className="text-caption text-muted-foreground">{t(($) => $.management.calculated, { time: new Date(statistics.calculated_at).toLocaleString(), date: statistics.reference_date })}</p>
     </section>

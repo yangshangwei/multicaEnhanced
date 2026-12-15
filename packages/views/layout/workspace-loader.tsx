@@ -2,6 +2,7 @@
 
 import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
 import { useT } from "../i18n";
+import { PageLoading } from "../common/page-loading";
 
 /**
  * Full-screen workspace loader. Renders IN PLACE OF the dashboard during:
@@ -16,6 +17,10 @@ import { useT } from "../i18n";
 export function WorkspaceLoader({ name }: { name?: string | null }) {
   const { t } = useT("layout");
   return (
+    <PageLoading
+      className="h-svh bg-background"
+      label={name ? `${t(($) => $.workspace_loader.loading_named_prefix)} ${name}…` : t(($) => $.workspace_loader.loading_workspace)}
+    >
     <div
       className="flex h-svh w-full items-center justify-center bg-background"
       aria-live="polite"
@@ -33,5 +38,6 @@ export function WorkspaceLoader({ name }: { name?: string | null }) {
         )}
       </div>
     </div>
+    </PageLoading>
   );
 }

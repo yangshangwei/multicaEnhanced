@@ -1,5 +1,6 @@
 "use client";
 
+import { PageLoading } from "../../common/page-loading";
 import { cloneElement, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   ArrowDown,
@@ -1029,9 +1030,11 @@ export function ViewRefreshIndicator({ active }: { active: boolean }) {
   return (
     <span className="flex w-4 shrink-0 items-center justify-center">
       {active && (
-        <span className="animate-in fade-in fill-mode-backwards [animation-delay:300ms]">
-          <Spinner className="size-3.5 text-muted-foreground" />
-        </span>
+        <PageLoading compact>
+          <span className="animate-in fade-in fill-mode-backwards [animation-delay:300ms]">
+            <Spinner className="size-3.5 text-muted-foreground" />
+          </span>
+        </PageLoading>
       )}
     </span>
   );

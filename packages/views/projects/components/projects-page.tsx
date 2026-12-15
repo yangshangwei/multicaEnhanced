@@ -1,5 +1,6 @@
 "use client";
 
+import { PageLoading } from "../../common/page-loading";
 import { useMemo, useRef, useState, type MouseEvent } from "react";
 import {
   ArrowDown,
@@ -968,13 +969,18 @@ export function ProjectsPage() {
           href: wsPaths.docsPage(DOCS_SLUGS.projects),
           label: t(($) => $.page.learn_more),
         }}
-        actions={showWelcome ? undefined : (
-          <CollectionPageHeaderAction
-            icon={Plus}
-            label={t(($) => $.page.new_project)}
-            onClick={openCreateProject}
-          />
-        )}
+        actions={
+          <>
+            {projectQuery.isRefetching && <PageLoading compact label={t(($) => $.management.loading)} />}
+            {!showWelcome && (
+              <CollectionPageHeaderAction
+                icon={Plus}
+                label={t(($) => $.page.new_project)}
+                onClick={openCreateProject}
+              />
+            )}
+          </>
+        }
       />
 
       {projectQuery.isError && !loadFailed && (
@@ -1275,7 +1281,9 @@ export function ProjectsPage() {
 
           {/* Body */}
           {isLoading ? (
-            <LoadingState isCompact={isCompact} />
+            <PageLoading label={t(($) => $.management.loading)}>
+              <LoadingState isCompact={isCompact} />
+            </PageLoading>
           ) : visible.length === 0 ? (
             <div className="flex flex-1 flex-col items-center justify-center py-24 text-muted-foreground">
               <Search className="mb-3 h-10 w-10 opacity-30" />

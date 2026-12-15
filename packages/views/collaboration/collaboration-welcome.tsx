@@ -5,6 +5,7 @@ import { Archive, AtSign, Bell, BookOpen, CheckCheck, ClipboardCheck, FileCheck2
 import { buttonVariants } from "@multica/ui/components/ui/button";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
+import { PageLoading } from "../common/page-loading";
 import styles from "../issues/components/issue-welcome.module.css";
 import exampleStyles from "../my-issues/components/my-issues-welcome.module.css";
 
@@ -21,11 +22,12 @@ const EXAMPLE_ICONS = {
 const STEPS = ["first", "second", "third"] as const;
 
 /** Presentation only: the owning page supplies the confirmed empty fact and action. */
-export function CollaborationWelcome({ view, emptyMessage, action, embedded = false }: {
+export function CollaborationWelcome({ view, emptyMessage, action, embedded = false, refreshing = false }: {
   view: "current" | "participating" | "notifications";
   emptyMessage: string;
   action: ReactNode;
   embedded?: boolean;
+  refreshing?: boolean;
 }) {
   const { t } = useT("collaboration");
   const headingId = useId();
@@ -36,7 +38,10 @@ export function CollaborationWelcome({ view, emptyMessage, action, embedded = fa
         <h2 id={headingId} className="text-balance text-display-sm font-semibold tracking-tight @md:text-display">
           {t(($) => $.welcome[view].title)}
         </h2>
-        <p className="mt-4 text-body font-medium">{emptyMessage}</p>
+        <p className="mt-4 flex items-center gap-2 text-body font-medium">
+          {emptyMessage}
+          {refreshing && <PageLoading compact />}
+        </p>
         <p className="mt-2 max-w-[48ch] text-pretty text-body-lg leading-7 text-muted-foreground">
           {t(($) => $.welcome[view].description)}
         </p>

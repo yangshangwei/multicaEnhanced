@@ -655,6 +655,27 @@ describe("DingTalkTab", () => {
     ).toBeNull();
   });
 
+  it("shows one desktop loader for the shared groups request across multiple bots", async () => {
+    vi.stubGlobal("desktopAPI", { pickDirectory: vi.fn() });
+    try {
+      installationsRef.current = {
+        installations: [
+          { id: "i1", agent_id: "agent-7", status: "active" },
+          { id: "i2", agent_id: "agent-8", status: "active" },
+        ],
+        configured: true,
+        install_supported: true,
+      };
+      groupsRef.current.isLoading = true;
+      groupsRef.current.data = undefined as never;
+      const { container } = renderUI(<DingTalkTab />);
+      await waitFor(() => expect(container.querySelectorAll('[data-slot="page-loading"]')).toHaveLength(1));
+      expect(screen.getAllByTestId("dingtalk-installation-row")).toHaveLength(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps loading and retryable error states visible before capability data arrives", async () => {
     installationsRef.current = {
       installations: [{ id: "i1", agent_id: "agent-7", status: "active" }],

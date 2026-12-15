@@ -1,5 +1,6 @@
 "use client";
 
+import { PageLoading } from "../common/page-loading";
 import { PageGuideEntry, PageGuideHost, usePageGuideController } from "../help/page-guide-entry";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useDefaultLayout } from "react-resizable-panels";
@@ -288,26 +289,36 @@ export function ChatPage() {
     />
   </>;
 
+  const refreshingSessions = c.sessionsHaveData && c.sessionsFetching;
+  const refreshingMessages = c.messagesHaveData && c.messagesFetching && !c.isFetchingOlderMessages;
   const listHeader = (
     <PageHeader>
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <h1 className="truncate text-body font-semibold">{t(($) => $.page.title)}</h1>
+        {(refreshingSessions || refreshingMessages) && <PageLoading compact />}
         <PageGuideEntry context={{ id: "chat" }} controller={pageGuide} />
       </div>
       {newChatButton}
     </PageHeader>
   );
 
+  const sessionFeedback = (
+    <ChatQueryFeedback
+      kind="sessions"
+      loading={c.sessionsLoading}
+      failed={c.sessionsError}
+      hasData={c.sessionsHaveData}
+      retrying={c.sessionsFetching}
+      onRetry={() => void c.refetchSessions()}
+    />
+  );
   const listBody = (
     <div className="px-2 py-1">
-      <ChatQueryFeedback
-        kind="sessions"
-        loading={c.sessionsLoading}
-        failed={c.sessionsError}
-        hasData={c.sessionsHaveData}
-        retrying={c.sessionsFetching}
-        onRetry={() => void c.refetchSessions()}
-      />
+      {c.sessionsLoading && !c.sessionsError ? (
+        <PageLoading className="min-h-64" label={t(($) => $.recovery.loading_sessions)}>
+          {sessionFeedback}
+        </PageLoading>
+      ) : sessionFeedback}
       {(c.sessions.length > 0 || (!c.sessionsLoading && !c.sessionsError)) && <ChatThreadList
         sessions={c.sessions}
         agents={c.agents}
@@ -346,7 +357,9 @@ export function ChatPage() {
         onRetry={() => void c.refetchMessages()}
       />
       {c.showSkeleton ? (
-        <ChatMessageSkeleton />
+        <PageLoading>
+          <ChatMessageSkeleton />
+        </PageLoading>
       ) : c.hasMessages ? (
         <ChatMessageList
           key={c.activeSessionId}

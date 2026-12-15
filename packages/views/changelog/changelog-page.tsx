@@ -1,5 +1,6 @@
 "use client";
 
+import { PageLoading } from "../common/page-loading";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CircleAlert, FileText, RefreshCw, ServerOff } from "lucide-react";
@@ -106,18 +107,24 @@ export function ChangelogPage({ desktopVersion }: { desktopVersion?: string | nu
           <h1 className="truncate text-body font-medium">{t(($) => $.title)}</h1>
         </div>
         <Button variant="ghost" size="sm" disabled={query.isFetching} onClick={() => void query.refetch()}>
-          <RefreshCw aria-hidden="true" className={cn("size-3.5", query.isFetching && "motion-safe:animate-spin")} />
+          {query.isRefetching ? (
+            <PageLoading compact label={t(($) => $.refreshing)}>
+              <RefreshCw aria-hidden="true" className="size-3.5 motion-safe:animate-spin" />
+            </PageLoading>
+          ) : <RefreshCw aria-hidden="true" className="size-3.5" />}
           {query.isFetching ? t(($) => $.refreshing) : t(($) => $.refresh)}
         </Button>
       </PageHeader>
 
       {!feed && query.isPending ? (
-        <div role="status" aria-label={t(($) => $.loading)} className={cn("mx-auto w-full max-w-4xl space-y-5 py-10", PAGE_GUTTER)}>
-          <Skeleton className="h-7 w-2/3" />
-          <Skeleton className="h-12 w-full" />
-          <Skeleton className="h-5 w-1/3" />
-          <Skeleton className="h-48 w-full" />
-        </div>
+        <PageLoading label={t(($) => $.loading)}>
+          <div role="status" aria-label={t(($) => $.loading)} className={cn("mx-auto w-full max-w-4xl space-y-5 py-10", PAGE_GUTTER)}>
+            <Skeleton className="h-7 w-2/3" />
+            <Skeleton className="h-12 w-full" />
+            <Skeleton className="h-5 w-1/3" />
+            <Skeleton className="h-48 w-full" />
+          </div>
+        </PageLoading>
       ) : !feed ? (
         <CollectionPageState
           icon={unavailable ? ServerOff : CircleAlert}

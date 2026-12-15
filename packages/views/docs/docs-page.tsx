@@ -14,6 +14,7 @@
  * distinguished on the error's status rather than lumped together.
  */
 
+import { PageLoading } from "../common/page-loading";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { BookOpen, CircleAlert, FileQuestion, Search, ServerOff } from "lucide-react";
@@ -153,6 +154,7 @@ export function DocsPage({ slug }: { slug?: string }) {
           <h1 className="truncate text-body font-medium">
             {title || t(($) => $.title)}
           </h1>
+          {(manifest.isRefetching || page.isRefetching) && <PageLoading compact />}
         </div>
         {searchAvailable ? (
           <Button
@@ -395,12 +397,14 @@ function DocsIndex({
 
 function DocsBodySkeleton() {
   return (
-    <div className="space-y-3 py-6">
-      <Skeleton className="h-7 w-1/2" />
-      <Skeleton className="h-4 w-full" />
-      <Skeleton className="h-4 w-11/12" />
-      <Skeleton className="h-4 w-4/5" />
-      <Skeleton className="mt-6 h-40 w-full" />
-    </div>
+    <PageLoading className="min-h-64">
+      <div className="space-y-3 py-6">
+        <Skeleton className="h-7 w-1/2" />
+        <Skeleton className="h-4 w-full" />
+        <Skeleton className="h-4 w-11/12" />
+        <Skeleton className="h-4 w-4/5" />
+        <Skeleton className="mt-6 h-40 w-full" />
+      </div>
+    </PageLoading>
   );
 }

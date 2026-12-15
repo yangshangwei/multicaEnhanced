@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { Squad, SquadTemplate } from "@multica/core/types";
 import type { SupportedLocale } from "@multica/core/i18n";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
@@ -9,6 +9,7 @@ import { BuiltinSquadCatalog } from "./builtin-squad-catalog";
 const mocks = vi.hoisted(() => ({
   templates: [] as SquadTemplate[],
   pending: false,
+  refreshing: false,
   failed: false,
   retry: vi.fn(),
   templateQueryEnabled: true,
@@ -20,6 +21,7 @@ vi.mock("../../agents/create/use-role-templates", () => ({
     return {
       data: mocks.templates,
       isPending: mocks.pending,
+      isRefetching: mocks.refreshing,
       isError: mocks.failed,
       refetch: mocks.retry,
     };
@@ -79,11 +81,37 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.templates = [TEMPLATE];
   mocks.pending = false;
+  mocks.refreshing = false;
   mocks.failed = false;
   mocks.templateQueryEnabled = true;
 });
+afterEach(() => vi.unstubAllGlobals());
 
 describe("BuiltinSquadCatalog", () => {
+  it("shares one desktop refresh indicator across templates and saved squads", async () => {
+    vi.stubGlobal("desktopAPI", { pickDirectory: vi.fn() });
+    const { container, rerender, navigation } = renderCatalog();
+    const card = screen.getByRole("listitem", { name: TEMPLATE.title });
+    const update = (refreshing: boolean, active = true) => rerender(
+      <NavigationProvider value={navigation}><BuiltinSquadCatalog squads={[]} active={active} refreshing={refreshing} /></NavigationProvider>,
+    );
+    mocks.refreshing = true;
+    update(false);
+    await waitFor(() => expect(container.querySelectorAll('[data-slot="page-loading"]')).toHaveLength(1));
+    expect(container.querySelector('[data-compact="true"]')).toBeInTheDocument();
+    update(true);
+    expect(container.querySelectorAll('[data-slot="page-loading"]')).toHaveLength(1);
+    mocks.refreshing = false;
+    update(true);
+    expect(container.querySelectorAll('[data-slot="page-loading"]')).toHaveLength(1);
+    expect(screen.getByRole("listitem", { name: TEMPLATE.title })).toBe(card);
+    update(true, false);
+    expect(container.querySelector('[data-slot="page-loading"]')).not.toBeInTheDocument();
+    update(false);
+    expect(container.querySelector('[data-slot="page-loading"]')).not.toBeInTheDocument();
+    expect(screen.getByRole("listitem", { name: TEMPLATE.title })).toBe(card);
+  });
+
   it("shows templates immediately with use-case copy and the full role roster", () => {
     renderCatalog();
     const catalog = screen.getByRole("region", { name: "Squad templates" });
