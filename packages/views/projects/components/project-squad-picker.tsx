@@ -17,11 +17,21 @@ import { useT } from "../../i18n";
 export function useProjectSquadOptions(localDaemonId?: string | null, localDaemonIds?: readonly string[]) {
   const wsId = useWorkspaceId();
   const { userId, role, isLoading: memberLoading } = useCurrentMember(wsId);
-  const { data: members = [] } = useQuery(memberListOptions(wsId));
-  const { data: agents = [], isLoading: agentsLoading } = useQuery(agentListOptions(wsId));
-  const { data: squads = [] } = useQuery(squadListOptions(wsId));
-  const { data: runtimes = [], isLoading: runtimesLoading, isError: runtimesError } = useQuery(runtimeListOptions(wsId));
-  const { data: templates = [], isLoading: templatesLoading, isError: templatesError } = useSquadTemplates();
+  const memberQuery = useQuery(memberListOptions(wsId));
+  const agentQuery = useQuery(agentListOptions(wsId));
+  const squadQuery = useQuery(squadListOptions(wsId));
+  const runtimeQuery = useQuery(runtimeListOptions(wsId));
+  const templateQuery = useSquadTemplates();
+  const members = memberQuery.data ?? [];
+  const agents = agentQuery.data ?? [];
+  const squads = squadQuery.data ?? [];
+  const runtimes = useMemo(() => runtimeQuery.data ?? [], [runtimeQuery.data]);
+  const templates = templateQuery.data ?? [];
+  const selectionQueries = [memberQuery, agentQuery, squadQuery, runtimeQuery, templateQuery];
+  const selectionPending = selectionQueries.some((query) => query.isPending || query.fetchStatus === "paused");
+  const selectionError = selectionQueries.some((query) => query.isError);
+  const selectionUnknown = selectionQueries.some((query) => query.data === undefined);
+  const selectionReady = !selectionPending && !selectionError && !selectionUnknown;
 
   const eligibleRuntimes = useMemo(() => eligibleProjectRuntimes(runtimes, {
     workspaceId: wsId, userId, daemonId: localDaemonId, daemonIds: localDaemonIds,
@@ -39,7 +49,10 @@ export function useProjectSquadOptions(localDaemonId?: string | null, localDaemo
       canAssignAgentToIssue(leader, { userId, role }).allowed;
   });
   return { userId, members, agents, runtimes, templates, eligibleRuntimes, suggestedRuntime,
-    availableSquads, runtimesLoading, runtimesError, agentsLoading, memberLoading, templatesLoading, templatesError };
+    availableSquads, runtimesLoading: runtimeQuery.isLoading, runtimesError: runtimeQuery.isError,
+    agentsLoading: agentQuery.isPending,
+    memberLoading, templatesLoading: templateQuery.isPending, templatesError: templateQuery.isError,
+    selectionError, selectionReady };
 }
 
 export function ProjectSquadPicker({ value, onChange, localDaemonId, localDaemonIds, disabled = false }: {

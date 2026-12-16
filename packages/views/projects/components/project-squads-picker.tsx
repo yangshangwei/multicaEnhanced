@@ -15,20 +15,25 @@ import { useProjectSquadOptions } from "./project-squad-picker";
 const choiceKey = (choice: ConfigureProjectSquadRequest) =>
   choice.template_key ? `template:${choice.template_key}` : `squad:${choice.squad_id}`;
 
-export function ProjectSquadsPicker({ value, onChange, localDaemonId, localDaemonIds, disabled = false }: {
+export function ProjectSquadsPicker({ value, onChange, localDaemonId, localDaemonIds, disabled = false, selectAllByDefault = false, onDefaultSelectionReady }: {
   value: ConfigureProjectSquadRequest[];
   onChange: (value: ConfigureProjectSquadRequest[]) => void;
   localDaemonId?: string | null;
   localDaemonIds?: readonly string[];
   disabled?: boolean;
+  selectAllByDefault?: boolean;
+  onDefaultSelectionReady?: () => void;
 }) {
   const { t } = useT("projects");
   const helpId = useId();
   const [open, setOpen] = useState(false);
   const requireManualRuntime = useRef(new Set<string>());
   const deferRuntime = useRef(false);
+  const defaultSelectionHandled = useRef(!selectAllByDefault);
+  const userInteracted = useRef(false);
   const { userId, members, templates, eligibleRuntimes, suggestedRuntime, availableSquads,
-    agents, runtimes, runtimesLoading, runtimesError, agentsLoading, memberLoading, templatesLoading, templatesError,
+    agents, runtimes, runtimesLoading, runtimesError, agentsLoading,
+    memberLoading, templatesLoading, templatesError, selectionReady, selectionError,
   } = useProjectSquadOptions(localDaemonId, localDaemonIds);
 
   useEffect(() => {
@@ -84,11 +89,47 @@ export function ProjectSquadsPicker({ value, onChange, localDaemonId, localDaemo
   const unavailable = !templatesLoading && !templatesError && !agentsLoading && value.some(
     (choice) => !options.some((option) => option.key === choiceKey(choice)),
   );
-  const remove = (key: string) => onChange(value.filter((choice) => choiceKey(choice) !== key));
   const add = (choice: ConfigureProjectSquadRequest) => {
     requireManualRuntime.current.delete(choiceKey(choice));
     return choice.template_key && runtimeId ? { ...choice, runtime_id: runtimeId } : choice;
   };
+  const changeChoicesManually = (next: ConfigureProjectSquadRequest[]) => {
+    userInteracted.current = true;
+    onChange(next);
+    if (next.length === 0) {
+      defaultSelectionHandled.current = true;
+      onDefaultSelectionReady?.();
+    }
+  };
+
+  useEffect(() => {
+    if (defaultSelectionHandled.current || !selectAllByDefault) return;
+    if (userInteracted.current) {
+      if (value.length === 0 || selectionReady) {
+        defaultSelectionHandled.current = true;
+        onDefaultSelectionReady?.();
+      }
+      return;
+    }
+    if (!selectionReady) return;
+
+    defaultSelectionHandled.current = true;
+    // The fresh-project seed is the old single default; keep it only if the
+    // current successful catalog still offers it.
+    const selectableKeys = new Set(selectableOptions.map((option) => option.key));
+    const retainedChoices = value.filter((choice) => selectableKeys.has(choiceKey(choice)));
+    const selectedKeys = new Set(retainedChoices.map(choiceKey));
+    const additions = selectableOptions
+      .filter((option) => !selectedKeys.has(option.key))
+      .map((option) => option.choice.template_key && runtimeId
+        ? { ...option.choice, runtime_id: runtimeId }
+        : option.choice);
+    if (retainedChoices.length !== value.length || additions.length > 0) onChange([...retainedChoices, ...additions]);
+    onDefaultSelectionReady?.();
+  }, [selectAllByDefault, value, selectableOptions, onChange, selectionReady, runtimeId, onDefaultSelectionReady]);
+
+  const defaultSelectionBlocked = selectAllByDefault && !defaultSelectionHandled.current && !selectionReady;
+  const selectionDisabled = disabled || defaultSelectionBlocked;
 
   return (
     <div className="min-w-0 space-y-3 rounded-xl bg-muted/40 p-4" role="group" aria-label={t(($) => $.execution_squad.label_plural)}>
@@ -120,11 +161,11 @@ export function ProjectSquadsPicker({ value, onChange, localDaemonId, localDaemo
           <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
             <span className="text-caption text-muted-foreground">{t(($) => $.execution_squad.selected_count, { count: value.length })}</span>
             <div className="flex gap-1">
-              <Button type="button" size="sm" variant="ghost" disabled={disabled || selectableOptions.length === 0 || selectableOptions.every((option) => selectedKeys.has(option.key))}
-                onClick={() => onChange([...value, ...selectableOptions.filter((option) => !selectedKeys.has(option.key)).map((option) => add(option.choice))])}>
+              <Button type="button" size="sm" variant="ghost" disabled={selectionDisabled || selectableOptions.length === 0 || selectableOptions.every((option) => selectedKeys.has(option.key))}
+                onClick={() => changeChoicesManually([...value, ...selectableOptions.filter((option) => !selectedKeys.has(option.key)).map((option) => add(option.choice))])}>
                 {t(($) => $.execution_squad.select_all)}
               </Button>
-              <Button type="button" size="sm" variant="ghost" disabled={disabled || value.length === 0} onClick={() => onChange([])}>
+              <Button type="button" size="sm" variant="ghost" disabled={disabled || value.length === 0} onClick={() => changeChoicesManually([])}>
                 {t(($) => $.execution_squad.clear)}
               </Button>
             </div>
@@ -141,8 +182,8 @@ export function ProjectSquadsPicker({ value, onChange, localDaemonId, localDaemo
                   selectedKeys.has(option.key) && "bg-accent/40",
                   option.unavailable && "cursor-not-allowed",
                 )}>
-                  <Checkbox checked={selectedKeys.has(option.key)} disabled={disabled || (option.unavailable && !selectedKeys.has(option.key))} className="mt-0.5"
-                    onCheckedChange={(checked) => checked ? onChange([...value, add(option.choice)]) : remove(option.key)} />
+                  <Checkbox checked={selectedKeys.has(option.key)} disabled={selectionDisabled || (option.unavailable && !selectedKeys.has(option.key))} className="mt-0.5"
+                    onCheckedChange={(checked) => checked ? changeChoicesManually([...value, add(option.choice)]) : changeChoicesManually(value.filter((choice) => choiceKey(choice) !== option.key))} />
                   <span className="min-w-0 flex-1">
                     <span className={cn("block break-words text-body", selectedKeys.has(option.key) && "font-medium")}>{option.title}</span>
                     {option.description && <span className="mt-0.5 block text-caption leading-relaxed text-muted-foreground">{option.description}</span>}
@@ -161,7 +202,7 @@ export function ProjectSquadsPicker({ value, onChange, localDaemonId, localDaemo
         {value.map((choice, index) => <span key={choiceKey(choice)} className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-caption">
           <span className="truncate">{titleFor(choice)}</span>
           {index === 0 && <span className="shrink-0 text-muted-foreground">{t(($) => $.execution_squad.default_badge)}</span>}
-          <button type="button" disabled={disabled} onClick={() => remove(choiceKey(choice))}
+          <button type="button" disabled={disabled} onClick={() => changeChoicesManually(value.filter((item) => choiceKey(item) !== choiceKey(choice)))}
             aria-label={t(($) => $.execution_squad.remove, { name: titleFor(choice) })}
             className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50">
             <X className="size-3" aria-hidden="true" />
@@ -169,6 +210,7 @@ export function ProjectSquadsPicker({ value, onChange, localDaemonId, localDaemo
         </span>)}
       </div>}
       {value.length === 0 && <p className="text-caption leading-relaxed text-muted-foreground">{t(($) => $.execution_squad.skip_hint)}</p>}
+      {defaultSelectionBlocked && selectionError && <p role="status" className="text-caption text-warning">{t(($) => $.execution_squad.selection_unavailable)}</p>}
       {templatesError && <p role="status" className="text-caption text-warning">{t(($) => $.execution_squad.catalog_failed)}</p>}
       {unavailable && <p role="status" className="text-caption text-warning">{t(($) => $.execution_squad.unavailable_hint)}</p>}
       {value.some((choice) => choice.squad_id && wrongMachine(choice.squad_id)) && <p role="status" className="text-caption text-warning">{t(($) => $.execution_squad.wrong_machine_hint)}</p>}

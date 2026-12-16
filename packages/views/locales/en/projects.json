@@ -237,6 +237,7 @@
     "existing": "Existing squads",
     "unavailable_choice": "Unavailable selection",
     "unavailable_hint": "This squad or template is unavailable to you. Choose another.",
+    "selection_unavailable": "Could not verify the squad directory. Clear the default selection to create a project without a squad.",
     "catalog_failed": "Could not load squad templates. Try again when the connection is restored.",
     "existing_runtime": "Uses the squad’s current runtime: {{runtime}}.",
     "existing_runtime_hint": "Uses the squad’s current runtime. Its availability will be checked on the project.",

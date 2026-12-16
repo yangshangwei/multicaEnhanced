@@ -11,6 +11,13 @@ const mocks = vi.hoisted(() => ({
   runtimes: [] as AgentRuntime[],
   templates: [] as SquadTemplate[],
   runtimeError: false,
+  agentsError: false,
+  squadsError: false,
+  templatesError: false,
+  agentsLoading: false,
+  squadsLoading: false,
+  runtimesLoading: false,
+  templatesLoading: false,
   role: "admin" as "admin" | "member",
   push: vi.fn(),
 }));
@@ -21,8 +28,16 @@ vi.mock("@tanstack/react-query", async () => ({
     data: queryKey.includes("agents") ? mocks.agents
       : queryKey.includes("squads") ? mocks.squads
         : queryKey.includes("runtimes") ? mocks.runtimes : [],
-    isLoading: false,
-    isError: queryKey.includes("runtimes") && mocks.runtimeError,
+    isLoading: queryKey.includes("agents") ? mocks.agentsLoading
+      : queryKey.includes("squads") ? mocks.squadsLoading
+        : queryKey.includes("runtimes") ? mocks.runtimesLoading : false,
+    isPending: queryKey.includes("agents") ? mocks.agentsLoading
+      : queryKey.includes("squads") ? mocks.squadsLoading
+        : queryKey.includes("runtimes") ? mocks.runtimesLoading : false,
+    fetchStatus: "fetching",
+    isError: queryKey.includes("agents") ? mocks.agentsError
+      : queryKey.includes("squads") ? mocks.squadsError
+        : queryKey.includes("runtimes") && mocks.runtimeError,
   }),
 }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
@@ -33,7 +48,8 @@ vi.mock("@multica/core/permissions", async () => ({
 vi.mock("@multica/core/paths", () => ({ useWorkspacePaths: () => ({ runtimes: () => "/ws/runtimes" }) }));
 vi.mock("../../navigation", () => ({ useNavigation: () => ({ push: mocks.push }) }));
 vi.mock("../../agents/create/use-role-templates", () => ({
-  useSquadTemplates: () => ({ data: mocks.templates, isLoading: false, isError: false }),
+  useSquadTemplates: () => ({ data: mocks.templates, isLoading: mocks.templatesLoading,
+    isPending: mocks.templatesLoading, isError: mocks.templatesError, fetchStatus: "fetching" }),
 }));
 // Machine grouping and keyboard behavior belong to runtime-picker.test.tsx.
 // Keep this suite focused on the project-specific eligibility and choice wiring.
@@ -75,11 +91,18 @@ function Harness({ initial = { template_key: "feature-delivery" }, localDaemonId
   </>;
 }
 
-function MultiHarness({ initial = [{ template_key: "feature-delivery" }], localDaemonId }: { initial?: ConfigureProjectSquadRequest[]; localDaemonId?: string }) {
+function MultiHarness({ initial = [{ template_key: "feature-delivery" }], localDaemonId, selectAllByDefault = false }: {
+  initial?: ConfigureProjectSquadRequest[];
+  localDaemonId?: string;
+  selectAllByDefault?: boolean;
+}) {
   const [value, setValue] = useState(initial);
+  const [defaultSelectionReady, setDefaultSelectionReady] = useState(!selectAllByDefault);
   return <>
-    <ProjectSquadsPicker value={value} onChange={setValue} localDaemonId={localDaemonId} />
+    <ProjectSquadsPicker value={value} onChange={setValue} localDaemonId={localDaemonId}
+      selectAllByDefault={selectAllByDefault} onDefaultSelectionReady={() => setDefaultSelectionReady(true)} />
     <output aria-label="Saved choices">{JSON.stringify(value)}</output>
+    <output aria-label="Default selection ready">{String(defaultSelectionReady)}</output>
   </>;
 }
 
@@ -90,6 +113,13 @@ beforeEach(() => {
   mocks.squads = [SQUAD];
   mocks.templates = [TEMPLATE, { ...TEMPLATE, key: "bug-triage", title: "Bug triage" }];
   mocks.runtimeError = false;
+  mocks.agentsError = false;
+  mocks.squadsError = false;
+  mocks.templatesError = false;
+  mocks.agentsLoading = false;
+  mocks.squadsLoading = false;
+  mocks.runtimesLoading = false;
+  mocks.templatesLoading = false;
   mocks.role = "admin";
 });
 
@@ -171,6 +201,107 @@ describe("ProjectSquadPicker", () => {
 });
 
 describe("ProjectSquadsPicker", () => {
+  it("waits for squad directories before completing its default selection", async () => {
+    mocks.agentsLoading = true;
+    mocks.squadsLoading = true;
+    mocks.runtimesLoading = true;
+    mocks.templatesLoading = true;
+    const { rerender } = renderWithI18n(<MultiHarness selectAllByDefault />);
+
+    expect(screen.getByLabelText("Default selection ready")).toHaveTextContent("false");
+    expect(JSON.parse(screen.getByLabelText("Saved choices").textContent!)).toEqual([
+      { template_key: "feature-delivery" },
+    ]);
+
+    mocks.agentsLoading = false;
+    mocks.squadsLoading = false;
+    mocks.runtimesLoading = false;
+    mocks.templatesLoading = false;
+    rerender(<MultiHarness selectAllByDefault />);
+
+    await waitFor(() => expect(JSON.parse(screen.getByLabelText("Saved choices").textContent!)).toEqual([
+      { template_key: "feature-delivery", runtime_id: "runtime-1" },
+      { template_key: "bug-triage", runtime_id: "runtime-1" },
+      { squad_id: "squad-1" },
+    ]));
+    expect(screen.getByLabelText("Default selection ready")).toHaveTextContent("true");
+  });
+
+  it("keeps a manual clear made while the squad directory is loading", async () => {
+    const user = userEvent.setup();
+    mocks.agentsLoading = true;
+    mocks.squadsLoading = true;
+    mocks.runtimesLoading = true;
+    mocks.templatesLoading = true;
+    const { rerender } = renderWithI18n(<MultiHarness selectAllByDefault />);
+
+    await user.click(screen.getByRole("button", { name: "Choose execution squads" }));
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.getByLabelText("Saved choices")).toHaveTextContent("[]");
+
+    mocks.agentsLoading = false;
+    mocks.squadsLoading = false;
+    mocks.runtimesLoading = false;
+    mocks.templatesLoading = false;
+    rerender(<MultiHarness selectAllByDefault />);
+
+    expect(screen.getByLabelText("Default selection ready")).toHaveTextContent("true");
+    expect(screen.getByLabelText("Saved choices")).toHaveTextContent("[]");
+  });
+
+  it("does not finish the default selection when a required directory fails", async () => {
+    mocks.squadsError = true;
+    const user = userEvent.setup();
+    renderWithI18n(<MultiHarness selectAllByDefault />);
+
+    expect(screen.getByLabelText("Default selection ready")).toHaveTextContent("false");
+    expect(screen.getByText(/Could not verify the squad directory/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Choose execution squads" }));
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.getByLabelText("Default selection ready")).toHaveTextContent("true");
+    expect(screen.getByLabelText("Saved choices")).toHaveTextContent("[]");
+    expect(screen.queryByText(/Could not verify the squad directory/)).not.toBeInTheDocument();
+  });
+
+  it("selects all available squads by default for a fresh project", async () => {
+    renderWithI18n(<MultiHarness selectAllByDefault />);
+
+    await waitFor(() => expect(JSON.parse(screen.getByLabelText("Saved choices").textContent!)).toEqual([
+      { template_key: "feature-delivery", runtime_id: "runtime-1" },
+      { template_key: "bug-triage", runtime_id: "runtime-1" },
+      { squad_id: "squad-1" },
+    ]));
+  });
+
+  it("drops the old default when it is missing from a successfully loaded catalog", async () => {
+    mocks.templates = [{ ...TEMPLATE, key: "bug-triage", title: "Bug triage" }];
+    renderWithI18n(<MultiHarness selectAllByDefault />);
+
+    await waitFor(() => expect(JSON.parse(screen.getByLabelText("Saved choices").textContent!)).toEqual([
+      { template_key: "bug-triage", runtime_id: "runtime-1" },
+      { squad_id: "squad-1" },
+    ]));
+  });
+
+  it("keeps an explicit clear after a defaulted selection is shown", async () => {
+    const user = userEvent.setup();
+    renderWithI18n(<MultiHarness selectAllByDefault />);
+    await waitFor(() => expect(JSON.parse(screen.getByLabelText("Saved choices").textContent!)).toHaveLength(3));
+
+    await user.click(screen.getByRole("button", { name: "Choose execution squads" }));
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+
+    expect(screen.getByLabelText("Saved choices")).toHaveTextContent("[]");
+  });
+
+  it("defaults only squads usable with the selected local directory", async () => {
+    renderWithI18n(<MultiHarness localDaemonId="other-machine" selectAllByDefault />);
+
+    await waitFor(() => expect(JSON.parse(screen.getByLabelText("Saved choices").textContent!)).toHaveLength(2));
+    expect(screen.getByLabelText("Saved choices")).not.toHaveTextContent("squad-1");
+  });
+
   it("can defer an automatically suggested runtime without losing squads", async () => {
     const user = userEvent.setup();
     renderWithI18n(<MultiHarness />);

@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   setDraft: vi.fn(),
   clearDraft: vi.fn(),
   draft: {} as Record<string, unknown>,
+  holdSquadSelection: false,
   workspaceId: "workspace-1",
   // Neutral by default; a test swaps in a branded provider to check the copy.
   repoProvider: {
@@ -37,7 +38,7 @@ vi.mock("@multica/core/vcs", () => ({
 }));
 
 vi.mock("@tanstack/react-query", () => ({
-  useQuery: () => ({ data: [] }),
+  useQuery: () => ({ data: [], isPending: false, isError: false, fetchStatus: "idle" }),
   // The modal now reads the runtime list to gate worktree mode, and
   // runtimeListOptions builds its descriptor with queryOptions.
   queryOptions: (options: unknown) => options,
@@ -100,23 +101,42 @@ vi.mock("../editor", () => {
     TitleEditor: ({
       placeholder,
       onChange,
+      onSubmit,
     }: {
       placeholder?: string;
       onChange?: (value: string) => void;
-    }) => <input placeholder={placeholder} onChange={(e) => onChange?.(e.target.value)} />,
+      onSubmit?: () => void;
+    }) => <>
+      <input placeholder={placeholder} onChange={(e) => onChange?.(e.target.value)} />
+      <button type="button" aria-label="Submit from title editor" onClick={onSubmit}>Submit title</button>
+    </>,
   };
 });
 
 // The picker owns eligibility and runtime selection coverage. These assertions
 // pin the modal's prefill, draft, and create-request wiring at its boundary.
 vi.mock("../projects/components/project-squads-picker", () => ({
-  ProjectSquadsPicker: ({ value, onChange }: {
+  ProjectSquadsPicker: ({ value, onChange, selectAllByDefault, onDefaultSelectionReady }: {
     value: Record<string, unknown>[];
     onChange: (value: Record<string, unknown>[]) => void;
-  }) => <div>
-    <output aria-label="Execution squad">{JSON.stringify(value)}</output>
-    <button onClick={() => onChange([])}>Choose no squad</button>
-  </div>,
+    selectAllByDefault: boolean;
+    onDefaultSelectionReady?: () => void;
+  }) => {
+    const readySignaled = React.useRef(false);
+    React.useEffect(() => {
+      if (!readySignaled.current && selectAllByDefault && !mocks.holdSquadSelection) {
+        readySignaled.current = true;
+        onDefaultSelectionReady?.();
+      }
+    }, [selectAllByDefault, onDefaultSelectionReady]);
+
+    return <div>
+      <output aria-label="Execution squad">{JSON.stringify(value)}</output>
+      <output aria-label="Select all squads by default">{String(selectAllByDefault)}</output>
+      <button onClick={() => onChange([])}>Choose no squad</button>
+      {selectAllByDefault && mocks.holdSquadSelection && <button onClick={onDefaultSelectionReady}>Finish squad selection</button>}
+    </div>;
+  },
 }));
 
 vi.mock("../issues/components/priority-icon", () => ({
@@ -220,12 +240,58 @@ beforeEach(() => {
     sshExample: "git@git.example.com:group/repo.git",
   };
   mocks.draft = { title: "", description: "", status: "planned", priority: "medium" };
+  mocks.holdSquadSelection = false;
   mocks.workspaceId = "workspace-1";
   mocks.setDraft.mockImplementation((partial) => { mocks.draft = { ...mocks.draft, ...partial }; });
   mocks.createProject.mockResolvedValue({ id: "project-1", execution_squad: { state: "needs_runtime", template_key: "feature-delivery" } });
 });
 
 describe("CreateProjectModal", () => {
+  it("selects all execution squads by default only for a fresh project", () => {
+    renderWithI18n(<CreateProjectModal onClose={vi.fn()} />);
+
+    expect(screen.getByLabelText("Select all squads by default")).toHaveTextContent("true");
+  });
+
+  it("waits for default squad selection before allowing project creation", async () => {
+    const user = userEvent.setup();
+    mocks.holdSquadSelection = true;
+    renderWithI18n(<CreateProjectModal onClose={vi.fn()} />);
+    await user.type(screen.getByPlaceholderText("Project title"), "Release");
+
+    const createButton = screen.getByRole("button", { name: "Create Project" });
+    expect(createButton).toBeDisabled();
+    expect(mocks.createProject).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Submit from title editor" }));
+    expect(mocks.createProject).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Finish squad selection" }));
+    expect(createButton).toBeEnabled();
+  });
+
+  it("preserves a saved execution-squad list instead of applying fresh-project defaults", () => {
+    mocks.draft.executionSquads = [{ template_key: "bug-triage" }, { squad_id: "squad-1" }];
+    renderWithI18n(<CreateProjectModal onClose={vi.fn()} />);
+
+    expect(JSON.parse(screen.getByLabelText("Execution squad").textContent!)).toEqual(mocks.draft.executionSquads);
+    expect(screen.getByLabelText("Select all squads by default")).toHaveTextContent("false");
+  });
+
+  it("upgrades the previously automatic single default in an existing draft", () => {
+    mocks.draft.executionSquads = [{ template_key: "feature-delivery", runtime_id: "runtime-1" }];
+    renderWithI18n(<CreateProjectModal onClose={vi.fn()} />);
+
+    expect(screen.getByLabelText("Select all squads by default")).toHaveTextContent("true");
+  });
+
+  it("upgrades the legacy single-squad draft default", () => {
+    mocks.draft.executionSquad = { template_key: "feature-delivery", runtime_id: "runtime-1" };
+    renderWithI18n(<CreateProjectModal onClose={vi.fn()} />);
+
+    expect(screen.getByLabelText("Select all squads by default")).toHaveTextContent("true");
+  });
+
   it("makes the required project title explicit in Chinese", () => {
     renderWithI18n(<CreateProjectModal onClose={vi.fn()} />, { locale: "zh-Hans" });
 
@@ -338,6 +404,7 @@ describe("CreateProjectModal", () => {
     mocks.draft.executionSquad = { template_key: "feature-delivery", runtime_id: "old-runtime" };
     renderWithI18n(<CreateProjectModal data={data} onClose={vi.fn()} />);
     expect(JSON.parse(screen.getByLabelText("Execution squad").textContent!)).toEqual([expected]);
+    expect(screen.getByLabelText("Select all squads by default")).toHaveTextContent("false");
   });
 
   it("persists an explicit no-squad choice instead of reinstating the default", async () => {
@@ -345,6 +412,7 @@ describe("CreateProjectModal", () => {
     mocks.draft.executionSquad = null;
     renderWithI18n(<CreateProjectModal onClose={vi.fn()} />);
     expect(screen.getByLabelText("Execution squad")).toHaveTextContent("[]");
+    expect(screen.getByLabelText("Select all squads by default")).toHaveTextContent("false");
     await user.click(screen.getByRole("button", { name: "Choose no squad" }));
     await user.type(screen.getByPlaceholderText("Project title"), "Solo");
     await user.click(screen.getByRole("button", { name: "Create Project" }));

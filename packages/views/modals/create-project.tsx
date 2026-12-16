@@ -174,6 +174,16 @@ export function CreateProjectModal({ onClose, data }: {
   const setDraft = useProjectDraftStore((s) => s.setDraft);
   const clearDraft = useProjectDraftStore((s) => s.clearDraft);
 
+  const hasExecutionSquadPrefill =
+    (typeof data?.squad_template_key === "string" && Boolean(data.squad_template_key)) ||
+    (typeof data?.squad_id === "string" && Boolean(data.squad_id));
+  const hasSavedExecutionSquads = draft.executionSquads !== undefined
+    ? !(draft.executionSquads.length === 1 && draft.executionSquads[0]?.template_key === DEFAULT_PROJECT_SQUAD_TEMPLATE_KEY)
+    : draft.executionSquad !== undefined && draft.executionSquad?.template_key !== DEFAULT_PROJECT_SQUAD_TEMPLATE_KEY;
+  const [selectAllExecutionSquadsByDefault] = useState(() =>
+    !hasExecutionSquadPrefill && !hasSavedExecutionSquads,
+  );
+  const [executionSquadsReady, setExecutionSquadsReady] = useState(!selectAllExecutionSquadsByDefault);
   const [executionSquads, setExecutionSquads] = useState<ConfigureProjectSquadRequest[]>(() => {
     if (typeof data?.squad_template_key === "string" && data.squad_template_key) {
       return [{ template_key: data.squad_template_key }];
@@ -364,7 +374,7 @@ export function CreateProjectModal({ onClose, data }: {
   const createProject = useCreateProject();
 
   const handleSubmit = async () => {
-    if (!title.trim() || submitting) return;
+    if (!title.trim() || submitting || !executionSquadsReady) return;
     // `sourceMode` decides which side's stash gets persisted — the other
     // side is silently dropped, so repos picked then abandoned for local
     // mode don't leak into the project.
@@ -861,6 +871,8 @@ export function CreateProjectModal({ onClose, data }: {
             </div>
             <ProjectSquadsPicker
               value={executionSquads}
+              selectAllByDefault={selectAllExecutionSquadsByDefault}
+              onDefaultSelectionReady={() => setExecutionSquadsReady(true)}
               onChange={(choices) => {
                 setExecutionSquads(choices);
                 setDraft({ executionSquads: choices });
@@ -1073,7 +1085,7 @@ export function CreateProjectModal({ onClose, data }: {
             <Button
               size="sm"
               onClick={handleSubmit}
-              disabled={!title.trim() || submitting}
+              disabled={!title.trim() || submitting || !executionSquadsReady}
               className="shrink-0"
             >
               {submitting ? t(($) => $.create_project.submitting) : t(($) => $.create_project.submit)}

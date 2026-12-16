@@ -232,6 +232,7 @@
     "existing": "已有AI小队",
     "unavailable_choice": "所选AI小队不可用",
     "unavailable_hint": "你无法使用这个AI小队或模板，请重新选择。",
+    "selection_unavailable": "无法确认AI小队目录。清空默认选择后，可以不使用AI小队创建项目。",
     "catalog_failed": "无法加载AI小队模板，连接恢复后请重试。",
     "existing_runtime": "沿用AI小队当前的运行时：{{runtime}}。",
     "existing_runtime_hint": "沿用AI小队当前的运行时，创建项目后检查可用状态。",
