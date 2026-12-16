@@ -128,7 +128,19 @@
     "link_success": "{{identifier}} linked to the project",
     "link_failed": "Could not link the issue. Try again.",
     "empty_view_title": "No issues in this view",
-    "empty_view_hint": "Choose another view or adjust the filters to find project issues."
+    "empty_view_hint": "Choose another view or adjust the filters to find project issues.",
+    "current_iteration": "Current iteration",
+    "iteration_progress_value": "{{completed}} / {{total}} tasks completed",
+    "iteration_progress_label": "{{name}} task completion",
+    "iteration_progress_changed": "Progress changed while loading.",
+    "view_iteration": "View iteration",
+    "iteration_retry": "Retry",
+    "iteration_filter_label": "Iteration scope",
+    "iteration_filter_all": "All tasks",
+    "iteration_filter_current": "Current iteration · {{name}}",
+    "iteration_filter_current_unavailable": "Current iteration · unavailable",
+    "iteration_filter_unplanned": "No iteration",
+    "iteration_filter_planned": "Planned iterations"
   },
   "resources": {
     "section_header": "Resources",

@@ -1055,6 +1055,7 @@ export function IssuesHeader({
   facetCountsExact = true,
   tableFacetCounts,
   onTableFacetChange,
+  scopeFilter,
   saveViewScope = { kind: "workspace" },
 }: {
   scopedIssues: Issue[];
@@ -1070,6 +1071,8 @@ export function IssuesHeader({
   facetCountsExact?: boolean;
   tableFacetCounts?: IssueTableFacetsResponse;
   onTableFacetChange?: (facet: IssueTableFacetSpec | null) => void;
+  /** A product-specific membership filter, such as a project's iteration scope. */
+  scopeFilter?: ReactNode;
   /** Where "save as view" files the view. /issues keeps the workspace
    *  default; the project-detail fallback passes its project scope; `null`
    *  hides the save affordance entirely. */
@@ -1256,6 +1259,7 @@ export function IssuesHeader({
             onTableFacetChange={onTableFacetChange}
             viewBaseline={viewBaseline}
           />
+          {scopeFilter}
           <ViewRefreshIndicator active={isRefreshing} />
           {actions}
         </div>

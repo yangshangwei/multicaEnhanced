@@ -10,7 +10,7 @@ import { projectListOptions } from "@multica/core/projects/queries";
 import { childIssueProgressOptions } from "@multica/core/issues/queries";
 import { issueSurfaceGanttOptions } from "@multica/core/issues/surface/repository";
 import type { IssueSurfaceQueryPlan } from "@multica/core/issues/surface/query-plan";
-import type { IssueStatus, IssueStatusCategory } from "@multica/core/types";
+import type { IssueStatus, IssueStatusCategory, IssueTableFilters } from "@multica/core/types";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { issueBehavesAsAny, statusFilterColumns } from "@multica/core/issues";
 import {
@@ -104,6 +104,7 @@ export function useIssueSurfaceData({
   wsId,
   queryPlan,
   projectId,
+  queryFilters,
   usesGantt,
   usesTable,
   serverStatusBranches,
@@ -131,6 +132,7 @@ export function useIssueSurfaceData({
   wsId: string;
   queryPlan: IssueSurfaceQueryPlan;
   projectId?: string;
+  queryFilters?: Pick<IssueTableFilters, "iteration_ids" | "include_no_iteration">;
   usesGantt: boolean;
   usesTable: boolean;
   serverStatusBranches: IssueStatusBranches;
@@ -161,7 +163,7 @@ export function useIssueSurfaceData({
   loadProjects: boolean;
 }): IssueSurfaceData {
   const ganttIssuesQuery = useQuery({
-    ...issueSurfaceGanttOptions(wsId, projectId ?? "", queryPlan),
+    ...issueSurfaceGanttOptions(wsId, projectId ?? "", queryPlan, queryFilters),
     enabled: usesGantt,
   });
   const ganttUnavailable = ganttIssuesQuery.error instanceof ApiError &&

@@ -123,9 +123,9 @@ export const iterationGroupedIssuesOptions = (
 });
 export { prepareIterationDraft } from "./prepare";
 export { useIterationCommand, definitelyRejected } from "./command";
-export const iterationChoicesOptions = (wsId: string) =>
+export const iterationChoicesOptions = (wsId: string, projectId?: string) =>
   queryOptions({
-    queryKey: [...iterationKeys.all(wsId), "choices"],
+    queryKey: [...iterationKeys.all(wsId), "choices", projectId ?? null],
     queryFn: ({ signal, client }) =>
       protectIterationRead(client, wsId, async () => {
         const items = [];
@@ -133,7 +133,11 @@ export const iterationChoicesOptions = (wsId: string) =>
         do {
           const page = await api.listIterations(
             wsId,
-            { limit: "100", ...(cursor ? { cursor } : {}) },
+            {
+              limit: "100",
+              ...(projectId ? { project_id: projectId } : {}),
+              ...(cursor ? { cursor } : {}),
+            },
             { signal },
           );
           items.push(...page.items);

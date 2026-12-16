@@ -243,6 +243,40 @@ describe("useIssueSurfaceController", () => {
         // that is what makes this safe across a rolling deploy. (MUL-6243)
         group: { kind: "status" },
       }),
+      { workspaceId: "ws-1" },
+    );
+  });
+
+  it("includes the project iteration scope in the server-owned query", async () => {
+    const { result } = renderHook(
+      () =>
+        useIssueSurfaceController({
+          scope: { type: "project", projectId: "p1" },
+          modes: ["list", "table"],
+          queryFilters: {
+            iteration_ids: ["iteration-active"],
+            include_no_iteration: true,
+          },
+        }),
+      { wrapper: makeWrapper(qc, "project:p1") },
+    );
+
+    await waitFor(() => expect(listIssueTableRows).toHaveBeenCalled());
+
+    expect(result.current.tableQuerySpec.filters).toMatchObject({
+      iteration_ids: ["iteration-active"],
+      include_no_iteration: true,
+    });
+    expect(listIssueTableRows).toHaveBeenCalledWith(
+      expect.objectContaining({
+        query: expect.objectContaining({
+          filters: expect.objectContaining({
+            iteration_ids: ["iteration-active"],
+            include_no_iteration: true,
+          }),
+        }),
+      }),
+      { workspaceId: "ws-1" },
     );
   });
 
@@ -321,6 +355,7 @@ describe("useIssueSurfaceController", () => {
         group_key: "status:backlog",
         page: { limit: 50, cursor: null },
       }),
+      { workspaceId: "ws-1" },
     );
   });
 
@@ -988,6 +1023,7 @@ describe("useIssueSurfaceController", () => {
     expect(listIssueTableRows).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({ page: { limit: 100, cursor: "cursor-2" } }),
+      { workspaceId: "ws-1" },
     );
   });
 

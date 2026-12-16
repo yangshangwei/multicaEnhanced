@@ -31,6 +31,7 @@ func (h *Handler) ListIterations(w http.ResponseWriter, r *http.Request) {
 	}
 	query := r.URL.Query()
 	var issueID pgtype.UUID
+	var projectID pgtype.UUID
 	if raw, present := query["issue_id"]; present {
 		if len(raw) != 1 || raw[0] == "" {
 			writeIterationAPIError(w, iterationAPIError(400, "invalid_request", "Invalid issue filter"))
@@ -39,6 +40,20 @@ func (h *Handler) ListIterations(w http.ResponseWriter, r *http.Request) {
 		issueID, err = util.ParseUUID(raw[0])
 		if err != nil || issueID.Bytes == [16]byte{} {
 			writeIterationAPIError(w, iterationAPIError(400, "invalid_request", "Invalid issue filter"))
+			return
+		}
+	}
+	if raw, present := query["project_id"]; present {
+		if len(raw) != 1 || raw[0] == "" {
+			writeIterationAPIError(w, iterationAPIError(400, "invalid_request", "Invalid project filter"))
+			return
+		}
+		projectID, ok := parseUUIDOrBadRequest(w, raw[0], "project_id")
+		if !ok {
+			return
+		}
+		if projectID.Bytes == [16]byte{} {
+			writeIterationAPIError(w, iterationAPIError(400, "invalid_request", "Invalid project filter"))
 			return
 		}
 	}
@@ -101,7 +116,7 @@ func (h *Handler) ListIterations(w http.ResponseWriter, r *http.Request) {
 		if query.Get("cursor") != "" && (cursor.WorkspaceID != uuidToString(ws) || cursor.Filter != filter || cursor.Version != version) {
 			return iterationAPIError(409, "cursor_stale", "Iteration list changed; start from the first page")
 		}
-		rows, e := q.ListWorkspaceIterations(r.Context(), db.ListWorkspaceIterationsParams{WorkspaceID: ws, IssueID: issueID, Status: status, Search: strings.TrimSpace(query.Get("search")), FromDate: dates[0], ToDate: dates[1], HasAfter: afterID.Valid, AfterDate: afterDate, AfterID: afterID, PageLimit: int32(limit + 1)})
+		rows, e := q.ListWorkspaceIterations(r.Context(), db.ListWorkspaceIterationsParams{WorkspaceID: ws, IssueID: issueID, ProjectID: projectID, Status: status, Search: strings.TrimSpace(query.Get("search")), FromDate: dates[0], ToDate: dates[1], HasAfter: afterID.Valid, AfterDate: afterDate, AfterID: afterID, PageLimit: int32(limit + 1)})
 		if e != nil {
 			return e
 		}

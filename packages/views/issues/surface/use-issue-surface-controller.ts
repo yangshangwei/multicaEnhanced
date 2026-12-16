@@ -8,6 +8,7 @@ import type {
   IssueStatusCategory,
   IssueTableFacetSpec,
   IssueTableFacetsResponse,
+  IssueTableFilters,
   IssueTableGroupsRequest,
   IssueTableQuerySpec,
   Project,
@@ -66,6 +67,7 @@ interface UseIssueSurfaceControllerInput {
   createDefaults?: IssueCreateDefaults;
   fallbackCreateDefaults?: IssueCreateDefaults;
   search?: string;
+  queryFilters?: Pick<IssueTableFilters, "iteration_ids" | "include_no_iteration">;
 }
 
 export interface IssueSurfaceController {
@@ -213,6 +215,7 @@ export function useIssueSurfaceController({
   createDefaults,
   fallbackCreateDefaults,
   search = "",
+  queryFilters,
 }: UseIssueSurfaceControllerInput): IssueSurfaceController {
   const wsId = useWorkspaceId();
   const queryPlan = useMemo<IssueSurfaceQueryPlan>(
@@ -429,6 +432,8 @@ export function useIssueSurfaceController({
     priorityFilters.length > 0 ||
     assigneeFilters.length > 0 ||
     includeNoAssignee ||
+    queryFilters?.iteration_ids !== undefined ||
+    queryFilters?.include_no_iteration === true ||
     creatorFilters.length > 0 ||
     viewProjectFilters.length > 0 ||
     viewIncludeNoProject ||
@@ -511,6 +516,10 @@ export function useIssueSurfaceController({
           ? { project_ids: viewProjectFilters }
           : {}),
         ...(viewIncludeNoProject ? { include_no_project: true } : {}),
+        ...(queryFilters?.iteration_ids !== undefined
+          ? { iteration_ids: queryFilters.iteration_ids }
+          : {}),
+        ...(queryFilters?.include_no_iteration ? { include_no_iteration: true } : {}),
         ...(labelFilters.length > 0 ? { label_ids: labelFilters } : {}),
         ...(Object.keys(effectivePropertyFilters).length > 0
           ? { properties: effectivePropertyFilters }
@@ -546,6 +555,7 @@ export function useIssueSurfaceController({
     viewIncludeNoProject,
     viewProjectFilters,
     workingIssueIDs,
+    queryFilters,
   ]);
   // Every consumer below — the facet request, the status/group branch hooks and
   // the Table's own `useQueries` list — keys off this object's identity. Pin it
@@ -729,6 +739,7 @@ export function useIssueSurfaceController({
         showSubIssues,
         dateParams,
         debouncedActiveSearch,
+        queryFilters,
       ]),
     [
       externalCollaborators,
@@ -746,6 +757,7 @@ export function useIssueSurfaceController({
       statusFilters,
       viewIncludeNoProject,
       viewProjectFilters,
+      queryFilters,
     ],
   );
   const selection = useCreateIssueSurfaceSelection(
@@ -757,6 +769,7 @@ export function useIssueSurfaceController({
     wsId,
     queryPlan,
     projectId,
+    queryFilters,
     usesGantt,
     usesTable,
     serverStatusBranches,
@@ -831,7 +844,7 @@ export function useIssueSurfaceController({
         hierarchy: { enabled: false },
         parent_id: null,
         page: { limit: 100, cursor },
-      });
+      }, { workspaceId: wsId });
       // parseWithFallback deliberately protects interactive views from schema
       // drift with an empty response. Export must fail closed instead: an empty
       // fingerprint is the fallback sentinel and must never create a truncated
@@ -859,7 +872,7 @@ export function useIssueSurfaceController({
       throw new IssueTableExportIntegrityError();
     }
     return issues;
-  }, [tableQuerySpec]);
+  }, [tableQuerySpec, wsId]);
 
   const { actions, openCreateIssue, moveIssue, collaborationAction, dismissCollaborationAction } = useIssueSurfaceActions({
     createDefaults: resolvedCreateDefaults,

@@ -1,5 +1,6 @@
 import type { IssueSurfaceQueryPlan } from "./query-plan";
 import { projectGanttIssuesOptions } from "../queries";
+import type { IssueTableFilters } from "../../types";
 
 /**
  * Issue surface repository — resolves a {@link IssueSurfaceQueryPlan} to
@@ -12,10 +13,12 @@ export function issueSurfaceGanttOptions(
   wsId: string,
   projectId: string,
   plan: IssueSurfaceQueryPlan,
+  iterationFilters?: Pick<IssueTableFilters, "iteration_ids" | "include_no_iteration">,
 ) {
   return projectGanttIssuesOptions(
     wsId,
     projectId,
     plan.queryFilter.assignee_types,
+    iterationFilters,
   );
 }

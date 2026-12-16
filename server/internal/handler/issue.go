@@ -1490,12 +1490,29 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 		}
 		where = append(where, "("+strings.Join(ors, " OR ")+")")
 	}
-	// include_no_iteration narrows the window to issues outside every
-	// iteration, so the iteration picker can offer unplanned work without
-	// paging the whole workspace. Like the other facets it is ignored by the
-	// open_only path above.
-	if r.URL.Query().Get("include_no_iteration") == "true" {
-		where = append(where, "i.current_iteration_id IS NULL")
+	// Iteration ids and unplanned work form one OR facet, so a scope can include
+	// both selected iteration members and tasks that are not assigned to one.
+	// Presence with an empty iteration_ids value remains meaningful: without
+	// include_no_iteration it matches no rows. Like the other facets it is
+	// ignored by the open_only path above.
+	iterationIDs, ok := parseUUIDParamList(w, r.URL.Query().Get("iteration_ids"), "iteration_ids")
+	if !ok {
+		return
+	}
+	includeNoIteration := r.URL.Query().Get("include_no_iteration") == "true"
+	if r.URL.Query().Has("iteration_ids") || includeNoIteration {
+		ors := make([]string, 0, len(iterationIDs)+1)
+		if len(iterationIDs) > 0 {
+			ors = append(ors, fmt.Sprintf("i.current_iteration_id = ANY(%s::uuid[])", addArg(iterationIDs)))
+		}
+		if includeNoIteration {
+			ors = append(ors, "i.current_iteration_id IS NULL")
+		}
+		if len(ors) == 0 {
+			where = append(where, "FALSE")
+		} else {
+			where = append(where, "("+strings.Join(ors, " OR ")+")")
+		}
 	}
 
 	labelIDs, ok := parseUUIDParamList(w, r.URL.Query().Get("label_ids"), "label_ids")

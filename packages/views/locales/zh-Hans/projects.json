@@ -127,7 +127,19 @@
     "link_success": "{{identifier}} 已关联到项目",
     "link_failed": "无法关联任务，请重试。",
     "empty_view_title": "当前视图没有任务",
-    "empty_view_hint": "切换视图或调整筛选条件，查看项目中的任务。"
+    "empty_view_hint": "切换视图或调整筛选条件，查看项目中的任务。",
+    "current_iteration": "当前迭代",
+    "iteration_progress_value": "{{completed}}/{{total}} 项完成",
+    "iteration_progress_label": "{{name}}任务完成进度",
+    "iteration_progress_changed": "加载期间进度范围发生变化。",
+    "view_iteration": "查看迭代",
+    "iteration_retry": "重试",
+    "iteration_filter_label": "迭代范围",
+    "iteration_filter_all": "全部任务",
+    "iteration_filter_current": "当前迭代 · {{name}}",
+    "iteration_filter_current_unavailable": "当前迭代 · 暂无",
+    "iteration_filter_unplanned": "未安排迭代",
+    "iteration_filter_planned": "计划中的迭代"
   },
   "resources": {
     "section_header": "资源",

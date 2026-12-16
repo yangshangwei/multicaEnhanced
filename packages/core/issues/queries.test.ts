@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 
 import { setApiInstance } from "../api";
-import { ApiError, type ApiClient } from "../api/client";
+import { ApiError, ApiClient } from "../api/client";
 import type {
   Issue,
   IssueTableRowsRequest,
@@ -18,6 +18,8 @@ import {
   childIssuesOptions,
   issueIdentifierOptions,
   issueKeys,
+  issueTableFacetsOptions,
+  issueTableGroupsOptions,
   issueTableRowPageOptions,
   projectGanttIssuesOptions,
   sourceContextPreviewOptions,
@@ -119,6 +121,44 @@ describe("childIssuesOptions", () => {
 
     unsubscribe();
     qc.clear();
+  });
+});
+
+describe("Table query workspace context", () => {
+  it("passes the query workspace to group, row and facet requests", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const groups = vi.spyOn(client, "listIssueTableGroups").mockResolvedValue({
+      query_fingerprint: "fp", total: 0, groups: [], next_cursor: null,
+    });
+    const rows = vi.spyOn(client, "listIssueTableRows").mockResolvedValue({
+      query_fingerprint: "fp", total: 0, rows: [], group_key: null, parent_id: null, branch_total: 0, next_cursor: null,
+    });
+    const facets = vi.spyOn(client, "listIssueTableFacets").mockResolvedValue({
+      query_fingerprint: "fp", total: 0, facets: [],
+    });
+    setApiInstance(client);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const query = {
+      scope: { kind: "project" as const, project_id: PROJECT_ID },
+      filters: { include_no_iteration: true },
+      sort: { field: "position" as const, direction: "asc" as const },
+    };
+    const group = { kind: "status" as const };
+    const rowRequest: IssueTableRowsRequest = {
+      query, group, group_key: "todo", hierarchy: { enabled: false }, parent_id: null,
+    };
+    const facetRequest = { query, facets: [{ kind: "status" as const }] };
+    try {
+      await qc.fetchInfiniteQuery(issueTableGroupsOptions(WS_ID, query, group));
+      await qc.fetchQuery(issueTableRowPageOptions(WS_ID, rowRequest));
+      await qc.fetchQuery(issueTableFacetsOptions(WS_ID, facetRequest));
+      expect(groups).toHaveBeenCalledWith({ query, group, page: { limit: 100, cursor: null } }, { workspaceId: WS_ID });
+      expect(rows).toHaveBeenCalledWith(rowRequest, { workspaceId: WS_ID });
+      expect(facets).toHaveBeenCalledWith(facetRequest, { workspaceId: WS_ID });
+    } finally {
+      qc.clear();
+      vi.restoreAllMocks();
+    }
   });
 });
 
@@ -340,7 +380,7 @@ describe("projectGanttIssuesOptions", () => {
     const data = await qc.fetchQuery(projectGanttIssuesOptions(WS_ID, PROJECT_ID));
 
     expect(listIssues).toHaveBeenCalledTimes(1);
-    expect(listIssues).toHaveBeenCalledWith({
+    expect(listIssues.mock.calls[0]?.[0]).toEqual({
       project_id: PROJECT_ID,
       scheduled: true,
       limit: PROJECT_GANTT_PAGE_LIMIT,
@@ -411,13 +451,11 @@ describe("projectGanttIssuesOptions", () => {
     ]);
     await qc.fetchQuery(agentsTab);
 
-    expect(listIssues).toHaveBeenCalledWith(
-      expect.objectContaining({
-        project_id: PROJECT_ID,
-        scheduled: true,
-        assignee_types: ["agent", "squad"],
-      }),
-    );
+    expect(listIssues.mock.calls[0]?.[0]).toMatchObject({
+      project_id: PROJECT_ID,
+      scheduled: true,
+      assignee_types: ["agent", "squad"],
+    });
     // Distinct tabs must not share a cache entry.
     expect(agentsTab.queryKey).not.toEqual(
       projectGanttIssuesOptions(WS_ID, PROJECT_ID).queryKey,
@@ -428,7 +466,54 @@ describe("projectGanttIssuesOptions", () => {
       .mockResolvedValue({ issues: [], total: 0 });
     installFakeApi(unrestricted);
     await qc.fetchQuery(projectGanttIssuesOptions(WS_ID, PROJECT_ID));
-    expect(unrestricted.mock.calls[0]![0]).not.toHaveProperty("assignee_types");
+    expect(unrestricted.mock.calls[0]?.[0]).not.toHaveProperty("assignee_types");
+  });
+
+  it("applies iteration filters to every scheduled page and isolates the Gantt cache", async () => {
+    const total = PROJECT_GANTT_PAGE_LIMIT + 1;
+    const firstPage = Array.from({ length: PROJECT_GANTT_PAGE_LIMIT }, (_, i) =>
+      makeIssue(i),
+    );
+    const secondPage = [makeIssue(PROJECT_GANTT_PAGE_LIMIT)];
+    const listIssues = vi
+      .fn<(
+        params?: ListIssuesParams,
+        options?: { workspaceId?: string; signal?: AbortSignal },
+      ) => Promise<ListIssuesResponse>>()
+      .mockImplementation(async (params) => {
+        if (!params) throw new Error("expected params");
+        if (params.offset === 0) return { issues: firstPage, total };
+        if (params.offset === PROJECT_GANTT_PAGE_LIMIT) return { issues: secondPage, total };
+        throw new Error(`unexpected offset ${params.offset}`);
+      });
+    installFakeApi(listIssues);
+    const filters = { iteration_ids: ["iteration-1"] };
+    const scoped = projectGanttIssuesOptions(WS_ID, PROJECT_ID, undefined, filters);
+
+    await qc.fetchQuery(scoped);
+
+    expect(listIssues).toHaveBeenCalledTimes(2);
+    expect(listIssues.mock.calls.map(([params]) => params)).toEqual([
+      expect.objectContaining({
+        project_id: PROJECT_ID,
+        scheduled: true,
+        iteration_ids: ["iteration-1"],
+        offset: 0,
+      }),
+      expect.objectContaining({
+        project_id: PROJECT_ID,
+        scheduled: true,
+        iteration_ids: ["iteration-1"],
+        offset: PROJECT_GANTT_PAGE_LIMIT,
+      }),
+    ]);
+    expect(listIssues.mock.calls.map(([, options]) => options?.workspaceId)).toEqual([
+      WS_ID,
+      WS_ID,
+    ]);
+    expect(scoped.queryKey).not.toEqual(
+      projectGanttIssuesOptions(WS_ID, PROJECT_ID).queryKey,
+    );
   });
 });
 

@@ -144,6 +144,7 @@ describe("useIssueStatusBranches", () => {
         group_key: "status:todo",
         page: { limit: 50, cursor: "cursor-2" },
       }),
+      { workspaceId: "ws-1" },
     );
 
     // Collapsing a List section removes its active observers. Re-expanding

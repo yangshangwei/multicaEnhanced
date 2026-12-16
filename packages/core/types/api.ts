@@ -239,6 +239,9 @@ export interface ListIssuesParams {
   /** Restrict the window to issues outside every iteration. Older backends
    *  ignore it, so callers must still check `current_iteration_id`. */
   include_no_iteration?: boolean;
+  /** Restrict the window to issues in any selected iteration. An explicitly
+   *  empty array matches no iteration rows. */
+  iteration_ids?: string[];
   label_ids?: string[];
   /** Restrict the window to root issues instead of filtering loaded pages. */
   top_level_only?: boolean;
@@ -376,6 +379,10 @@ export interface IssueTableFilters {
   creators?: IssueActorRef[];
   project_ids?: string[];
   include_no_project?: boolean;
+  /** Match issues in any selected iteration; an empty array matches no rows. */
+  iteration_ids?: string[];
+  /** Also include issues that are not assigned to an iteration. */
+  include_no_iteration?: boolean;
   label_ids?: string[];
   properties?: Record<string, string[]>;
   date?: {

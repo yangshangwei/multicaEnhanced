@@ -89,6 +89,8 @@ type issueTableFiltersRequest struct {
 	Creators              []issueTableActorRef         `json:"creators,omitempty"`
 	ProjectIDs            []string                     `json:"project_ids,omitempty"`
 	IncludeNoProject      bool                         `json:"include_no_project,omitempty"`
+	IterationIDs          []string                     `json:"iteration_ids,omitempty"`
+	IncludeNoIteration    bool                         `json:"include_no_iteration,omitempty"`
 	LabelIDs              []string                     `json:"label_ids,omitempty"`
 	Properties            map[string][]string          `json:"properties,omitempty"`
 	Date                  *issueTableDateFilterRequest `json:"date,omitempty"`
@@ -249,12 +251,15 @@ func canonicalIssueTableFingerprint(workspaceID string, spec issueTableQuerySpec
 		spec.Filters.Assignees != nil && len(spec.Filters.Assignees) == 0
 	explicitEmptyWorkingIssues :=
 		spec.Filters.WorkingIssueIDs != nil && len(spec.Filters.WorkingIssueIDs) == 0
+	explicitEmptyIterations :=
+		spec.Filters.IterationIDs != nil && len(spec.Filters.IterationIDs) == 0
 	normalized := spec
 	normalized.Search = strings.TrimSpace(normalized.Search)
 	normalized.Scope.AssigneeTypes = sortedUniqueStrings(normalized.Scope.AssigneeTypes)
 	normalized.Filters.Statuses = sortedUniqueStrings(normalized.Filters.Statuses)
 	normalized.Filters.Priorities = sortedUniqueStrings(normalized.Filters.Priorities)
 	normalized.Filters.ProjectIDs = sortedUniqueStrings(normalized.Filters.ProjectIDs)
+	normalized.Filters.IterationIDs = sortedUniqueStrings(normalized.Filters.IterationIDs)
 	normalized.Filters.LabelIDs = sortedUniqueStrings(normalized.Filters.LabelIDs)
 	normalized.Filters.Assignees = sortedUniqueActors(normalized.Filters.Assignees)
 	normalized.Filters.WorkingIssueIDs = sortedUniqueStrings(normalized.Filters.WorkingIssueIDs)
@@ -267,11 +272,13 @@ func canonicalIssueTableFingerprint(workspaceID string, spec issueTableQuerySpec
 		Query                      issueTableQuerySpec `json:"query"`
 		ExplicitEmptyAssignees     bool                `json:"explicit_empty_assignees,omitempty"`
 		ExplicitEmptyWorkingIssues bool                `json:"explicit_empty_working_issues,omitempty"`
+		ExplicitEmptyIterations    bool                `json:"explicit_empty_iterations,omitempty"`
 	}{
 		WorkspaceID:                workspaceID,
 		Query:                      normalized,
 		ExplicitEmptyAssignees:     explicitEmptyAssignees,
 		ExplicitEmptyWorkingIssues: explicitEmptyWorkingIssues,
+		ExplicitEmptyIterations:    explicitEmptyIterations,
 	})
 	if err != nil {
 		return "", err
@@ -576,6 +583,25 @@ func (h *Handler) compileIssueTableQuery(w http.ResponseWriter, r *http.Request,
 			ors = append(ors, "i.project_id IS NULL")
 		}
 		where = append(where, "("+strings.Join(ors, " OR ")+")")
+	}
+
+	iterationIDs, ok := parseIssueTableUUIDList(w, spec.Filters.IterationIDs, "filters.iteration_ids")
+	if !ok {
+		return issueTableSQL{}, false
+	}
+	if spec.Filters.IterationIDs != nil || spec.Filters.IncludeNoIteration {
+		ors := make([]string, 0, len(iterationIDs)+1)
+		if len(iterationIDs) > 0 {
+			ors = append(ors, fmt.Sprintf("i.current_iteration_id = ANY(%s::uuid[])", addArg(iterationIDs)))
+		}
+		if spec.Filters.IncludeNoIteration {
+			ors = append(ors, "i.current_iteration_id IS NULL")
+		}
+		if len(ors) == 0 {
+			where = append(where, "FALSE")
+		} else {
+			where = append(where, "("+strings.Join(ors, " OR ")+")")
+		}
 	}
 
 	labelIDs, ok := parseIssueTableUUIDList(w, spec.Filters.LabelIDs, "filters.label_ids")

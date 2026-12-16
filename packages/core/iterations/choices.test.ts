@@ -10,3 +10,18 @@ it("only offers supported manual destinations across all pages", async () => {
   const result = await new QueryClient().fetchQuery(iterationChoicesOptions("w"));
   expect(result.map(value => value.id)).toEqual(["active", "planned"]);
 });
+
+it("requests project-scoped choices from the server", async () => {
+  vi.mocked(api.listIterations).mockResolvedValueOnce({ workspace_id: "w", items: [], next_cursor: null });
+  const queryClient = new QueryClient();
+  const query = iterationChoicesOptions("w", "project-1");
+
+  await queryClient.fetchQuery(query);
+
+  expect(vi.mocked(api.listIterations).mock.calls.at(-1)?.[1]).toEqual({
+    limit: "100",
+    project_id: "project-1",
+  });
+  expect(query.queryKey).not.toEqual(iterationChoicesOptions("w", "project-2").queryKey);
+  expect(query.queryKey).not.toEqual(iterationChoicesOptions("w").queryKey);
+});

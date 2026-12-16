@@ -1,6 +1,5 @@
 "use client";
 import { PageLoading } from "../../common/page-loading";
-import { ProjectIterations } from "../../iterations/project-iterations";
 
 import { useMemo, useState, useCallback, useRef, useEffect, useId } from "react";
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
@@ -641,7 +640,6 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
               </Button>
             </div>
           )}
-          <ProjectIterations wsId={wsId} projectId={projectId} />
           <ProjectSquadSection key={`squad:${project.id}`} project={project} />
           <div className="flex items-center gap-2 border-b px-4 py-2">
             {capabilities.data?.overview === true && <Button size="sm" variant={section === "overview" ? "secondary" : "ghost"} onClick={goOverview}>{t(($) => $.management.overview)}</Button>}

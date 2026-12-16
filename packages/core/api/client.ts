@@ -3006,6 +3006,8 @@ export class ApiClient {
     if (params?.project_ids?.length) search.set("project_ids", params.project_ids.join(","));
     if (params?.include_no_project) search.set("include_no_project", "true");
     if (params?.include_no_iteration) search.set("include_no_iteration", "true");
+    // Presence with an empty array intentionally means no selected iterations.
+    if (params?.iteration_ids) search.set("iteration_ids", params.iteration_ids.join(","));
     if (params?.label_ids?.length) search.set("label_ids", params.label_ids.join(","));
     if (params?.top_level_only) search.set("top_level_only", "true");
     // No `.length` guard on purpose: an empty ids array must still send
@@ -3095,8 +3097,9 @@ export class ApiClient {
     });
   }
 
-  async listIssueTableGroups(params: IssueTableGroupsRequest): Promise<IssueTableGroupsResponse> {
+  async listIssueTableGroups(params: IssueTableGroupsRequest, options?: { workspaceId?: string; signal?: AbortSignal }): Promise<IssueTableGroupsResponse> {
     const raw = await this.fetch<unknown>("/api/issues/table/groups", {
+      ...workspaceRequestInit(options),
       method: "POST",
       body: JSON.stringify(params),
     });
@@ -3108,8 +3111,9 @@ export class ApiClient {
     );
   }
 
-  async listIssueTableRows(params: IssueTableRowsRequest): Promise<IssueTableRowsResponse> {
+  async listIssueTableRows(params: IssueTableRowsRequest, options?: { workspaceId?: string; signal?: AbortSignal }): Promise<IssueTableRowsResponse> {
     const raw = await this.fetch<unknown>("/api/issues/table/rows", {
+      ...workspaceRequestInit(options),
       method: "POST",
       body: JSON.stringify(params),
     });
@@ -3121,8 +3125,9 @@ export class ApiClient {
     );
   }
 
-  async listIssueTableFacets(params: IssueTableFacetsRequest): Promise<IssueTableFacetsResponse> {
+  async listIssueTableFacets(params: IssueTableFacetsRequest, options?: { workspaceId?: string; signal?: AbortSignal }): Promise<IssueTableFacetsResponse> {
     const raw = await this.fetch<unknown>("/api/issues/table/facets", {
+      ...workspaceRequestInit(options),
       method: "POST",
       body: JSON.stringify(params),
     });

@@ -183,6 +183,33 @@ describe("ApiClient edit guards", () => {
     expect(query.get("include_no_iteration")).toBe("true");
     expect(query.get("status_categories")).toBe("todo,blocked");
   });
+
+  it("sends selected iteration ids for project task scopes", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ issues: [], total: 0 }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }));
+    vi.stubGlobal("fetch", withHumanDeliveryContract(fetchMock));
+    await new ApiClient("https://api.example.test").listIssues({
+      iteration_ids: ["20000000-0000-4000-8000-000000000001", "20000000-0000-4000-8000-000000000002"],
+      include_no_iteration: true,
+    });
+    const query = new URL(String(fetchMock.mock.calls[0]![0])).searchParams;
+    expect(query.get("iteration_ids")).toBe("20000000-0000-4000-8000-000000000001,20000000-0000-4000-8000-000000000002");
+    expect(query.get("include_no_iteration")).toBe("true");
+  });
+
+  it("preserves an explicitly empty iteration set", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ issues: [], total: 0 }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }));
+    vi.stubGlobal("fetch", withHumanDeliveryContract(fetchMock));
+    await new ApiClient("https://api.example.test").listIssues({ iteration_ids: [] });
+    const query = new URL(String(fetchMock.mock.calls[0]![0])).searchParams;
+    expect(query.has("iteration_ids")).toBe(true);
+    expect(query.get("iteration_ids")).toBe("");
+  });
 });
 
 describe("ApiClient pull-request response schema", () => {
@@ -350,6 +377,44 @@ describe("ApiClient Plugin surface bridge routes", () => {
 });
 
 describe("ApiClient server Table query", () => {
+  it.each([null, "another-workspace"])("pins all Table reads to their captured workspace when the current slug is %s", async (slug) => {
+    const responses = [
+      { query_fingerprint: "fp", total: 0, groups: [], next_cursor: null },
+      { query_fingerprint: "fp", total: 0, rows: [], group_key: null, parent_id: null, branch_total: 0, next_cursor: null },
+      { query_fingerprint: "fp", total: 0, facets: [] },
+    ];
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, _options?: RequestInit) =>
+      new Response(JSON.stringify(responses.shift())),
+    );
+    vi.stubGlobal("fetch", withHumanDeliveryContract(fetchMock));
+    const client = new ApiClient("https://api.example.test");
+    const query = {
+      scope: { kind: "project" as const, project_id: "project-1" },
+      filters: { include_no_iteration: true },
+      sort: { field: "position" as const, direction: "asc" as const },
+    };
+    const options = { workspaceId: "original-workspace" };
+
+    setCurrentWorkspace(slug, slug ? "another-id" : null);
+    try {
+      await client.listIssueTableGroups({ query, group: { kind: "status" } }, options);
+      await client.listIssueTableRows({
+        query, group: { kind: "none" }, group_key: null, hierarchy: { enabled: false }, parent_id: null,
+      }, options);
+      await client.listIssueTableFacets({ query, facets: [{ kind: "status" }] }, options);
+    } finally {
+      setCurrentWorkspace(null, null);
+    }
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    for (const [, init] of fetchMock.mock.calls) {
+      const headers = new Headers(init?.headers);
+      expect(headers.get("X-Workspace-ID")).toBe("original-workspace");
+      expect(headers.get("X-Workspace-Slug")).toBe("");
+      expect(JSON.parse(String(init?.body))).toMatchObject({ query });
+    }
+  });
+
   it("posts the canonical query to the group and branch endpoints", async () => {
     const fetchMock = vi
       .fn()

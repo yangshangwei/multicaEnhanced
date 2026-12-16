@@ -408,6 +408,7 @@ describe("IssueSurface — table pagination ownership", () => {
           }),
         }),
       }),
+      { workspaceId: "ws-1" },
     );
     expect(listIssues).not.toHaveBeenCalled();
   });
@@ -503,6 +504,7 @@ describe("IssueSurface — table pagination ownership", () => {
     await screen.findByText("Second cursor row");
     expect(listIssueTableRows).toHaveBeenCalledWith(
       expect.objectContaining({ page: { limit: 50, cursor: "cursor-2" } }),
+      { workspaceId: "ws-1" },
     );
     expect(screen.getByText("First cursor row")).toBeInTheDocument();
   });
@@ -776,7 +778,10 @@ describe("IssueSurface — filtered empty state", () => {
     vi.restoreAllMocks();
   });
 
-  function filteredSurface() {
+  function filteredSurface(
+    queryFilters?: { iteration_ids?: string[]; include_no_iteration?: boolean },
+    onClearScopeFilter?: () => void,
+  ) {
     return (
       <QueryClientProvider client={qc}>
         <IssueSurface
@@ -784,6 +789,8 @@ describe("IssueSurface — filtered empty state", () => {
           modes={["list"]}
           renderHeader={() => null}
           batchToolbar="never"
+          queryFilters={queryFilters}
+          onClearScopeFilter={onClearScopeFilter}
         />
       </QueryClientProvider>
     );
@@ -815,6 +822,18 @@ describe("IssueSurface — filtered empty state", () => {
     expect(store.getState().agentRunningFilter).toBe(false);
     await screen.findByText("detail.empty_issues_title");
     expect(screen.queryByText("filtered_empty.title")).toBeNull();
+  });
+
+  it("clears a product scope filter from the filtered-empty recovery action", async () => {
+    const onClearScopeFilter = vi.fn();
+    render(filteredSurface({ iteration_ids: ["active-iteration"] }, onClearScopeFilter));
+
+    await screen.findByText("filtered_empty.title");
+    fireEvent.click(
+      screen.getByRole("button", { name: "filtered_empty.clear_button" }),
+    );
+
+    expect(onClearScopeFilter).toHaveBeenCalledOnce();
   });
 
   it("keeps the unfiltered empty state when no filter is active", async () => {

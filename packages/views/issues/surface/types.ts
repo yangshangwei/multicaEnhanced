@@ -1,6 +1,7 @@
 import type { IssueScope } from "@multica/core/issues/surface/scope";
-import type { CreateIssueRequest } from "@multica/core/types";
+import type { CreateIssueRequest, IssueTableFilters } from "@multica/core/types";
 import type { ViewMode } from "@multica/core/issues/stores/view-store";
+import type { ReactNode } from "react";
 
 export type IssueCreateDefaults = Partial<
   Omit<
@@ -30,4 +31,12 @@ export interface IssueSurfaceProps {
   fallbackCreateDefaults?: IssueCreateDefaults;
   /** Server-owned membership search shared by non-Table issue surfaces. */
   search?: string;
+  /** Additional server-owned filters supplied by the enclosing product scope. */
+  queryFilters?: Pick<IssueTableFilters, "iteration_ids" | "include_no_iteration">;
+  /** Product-specific filter control rendered beside the shared issue controls. */
+  scopeFilter?: ReactNode;
+  /** Product-specific scope summary rendered above the shared issue controls. */
+  scopeSummary?: ReactNode;
+  /** Clears the enclosing scope filter from the shared filtered-empty recovery action. */
+  onClearScopeFilter?: () => void;
 }

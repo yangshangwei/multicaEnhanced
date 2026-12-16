@@ -72,6 +72,10 @@ export function IssueSurface({
   createDefaults,
   fallbackCreateDefaults,
   search,
+  queryFilters,
+  scopeFilter,
+  scopeSummary,
+  onClearScopeFilter,
   renderHeader,
   headerActions,
   renderEmpty,
@@ -165,6 +169,10 @@ export function IssueSurface({
         createDefaults={createDefaults}
         fallbackCreateDefaults={fallbackCreateDefaults}
         search={search}
+        queryFilters={queryFilters}
+        scopeFilter={scopeFilter}
+        scopeSummary={scopeSummary}
+        onClearScopeFilter={onClearScopeFilter}
         renderHeader={renderHeader}
         headerActions={headerActions}
         renderEmpty={renderEmpty}
@@ -187,6 +195,10 @@ function IssueSurfaceContent({
   createDefaults,
   fallbackCreateDefaults,
   search,
+  queryFilters,
+  scopeFilter,
+  scopeSummary,
+  onClearScopeFilter,
   renderHeader,
   headerActions,
   renderEmpty,
@@ -205,6 +217,7 @@ function IssueSurfaceContent({
     createDefaults,
     fallbackCreateDefaults,
     search,
+    queryFilters,
   });
   const viewBaseline = useViewBaseline();
   const [tableLoadedIssues, setTableLoadedIssues] = useState<Issue[]>([]);
@@ -269,6 +282,7 @@ function IssueSurfaceContent({
           actions. */}
       <IssueContextMenuProvider>
       <IssueSurfaceSelectionProvider selection={controller.selection}>
+        {scopeSummary}
         {renderHeader ? (
           renderHeader(renderContext)
         ) : hideEmptyProjectHeader ? null : (
@@ -283,6 +297,7 @@ function IssueSurfaceContent({
             }
             tableFacetCounts={controller.tableFacetCounts}
             onTableFacetChange={controller.setActiveTableFacet}
+            scopeFilter={scopeFilter}
             saveViewScope={
               scope.type === "project"
                 ? { kind: "project", projectId: scope.projectId }
@@ -320,7 +335,7 @@ function IssueSurfaceContent({
           // branch precedes `renderEmpty` on purpose: every surface's own empty
           // copy describes the unfiltered case.
           controller.hasActiveFilters ? (
-            <FilteredEmptyState />
+            <FilteredEmptyState onClearScopeFilter={onClearScopeFilter} />
           ) : renderEmpty ? (
             renderEmpty(renderContext)
           ) : (
@@ -459,16 +474,18 @@ function StatusCatalogErrorState({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-function FilteredEmptyState() {
+function FilteredEmptyState({ onClearScopeFilter }: { onClearScopeFilter?: () => void }) {
   const { t } = useT("issues");
   const clearFilters = useViewStore((s) => s.clearFilters);
   const resetFiltersTo = useViewStore((s) => s.resetFiltersTo);
   // Inside a saved view "clear" returns to the view's own conditions — the
   // baseline is not clearable from here (only the edit dialog changes it).
   const baseline = useViewBaseline();
-  const handleClear = baseline
-    ? () => resetFiltersTo(baseline.raw)
-    : clearFilters;
+  const handleClear = () => {
+    if (baseline) resetFiltersTo(baseline.raw);
+    else clearFilters();
+    onClearScopeFilter?.();
+  };
 
   return (
     <div className="flex flex-1 min-h-0 flex-col items-center justify-center gap-3 text-muted-foreground">

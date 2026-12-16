@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 type issueTableEnrichmentFailTxStarter struct {
@@ -165,6 +166,134 @@ func TestIssueTableExplicitEmptyAssigneesMatchesNone(t *testing.T) {
 	}
 	if !strings.Contains(compiled.where, "FALSE") {
 		t.Fatalf("explicit empty assignees predicate = %q, want FALSE", compiled.where)
+	}
+}
+
+func TestIssueTableIterationFilterCompilesAndValidates(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	base := issueTableQuerySpec{
+		Scope: issueTableScope{Kind: "workspace"},
+		Sort:  issueTableSortRequest{Field: "position", Direction: "asc"},
+	}
+	iterationA := "00000000-0000-4000-8000-000000000001"
+	iterationB := "00000000-0000-4000-8000-000000000002"
+
+	withIDs := base
+	withIDs.Filters.IterationIDs = []string{iterationB, iterationA, iterationA}
+	fingerprint, err := canonicalIssueTableFingerprint(testWorkspaceID, withIDs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reordered := base
+	reordered.Filters.IterationIDs = []string{iterationA, iterationB}
+	reorderedFingerprint, err := canonicalIssueTableFingerprint(testWorkspaceID, reordered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fingerprint != reorderedFingerprint {
+		t.Fatal("iteration ID set order changed the fingerprint")
+	}
+	if fingerprint == mustTableFingerprint(t, testWorkspaceID, base) {
+		t.Fatal("iteration filter must affect fingerprint")
+	}
+
+	w := httptest.NewRecorder()
+	compiled, ok := testHandler.compileIssueTableQuery(w, newRequest(http.MethodPost, "/api/issues/table/rows", nil), withIDs)
+	if !ok {
+		t.Fatalf("compile failed: %d %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(compiled.where, "i.current_iteration_id = ANY(") {
+		t.Fatalf("iteration predicate missing: %q", compiled.where)
+	}
+
+	withNoIteration := base
+	withNoIteration.Filters.IncludeNoIteration = true
+	w = httptest.NewRecorder()
+	compiled, ok = testHandler.compileIssueTableQuery(w, newRequest(http.MethodPost, "/api/issues/table/rows", nil), withNoIteration)
+	if !ok {
+		t.Fatalf("compile include-no-iteration failed: %d %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(compiled.where, "i.current_iteration_id IS NULL") {
+		t.Fatalf("NULL iteration predicate missing: %q", compiled.where)
+	}
+
+	empty := base
+	empty.Filters.IterationIDs = []string{}
+	w = httptest.NewRecorder()
+	compiled, ok = testHandler.compileIssueTableQuery(w, newRequest(http.MethodPost, "/api/issues/table/rows", nil), empty)
+	if !ok {
+		t.Fatalf("compile empty iteration filter failed: %d %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(compiled.where, "FALSE") {
+		t.Fatalf("explicit empty iteration filter = %q, want FALSE", compiled.where)
+	}
+
+	bad := base
+	bad.Filters.IterationIDs = []string{"not-a-uuid"}
+	w = httptest.NewRecorder()
+	if _, ok := testHandler.compileIssueTableQuery(w, newRequest(http.MethodPost, "/api/issues/table/rows", nil), bad); ok || w.Code != http.StatusBadRequest {
+		t.Fatalf("invalid iteration UUID accepted: ok=%v status=%d body=%s", ok, w.Code, w.Body.String())
+	}
+}
+
+func mustTableFingerprint(t *testing.T, workspaceID string, spec issueTableQuerySpec) string {
+	t.Helper()
+	fingerprint, err := canonicalIssueTableFingerprint(workspaceID, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fingerprint
+}
+
+func TestIssueTableIterationFilterRowsCountsAndPaginates(t *testing.T) {
+	if testHandler == nil || dbfx == nil {
+		t.Skip("database not available")
+	}
+	iterationA := dbfx.Insert(t, "iteration", testutil.Cols{"workspace_id": testWorkspaceID, "name": "Table filter A", "timezone": "UTC", "start_date": "2026-11-01", "end_date": "2026-11-14", "created_by": testUserID})
+	iterationB := dbfx.Insert(t, "iteration", testutil.Cols{"workspace_id": testWorkspaceID, "name": "Table filter B", "timezone": "UTC", "start_date": "2026-11-15", "end_date": "2026-11-28", "created_by": testUserID})
+	inA1 := dbfx.Issue(t, "Iteration A first", testutil.Cols{"current_iteration_id": iterationA, "position": 1.0})
+	inA2 := dbfx.Issue(t, "Iteration A second", testutil.Cols{"current_iteration_id": iterationA, "position": 2.0})
+	inB := dbfx.Issue(t, "Iteration B", testutil.Cols{"current_iteration_id": iterationB, "position": 3.0})
+	unplanned := dbfx.Issue(t, "No iteration", testutil.Cols{"position": 4.0})
+
+	query := issueTableQuerySpec{Scope: issueTableScope{Kind: "workspace"}, Filters: issueTableFiltersRequest{IterationIDs: []string{iterationA}}, Sort: issueTableSortRequest{Field: "position", Direction: "asc"}}
+	fetch := func(spec issueTableQuerySpec, cursor *string) issueTableRowsResponse {
+		t.Helper()
+		w := httptest.NewRecorder()
+		testHandler.ListIssueTableRows(w, newRequest(http.MethodPost, "/api/issues/table/rows", issueTableRowsRequest{Query: spec, Group: issueTableGroupSpec{Kind: "none"}, Hierarchy: issueTableHierarchyRequest{Enabled: false}, Page: issueTablePageRequest{Limit: 1, Cursor: cursor}}))
+		if w.Code != http.StatusOK {
+			t.Fatalf("rows status=%d body=%s", w.Code, w.Body.String())
+		}
+		var response issueTableRowsResponse
+		if err := json.NewDecoder(w.Body).Decode(&response); err != nil {
+			t.Fatal(err)
+		}
+		return response
+	}
+	first := fetch(query, nil)
+	if first.Total != 2 || len(first.Rows) != 1 || first.Rows[0].Issue.ID != inA1 || first.NextCursor == nil {
+		t.Fatalf("first page: total=%d rows=%v cursor=%v", first.Total, first.Rows, first.NextCursor)
+	}
+	second := fetch(query, first.NextCursor)
+	if second.Total != 2 || len(second.Rows) != 1 || second.Rows[0].Issue.ID != inA2 || second.NextCursor != nil {
+		t.Fatalf("second page: total=%d rows=%v cursor=%v", second.Total, second.Rows, second.NextCursor)
+	}
+	withUnplanned := query
+	withUnplanned.Filters.IncludeNoIteration = true
+	mixed := fetch(withUnplanned, nil)
+	if mixed.Total != 3 {
+		t.Fatalf("iteration plus unplanned total=%d, want 3", mixed.Total)
+	}
+	noMatches := query
+	noMatches.Filters.IterationIDs = []string{}
+	empty := fetch(noMatches, nil)
+	if empty.Total != 0 || len(empty.Rows) != 0 {
+		t.Fatalf("empty iteration set matched rows: total=%d rows=%d", empty.Total, len(empty.Rows))
+	}
+	if inB == inA1 || unplanned == inA1 {
+		t.Fatal("fixture IDs unexpectedly equal")
 	}
 }
 

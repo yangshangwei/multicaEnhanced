@@ -10,6 +10,7 @@ import type {
   IssueAssigneeType,
   IssueStatusCategory,
   IssueTableFacetsRequest,
+  IssueTableFilters,
   IssueTableGroupSpec,
   IssueTableGroupsRequest,
   IssueTableQuerySpec,
@@ -109,11 +110,13 @@ export const issueKeys = {
     wsId: string,
     projectId: string,
     assigneeTypes?: IssueAssigneeType[],
+    iterationFilters?: Pick<IssueTableFilters, "iteration_ids" | "include_no_iteration">,
   ) =>
     [
       ...issueKeys.projectGanttAll(wsId),
       projectId,
       assigneeTypes ?? null,
+      iterationFilters ?? null,
     ] as const,
   detail: (wsId: string, id: string) =>
     [...issueKeys.all(wsId), "detail", id] as const,
@@ -283,7 +286,7 @@ export function issueTableGroupsOptions(
         query,
         group,
         page: { limit: 100, cursor: pageParam },
-    }),
+      }, { workspaceId: wsId }),
     getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
     placeholderData: keepPreviousData,
     retry: false,
@@ -314,7 +317,7 @@ export function issueTableRowPageOptions(
       "page",
       cursor,
     ] as const,
-    queryFn: () => api.listIssueTableRows(request),
+    queryFn: () => api.listIssueTableRows(request, { workspaceId: wsId }),
     placeholderData: keepPreviousData,
     retry: false,
     // Dynamic useQueries observers detach/reinstall as sibling branches enter
@@ -340,7 +343,7 @@ export function issueTableFacetsOptions(
 ) {
   return queryOptions({
     queryKey: issueKeys.tableFacets(wsId, request),
-    queryFn: () => api.listIssueTableFacets(request),
+    queryFn: () => api.listIssueTableFacets(request, { workspaceId: wsId }),
   });
 }
 
@@ -377,8 +380,11 @@ export const PROJECT_GANTT_PAGE_LIMIT = 500;
 export const PROJECT_GANTT_MAX_ISSUES = 10_000;
 
 async function fetchProjectGanttIssues(
+  wsId: string,
   projectId: string,
   assigneeTypes?: IssueAssigneeType[],
+  iterationFilters?: Pick<IssueTableFilters, "iteration_ids" | "include_no_iteration">,
+  signal?: AbortSignal,
 ) {
   const issues = [];
   let offset = 0;
@@ -387,9 +393,10 @@ async function fetchProjectGanttIssues(
       project_id: projectId,
       scheduled: true,
       ...(assigneeTypes?.length ? { assignee_types: assigneeTypes } : {}),
+      ...iterationFilters,
       limit: PROJECT_GANTT_PAGE_LIMIT,
       offset,
-    });
+    }, { workspaceId: wsId, signal });
     issues.push(...res.issues);
     if (res.issues.length < PROJECT_GANTT_PAGE_LIMIT) break;
     if (issues.length >= res.total) break;
@@ -417,13 +424,14 @@ export function projectGanttIssuesOptions(
   // The page's assignee-type tab narrows the Gantt exactly like every
   // other mode — same scope, same single mapping upstream.
   assigneeTypes?: IssueAssigneeType[],
+  iterationFilters?: Pick<IssueTableFilters, "iteration_ids" | "include_no_iteration">,
 ) {
   return queryOptions({
-    queryKey: issueKeys.projectGantt(wsId, projectId, assigneeTypes),
+    queryKey: issueKeys.projectGantt(wsId, projectId, assigneeTypes, iterationFilters),
     queryFn: async ({ client, queryKey, signal }) => {
       const query = client.getQueryCache().find({ queryKey, exact: true });
       try {
-        return await fetchProjectGanttIssues(projectId, assigneeTypes);
+        return await fetchProjectGanttIssues(wsId, projectId, assigneeTypes, iterationFilters, signal);
       } catch (error) {
         if (!signal.aborted && error instanceof ApiError && [401, 403, 404].includes(error.status)) {
           // Clear the active snapshot, not just its rendered projection. A later
