@@ -251,14 +251,15 @@ func TestIssueTableIterationFilterRowsCountsAndPaginates(t *testing.T) {
 	if testHandler == nil || dbfx == nil {
 		t.Skip("database not available")
 	}
+	projectID := dbfx.Project(t, "Table filter project")
 	iterationA := dbfx.Insert(t, "iteration", testutil.Cols{"workspace_id": testWorkspaceID, "name": "Table filter A", "timezone": "UTC", "start_date": "2026-11-01", "end_date": "2026-11-14", "created_by": testUserID})
 	iterationB := dbfx.Insert(t, "iteration", testutil.Cols{"workspace_id": testWorkspaceID, "name": "Table filter B", "timezone": "UTC", "start_date": "2026-11-15", "end_date": "2026-11-28", "created_by": testUserID})
-	inA1 := dbfx.Issue(t, "Iteration A first", testutil.Cols{"current_iteration_id": iterationA, "position": 1.0})
-	inA2 := dbfx.Issue(t, "Iteration A second", testutil.Cols{"current_iteration_id": iterationA, "position": 2.0})
-	inB := dbfx.Issue(t, "Iteration B", testutil.Cols{"current_iteration_id": iterationB, "position": 3.0})
-	unplanned := dbfx.Issue(t, "No iteration", testutil.Cols{"position": 4.0})
+	inA1 := dbfx.Issue(t, "Iteration A first", testutil.Cols{"project_id": projectID, "current_iteration_id": iterationA, "position": 1.0})
+	inA2 := dbfx.Issue(t, "Iteration A second", testutil.Cols{"project_id": projectID, "current_iteration_id": iterationA, "position": 2.0})
+	inB := dbfx.Issue(t, "Iteration B", testutil.Cols{"project_id": projectID, "current_iteration_id": iterationB, "position": 3.0})
+	unplanned := dbfx.Issue(t, "No iteration", testutil.Cols{"project_id": projectID, "position": 4.0})
 
-	query := issueTableQuerySpec{Scope: issueTableScope{Kind: "workspace"}, Filters: issueTableFiltersRequest{IterationIDs: []string{iterationA}}, Sort: issueTableSortRequest{Field: "position", Direction: "asc"}}
+	query := issueTableQuerySpec{Scope: issueTableScope{Kind: "project", ProjectID: projectID}, Filters: issueTableFiltersRequest{IterationIDs: []string{iterationA}}, Sort: issueTableSortRequest{Field: "position", Direction: "asc"}}
 	fetch := func(spec issueTableQuerySpec, cursor *string) issueTableRowsResponse {
 		t.Helper()
 		w := httptest.NewRecorder()
@@ -289,7 +290,7 @@ func TestIssueTableIterationFilterRowsCountsAndPaginates(t *testing.T) {
 	w := httptest.NewRecorder()
 	testHandler.ListIssueTableRows(w, newRequest(http.MethodPost, "/api/issues/table/rows", map[string]any{
 		"query": map[string]any{
-			"scope":   map[string]any{"kind": "workspace"},
+			"scope":   map[string]any{"kind": "project", "project_id": projectID},
 			"filters": map[string]any{"iteration_ids": []string{}},
 			"sort":    map[string]any{"field": "position", "direction": "asc"},
 		},
