@@ -1,7 +1,7 @@
 "use client";
 
 import { cloneElement, isValidElement, useState, useCallback, useRef, useEffect, useLayoutEffect, useId } from "react";
-import { Check } from "lucide-react";
+import { Check, Search } from "lucide-react";
 import {
   Popover,
   PopoverTrigger,
@@ -305,7 +305,8 @@ export function PropertyPicker({
         } : undefined}
       >
         {searchable && (
-          <div className="px-2 py-1.5 border-b">
+          <div className="flex items-center gap-2 border-b px-3 py-2">
+            <Search aria-hidden className="size-3.5 shrink-0 text-faint-foreground" />
             <input
               ref={setSearchInput}
               type="text"
@@ -322,7 +323,7 @@ export function PropertyPicker({
               aria-controls={open ? listboxId : undefined}
               aria-haspopup={listboxId ? "listbox" : undefined}
               aria-activedescendant={open ? activeOptionId : undefined}
-              className="w-full bg-transparent text-body placeholder:text-muted-foreground outline-none pointer-coarse:min-h-11"
+              className="w-full min-w-0 bg-transparent text-body placeholder:text-muted-foreground outline-none pointer-coarse:min-h-11"
             />
           </div>
         )}
@@ -372,6 +373,7 @@ export function PickerItem({
   disabled,
   onClick,
   hoverClassName,
+  checkClassName,
   optionId,
   ariaLabel,
   className,
@@ -384,6 +386,7 @@ export function PickerItem({
   disabled?: boolean;
   onClick: () => void;
   hoverClassName?: string;
+  checkClassName?: string;
   /** Supplying an option ID opts this native row into listbox semantics. */
   optionId?: string;
   /** Expose native pressed state for reversible choices. Listbox options and
@@ -433,9 +436,11 @@ export function PickerItem({
       <span className="flex min-w-0 flex-1 items-center gap-2">{children}</span>
       <Check
         aria-hidden
-        className={`h-3.5 w-3.5 shrink-0 text-muted-foreground ${
-          selected ? "" : "invisible"
-        }`}
+        className={cn(
+          "h-3.5 w-3.5 shrink-0 text-muted-foreground",
+          checkClassName,
+          selected ? "" : "invisible",
+        )}
       />
     </button>
   );

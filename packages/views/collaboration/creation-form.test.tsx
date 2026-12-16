@@ -120,8 +120,9 @@ it("locks the source through delayed creation and completes the original form on
   await waitFor(() => expect(keys).toHaveLength(1));
   const sourcePicker = screen.getByLabelText("Source workspace");
   expect(sourcePicker).toBeDisabled();
-  fireEvent.change(sourcePicker, { target: { value: otherSource } });
-  expect(sourcePicker).toHaveValue(source);
+  fireEvent.click(sourcePicker);
+  expect(screen.queryByRole("listbox", { name: "Source workspace" })).toBeNull();
+  expect(sourcePicker).toHaveAttribute("data-source-workspace-id", source);
   expect(screen.getByLabelText("Title")).toHaveValue("Complete the original source");
   await act(async () => { finishCreate(json(created)); });
   await waitFor(() => expect(onCreated).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: created.id })));
@@ -153,7 +154,7 @@ it("keeps an unknown request on its source and locks original-key recovery until
   view.unmount();
   const { onCreated } = mount(vi.fn(), otherSource);
   expect(await screen.findByLabelText("Title")).toHaveValue("Keep the uncertain intention");
-  expect(screen.getByLabelText("Source workspace")).toHaveValue(source);
+  expect(screen.getByLabelText("Source workspace")).toHaveAttribute("data-source-workspace-id", source);
   await user.click(screen.getByRole("button", { name: "Check creation result" }));
   await waitFor(() => expect(recovered).toEqual([`/api/collaboration/creations/${keys[0]}`]));
   expect(screen.getByLabelText("Source workspace")).toBeDisabled();
@@ -325,7 +326,7 @@ it("opens from a sidebar trigger with the current source and restores its keyboa
   trigger.focus();
   await user.keyboard("{Enter}");
   expect(await screen.findByRole("dialog", { name: "New collaboration issue" })).toBeInTheDocument();
-  expect(await screen.findByLabelText("Source workspace")).toHaveValue(source);
+  expect(await screen.findByLabelText("Source workspace")).toHaveAttribute("data-source-workspace-id", source);
   await screen.findByLabelText("Title");
   await user.click(screen.getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(trigger).toHaveFocus());
@@ -566,7 +567,8 @@ it("cancels a queued parent search when the source changes before debounce", asy
   const input = screen.getByPlaceholderText("Find source issues by title or number");
   vi.useFakeTimers();
   fireEvent.change(input, { target: { value: "old source search" } });
-  fireEvent.change(screen.getByLabelText("Source workspace"), { target: { value: otherSource } });
+  fireEvent.click(screen.getByLabelText("Source workspace"));
+  fireEvent.click(screen.getByRole("option", { name: /Other workspace/ }));
   await act(async () => { await vi.advanceTimersByTimeAsync(300); });
   expect(input).not.toBeInTheDocument();
   expect(requested.filter((request) => request.search !== null)).toEqual([]);

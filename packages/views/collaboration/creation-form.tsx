@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode, type CSSProperties } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode, type CSSProperties, type Ref } from "react";
 import { Box, CalendarDays, ChevronDown, ChevronRight, Layers3, Maximize2, Minimize2, MonitorCheck, Send, ShieldCheck, SlidersHorizontal, Waypoints, XIcon } from "lucide-react";
 import { keepPreviousData, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { collaborationCreationOptions, collaborationDeliveryKey, collaborationDeliveryRevision, collaborationKeys,
@@ -14,15 +14,18 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@multica/ui/components/ui/dialog";
+import { cn } from "@multica/ui/lib/utils";
 import { useNavigation } from "../navigation";
 import { useT } from "../i18n";
 import { PageLoading } from "../common/page-loading";
+import { matchesPinyin } from "../editor/extensions/pinyin-match";
+import { PickerItem, PickerSection, PropertyPicker } from "../issues/components/pickers/property-picker";
 import { CollaborationQueryState } from "./query-state";
 import { CollaborationAccountPicker } from "./account-picker";
 import { CollaborationAttachmentPicker } from "./attachment-picker";
 import { CollaborationIterationInput, CollaborationLabelInput, CollaborationPropertyInputs, CollaborationParentInputs, CollaborationProjectSelect, type CollaborationSourceSelection, collaborationSelectClass } from "./field-inputs";
 import { useCollaborationLabels } from "./labels";
-import { collaborationFocusWithinClass } from "./form-styles";
+import { collaborationFocusWithinClass, collaborationPickerContentClass } from "./form-styles";
 import { PriorityIcon } from "../issues/components/priority-icon";
 import { StatusIcon } from "../issues/components/status-icon";
 import { CollaborationCreationSignal } from "./creation-signal";
@@ -106,8 +109,7 @@ export function CollaborationCreationPanel({ scope, sourceWorkspaceId, initialIt
 }) {
   const { t } = useT("collaboration");
   const client = useQueryClient();
-  const selectId = useId();
-  const sourceSelect = useRef<HTMLSelectElement>(null);
+  const sourceTrigger = useRef<HTMLButtonElement>(null);
   useSyncExternalStore(subscribeCollaborationDelivery, collaborationDeliveryRevision, () => 0);
   let draftError = false;
   let records: ReturnType<typeof readCollaborationDeliveryRecords> = [];
@@ -118,7 +120,7 @@ export function CollaborationCreationPanel({ scope, sourceWorkspaceId, initialIt
   const sources = useQuery(collaborationCreationOptions(client, scope));
   const sourceId = selection || (sources.data?.sources.length === 1 ? sources.data.sources[0]!.id : "");
   useEffect(() => {
-    if (constrained && !sourceId) recoverFocus(() => sourceSelect.current);
+    if (constrained && !sourceId) recoverFocus(() => sourceTrigger.current);
   }, [constrained, sourceId, sources.data]);
   const creationKey = [...collaborationKeys.scope(scope), "creation"];
   // Core retires records before onSuccess. Keep the owning form mounted through
@@ -148,23 +150,14 @@ export function CollaborationCreationPanel({ scope, sourceWorkspaceId, initialIt
   const availableSource = !draftError && currentSource;
   return <div className={`${styles.panel} ${collaborationFocusWithinClass}`}>
     {sources.data && <div className={styles.route}>
-      <div className={styles.source}>
-        <span className={styles.workspace}><Layers3 aria-hidden className="size-4 sm:size-6" /></span>
-        <div className="min-w-0">
-          <label htmlFor={selectId} className="block truncate text-caption text-muted-foreground">{t(($) => $.creation.source)}</label>
-          <span aria-hidden className="flex items-center gap-1 text-body font-semibold sm:gap-2 sm:text-title-sm">
-            <span className="truncate">{currentSource?.name ?? t(($) => $.creation.chooseSource)}</span>
-            <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
-          </span>
-        </div>
-        <select ref={sourceSelect} required data-creation-source-empty={!sourceId ? "" : undefined} id={selectId}
-          title={currentSource?.name ?? t(($) => $.creation.chooseSource)} value={sourceId} disabled={sourceLocked}
-          onChange={(event) => { if (!sourceLocked) setSelection(event.target.value); }}
-          className="absolute inset-0 size-full cursor-pointer opacity-0 disabled:cursor-not-allowed">
-          <option value="">{t(($) => $.creation.chooseSource)}</option>
-          {sources.data.sources.map((source) => <option key={source.id} value={source.id}>{source.name}</option>)}
-        </select>
-      </div>
+      <CreationSourcePicker
+        sources={sources.data.sources}
+        sourceId={sourceId}
+        currentSource={currentSource}
+        disabled={sourceLocked}
+        triggerRef={sourceTrigger}
+        onSelect={(nextId) => { if (!sourceLocked) setSelection(nextId); }}
+      />
       {availableSource && <CollaborationCreationSignal />}
     </div>}
     {availableSource ? <SelectedCreationSource key={`${scope.apiScope}:${scope.userId}:${sourceId}`} scope={scope} sourceId={sourceId} initialIteration={initialIteration} onCreated={onCreated}
@@ -175,6 +168,138 @@ export function CollaborationCreationPanel({ scope, sourceWorkspaceId, initialIt
             <p className="text-body text-muted-foreground">{t(($) => $.creation.help)}</p>}
         </CreationContents>}
   </div>;
+}
+
+function CreationSourcePicker({
+  sources,
+  sourceId,
+  currentSource,
+  disabled,
+  triggerRef,
+  onSelect,
+}: {
+  sources: CollaborationCreationOptions["sources"];
+  sourceId: string;
+  currentSource: CollaborationCreationOptions["sources"][number] | undefined;
+  disabled: boolean;
+  triggerRef: Ref<HTMLButtonElement>;
+  onSelect: (workspaceId: string) => void;
+}) {
+  const { t } = useT("collaboration");
+  const listboxId = useId();
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const isOpen = open && !disabled;
+  const search = query.trim().toLowerCase();
+  const filtered = sources.filter((source) => !search ||
+    source.name.toLowerCase().includes(search) ||
+    source.slug.toLowerCase().includes(search) ||
+    matchesPinyin(source.name, search));
+
+  return <PropertyPicker
+    open={isOpen}
+    onOpenChange={(next) => { if (!disabled) setOpen(next); }}
+    align="start"
+    width="w-80 max-w-[calc(100vw-24px)]"
+    searchable
+    searchPlaceholder={t(($) => $.creation.sourceSearch)}
+    onSearchChange={setQuery}
+    listboxId={listboxId}
+    listboxLabel={t(($) => $.creation.source)}
+    navigationResetKey={JSON.stringify([sourceId, filtered.map((source) => source.id)])}
+    triggerAriaLabel={t(($) => $.creation.source)}
+    triggerAriaDescription={currentSource ? `${currentSource.name} ${currentSource.slug}` : t(($) => $.creation.chooseSource)}
+    triggerRender={
+      <button
+        ref={triggerRef}
+        type="button"
+        disabled={disabled}
+        data-creation-source-empty={!sourceId ? "" : undefined}
+        data-source-workspace-id={sourceId || undefined}
+        title={currentSource ? `${currentSource.name} (${currentSource.slug})` : t(($) => $.creation.chooseSource)}
+        className={cn(
+          styles.source,
+          "cursor-pointer text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-65",
+          isOpen && "bg-surface-raised/90 ring-1 ring-brand/30",
+        )}
+      />
+    }
+    trigger={
+      <>
+        <span className={styles.workspace}><Layers3 aria-hidden className="size-4 sm:size-6" /></span>
+        <span className="min-w-0">
+          <span className="block truncate text-caption text-muted-foreground">{t(($) => $.creation.source)}</span>
+          <span className="flex items-center gap-1 text-body font-semibold sm:gap-2 sm:text-title-sm">
+            <span className="truncate">{currentSource?.name ?? t(($) => $.creation.chooseSource)}</span>
+            <ChevronDown aria-hidden className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-150", isOpen && "rotate-180 text-brand")} />
+          </span>
+        </span>
+      </>
+    }
+    contentClassName={`${collaborationPickerContentClass} overflow-hidden rounded-xl max-h-(--available-height) [&>div]:min-h-0 [&>div[role=listbox]]:shrink [&>div[role=listbox]]:overscroll-contain [&>div:not([role=listbox])]:shrink-0`}
+    footer={
+      <p className="px-2 py-1.5 text-caption text-muted-foreground">
+        {t(($) => $.creation.sourceFooterHint)}
+      </p>
+    }
+  >
+    {filtered.length === 0 ? (
+      <p role="status" className="px-2 py-4 text-center text-caption text-muted-foreground">
+        {t(($) => $.creation.sourceNoMatches)}
+      </p>
+    ) : (
+      <PickerSection label={`${t(($) => $.creation.sourceSection)} (${filtered.length})`}>
+        {filtered.map((source) => {
+          const isSelected = source.id === sourceId;
+          const badgeChar = Array.from(source.name.trim())[0]?.toUpperCase() ?? "?";
+          return (
+            <PickerItem
+              key={source.id}
+              optionId={`${listboxId}-${source.id}`}
+              ariaLabel={`${source.name}, ${source.slug}`}
+              selected={isSelected}
+              disabled={disabled}
+              checkClassName="text-brand"
+              className={cn(
+                "min-h-11 rounded-lg px-2.5 py-2",
+                isSelected && "bg-brand/8 font-medium text-foreground hover:bg-brand/12",
+              )}
+              onClick={() => {
+                if (disabled) return;
+                onSelect(source.id);
+                setOpen(false);
+              }}
+            >
+              <span
+                aria-hidden
+                className={cn(
+                  "grid size-7 shrink-0 place-items-center rounded-md border text-caption font-semibold",
+                  isSelected
+                    ? "border-brand/30 bg-brand/10 text-brand"
+                    : "border-surface-border bg-surface-hover text-foreground",
+                )}
+              >
+                {badgeChar}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="min-w-0 truncate">{source.name}</span>
+                  {isSelected && (
+                    <span className="shrink-0 rounded-full border border-brand/30 bg-brand/8 px-1.5 py-0.5 text-micro font-medium text-brand">
+                      {t(($) => $.creation.sourceCurrent)}
+                    </span>
+                  )}
+                </span>
+                <span className="block truncate font-mono text-caption font-normal text-muted-foreground">
+                  {source.slug}
+                </span>
+              </span>
+            </PickerItem>
+          );
+        })}
+      </PickerSection>
+    )}
+  </PropertyPicker>;
 }
 
 function CreationContents({ constrained, children, properties, actions, advanced }: { constrained: boolean; children: ReactNode; properties?: ReactNode; actions?: ReactNode; advanced?: ReactNode }) {

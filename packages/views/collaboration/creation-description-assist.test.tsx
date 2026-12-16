@@ -98,7 +98,8 @@ it("keeps late completions away from a different source and preserves newer edit
   await act(async () => finish(json({ text: "Stale suggestion", questions: [] })));
   expect(description).toHaveValue("Newer edit");
   await user.click(screen.getByRole("button", { name: "Regenerate" }));
-  await user.selectOptions(screen.getByLabelText("Source workspace"), alternate);
+  await user.click(screen.getByLabelText("Source workspace"));
+  await user.click(await screen.findByRole("option", { name: /Other/ }));
   const otherDescription = await screen.findByLabelText("Description");
   await act(async () => finish(json({ text: "Wrong source", questions: [] })));
   expect(otherDescription).toHaveValue("");
