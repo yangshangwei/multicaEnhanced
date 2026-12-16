@@ -137,6 +137,7 @@ var documentedConsumers = map[string]string{
 	"internal/handler/chat_title.go":                               "chat auto-titling: the first user message of a new chat session",
 	"internal/service/chat_quick_actions_generate.go":              "chat follow-up questions: the tail of the conversation",
 	"internal/handler/issue_description_assist.go":                 "issue description optimization: submitted description, optional title and creation mode",
+	"internal/handler/mermaid_repair_assist.go":                    "Mermaid diagram syntax repair: submitted Mermaid chart and optional parser error",
 }
 
 // clientCallSurface is every method on Client that can produce an upstream

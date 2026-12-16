@@ -154,7 +154,7 @@ export function ProjectIssueSurface({ project, scope, fallbackCreateDefaults }: 
             </p>
             {hasSummaryProgress ? (
               <>
-                <span aria-hidden="true" className="text-caption text-muted-foreground/60">·</span>
+                <span aria-hidden="true" className="text-caption text-faint-foreground">·</span>
                 <span className="shrink-0 text-caption text-muted-foreground tabular-nums">
                   {t(($) => $.detail.iteration_progress_value, {
                     completed: summaryCompleted,

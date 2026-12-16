@@ -250,7 +250,11 @@ describe("PreferencesTab — Navigation", () => {
     await user.click(screen.getByRole("checkbox", { name: "AI Chat" }));
     expect(useSidebarPreferences.getState().navigationByOwner["test-owner"]?.pinnedEntryIds).not.toContain("chat");
     await user.click(screen.getByRole("button", { name: "Reset favorites" }));
-    expect(useSidebarPreferences.getState().navigationByOwner["test-owner"]).toEqual({ mode: "simple", pinnedEntryIds: ["chat", "myIssues", "projects", "agents", "collaboration"] });
+    expect(useSidebarPreferences.getState().navigationByOwner["test-owner"]).toEqual({
+      mode: "simple",
+      pinnedEntryIds: ["chat", "myIssues", "projects", "agents", "collaboration"],
+      simpleModeHintSeen: false,
+    });
   });
 });
 

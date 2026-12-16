@@ -42,6 +42,8 @@ vi.mock("../i18n", async () => {
 
 vi.mock("@multica/core/api", () => ({
   api: { getAttachmentTextContent: vi.fn() },
+  canRepairMermaidWithAIAssist: () => false,
+  repairMermaidWithAIAssist: vi.fn(),
   PreviewTooLargeError: class extends Error {},
   PreviewUnsupportedError: class extends Error {},
 }));

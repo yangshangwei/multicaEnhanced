@@ -72,6 +72,13 @@
 //     Attachments and links are not fetched. No-project/manual tasks skip this
 //     consumer; unavailable configuration never blocks business acceptance.
 //
+//   - Mermaid diagram syntax repair —
+//     server/internal/handler/mermaid_repair_assist.go. On a human member's
+//     explicit request, sends the Mermaid diagram source (up to 30000 runes)
+//     and optional parser error message (up to 4000 runes), within a 128 KiB
+//     request body. Read-only: returns a repaired chart without mutating
+//     issues, comments, or tasks.
+//
 // These consumers send private content, which is why an unconfigured
 // deployment making zero upstream requests is a contract rather than a side
 // effect: New with no API key and no base URL returns a disabled client whose
