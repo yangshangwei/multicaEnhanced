@@ -188,11 +188,12 @@ export function StepSidebar({
 
         <div className="relative flex min-h-0 flex-1 flex-col pt-5">
           <header className="flex min-h-9 shrink-0 items-center justify-between gap-3">
-            <span className="flex min-w-0 items-center gap-2">
+            <span
+              role="img"
+              aria-label={t(($) => $.step_nav.wordmark)}
+              className="flex shrink-0 items-center"
+            >
               <MulticaIcon className="size-5 shrink-0 text-foreground" noSpin />
-              <span className="truncate text-label font-medium text-foreground">
-                {t(($) => $.step_nav.wordmark)}
-              </span>
             </span>
             {onBack ? (
               <Button
