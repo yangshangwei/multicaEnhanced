@@ -9,12 +9,18 @@ import { AgentCategoryInput } from "./agent-category-input";
 const listAgents = vi.hoisted(() => vi.fn());
 vi.mock("@multica/core/api", () => ({ api: { listAgents } }));
 
-function CategoryField({ initialValue = "", disabled = false }: { initialValue?: string; disabled?: boolean }) {
+function CategoryField({ initialValue = "", disabled = false, saveMode = "create" }: {
+  initialValue?: string;
+  disabled?: boolean;
+  saveMode?: "create" | "auto";
+}) {
   const [value, setValue] = useState(initialValue);
-  return <AgentCategoryInput workspaceId="workspace-1" value={value} onChange={setValue} disabled={disabled} />;
+  return <AgentCategoryInput
+    workspaceId="workspace-1" value={value} onChange={setValue} disabled={disabled} saveMode={saveMode}
+  />;
 }
 
-function renderField(props: { initialValue?: string; disabled?: boolean } = {}) {
+function renderField(props: { initialValue?: string; disabled?: boolean; saveMode?: "create" | "auto" } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return renderWithI18n(
     <QueryClientProvider client={client}><CategoryField {...props} /></QueryClientProvider>,
@@ -67,6 +73,14 @@ describe("AgentCategoryInput", () => {
     expect(screen.getByRole("combobox", { name: "Category" })).toHaveValue("");
     await user.keyboard("{Escape}{ArrowDown}");
     expect(await screen.findByRole("option", { name: "Default category" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("omits the default category option in automatically saved settings", async () => {
+    const user = userEvent.setup();
+    renderField({ initialValue: "Specialists", saveMode: "auto" });
+    await user.click(screen.getByRole("button", { name: "Show categories" }));
+    expect(await screen.findByRole("option", { name: "Research" })).toBeVisible();
+    expect(screen.queryByRole("option", { name: "Default category" })).not.toBeInTheDocument();
   });
 
   it("always offers the three defaults and allows a new custom category", async () => {

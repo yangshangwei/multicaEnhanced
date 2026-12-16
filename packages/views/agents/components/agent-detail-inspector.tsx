@@ -9,10 +9,13 @@ import type {
 } from "@multica/core/types";
 import {
   AGENT_DESCRIPTION_MAX_LENGTH,
+  buildAgentRoleMetadata,
   getAgentCategory,
   isAgentCategoryValid,
   AGENT_MAX_CONCURRENT_TASKS_MAX,
   AGENT_MAX_CONCURRENT_TASKS_MIN,
+  resolveAgentDirectoryCategory,
+  resolveAgentRole,
 } from "@multica/core/agents";
 import {
   isRuntimeUsableForUser,
@@ -40,6 +43,7 @@ import {
 import { RuntimePicker } from "./inspector/runtime-picker";
 import { ThinkingSettingField } from "./inspector/thinking-prop-row";
 import { ServiceTierSettingField } from "./inspector/service-tier-setting-field";
+import { useRoleTemplates, useSquadTemplates } from "../create/use-role-templates";
 
 interface InspectorProps {
   agent: Agent;
@@ -88,10 +92,32 @@ export function AgentDetailInspector({
 
   const [name, setName] = useState(agent.name);
   const [description, setDescription] = useState(agent.description ?? "");
+  const hasTemplate = !!agent.template_key;
+  const roleTemplatesQuery = useRoleTemplates({ enabled: hasTemplate });
+  const squadTemplatesQuery = useSquadTemplates({ enabled: hasTemplate });
+  const roleMetadata = useMemo(() => buildAgentRoleMetadata(
+    roleTemplatesQuery.data ?? [],
+    squadTemplatesQuery.data ?? [],
+  ), [roleTemplatesQuery.data, squadTemplatesQuery.data]);
+  const roleMetadataPending = roleTemplatesQuery.isPending || squadTemplatesQuery.isPending;
+  const roleMetadataUnavailable = hasTemplate && (
+    (roleTemplatesQuery.isError && roleTemplatesQuery.data === undefined) ||
+    (squadTemplatesQuery.isError && squadTemplatesQuery.data === undefined)
+  );
+  const rolesReady = !hasTemplate || (!roleMetadataPending && !roleMetadataUnavailable);
+  const resolvedCategory = resolveAgentDirectoryCategory(
+    agent,
+    resolveAgentRole(agent, roleMetadata),
+    rolesReady,
+  );
+  const categoryPreset = resolvedCategory?.preset;
+  const defaultCategory = categoryPreset
+    ? t(($) => $.discovery.roles[categoryPreset])
+    : resolvedCategory?.name ?? "";
   // Clean fields follow cache refreshes; an edit owns its draft until the
   // request finishes so optimistic/remote updates cannot erase newer typing.
   const [categoryDraft, setCategoryDraft] = useState<string | null>(null);
-  const category = categoryDraft ?? getAgentCategory(agent);
+  const category = categoryDraft ?? (getAgentCategory(agent) || defaultCategory);
   const [categoryComposing, setCategoryComposing] = useState(false);
 
   useEffect(() => {

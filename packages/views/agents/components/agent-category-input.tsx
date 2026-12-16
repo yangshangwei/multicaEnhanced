@@ -52,7 +52,11 @@ export function AgentCategoryInput({
   const invalid = !isAgentCategoryValid(value);
   const trimmedValue = value.trim();
   const canUseNew = !!trimmedValue && !invalid && !suggestions.includes(trimmedValue);
-  const items = [...suggestions, ...(canUseNew ? [trimmedValue] : []), ""];
+  const items = [
+    ...suggestions,
+    ...(canUseNew ? [trimmedValue] : []),
+    ...(saveMode === "auto" ? [] : [""]),
+  ];
   const filteredItems = filtering && trimmedValue
     ? items.filter((item) => item.toLocaleLowerCase().includes(trimmedValue.toLocaleLowerCase()))
     : items;
@@ -105,7 +109,11 @@ export function AgentCategoryInput({
             <Combobox.Popup className="w-[var(--anchor-width)] max-w-[calc(100vw-2rem)] rounded-lg bg-surface-raised p-1 text-body text-popover-foreground shadow-[var(--menu-shadow)] ring-1 ring-surface-border">
               {(isPending || isError || customCategories.length === 0) && (
                 <p role="status" className="px-2.5 py-2 text-caption text-muted-foreground">
-                  {t(($) => isPending ? $.category.loading : isError ? $.category.load_failed : $.category.empty)}
+                  {t(($) => isPending
+                    ? saveMode === "auto" ? $.category.loading_auto : $.category.loading
+                    : isError
+                      ? saveMode === "auto" ? $.category.load_failed_auto : $.category.load_failed
+                      : saveMode === "auto" ? $.category.empty_auto : $.category.empty)}
                 </p>
               )}
               <Combobox.Empty className="px-2.5 py-2 text-caption text-muted-foreground">

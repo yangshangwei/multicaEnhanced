@@ -1175,12 +1175,15 @@
     "pending": "Loading category...",
     "results_pending": "Loading default categories. Counts and results may be incomplete.",
     "all": "All categories",
-    "hint_auto": "Type a new name, such as Research or Operations. Changes save automatically; leave blank to use the default category.",
+    "hint_auto": "Type a new name, such as Research or Operations. Changes save automatically; clear the field to restore this agent's default category.",
     "show_options": "Show categories",
     "use_new": "Use new category \"{{name}}\"",
     "empty": "No custom categories yet. Choose a default category, or type a new name such as Research or Operations.",
     "loading": "Loading custom categories... You can choose a default or type a new name.",
     "load_failed": "Could not load categories. You can still choose a default or type a category name.",
+    "empty_auto": "No saved categories yet. Type a name to create one.",
+    "loading_auto": "Loading saved categories...",
+    "load_failed_auto": "Could not load saved categories. You can still type a category name.",
     "no_matches": "No matching categories. Enter a valid new name to use it."
   }
 }

@@ -2,7 +2,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, waitFor } from "@testing-library/react";
+import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type {
   Agent,
   AgentRuntime,
@@ -12,9 +13,15 @@ import { renderWithI18n } from "../../test/i18n";
 
 const mockInitiateListModels = vi.hoisted(() => vi.fn());
 const mockGetListModelsResult = vi.hoisted(() => vi.fn());
+const mockListAgents = vi.hoisted(() => vi.fn());
+const mockListAgentRoleTemplates = vi.hoisted(() => vi.fn());
+const mockListSquadTemplates = vi.hoisted(() => vi.fn());
 
 vi.mock("@multica/core/api", () => ({
   api: {
+    listAgents: (...args: unknown[]) => mockListAgents(...args),
+    listAgentRoleTemplates: (...args: unknown[]) => mockListAgentRoleTemplates(...args),
+    listSquadTemplates: (...args: unknown[]) => mockListSquadTemplates(...args),
     initiateListModels: (...args: unknown[]) =>
       mockInitiateListModels(...args),
     getListModelsResult: (...args: unknown[]) =>
@@ -70,11 +77,11 @@ const completedModelsRequest = {
 
 let queryClient: QueryClient;
 
-function renderInspector(currentUserId: string) {
+function renderInspector(currentUserId: string, overrides: Partial<Agent> = {}, locale?: "en" | "zh-Hans") {
   renderWithI18n(
     <QueryClientProvider client={queryClient}>
       <AgentDetailInspector
-        agent={agent}
+        agent={{ ...agent, ...overrides }}
         runtime={privateRuntime}
         runtimes={[privateRuntime]}
         members={[]}
@@ -83,6 +90,7 @@ function renderInspector(currentUserId: string) {
         onUpdate={vi.fn(async () => {})}
       />
     </QueryClientProvider>,
+    { locale },
   );
 }
 
@@ -91,6 +99,9 @@ describe("AgentDetailInspector runtime access", () => {
     vi.clearAllMocks();
     mockInitiateListModels.mockResolvedValue(completedModelsRequest);
     mockGetListModelsResult.mockResolvedValue(completedModelsRequest);
+    mockListAgents.mockResolvedValue([]);
+    mockListAgentRoleTemplates.mockResolvedValue([]);
+    mockListSquadTemplates.mockResolvedValue([]);
     queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -117,5 +128,24 @@ describe("AgentDetailInspector runtime access", () => {
     await waitFor(() => {
       expect(mockInitiateListModels).toHaveBeenCalledWith(privateRuntime.id);
     });
+  });
+
+  it("shows a built-in agent's current category in settings without a default option", async () => {
+    mockListAgentRoleTemplates.mockResolvedValue([
+      { key: "product-analyst", title: "产品分析师", name: "Product analyst" },
+    ]);
+    renderInspector("admin-1", { template_key: "product-analyst" }, "zh-Hans");
+
+    const category = await waitFor(() => {
+      const input = screen.getByRole("combobox", { name: "分类" });
+      expect(input).toHaveValue("专业角色");
+      return input;
+    });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "展开分类列表" }));
+    expect(await screen.findByRole("option", { name: "通用智能体" })).toBeVisible();
+    expect(await screen.findByRole("option", { name: "专业角色" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("option", { name: "使用默认分类" })).not.toBeInTheDocument();
+    expect(category).toHaveValue("专业角色");
   });
 });
