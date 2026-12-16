@@ -143,39 +143,6 @@ func TestListIssues_TableFacetsAreServerSide(t *testing.T) {
 	assertList("&assignee_filters="+url.QueryEscape("member:"+testUserID), issueB, issueC)
 	assertList("&project_ids="+projectA+"&include_no_project=true", issueA, issueB)
 	assertList("&label_ids="+labelA, issueA, issueC)
-	iterationA := dbfx.Insert(t, "iteration", testutil.Cols{"workspace_id": testWorkspaceID, "name": token + " iteration A", "timezone": "UTC", "start_date": "2026-11-01", "end_date": "2026-11-14", "created_by": testUserID})
-	iterationB := dbfx.Insert(t, "iteration", testutil.Cols{"workspace_id": testWorkspaceID, "name": token + " iteration B", "timezone": "UTC", "start_date": "2026-11-15", "end_date": "2026-11-28", "created_by": testUserID})
-	issueD := insertIssue(token+" iteration A", "todo", "none", false, nil, nil)
-	issueE := insertIssue(token+" iteration B", "todo", "none", false, nil, nil)
-	issueF := insertIssue(token+" no iteration", "todo", "none", false, nil, nil)
-	if _, err := testPool.Exec(ctx, `UPDATE issue SET current_iteration_id = CASE id WHEN $1 THEN $2 WHEN $3 THEN $4 ELSE NULL END WHERE id = ANY($5::uuid[])`, issueD, iterationA, issueE, iterationB, []string{issueD, issueE, issueF}); err != nil {
-		t.Fatalf("assign iteration fixtures: %v", err)
-	}
-	assertTableIterationFilter := func(filter map[string]any, want ...string) {
-		t.Helper()
-		query := map[string]any{"scope": map[string]any{"kind": "workspace"}, "filters": filter, "sort": map[string]any{"field": "position", "direction": "asc"}}
-		w := httptest.NewRecorder()
-		testHandler.ListIssueTableRows(w, newRequest(http.MethodPost, "/api/issues/table/rows", map[string]any{"query": query, "group": map[string]any{"kind": "none"}, "hierarchy": map[string]any{"enabled": false}, "page": map[string]any{"limit": 100}}))
-		if w.Code != http.StatusOK {
-			t.Fatalf("table iteration filter: expected 200, got %d: %s", w.Code, w.Body.String())
-		}
-		var response issueTableRowsResponse
-		if err := json.NewDecoder(w.Body).Decode(&response); err != nil {
-			t.Fatalf("decode table rows: %v", err)
-		}
-		got := make([]string, 0, len(response.Rows))
-		for _, row := range response.Rows {
-			got = append(got, row.Issue.ID)
-		}
-		sort.Strings(got)
-		sort.Strings(want)
-		if fmt.Sprint(got) != fmt.Sprint(want) || response.Total != int64(len(want)) {
-			t.Fatalf("filter %#v got ids=%v total=%d, want ids=%v total=%d", filter, got, response.Total, want, len(want))
-		}
-	}
-	assertTableIterationFilter(map[string]any{"iteration_ids": []string{iterationA}}, issueD)
-	assertTableIterationFilter(map[string]any{"iteration_ids": []string{iterationA}, "include_no_iteration": true}, issueD, issueF)
-	assertTableIterationFilter(map[string]any{"iteration_ids": []string{}})
 	assertList("&top_level_only=true", issueA, issueB)
 	assertList("&q="+url.QueryEscape("progress "+token), issueB)
 	assertList("&q="+url.QueryEscape("progress")+"&statuses=in_progress", issueB)
@@ -196,6 +163,40 @@ func TestListIssues_TableFacetsAreServerSide(t *testing.T) {
 	assertList("&ids="+issueA+","+issueC, issueA, issueC)
 	assertList("&ids="+issueA+","+issueC+"&statuses=done", issueC)
 	assertList("&ids=")
+
+	iterationA := dbfx.Insert(t, "iteration", testutil.Cols{"workspace_id": testWorkspaceID, "name": token + " iteration A", "timezone": "UTC", "start_date": "2026-11-01", "end_date": "2026-11-14", "created_by": testUserID})
+	iterationB := dbfx.Insert(t, "iteration", testutil.Cols{"workspace_id": testWorkspaceID, "name": token + " iteration B", "timezone": "UTC", "start_date": "2026-11-15", "end_date": "2026-11-28", "created_by": testUserID})
+	issueD := insertIssue(token+" iteration A", "todo", "none", false, nil, nil)
+	issueE := insertIssue(token+" iteration B", "todo", "none", false, nil, nil)
+	issueF := insertIssue(token+" no iteration", "todo", "none", false, nil, nil)
+	if _, err := testPool.Exec(ctx, `UPDATE issue SET current_iteration_id = CASE id WHEN $1::uuid THEN $2::uuid WHEN $3::uuid THEN $4::uuid ELSE NULL END WHERE id = ANY($5::uuid[])`, issueD, iterationA, issueE, iterationB, []string{issueD, issueE, issueF}); err != nil {
+		t.Fatalf("assign iteration fixtures: %v", err)
+	}
+	assertTableIterationFilter := func(filter map[string]any, want ...string) {
+		t.Helper()
+		query := map[string]any{"scope": map[string]any{"kind": "workspace"}, "filters": filter, "search": token, "sort": map[string]any{"field": "position", "direction": "asc"}}
+		w := httptest.NewRecorder()
+		testHandler.ListIssueTableRows(w, newRequest(http.MethodPost, "/api/issues/table/rows", map[string]any{"query": query, "group": map[string]any{"kind": "none"}, "hierarchy": map[string]any{"enabled": false}, "page": map[string]any{"limit": 100}}))
+		if w.Code != http.StatusOK {
+			t.Fatalf("table iteration filter: expected 200, got %d: %s", w.Code, w.Body.String())
+		}
+		var response issueTableRowsResponse
+		if err := json.NewDecoder(w.Body).Decode(&response); err != nil {
+			t.Fatalf("decode table rows: %v", err)
+		}
+		got := make([]string, 0, len(response.Rows))
+		for _, row := range response.Rows {
+			got = append(got, row.Issue.ID)
+		}
+		sort.Strings(got)
+		sort.Strings(want)
+		if fmt.Sprint(got) != fmt.Sprint(want) || response.Total != int64(len(want)) {
+			t.Fatalf("filter %#v got ids=%v total=%d, want ids=%v total=%d", filter, got, response.Total, want, len(want))
+		}
+	}
+	assertTableIterationFilter(map[string]any{"iteration_ids": []string{iterationA}}, issueD)
+	assertTableIterationFilter(map[string]any{"iteration_ids": []string{iterationA}, "include_no_iteration": true}, issueA, issueB, issueC, issueD, issueF)
+	assertTableIterationFilter(map[string]any{"iteration_ids": []string{}})
 }
 
 // POST /api/issues/query is the body-transport twin of GET /api/issues for

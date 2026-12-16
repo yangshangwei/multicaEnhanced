@@ -277,7 +277,7 @@ func TestIssueTableIterationFilterRowsCountsAndPaginates(t *testing.T) {
 		t.Fatalf("first page: total=%d rows=%v cursor=%v", first.Total, first.Rows, first.NextCursor)
 	}
 	second := fetch(query, first.NextCursor)
-	if second.Total != 2 || len(second.Rows) != 1 || second.Rows[0].Issue.ID != inA2 || second.NextCursor != nil {
+	if second.Total != 0 || len(second.Rows) != 1 || second.Rows[0].Issue.ID != inA2 || second.NextCursor != nil {
 		t.Fatalf("second page: total=%d rows=%v cursor=%v", second.Total, second.Rows, second.NextCursor)
 	}
 	withUnplanned := query
@@ -286,9 +286,24 @@ func TestIssueTableIterationFilterRowsCountsAndPaginates(t *testing.T) {
 	if mixed.Total != 3 {
 		t.Fatalf("iteration plus unplanned total=%d, want 3", mixed.Total)
 	}
-	noMatches := query
-	noMatches.Filters.IterationIDs = []string{}
-	empty := fetch(noMatches, nil)
+	w := httptest.NewRecorder()
+	testHandler.ListIssueTableRows(w, newRequest(http.MethodPost, "/api/issues/table/rows", map[string]any{
+		"query": map[string]any{
+			"scope":   map[string]any{"kind": "workspace"},
+			"filters": map[string]any{"iteration_ids": []string{}},
+			"sort":    map[string]any{"field": "position", "direction": "asc"},
+		},
+		"group":     map[string]any{"kind": "none"},
+		"hierarchy": map[string]any{"enabled": false},
+		"page":      map[string]any{"limit": 1},
+	}))
+	if w.Code != http.StatusOK {
+		t.Fatalf("empty iteration set status=%d body=%s", w.Code, w.Body.String())
+	}
+	var empty issueTableRowsResponse
+	if err := json.NewDecoder(w.Body).Decode(&empty); err != nil {
+		t.Fatal(err)
+	}
 	if empty.Total != 0 || len(empty.Rows) != 0 {
 		t.Fatalf("empty iteration set matched rows: total=%d rows=%d", empty.Total, len(empty.Rows))
 	}

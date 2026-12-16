@@ -48,7 +48,8 @@ func (h *Handler) ListIterations(w http.ResponseWriter, r *http.Request) {
 			writeIterationAPIError(w, iterationAPIError(400, "invalid_request", "Invalid project filter"))
 			return
 		}
-		projectID, ok := parseUUIDOrBadRequest(w, raw[0], "project_id")
+		var ok bool
+		projectID, ok = parseUUIDOrBadRequest(w, raw[0], "project_id")
 		if !ok {
 			return
 		}
