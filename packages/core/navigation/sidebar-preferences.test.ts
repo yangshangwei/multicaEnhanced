@@ -69,11 +69,41 @@ describe("owner-scoped sidebar navigation", () => {
     const restored = createSidebarPreferencesStore(adapter);
     await restored.persist.rehydrate();
     expect(restored.getState().navigationByOwner).toEqual({
-      [a]: { mode: "simple", pinnedEntryIds: ["chat", "myIssues", "projects", "agents", "collaboration"] },
-      [b]: { mode: "full", pinnedEntryIds: ["skills", "myIssues"] },
-      [c]: { mode: "full", pinnedEntryIds: ["myIssues"] },
+      [a]: { mode: "simple", pinnedEntryIds: ["chat", "myIssues", "projects", "agents", "collaboration"], simpleModeHintSeen: false },
+      [b]: { mode: "simple", pinnedEntryIds: ["skills", "myIssues"], simpleModeHintSeen: false },
+      [c]: { mode: "simple", pinnedEntryIds: ["myIssues"], simpleModeHintSeen: false },
     });
     expect(restored.getState().groups.resources).toBe(true);
+  });
+
+  it("preserves a saved full mode while new owners start simple", async () => {
+    const existingOwner = '["https://a","viewer"]';
+    const adapter = storage(JSON.stringify({ version: 0, state: { navigationByOwner: {
+      [existingOwner]: { mode: "full", pinnedEntryIds: ["myIssues"] },
+    } } }));
+    const store = createSidebarPreferencesStore(adapter);
+    await store.persist.rehydrate();
+
+    expect(store.getState().navigationByOwner[existingOwner]).toEqual({ mode: "full", pinnedEntryIds: ["myIssues"], simpleModeHintSeen: true });
+    expect(store.getState().navigationByOwner.newOwner).toBeUndefined();
+
+    store.getState().setPinnedNavigation("newOwner", ["skills"]);
+    expect(store.getState().navigationByOwner.newOwner).toEqual({ mode: "simple", pinnedEntryIds: ["skills", "myIssues"], simpleModeHintSeen: false });
+  });
+
+  it("records the one-time hint per owner and suppresses it after choosing full mode", () => {
+    const store = createSidebarPreferencesStore(storage());
+    const a = '["https://a","viewer"]';
+    const b = '["https://b","viewer"]';
+
+    store.getState().setSimpleModeHintSeen(a);
+    expect(store.getState().navigationByOwner[a]?.simpleModeHintSeen).toBe(true);
+    expect(store.getState().navigationByOwner[b]).toBeUndefined();
+
+    store.getState().setNavigationMode(b, "full");
+    expect(store.getState().navigationByOwner[b]?.simpleModeHintSeen).toBe(true);
+    store.getState().setNavigationMode(b, "simple");
+    expect(store.getState().navigationByOwner[b]?.simpleModeHintSeen).toBe(true);
   });
 
   it("normalizes damaged owners independently without losing legacy groups", async () => {
@@ -83,9 +113,9 @@ describe("owner-scoped sidebar navigation", () => {
     const store = createSidebarPreferencesStore(adapter);
     await store.persist.rehydrate();
     expect(store.getState().groups.work).toBe(false);
-    expect(store.getState().navigationByOwner.a).toEqual({ mode: "simple", pinnedEntryIds: ["usage", "myIssues"] });
-    expect(store.getState().navigationByOwner.b?.mode).toBe("full");
-    expect(store.getState().navigationByOwner.c).toEqual({ mode: "full", pinnedEntryIds: ["myIssues"] });
+    expect(store.getState().navigationByOwner.a).toEqual({ mode: "simple", pinnedEntryIds: ["usage", "myIssues"], simpleModeHintSeen: false });
+    expect(store.getState().navigationByOwner.b?.mode).toBe("simple");
+    expect(store.getState().navigationByOwner.c).toEqual({ mode: "simple", pinnedEntryIds: ["myIssues"], simpleModeHintSeen: false });
   });
 
   it.each(["bad JSON", JSON.stringify({ version: 0, state: { navigationByOwner: [] } })])("recovers from malformed storage %s", async (initial) => {
@@ -105,6 +135,6 @@ describe("owner-scoped sidebar navigation", () => {
     expect(adapter.setItem).not.toHaveBeenCalled();
     expect(() => store.getState().setNavigationMode("a", "simple")).not.toThrow();
     store.getState().setPinnedNavigation("a", ["skills"]);
-    expect(store.getState().navigationByOwner.a).toEqual({ mode: "simple", pinnedEntryIds: ["skills", "myIssues"] });
+    expect(store.getState().navigationByOwner.a).toEqual({ mode: "simple", pinnedEntryIds: ["skills", "myIssues"], simpleModeHintSeen: false });
   });
 });

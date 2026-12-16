@@ -10,11 +10,13 @@ export type SidebarNavigationMode = "simple" | "full";
 export interface SidebarNavigationPreferences {
   mode: SidebarNavigationMode;
   pinnedEntryIds: readonly SidebarEntryId[];
+  simpleModeHintSeen: boolean;
 }
 
 export const DEFAULT_SIDEBAR_NAVIGATION: SidebarNavigationPreferences = {
-  mode: "full",
+  mode: "simple",
   pinnedEntryIds: ["chat", "myIssues", "projects", "agents", "collaboration"],
+  simpleModeHintSeen: false,
 };
 
 function isSidebarEntryId(value: unknown): value is SidebarEntryId {
@@ -23,13 +25,15 @@ function isSidebarEntryId(value: unknown): value is SidebarEntryId {
 
 export function normalizeSidebarNavigation(value: unknown): SidebarNavigationPreferences {
   if (!value || typeof value !== "object" || Array.isArray(value)) return DEFAULT_SIDEBAR_NAVIGATION;
-  const mode = "mode" in value && value.mode === "simple" ? "simple" : "full";
-  if (!("pinnedEntryIds" in value) || !Array.isArray(value.pinnedEntryIds)) {
-    return mode === "full" ? DEFAULT_SIDEBAR_NAVIGATION : { mode, pinnedEntryIds: DEFAULT_SIDEBAR_NAVIGATION.pinnedEntryIds };
-  }
-  const pinnedEntryIds = [...new Set(value.pinnedEntryIds.filter(isSidebarEntryId))];
+  const savedMode = "mode" in value && (value.mode === "simple" || value.mode === "full") ? value.mode : undefined;
+  const mode = savedMode ?? DEFAULT_SIDEBAR_NAVIGATION.mode;
+  const simpleModeHintSeen = "simpleModeHintSeen" in value && typeof value.simpleModeHintSeen === "boolean"
+    ? value.simpleModeHintSeen
+    : savedMode === "full";
+  const storedEntries = "pinnedEntryIds" in value && Array.isArray(value.pinnedEntryIds) ? value.pinnedEntryIds : DEFAULT_SIDEBAR_NAVIGATION.pinnedEntryIds;
+  const pinnedEntryIds = [...new Set(storedEntries.filter(isSidebarEntryId))];
   if (!pinnedEntryIds.includes("myIssues")) pinnedEntryIds.push("myIssues");
-  return { mode, pinnedEntryIds };
+  return { mode, pinnedEntryIds, simpleModeHintSeen };
 }
 
 /** Empty base URL is a valid same-origin Web server; session/workspace are not owners. */

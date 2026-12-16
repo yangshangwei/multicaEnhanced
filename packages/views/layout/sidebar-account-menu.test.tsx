@@ -26,7 +26,8 @@ function Menu({ ready = true, version = false, guide = false }: { ready?: boolea
   const trigger = useRef<HTMLButtonElement>(null);
   const [mode, setMode] = useState<"simple" | "full">("full");
   return <SidebarAccountMenu triggerRef={trigger} returnFocus={() => trigger.current}
-    preferences={{ owner: "viewer", ready, mode, pinnedEntryIds: ["myIssues"], setMode, setPinnedEntryIds: vi.fn(), resetPinnedEntryIds: vi.fn() }}
+    preferences={{ owner: "viewer", ready, mode, simpleModeHintSeen: true, pinnedEntryIds: ["myIssues"], setMode,
+      markSimpleModeHintSeen: vi.fn(), setPinnedEntryIds: vi.fn(), resetPinnedEntryIds: vi.fn() }}
     pageGuide={guide ? { id: "mcp" } : undefined} onPageIntroduction={guide ? mocks.introduction : undefined}
     onOpenSettings={mocks.settings} onEditNavigation={mocks.edit} onFeedback={mocks.feedback}
     versionSlot={version ? <span>Desktop version 1.0</span> : undefined} />;

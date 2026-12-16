@@ -15,6 +15,7 @@ interface SidebarPreferences {
   navigationByOwner: Record<string, SidebarNavigationPreferences>;
   setGroupOpen(group: SidebarGroup, open: boolean): void;
   setNavigationMode(owner: string, mode: SidebarNavigationMode): void;
+  setSimpleModeHintSeen(owner: string): void;
   setPinnedNavigation(owner: string, ids: readonly SidebarEntryId[]): void;
   resetPinnedNavigation(owner: string): void;
 }
@@ -75,7 +76,12 @@ export function createSidebarPreferencesStore(adapter: StorageAdapter = defaultS
       hydrate();
       set((state) => ({ groups: { ...state.groups, [group]: open } }));
     },
-    setNavigationMode: (owner, mode) => updateNavigation(owner, (current) => normalizeSidebarNavigation({ ...current, mode })),
+    setNavigationMode: (owner, mode) => updateNavigation(owner, (current) => normalizeSidebarNavigation({
+      ...current,
+      mode,
+      simpleModeHintSeen: current.simpleModeHintSeen || current.mode === "full" || mode === "full",
+    })),
+    setSimpleModeHintSeen: (owner) => updateNavigation(owner, (current) => ({ ...current, simpleModeHintSeen: true })),
     setPinnedNavigation: (owner, ids) => updateNavigation(owner, (current) => normalizeSidebarNavigation({ ...current, pinnedEntryIds: ids })),
     resetPinnedNavigation: (owner) => updateNavigation(owner, (current) => ({ ...current, pinnedEntryIds: DEFAULT_SIDEBAR_NAVIGATION.pinnedEntryIds })),
   }), {

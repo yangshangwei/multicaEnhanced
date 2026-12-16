@@ -7,6 +7,7 @@ import { issueStatusCategory } from "@multica/core/issues";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "@multica/ui/lib/utils";
 import { useScrollFade } from "@multica/ui/hooks/use-scroll-fade";
+import { Button } from "@multica/ui/components/ui/button";
 import { AppLink, useNavigation, currentPath } from "../navigation";
 import { SidebarAccountMenu } from "./sidebar-account-menu";
 import { SearchTrigger } from "../search/search-trigger";
@@ -28,6 +29,7 @@ import { Layers,
   Inbox,
   RefreshCw,
   MoreHorizontal,
+  X,
 } from "lucide-react";
 import { WorkspaceAvatar } from "../workspace/workspace-avatar";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
@@ -463,8 +465,11 @@ export function AppSidebar({ topSlot, searchSlot, versionSlot, personalAppearanc
   const { t } = useT("layout");
   const { t: ui } = useT("ui");
   const preferences = useSidebarNavigationPreferences();
-  const simple = preferences.mode === "simple";
+  const { ready: preferencesReady, mode, simpleModeHintSeen, markSimpleModeHintSeen } = preferences;
+  const simple = mode === "simple";
   const [panel, setPanel] = useState<"all" | "collaboration" | null>(null);
+  const [showSimpleModeHint, setShowSimpleModeHint] = useState(false);
+  const simpleModeHintEvaluated = useRef(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [personalSection, setPersonalSection] = useState<PersonalSettingsSection | null>(null);
   const feedbackOpen = useModalStore((state) => state.modal === "feedback");
@@ -549,6 +554,18 @@ export function AppSidebar({ topSlot, searchSlot, versionSlot, personalAppearanc
   };
   const overflow = { onStartCollaboration, moreTrigger, collaborationOpen, simple, pinnedEntryIds: preferences.pinnedEntryIds, onOpenPanel: openPanel };
   useEffect(() => { setPanel(null); setEditorOpen(false); }, [preferences.mode, preferences.owner, fullPath]);
+  useEffect(() => {
+    if (panel !== "all") {
+      simpleModeHintEvaluated.current = false;
+      setShowSimpleModeHint(false);
+      return;
+    }
+    if (!preferencesReady || simpleModeHintEvaluated.current) return;
+    simpleModeHintEvaluated.current = true;
+    const shouldShowHint = mode === "simple" && !simpleModeHintSeen;
+    setShowSimpleModeHint(shouldShowHint);
+    if (shouldShowHint) markSimpleModeHintSeen();
+  }, [panel, preferencesReady, mode, simpleModeHintSeen, markSimpleModeHintSeen]);
   useEffect(() => { restoreCollaborationFocus.current = false; setOpenMobile(false); }, [fullPath, creationKey, setOpenMobile]);
   useEffect(() => { if (!useSidebarPreferences.persist.hasHydrated()) void useSidebarPreferences.persist.rehydrate(); }, []);
   const scroll = useRef<HTMLDivElement>(null);
@@ -639,6 +656,8 @@ export function AppSidebar({ topSlot, searchSlot, versionSlot, personalAppearanc
   </Sidebar>
     <NavigationSurfaces workspace={workspace} panel={panel} setPanel={setPanel} editorOpen={editorOpen} setEditorOpen={setEditorOpen}
       preferences={preferences} compact={isCompact} anchor={navigationOpener} finalFocus={collaborationOpen ? false : () => visibleFocusTarget(navigationOpener.current)}
+      showSimpleModeHint={showSimpleModeHint} onDismissSimpleModeHint={() => setShowSimpleModeHint(false)}
+      onSwitchToFullMode={() => { preferences.setMode("full"); setShowSimpleModeHint(false); setPanel(null); }}
       onStartCollaboration={onStartCollaboration} editorFinalFocus={() => visibleFocusTarget(accountTrigger.current)} />
     {guideRequest && <PageGuideSheet context={pageGuide ?? guideRequest} open onClose={() => setGuideRequest(null)} finalFocus={personalReturnFocus} />}
     {/* The host retains ownership of unresolved saves even after its Sheet closes. */}
@@ -1325,6 +1344,9 @@ type NavigationSurfacesProps = {
   finalFocus: false | (() => HTMLElement | null);
   editorFinalFocus: () => HTMLElement | null;
   onStartCollaboration: () => void;
+  showSimpleModeHint: boolean;
+  onDismissSimpleModeHint: () => void;
+  onSwitchToFullMode: () => void;
 };
 
 function NavigationSurfaces(props: NavigationSurfacesProps) {
@@ -1340,7 +1362,7 @@ function WorkspaceNavigationSurfaces(props: NavigationSurfacesProps & { workspac
     triageEnabled: triage ? triage.enabled === true : undefined }} />;
 }
 function NavigationSurfacesContent({ workspace, panel, setPanel, editorOpen, setEditorOpen, preferences, compact, anchor, finalFocus, editorFinalFocus,
-  onStartCollaboration, capabilities }: NavigationSurfacesProps & { capabilities: SidebarCapabilitySnapshot }) {
+  onStartCollaboration, showSimpleModeHint, onDismissSimpleModeHint, onSwitchToFullMode, capabilities }: NavigationSurfacesProps & { capabilities: SidebarCapabilitySnapshot }) {
   const { t } = useT("layout");
   const { t: collaboration } = useT("collaboration");
   const navigation = useNavigation();
@@ -1368,9 +1390,26 @@ function NavigationSurfacesContent({ workspace, panel, setPanel, editorOpen, set
     group: t(($) => $.sidebar.cross_workspace), href: accountPath({ view }), active: destination !== null && !destination.administration && destination.view === view,
     keywords: ["collaboration", view], icon: <UsersRound aria-hidden className="size-4 shrink-0" /> })),
     { id: "startCollaboration", label: t(($) => $.sidebar.start_collaboration), group: t(($) => $.sidebar.cross_workspace), onSelect: onStartCollaboration, keywords: ["collaboration", "create"], icon: <Plus aria-hidden className="size-4 shrink-0" /> });
+  const hintTitleId = "simple-navigation-hint-title";
+  const navigationHint = panel === "all" && showSimpleModeHint ? <aside aria-labelledby={hintTitleId}
+    className="shrink-0 rounded-md border border-border bg-sidebar-accent/50 p-3">
+    <div className="flex items-start gap-2">
+      <div className="min-w-0 flex-1">
+        <p id={hintTitleId} className="text-label font-medium text-sidebar-accent-foreground">{t(($) => $.navigation.simple_mode_hint_title)}</p>
+        <p className="mt-1 text-caption text-sidebar-accent-foreground">{t(($) => $.navigation.simple_mode_hint_description)}</p>
+      </div>
+      <Button type="button" variant="ghost" size="icon" aria-label={t(($) => $.navigation.dismiss_simple_mode_hint)}
+        onClick={onDismissSimpleModeHint} className="size-7 shrink-0">
+        <X aria-hidden className="size-4" />
+      </Button>
+    </div>
+    <Button type="button" size="sm" onClick={onSwitchToFullMode} className="mt-2">
+      {t(($) => $.navigation.switch_to_full_mode)}
+    </Button>
+  </aside> : undefined;
   return <>
     <SidebarNavigationPanel open={panel !== null} onOpenChange={(open) => { if (!open) setPanel(null); }} entries={entries} compact={compact} anchor={anchor}
-      title={panel === "collaboration" ? t(($) => $.nav.collaboration) : undefined} finalFocus={finalFocus} />
+      title={panel === "collaboration" ? t(($) => $.nav.collaboration) : undefined} notice={navigationHint} finalFocus={finalFocus} />
     <SidebarNavigationEditor open={editorOpen} onOpenChange={setEditorOpen} pinnedEntryIds={preferences.pinnedEntryIds}
       onPinnedEntryIdsChange={preferences.setPinnedEntryIds} onReset={preferences.resetPinnedEntryIds} disabled={!preferences.ready} finalFocus={editorFinalFocus}
       entries={Object.values(SIDEBAR_NAVIGATION_ENTRIES).map((entry) => ({ id: entry.id, label: t(($) => $.nav[entry.labelKey]), availability: sidebarEntryAvailability(entry.id, capabilities) }))} />

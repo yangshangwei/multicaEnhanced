@@ -42,6 +42,10 @@ export function useSidebarNavigationPreferences() {
     const current = currentOwner();
     if (current) useSidebarPreferences.getState().setNavigationMode(current, mode);
   }, [currentOwner]);
+  const markSimpleModeHintSeen = useCallback(() => {
+    const current = currentOwner();
+    if (current) useSidebarPreferences.getState().setSimpleModeHintSeen(current);
+  }, [currentOwner]);
   const setPinnedEntryIds = useCallback((ids: readonly SidebarEntryId[]) => {
     const current = currentOwner();
     if (current) useSidebarPreferences.getState().setPinnedNavigation(current, ids);
@@ -51,5 +55,5 @@ export function useSidebarNavigationPreferences() {
     if (current) useSidebarPreferences.getState().resetPinnedNavigation(current);
   }, [currentOwner]);
 
-  return { owner, ready, ...preferences, setMode, setPinnedEntryIds, resetPinnedEntryIds };
+  return { owner, ready, ...preferences, setMode, markSimpleModeHintSeen, setPinnedEntryIds, resetPinnedEntryIds };
 }

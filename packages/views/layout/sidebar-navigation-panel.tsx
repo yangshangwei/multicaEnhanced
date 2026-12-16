@@ -36,10 +36,11 @@ interface SidebarNavigationPanelProps {
   trigger?: ReactElement;
   anchor?: RefObject<HTMLElement | null>;
   title?: string;
+  notice?: ReactNode;
   finalFocus?: ComponentProps<typeof SheetContent>["finalFocus"];
 }
 
-export function SidebarNavigationPanel({ open, onOpenChange, entries, compact = false, trigger, anchor, title, finalFocus }: SidebarNavigationPanelProps) {
+export function SidebarNavigationPanel({ open, onOpenChange, entries, compact = false, trigger, anchor, title, notice, finalFocus }: SidebarNavigationPanelProps) {
   const { t } = useT("layout");
   const inputRef = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState("");
@@ -49,6 +50,7 @@ export function SidebarNavigationPanel({ open, onOpenChange, entries, compact = 
   const heading = title ?? t(($) => $.navigation.more);
   const changeOpen = (next: boolean) => { if (!next) setSearch(""); onOpenChange(next); };
   const body = <>
+    {notice}
     <Input ref={inputRef} aria-label={t(($) => $.navigation.search)} placeholder={t(($) => $.navigation.search)} value={search} onChange={(event) => setSearch(event.target.value)} className="shrink-0" />
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
       {groups.map((group) => <section key={group} aria-label={group} className="mb-3 last:mb-0">

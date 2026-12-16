@@ -25,7 +25,7 @@ afterEach(cleanup);
 
 // Pure array/owner normalization matrices live in core/navigation/sidebar-navigation.test.ts.
 describe("shared sidebar navigation preference hook", () => {
-  it("renders full before effects and hydrates stored choices when mounted independently", async () => {
+  it("renders the simplified default before effects and hydrates stored choices when mounted independently", async () => {
     localStorage.setItem("multica_sidebar_preferences", JSON.stringify({ version: 0, state: { groups: { work: false }, navigationByOwner: { [owner]: { mode: "simple", pinnedEntryIds: ["myIssues"] } } } }));
     const snapshots: { mode: string; ready: boolean }[] = [];
     const { result } = renderHook(() => {
@@ -33,16 +33,17 @@ describe("shared sidebar navigation preference hook", () => {
       snapshots.push({ mode: value.mode, ready: value.ready });
       return value;
     });
-    expect(snapshots[0]).toEqual({ mode: "full", ready: false });
+    expect(snapshots[0]).toEqual({ mode: "simple", ready: false });
     await waitFor(() => expect(result.current.ready).toBe(true));
     expect(result.current.mode).toBe("simple");
+    expect(result.current.simpleModeHintSeen).toBe(false);
     expect(useSidebarPreferences.getState().groups.work).toBe(false);
   });
 
-  it("keeps SSR full even when another client consumer has already hydrated", () => {
+  it("keeps SSR on the simplified default even when another client consumer has already hydrated", () => {
     useSidebarPreferences.getState().setNavigationMode(owner, "simple");
     function Probe() { return <span>{useSidebarNavigationPreferences().mode}</span>; }
-    expect(renderToString(<Probe />)).toBe("<span>full</span>");
+    expect(renderToString(<Probe />)).toBe("<span>simple</span>");
   });
 
   it("synchronizes mounted sidebar and settings consumers without overwriting in-memory choices", async () => {
@@ -65,19 +66,19 @@ describe("shared sidebar navigation preference hook", () => {
     const staleSetMode = hook.result.current.setMode;
     act(() => auth.setState({ status: "unauthenticated", user: null }));
     expect(hook.result.current.owner).toBeNull();
-    expect(hook.result.current.mode).toBe("full");
+    expect(hook.result.current.mode).toBe("simple");
     expect(hook.result.current.ready).toBe(false);
     act(() => { staleSetMode("full"); hook.result.current.setPinnedEntryIds([]); });
     expect(useSidebarPreferences.getState().navigationByOwner[owner]?.mode).toBe("simple");
     act(() => auth.setState({ status: "authenticated", user: { id: "b" } }));
-    expect(hook.result.current.mode).toBe("full");
+    expect(hook.result.current.mode).toBe("simple");
     act(() => hook.result.current.setPinnedEntryIds(["usage"]));
     act(() => auth.setState({ user: { id: "a" } }));
     expect(hook.result.current.mode).toBe("simple");
     environment.server = "https://another";
     act(() => auth.setState({ status: "authenticating", user: null }));
     act(() => auth.setState({ status: "authenticated", user: { id: "a" } }));
-    expect(hook.result.current.mode).toBe("full");
+    expect(hook.result.current.mode).toBe("simple");
     expect(hook.result.current.owner).toBe('["https://another","a"]');
     environment.server = "";
     hook.rerender();

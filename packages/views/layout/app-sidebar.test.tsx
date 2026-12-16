@@ -336,6 +336,7 @@ beforeEach(() => {
   useModalStore.getState().close();
   vi.mocked(openCreateIssueWithPreference).mockClear();
   useSidebarPreferences.setState({ navigationByOwner: {}, groups: { work: true, ai: false, resources: false, collaboration: false } });
+  useSidebarPreferences.getState().setNavigationMode(JSON.stringify(["http://127.0.0.1:8080", "user-1"]), "full");
   navigation.current = { pathname: "/acme/issues" };
   navigationPush.mockClear();
   useScopeHistoryStore.setState({ inboxOwner: null, inboxWorkspaceId: null, inboxPaths: {}, recentInboxPath: null });
@@ -562,6 +563,7 @@ describe("common icon navigation", () => {
 
   it("keeps common actions independent of collapsed directory preferences", () => {
     useSidebarPreferences.setState({ navigationByOwner: {}, groups: { work: false, ai: false, resources: false, collaboration: false } });
+    useSidebarPreferences.getState().setNavigationMode(JSON.stringify(["http://127.0.0.1:8080", "user-1"]), "full");
     renderWithI18n(<AppSidebar />);
     for (const [name, href] of [["My Issues", "/acme/my-issues"], ["Workspace issues", "/acme/issues"], ["Projects", "/acme/projects"], ["Agents", "/acme/agents"]]) {
       const link = screen.getByRole("link", { name });
@@ -1701,6 +1703,39 @@ it("does not render a collaboration resume shortcut in full or simple navigation
 // Core normalization/owner matrices live in core/navigation/sidebar-navigation.test.ts.
 describe("simple navigation presentation", () => {
   beforeEach(() => { menuState.real = true; });
+  it("defaults new users to simple mode and shows the More hint once", async () => {
+    const user = userEvent.setup();
+    const owner = JSON.stringify(["http://127.0.0.1:8080", "user-1"]);
+    useSidebarPreferences.setState({ navigationByOwner: {} });
+    const view = renderWithI18n(<AppSidebar />);
+    const more = screen.getByRole("button", { name: "More" });
+
+    await user.click(more);
+    expect(await screen.findByText("Need the full navigation?")).toBeVisible();
+    expect(useSidebarPreferences.getState().navigationByOwner[owner]).toMatchObject({ mode: "simple", simpleModeHintSeen: true });
+    await user.click(screen.getByRole("button", { name: "Dismiss navigation mode suggestion" }));
+    expect(screen.queryByText("Need the full navigation?")).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await user.click(more);
+    expect(screen.queryByText("Need the full navigation?")).not.toBeInTheDocument();
+    view.unmount();
+  });
+
+  it("does not repeat the hint after switching to full and later returning to simple", async () => {
+    const user = userEvent.setup();
+    const owner = JSON.stringify(["http://127.0.0.1:8080", "user-1"]);
+    useSidebarPreferences.setState({ navigationByOwner: {} });
+    renderWithI18n(<AppSidebar />);
+    await user.click(screen.getByRole("button", { name: "More" }));
+    await screen.findByText("Need the full navigation?");
+    await user.click(screen.getByRole("button", { name: "Switch to full mode" }));
+    await waitFor(() => expect(useSidebarPreferences.getState().navigationByOwner[owner]).toMatchObject({ mode: "full", simpleModeHintSeen: true }));
+    act(() => useSidebarPreferences.getState().setNavigationMode(owner, "simple"));
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    await screen.findByRole("textbox", { name: "Search features" });
+    expect(screen.queryByText("Need the full navigation?")).not.toBeInTheDocument();
+  });
+
   it("pins and unpins favorites in More without closing discovery or navigating", async () => {
     const user = userEvent.setup();
     const owner = JSON.stringify(["http://127.0.0.1:8080", "user-1"]);
@@ -1865,7 +1900,7 @@ describe("account-menu navigation preferences", () => {
     expect(simple).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("menuitem", { name: "Edit simple navigation" })).toBeVisible();
     expect(screen.getByText("Show your favorites. Find every feature in More.")).toBeVisible();
-    expect(useSidebarPreferences.getState().navigationByOwner[owner]).toEqual({ mode: "simple", pinnedEntryIds: ["myIssues", "agents"] });
+    expect(useSidebarPreferences.getState().navigationByOwner[owner]).toEqual({ mode: "simple", pinnedEntryIds: ["myIssues", "agents"], simpleModeHintSeen: true });
     expect(sidebarState.state).toBe(presentation === "expanded" ? "expanded" : "collapsed");
     expect(useSidebarPreferences.getState().groups).toBe(beforeGroups);
     expect(pins.current).toBe(beforePins);
