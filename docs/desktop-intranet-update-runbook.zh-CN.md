@@ -1,12 +1,12 @@
 # 桌面端内网部署与升级操作手册
 
-更新日期：2026-12-15。本次版本：V0.9.7（`0.9.7`），桌面交付目标：Windows x64。
+更新日期：2026-12-17。本次版本：V0.9.8（`0.9.8`），桌面交付目标：Windows x64。
 
 本手册用于首次部署桌面下载页和更新文件服务，以及后续发布新版本。内网服务器通过 Nginx 提供静态页面和文件下载，首次安装用户访问 `/desktop/`，已安装客户端使用固定的 `updateUrl`。以后升级只发布新文件并切换更新元数据和下载页版本信息，不需要逐台修改客户端 URL，也不需要重启 Nginx。
 
 业务服务、数据库和独立安装的 CLI 按[服务端离线升级文档](offline-upgrade.zh-CN.md)执行。下载页的安装指导面向启用密码认证和自助注册的环境；页面不会修改业务服务的认证设置。
 
-**V0.9.7 必须先完成匹配服务端/Web 的迁移检查、`/healthz` 和原认证方式登录验收，再切换桌面更新源并升级 daemon。** 从完整 v0.9.6 升级时新增 `920`～`927` 共 8 条迁移记录，旧 907 条记录及时间戳保持原样。桌面浏览器登录依赖匹配 Web 返回的一次性 `desktop_state`。
+**V0.9.8 必须先完成匹配服务端/Web 的迁移检查、`/healthz` 和原认证方式登录验收，再切换桌面更新源并升级 daemon。** 从完整 v0.9.7 升级时新增 `928` 共 1 条迁移记录（幂等回填 `multica-visual-architecture` 角色技能），旧 915 条记录及时间戳保持原样。桌面浏览器登录依赖匹配 Web 返回的一次性 `desktop_state`。
 
 设备自动注册和用户名密码注册由业务服务端统一选择。切换配置、旧账号迁移和验收步骤见[认证方式配置与迁移](offline-upgrade.zh-CN.md#authentication-mode)。仅升级桌面程序或修改 `updateUrl` 不会切换认证模式；升级时保留用户数据目录中的 `device-identity.json` 和登录数据。
 
@@ -42,15 +42,15 @@ bash scripts/desktop-updates.sh --env-file /opt/multica-updates/updates.env stat
 
 `collect` 和 `publish` 仅在明确测试预发布包时追加 `--allow-prerelease`。`verify` 默认检查 `latest.yml`，可以检查测试版本，但不会把测试版本认定为正式发布。
 
-### V0.9.7 与最近交付的比较
+### V0.9.8 与最近交付的比较
 
-比较基线为真实公开的 **v0.9.6**（源码 `a739354d5de0d40925603fb9bcf076bc81aa8e9a`）。原生验收必须安装该版本的原始 Windows x64 安装包；用候选源码改写成 `0.9.6` 不能充当升级基线。下载服务的 Compose、Nginx、页面、配置模板、管理脚本及收集/发布/校验工具内容保持不变，已有 v0.9.6 下载服务无需仅为本次升级重新导入 Nginx 镜像。
+比较基线为真实公开的 **v0.9.7**（源码 `ff6989a2826559ecc0d9b9d62986d952840530c9`）。原生验收必须安装该版本的原始 Windows x64 安装包；用候选源码改写成 `0.9.7` 不能充当升级基线。下载服务的 Compose、Nginx、页面、配置模板、管理脚本及收集/发布/校验工具内容保持不变，已有 v0.9.7 下载服务无需仅为本次升级重新导入 Nginx 镜像。
 
-桌面连接配置格式与更新源行为不变，保留 `desktop.json`、`updateUrl`、设备身份、登录、自动更新偏好、`ai-assist-config.json` 和草稿。本版新增空间光学/经典双系列桌面外观皮肤、实时执行轨迹与拓扑画布、协作工作台置顶/延后提醒/归档及统一必填校验反馈。
+桌面连接配置格式与更新源行为不变，保留 `desktop.json`、`updateUrl`、设备身份、登录、自动更新偏好、外观皮肤、`ai-assist-config.json` 和草稿。本版新增默认精简侧边栏导航与按需完整模式提示、项目迭代进度条与范围筛选、协作创建体验重构与参与中工作台置顶/延后/归档、可视化架构技能与 Mermaid/HTML 渲染防护、桌面菜单加载反馈改善；服务端 AI 辅助策略默认允许外部模型服务（`MULTICA_AI_ASSIST_ALLOW_EXTERNAL_MODELS=true`）。
 
-业务服务端新增迁移 `920`～`927`，不得在生产环境直接执行 down 降级，也不能只重装旧客户端就恢复服务端。恢复旧版本必须经过[服务端完整备份与恢复流程](offline-upgrade.zh-CN.md)。完整版本说明见 [v0.9.7 升级说明](releases/v0.9.7-upgrade.zh-CN.md)。
+业务服务端新增迁移 `928`，不得在生产环境直接执行 down 降级，也不能只重装旧客户端就恢复服务端。恢复旧版本必须经过[服务端完整备份与恢复流程](offline-upgrade.zh-CN.md)。完整版本说明见 [v0.9.8 升级说明](releases/v0.9.8-upgrade.zh-CN.md)。
 
-已有站点按第 4 节发布完整 V0.9.7 Windows 更新文件即可。若同步本次同源页面和手册，备份部署文件后更新对应文件，运行 `start` 原子安装页面；保留 `updates.env`、持久安装包、`download-config.json` 和业务地址，不从模板覆盖它们。新站点仍按第 2 节准备完整部署文件及目标架构镜像。逐文件比较摘要和本次实际验证结果见随包发布记录。
+已有站点按第 4 节发布完整 V0.9.8 Windows 更新文件即可。若同步本次同源页面和手册，备份部署文件后更新对应文件，运行 `start` 原子安装页面；保留 `updates.env`、持久安装包、`download-config.json` 和业务地址，不从模板覆盖它们。新站点仍按第 2 节准备完整部署文件及目标架构镜像。逐文件比较摘要和本次实际验证结果见随包发布记录。
 
 ## 1. 部署约定
 
@@ -65,8 +65,8 @@ bash scripts/desktop-updates.sh --env-file /opt/multica-updates/updates.env stat
 | 页面展示的业务服务器地址 | `http://10.10.10.30:8080`，单独配置为实际业务入口 |
 | Nginx 部署配置目录 | `/opt/multica-updates` |
 | 安装包持久化存储 | `/srv/multica-updates` |
-| 待发布文件目录 | `/srv/incoming/desktop-0.9.7-windows-x64` |
-| 本次示例版本 | `0.9.7`，应高于客户端已安装版本 |
+| 待发布文件目录 | `/srv/incoming/desktop-0.9.8-windows-x64` |
+| 本次示例版本 | `0.9.8`，应高于客户端已安装版本 |
 
 下载服务器需要 Docker Engine 和 Docker Compose 插件。Nginx 本身不需要 Node.js；使用仓库里的收集、发布工具时，执行工具的机器需要仓库和已经准备好的项目依赖。完全隔离的环境应提前准备镜像、依赖和安装包。
 
@@ -258,8 +258,8 @@ Nginx 对外提供 `/srv/multica-updates/public/` 下的文件。以 Windows x64
 /srv/multica-updates/public/latest.yml
 → http://10.10.10.20:18080/desktop/latest.yml
 
-/srv/multica-updates/public/multica-desktop-0.9.7-windows-x64.exe
-→ http://10.10.10.20:18080/desktop/multica-desktop-0.9.7-windows-x64.exe
+/srv/multica-updates/public/multica-desktop-0.9.8-windows-x64.exe
+→ http://10.10.10.20:18080/desktop/multica-desktop-0.9.8-windows-x64.exe
 ```
 
 `latest*.yml` 包含版本号、安装包文件名、大小和校验值，必须使用本次构建生成的文件。不要只复制安装器，也不要手工修改 YAML 的版本号或校验值。
@@ -280,23 +280,23 @@ macOS 自动更新需要 ZIP，只有 DMG 不够。Linux 安装权限和升级�
 
 ### 4.1 构建并收集完整产物
 
-v0.9.7 正式交付使用 Windows 原生 CI 验收通过的原始安装器、`.exe.blockmap` 和 `latest.yml`，从下载的工件目录直接执行 `collect`；不得验收后重新打包、签名或改写 YAML 而继续沿用原通过记录。重新签名会改变安装器字节，必须重新生成更新文件并重新验收。
+v0.9.8 正式交付使用 Windows 原生 CI 验收通过的原始安装器、`.exe.blockmap` 和 `latest.yml`，从下载的工件目录直接执行 `collect`；不得验收后重新打包、签名或改写 YAML 而继续沿用原通过记录。重新签名会改变安装器字节，必须重新生成更新文件并重新验收。
 
-候选构建使用现有 `desktop-smoke.yml`，明确指定 `candidate_version=0.9.7`、`previous_tag=v0.9.6`，并把 `windows_acceptance`、`windows_business_acceptance`、`windows_business_use_previous_release` 全部设为 `true`。记录工作流运行及工件标识、完整候选提交、旧安装器来源和各文件摘要；只有真正 v0.9.6 → v0.9.7 升级通过的同一份构件才可交付。
+候选构建使用现有 `desktop-smoke.yml`，明确指定 `candidate_version=0.9.8`、`previous_tag=v0.9.7`，并把 `windows_acceptance`、`windows_business_acceptance`、`windows_business_use_previous_release` 全部设为 `true`。记录工作流运行及工件标识、完整候选提交、旧安装器来源和各文件摘要；只有真正 v0.9.7 → v0.9.8 升级通过的同一份构件才可交付。
 
-以下是在具备对应原生构建工具链和依赖的机器上准备候选的通用命令，不能替代上述原生验收。以稳定版本 `0.9.7`、Windows x64 为例：
+以下是在具备对应原生构建工具链和依赖的机器上准备候选的通用命令，不能替代上述原生验收。以稳定版本 `0.9.8`、Windows x64 为例：
 
 ```bash
-MULTICA_DESKTOP_VERSION=0.9.7 \
+MULTICA_DESKTOP_VERSION=0.9.8 \
   pnpm --filter @multica/desktop package -- --win --x64 --publish never
 
 bash scripts/desktop-updates.sh collect \
-  apps/desktop/dist dist/desktop-release-0.9.7-windows-x64
+  apps/desktop/dist dist/desktop-release-0.9.8-windows-x64
 ```
 
 `--publish never` 不上传公网发布源。此 fork 的正式发布目标为 `yangshangwei/multicaEnhanced`；不要直接使用仍指向上游的默认发布配置。若安装包来自已验收的 CI 工件，直接收集该工件的原始字节，不重新构建并冒称同一验收结果。构建签名仍按目标平台的要求准备，指定版本号不能替代签名和安装验收；未签名必须明确记录。
 
-收集工具会验证元数据引用、大小和 SHA-512，为有效的 Windows x64 发布生成 `download.json`。把收集出的整个目录转入内网，例如 `/srv/incoming/desktop-0.9.7-windows-x64`，不要漏掉该 JSON。多架构应逐次构建、收集到不同目录，避免后续构建清空之前的产物。
+收集工具会验证元数据引用、大小和 SHA-512，为有效的 Windows x64 发布生成 `download.json`。把收集出的整个目录转入内网，例如 `/srv/incoming/desktop-0.9.8-windows-x64`，不要漏掉该 JSON。多架构应逐次构建、收集到不同目录，避免后续构建清空之前的产物。
 
 正式升级使用高于客户端当前版本的稳定版本。`-dirty` 等预发布包仅用于明确的开发验证，不应作为正式稳定升级包。
 
@@ -307,7 +307,7 @@ bash scripts/desktop-updates.sh collect \
 ```bash
 bash scripts/desktop-updates.sh \
   --env-file /opt/multica-updates/updates.env \
-  publish /srv/incoming/desktop-0.9.7-windows-x64
+  publish /srv/incoming/desktop-0.9.8-windows-x64
 ```
 
 脚本读取 `DESKTOP_UPDATES_STORAGE`，工具写入其 `public/` 子目录。它必须与 Nginx 挂载的是同一份存储；如果工具在另一台机器执行，需要挂载下载服务器的同一目录，并用该机器专用的 env 文件填写实际挂载路径。该存储需要支持硬链接和同目录原子重命名。不要仅因为两台机器都存在 `/srv/multica-updates`，就认为它们指向同一份文件。
@@ -337,7 +337,7 @@ bash scripts/desktop-updates.sh \
   test ! -d "$download_public/download.json"
   download_projection_tmp=$(mktemp "$download_public/.download-json.XXXXXX")
   trap 'rm -f "$download_projection_tmp"' EXIT
-  cp /srv/incoming/desktop-0.9.7-windows-x64/download.json "$download_projection_tmp"
+  cp /srv/incoming/desktop-0.9.8-windows-x64/download.json "$download_projection_tmp"
   chmod 0644 "$download_projection_tmp"
   mv -f "$download_projection_tmp" "$download_public/download.json"
 )
@@ -347,12 +347,12 @@ bash scripts/desktop-updates.sh \
 
 ### 4.4 验证发布结果
 
-在具备仓库依赖且能访问下载服务的内网机器执行自动校验，下面使用 Windows x64 和预期版本 `0.9.7`：
+在具备仓库依赖且能访问下载服务的内网机器执行自动校验，下面使用 Windows x64 和预期版本 `0.9.8`：
 
 ```bash
 bash scripts/desktop-updates.sh \
   --env-file /opt/multica-updates/updates.env \
-  verify latest.yml --expected-version 0.9.7
+  verify latest.yml --expected-version 0.9.8
 ```
 
 验证机器没有 Docker Compose 时，可以直接调用 Node 工具，不读取服务器 env 文件：
@@ -361,7 +361,7 @@ bash scripts/desktop-updates.sh \
 node apps/desktop/scripts/verify-updates.mjs \
   --url http://10.10.10.20:18080/desktop \
   --metadata latest.yml \
-  --expected-version 0.9.7
+  --expected-version 0.9.8
 ```
 
 脚本校验元数据、预期版本、HEAD、Range 和完整下载的大小及 SHA-512，拒绝跳转和不安全的引用。成功输出 JSON 证据，失败返回非零退出码。每个实际发布通道分别执行；Windows ia32 改用 `latest-ia32.yml`。检查会完整下载元数据引用的文件，需要相应时间和带宽。
@@ -374,23 +374,23 @@ blockmap 若存在，脚本检查其可读取性和传输一致性；没有元�
 curl -fsS http://10.10.10.20:18080/desktop/latest.yml
 
 curl -fsSI \
-  http://10.10.10.20:18080/desktop/multica-desktop-0.9.7-windows-x64.exe
+  http://10.10.10.20:18080/desktop/multica-desktop-0.9.8-windows-x64.exe
 
 curl -fsS -D - -o /dev/null -H 'Range: bytes=0-1023' \
-  http://10.10.10.20:18080/desktop/multica-desktop-0.9.7-windows-x64.exe
+  http://10.10.10.20:18080/desktop/multica-desktop-0.9.8-windows-x64.exe
 ```
 
 检查 YAML 中是预期版本，HEAD 返回 `200`，Range 返回 `206` 和 `Content-Range`，元数据响应包含 `Cache-Control: no-cache`。元数据中的所有引用文件都应能下载。
 
-`verify` 不校验下载页的 JSON。Windows x64 还需访问 `/desktop/download.json`，确认 `schemaVersion=1`、`platform=windows`、`arch=x64`，以及 `version=0.9.7`、`file`、`size` 与 `latest.yml` 和此次已验证安装包一致。刷新 `/desktop/` 后下载按钮应指向该包。`verify` 的 JSON 证据验证更新通道及传输，不能代替下载页交互测试；同时检查服务器地址复制、常见问题键盘展开，以及断开公网后所有内容仍可使用。内网 HTTP 或剪贴板权限被拒绝时，页面应如实反馈，并允许选中地址手动复制。
+`verify` 不校验下载页的 JSON。Windows x64 还需访问 `/desktop/download.json`，确认 `schemaVersion=1`、`platform=windows`、`arch=x64`，以及 `version=0.9.8`、`file`、`size` 与 `latest.yml` 和此次已验证安装包一致。刷新 `/desktop/` 后下载按钮应指向该包。`verify` 的 JSON 证据验证更新通道及传输，不能代替下载页交互测试；同时检查服务器地址复制、常见问题键盘展开，以及断开公网后所有内容仍可使用。内网 HTTP 或剪贴板权限被拒绝时，页面应如实反馈，并允许选中地址手动复制。
 
 至少完整下载一次安装器并核对 SHA-512。以下需验证机安装 OpenSSL，输出值应等于 YAML 中该文件的 Base64 `sha512`：
 
 ```bash
-curl -fS -o /tmp/multica-desktop-0.9.7-windows-x64.exe \
-  http://10.10.10.20:18080/desktop/multica-desktop-0.9.7-windows-x64.exe
+curl -fS -o /tmp/multica-desktop-0.9.8-windows-x64.exe \
+  http://10.10.10.20:18080/desktop/multica-desktop-0.9.8-windows-x64.exe
 
-openssl dgst -sha512 -binary /tmp/multica-desktop-0.9.7-windows-x64.exe \
+openssl dgst -sha512 -binary /tmp/multica-desktop-0.9.8-windows-x64.exe \
   | openssl base64 -A
 ```
 
@@ -493,10 +493,10 @@ flowchart TD
 mkdir -p /srv/multica-updates/release-records
 if bash scripts/desktop-updates.sh \
   --env-file /opt/multica-updates/updates.env \
-  verify latest.yml --expected-version 0.9.7 \
-  > /srv/multica-updates/release-records/0.9.7-windows-x64.verify.tmp; then
-  mv /srv/multica-updates/release-records/0.9.7-windows-x64.verify.tmp \
-    /srv/multica-updates/release-records/0.9.7-windows-x64.verify.json
+  verify latest.yml --expected-version 0.9.8 \
+  > /srv/multica-updates/release-records/0.9.8-windows-x64.verify.tmp; then
+  mv /srv/multica-updates/release-records/0.9.8-windows-x64.verify.tmp \
+    /srv/multica-updates/release-records/0.9.8-windows-x64.verify.json
 else
   exit 1
 fi
@@ -525,7 +525,7 @@ fi
 - [ ] 安装包先上线，再切换对应 YAML，Windows x64 的 `download.json` 最后切换，发布时没有覆盖不同内容的同名版本文件。
 - [ ] 下载页仅提供当前 Windows x64，刷新后版本与安装包一致；管理员业务地址配置保持不变。
 - [ ] 从内网终端验证 YAML、完整下载校验和 Range `206`。
-- [ ] 使用真正 v0.9.6 原始 Windows x64 安装器作为起点，检查、下载并安装 v0.9.7，重启后版本、架构、源码提交和新图标正确；保存安装器原始 SHA-256。
+- [ ] 使用真正 v0.9.7 原始 Windows x64 安装器作为起点，检查、下载并安装 v0.9.8，重启后版本、架构、源码提交和新图标正确；保存安装器原始 SHA-256。
 - [ ] 业务地址、更新地址、设备身份、原账号、登录状态、更新偏好、已有标签页/草稿和必要的本地数据保留；升级后再次普通重启仍保留。
 - [ ] 安装目录包含同源 x64 CLI，实际执行版本检查；阻断公网后可用，未触发下载上游 CLI 的补偿路径。
 - [ ] 在真实客户端完成原登录、任务、评论、附件、通知与协作流程；检查功能介绍两个入口、缩放及标签页关闭、交接说明版本、个人任务材料复制/项目选择/重复请求恢复、执行知识的准确版本及不可见状态。
@@ -534,7 +534,7 @@ fi
 - [ ] 阻断公网后仍可更新，下载请求都走内网，正在运行的任务已妥善处理。
 - [ ] 记录发布版本、时间、平台架构、操作者及验收结果。
 
-本次验收的两个稳定版本固定为真实 v0.9.6 和候选 v0.9.7。先在小范围测试终端完成实际升级，再让其他终端接入正式更新源；当前静态更新源本身不提供按用户分批发布功能。
+本次验收的两个稳定版本固定为真实 v0.9.7 和候选 v0.9.8。先在小范围测试终端完成实际升级，再让其他终端接入正式更新源；当前静态更新源本身不提供按用户分批发布功能。
 
 ## 8. 查看服务和故障恢复
 
@@ -572,14 +572,14 @@ bash scripts/desktop-updates.sh stop
 
 恢复旧 YAML 和 JSON 只影响后续版本发现及下载页入口，不保证停止已经开始的下载，也不会让已升级客户端自动降级。两份文件分别切换，回退时暂停并行发布并保留完整旧包。首次接入前没有 JSON 的备份点应恢复为“未配置下载信息”，不要随意留下另一版投影。管理员维护的 `download-config.json` 不随版本回退覆盖。已安装的问题版本优先通过更高版本的修复包恢复，必要时使用受控的手工覆盖安装。
 
-手工覆盖安装旧版也不等于服务端降级。v0.9.7 新增迁移 `920`～`927`，`920` down 会删除 PR Webhook 队列，`926` down 会丢失协作工作台置顶、延后提醒与归档数据，`925` down 不回写协作新建开关；既有 `916`/`917`、`918`、`909`、`907` 保护继续生效，不得删除记录绕过保护。必须恢复旧版本时，停止写入，在隔离目标验证升级前数据库、附件/资源、配置和对应客户端身份的同一备份点，再按服务端手册切换。恢复将舍弃备份点之后的写入，须记录影响和补录安排。保留原认证模式，不能靠切换到设备登录找回密码账号。
+手工覆盖安装旧版也不等于服务端降级。v0.9.8 新增迁移 `928`（`down` 为 no-op，不删除已回填的技能或智能体绑定）；既有 `920`～`927`、`916`/`917`、`918`、`909`、`907` 保护继续生效，不得删除记录绕过保护。必须恢复旧版本时，停止写入，在隔离目标验证升级前数据库、附件/资源、配置和对应客户端身份的同一备份点，再按服务端手册切换。恢复将舍弃备份点之后的写入，须记录影响和补录安排。保留原认证模式，不能靠切换到设备登录找回密码账号。
 
 ## 9. 当前验证边界与参考资料
 
-2026-09-24 的历史记录覆盖本机 Nginx 部署、产物校验发布、完整 HTTP 下载、SHA-512、Range 和重启持久化；其中 `0.4.48-dirty` Windows ia32 包只是当时的下载测试材料，不是 V0.9.7 的验收证据。
+2026-09-24 的历史记录覆盖本机 Nginx 部署、产物校验发布、完整 HTTP 下载、SHA-512、Range 和重启持久化；其中 `0.4.48-dirty` Windows ia32 包只是当时的下载测试材料，不是 V0.9.8 的验收证据。
 
-V0.9.7 的构件来源、Windows 实际升级起点、安装/自动更新结果、签名状态和未测范围，以本次发布记录为准。本手册不预先宣告上述验证通过。原生 CI 的安装或更新结果不能代替客户内网终端、权限提升、Authenticode/SmartScreen 信任及断网使用验收；如果任一项未执行，应明确标为未测。本文 IP 和目录是操作示例，不能原样覆盖已有业务配置。
+V0.9.8 的构件来源、Windows 实际升级起点、安装/自动更新结果、签名状态和未测范围，以本次发布记录为准。本手册不预先宣告上述验证通过。原生 CI 的安装或更新结果不能代替客户内网终端、权限提升、Authenticode/SmartScreen 信任及断网使用验收；如果任一项未执行，应明确标为未测。本文 IP 和目录是操作示例，不能原样覆盖已有业务配置。
 
-维护方可在源码仓库查阅 `docs/desktop-intranet-update-plan.zh-CN.md` 的历史设计及 `docs/desktop-updates-local.zh-CN.md` 的开发机说明；它们包含历史实现和源码引用，不纳入本次操作文档 ZIP。当前部署步骤以本手册和 [v0.9.7 升级说明](releases/v0.9.7-upgrade.zh-CN.md) 为准。
+维护方可在源码仓库查阅 `docs/desktop-intranet-update-plan.zh-CN.md` 的历史设计及 `docs/desktop-updates-local.zh-CN.md` 的开发机说明；它们包含历史实现和源码引用，不纳入本次操作文档 ZIP。当前部署步骤以本手册和 [v0.9.8 升级说明](releases/v0.9.8-upgrade.zh-CN.md) 为准。
 
-2026-09-24 手册复验记录及其他历史任务的内部验证记录由维护方保存在审计目录中，不纳入公开文档 ZIP，也不能替代 v0.9.7 的验收记录。
+2026-09-24 手册复验记录及其他历史任务的内部验证记录由维护方保存在审计目录中，不纳入公开文档 ZIP，也不能替代 v0.9.8 的验收记录。
