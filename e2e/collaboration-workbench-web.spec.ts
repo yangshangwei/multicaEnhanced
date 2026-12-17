@@ -112,8 +112,9 @@ test("Web workbench keeps account scope through comments, handoff and revocation
   await expect(page.getByRole("region", { name: "Activity", exact: true }).getByText("Browser handoff note")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", { name: "Activity", exact: true })).toBeHidden();
-  await page.getByRole("link", { name: "Participating", exact: true }).click();
-  const participatingIssue = page.getByRole("region", { name: "Collaboration issues" }).getByRole("link", { name: new RegExp(created.title) });
+  const issues = page.getByRole("region", { name: "Collaboration issues" });
+  await issues.getByRole("link", { name: "View participating issues", exact: true }).click();
+  const participatingIssue = issues.getByRole("link", { name: new RegExp(created.title) });
   await expect(participatingIssue).toBeVisible();
   await participatingIssue.click();
   await expect.poll(() => new URL(page.url()).searchParams.get("issue")).toBe(created.id);
