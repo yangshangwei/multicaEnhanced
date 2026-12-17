@@ -22,26 +22,26 @@
 
 v0.9.0 已采用人工协作模式，本次保留退役状态并通过迁移 `925_collaboration_creation_enable` 确保“新建协作任务”在全新安装及升级后默认开放；共享 AI 执行已永久移除：成员可以新建协作任务，但智能体不会运行这些任务。新建开关保存在数据库中，不由 `.env` 控制。需要关闭或核对状态时，在升级完成后按[8.3 节](#collaboration-gates)处理。
 
-## V0.9.8 升级范围
+## V0.9.9 升级范围
 
-本手册对应 V0.9.8（SemVer `0.9.8`，标签 `v0.9.8`），目标交付为 Linux `amd64`（x86_64）服务端离线升级包和 Windows x64 桌面端。公开 backend/web 镜像另外包含 `arm64` manifest，但不表示本次提供 ARM64 离线包或其他桌面安装包。最终源码提交、镜像来源与 digest、安装器和升级包 SHA-256，以及实际通过和未完成的验收项，以本次发布记录为准。版本专项说明位于文档 ZIP 的 `docs/releases/v0.9.8-upgrade.zh-CN.md`。
+本手册对应 V0.9.9（SemVer `0.9.9`，标签 `v0.9.9`），目标交付为 Linux `amd64`（x86_64）服务端离线升级包和 Windows x64 桌面端。公开 backend/web 镜像另外包含 `arm64` manifest，但不表示本次提供 ARM64 离线包或其他桌面安装包。最终源码提交、镜像来源与 digest、安装器和升级包 SHA-256，以及实际通过和未完成的验收项，以本次发布记录为准。版本专项说明位于文档 ZIP 的 `docs/releases/v0.9.9-upgrade.zh-CN.md`。
 
-本次比较基线为真实公开的 **v0.9.7**，源码提交为 `ff6989a2826559ecc0d9b9d62986d952840530c9`，于 2026-12-15 公开发布。GitHub 当前仓库为 `yangshangwei/multicaEnhanced`，历史 changelog 的 `yangshangwei/multica-0.4.37` 身份保持不变。升级前用现有镜像、`/health` 返回的版本、`/healthz` 和完整迁移记录确认真实起点；其他旧版或定制部署需要另外核对差异。
+本次比较基线为真实公开的 **v0.9.8**，源码提交为 `9d70d9c528ffaed93b8d4d4fa3a33947b5f731e2`，于 2026-12-17（UTC）公开发布。GitHub 当前仓库为 `yangshangwei/multicaEnhanced`，历史 changelog 的 `yangshangwei/multica-0.4.37` 身份保持不变。升级前用现有镜像、`/health` 返回的版本、`/healthz` 和完整迁移记录确认真实起点；其他旧版或定制部署需要另外核对差异。
 
-### v0.9.7 → v0.9.8 的数据库与配置变化
+### v0.9.8 → v0.9.9 的数据库与配置变化
 
-| 项目 | v0.9.7 | v0.9.8 | 本次变化 |
+| 项目 | v0.9.8 | v0.9.9 | 本次变化 |
 | --- | ---: | ---: | --- |
-| up SQL | 915 | 916 | 新增 `928_backfill_visual_architecture_role_skill`（幂等 pre-migration hook 为既有匹配默认角色模板智能体补充 `multica-visual-architecture` 技能，不覆盖已有技能或绑定） |
-| down SQL | 915 | 916 | 新增对应 down；`928` down 为 no-op，不删除管理员可能编辑过的技能或绑定 |
-| 应用查询 SQL | 154 | 154 | 更新 2 份查询（`collaboration.sql` 参与中工作台分拣与计数、`iteration_list.sql` 按项目过滤迭代） |
-| 迁移最大数字前缀 | 927 | 928 | 前缀上限不是文件数量 |
-| 运行时部署环境变量及模板默认值 | 保留现有配置 | 保留现有配置（外部模型策略默认放开） | 无新增必填业务环境变量；`MULTICA_AI_ASSIST_ALLOW_EXTERNAL_MODELS` 未设时默认由 `false` 改为 `true` 且主 Compose 显式透传三个 `MULTICA_AI_ASSIST_*` 变量；如需保持禁止外部模型须在升级前显式设为 `false` |
-| 主运行 Compose、覆盖模板及桌面下载服务配置 | 原配置 | 主 Compose 透传 AI 辅助策略变量 | 其余覆盖模板与桌面下载服务保持不变；构建溯源与依赖补丁另见发布记录 |
+| up SQL | 916 | 921 | 新增 `929` 至 `933`，创建代码审阅快照表、文件表和 3 个索引，补充多仓库字段 |
+| down SQL | 916 | 921 | 对应 5 个逆向脚本会删除列、索引和表 |
+| 应用查询 SQL | 154 | 155 | 新增 `task_code_review.sql`，读写代码审阅快照与文件差异 |
+| 迁移最大数字前缀 | 928 | 933 | 验收时按完整迁移名核对 |
+| 部署环境变量 | 现有配置 | 沿用原值 | 无新增必填项。保留认证模式、外部模型策略和各项显式设置 |
+| 主运行 Compose、覆盖模板及桌面下载服务配置 | 现有配置 | 沿用原值 | 保留挂载、服务地址和覆盖文件顺序 |
 
-后端容器先执行 `migrate up`，成功后才启动 API，不需要手工逐条执行 SQL。完整 `v0.9.7` 部署应新增 **1 条**迁移记录（`928_backfill_visual_architecture_role_skill`），原有 `915` 条记录及 `applied_at` 应保持原样；须核对既有默认角色模板智能体已幂等挂载 `multica-visual-architecture`（且不覆盖管理员定制）。
+后端容器先执行 `migrate up`，成功后才启动 API。完整 `v0.9.8` 部署应新增 **5 条**迁移记录，原有 `916` 条记录及 `applied_at` 应保持原样。全新安装应有 `921` 条记录，普通重启后再次核对。
 
-**禁止在生产环境直接执行 `migrate down` 降级。** `928` 的 down 为 no-op 不回滚技能与绑定；既有 `920` 删队列表、`926` 删协作工作台分拣列、`925` no-op、`916`/`917` 模板升级保护、`918` AI 对话延后删列风险、`909` 置顶保护与 `907` 输入快照保护继续有效。不得删除数据或账本绕过保护，恢复旧版本必须按第四节验证完整协调备份恢复流程。
+**禁止在生产环境直接执行 `migrate down` 降级。** `933` 会删除多仓库字段，`932` 至 `930` 删除索引，`929` 删除两张表及其中的审阅记录。恢复旧版本必须按第四节验证完整协调备份恢复流程。
 
 发布时逐项比较基线、最终源码和构件内的完整文件名及 SHA-256；完整清单和实际隔离升级结果以随包验证记录为准。历史编号存在间隙和同数字前缀，不能只看最大编号。实际部署若使用定制 SQL、缺少基线迁移或存在额外账本记录，先在隔离数据库核对。条件跳过的迁移也可能已记入 `schema_migrations`，还需核对实际表、列以及索引的 `indisvalid`、`indisready`；不得手工补账本来跳过缺失对象。
 
@@ -51,7 +51,7 @@ v0.9.0 已采用人工协作模式，本次保留退役状态并通过迁移 `92
 
 ### 已有配置与更早版本的历史说明
 
-以下配置已在 v0.9.7 基线中存在，**不是 v0.9.8 的新增项**（仅 `MULTICA_AI_ASSIST_ALLOW_EXTERNAL_MODELS` 默认值在 v0.9.8 由 `false` 调整为 `true` 并由主 Compose 透传）。从更早的版本升级时，应另行比较实际基线并验证，不把本表当作完整升级差异。
+以下配置已在 v0.9.8 基线中存在，`MULTICA_AI_ASSIST_ALLOW_EXTERNAL_MODELS` 默认值为 `true`。从更早版本升级时，应按实际版本另行比较配置差异。
 
 `MULTICA_DESKTOP_DOWNLOAD_URL` 是可选项。Web 不自带 `/download` 页面：未配置时，登录页、上手引导和首页不显示桌面端下载入口。历史迁移 745 会删除停用的 Cloud 等候名单字段 `cloud_waitlist_email`、`cloud_waitlist_reason`；尚未执行该迁移且仍需这些数据的旧部署，应先导出。完整 v0.9.0 部署不会在本次再次执行它。首次初始化管理员时，部署目录所在的 Linux 内核及文件系统必须支持独占原子重命名，见 7.5.3 节。
 
@@ -74,7 +74,7 @@ v0.9.0 已采用人工协作模式，本次保留退役状态并通过迁移 `92
 | `MULTICA_KNOWLEDGE_CONTEXT_ENABLED`（可选） | `true` | 未设置或空值默认开启，字面值 `true` 开启，`false` 和其他非空值关闭；保留原环境中的显式 `false`。新版本支持知识 v1/v2 严格读取、自动知识暂停和精确会话授权；先升级所有服务端读者及匹配客户端、守护进程，再允许新形态写入，不混用旧 API 实例 |
 | `MULTICA_COLLABORATION_DIRECTORY_ENABLED`（可选） | `true` | 接收人选择器列出本 Server 全部可用账号的姓名和头像；只有设为 `false` 时改为只列出共享工作空间或共同参与过协作单的人，其他人仍可精确查找。开启且未关闭 `ALLOW_SIGNUP` 时，API 启动日志会警告 |
 | `MULTICA_AI_ASSIST_ALLOW_LOCAL_MODELS` | `true` | 允许桌面端连接本机回环地址上的模型服务，如 `127.0.0.1` 和 `localhost` |
-| `MULTICA_AI_ASSIST_ALLOW_EXTERNAL_MODELS` | `true` | 桌面端默认允许外部模型服务，包括内网 IP 和企业域名。要保留升级前默认禁止外部模型的行为，请在升级前将此项设为 `false` 并清空下方白名单。修改后重建后端容器 |
+| `MULTICA_AI_ASSIST_ALLOW_EXTERNAL_MODELS` | `true` | 桌面端默认允许外部模型服务，包括内网 IP 和企业域名。如需禁止外部模型，请在升级前将此项设为 `false` 并清空下方白名单。修改后重建后端容器 |
 | `MULTICA_AI_ASSIST_ALLOWED_EXTERNAL_HOSTS` | 空 | 允许外部模型时，留空表示不限制主机。要限定主机，请填写用英文逗号分隔的主机名或 IP，例如 `llm.example.com,192.168.1.100`。工作空间可进一步限制访问 |
 | `MULTICA_AI_ASSIST_{RECOMMEND,OPTIMIZE,DRAFT}_{FIRST_TOKEN,IDLE,TOTAL}_TIMEOUT`（v0.9.6 新增，可选） | 推荐 5s/8s/15s；优化 10s/15s/45s；草稿 15s/15s/45s | 服务端 AI 辅助流式预算，接受 `20s` 等 Go 时长或正整数秒；非法值回落默认 |
 | `MULTICA_FEATURE_DELIVERY_GATE_PROJECT` / `_GITHUB_REPOSITORY` / `_REQUIRED_CHECKS`（v0.9.6 新增，可选） | 空，门禁关闭 | 仅用于单个软件开发试点项目；三项须一起配置，所有 API 副本保持一致，并先在非生产项目验证。后端启动日志会报告已启用的门禁或被拒绝的取值 |
@@ -87,7 +87,7 @@ v0.9.0 已采用人工协作模式，本次保留退役状态并通过迁移 `92
 
 ### 独立 CLI 与 daemon 的升级
 
-本次 fork 的发布目标是 `yangshangwei/multicaEnhanced`。当前 `multica update` 及桌面端缺少内置 CLI 时的公网下载仍指向上游 `multica-ai/multica`，不会因发布本 fork 的 GitHub Release 自动改为本次版本。内网不要用该公网自更新取得 V0.9.8。
+本次 fork 的发布目标是 `yangshangwei/multicaEnhanced`。当前 `multica update` 及桌面端缺少内置 CLI 时的公网下载仍指向上游 `multica-ai/multica`，不会因发布本 fork 的 GitHub Release 自动改为本次版本。内网不要用该公网自更新取得 V0.9.9。
 
 先完成服务端/Web、数据库和登录验收，再校验本次交付的对应平台 CLI 摘要，在维护窗口停止现有 daemon，备份原二进制并受控替换，随后沿用原账号、配置、身份和启动方式重启。运行 `multica version --output json`，核对版本、平台架构和源码提交。不要覆盖 `.multica` 配置目录或重新注册设备。自托管 daemon 默认关闭公网自动更新；保持该设置，需要明确禁止时在 daemon 的实际运行环境设置 `MULTICA_DAEMON_AUTO_UPDATE=false` 或沿用 `--no-auto-update`。
 
@@ -113,7 +113,7 @@ uname -m
 | 附件及资源 | `backend_uploads` 卷或实际对象存储、启用时的完整 `managed_resources` 卷、手工投放的 skill/MCP 目录及原权限 |
 | 部署配置 | `.env`、主 Compose、全部覆盖文件及顺序、命令记录、端口/公开地址、固定部署 UUID、`changelog` 目录 |
 | 密钥与身份 | `JWT_SECRET`、数据库和集成密钥、认证模式及限流配置、密钥托管引用；桌面 `desktop.json`、用户数据目录及设备身份，CLI/daemon 配置、身份和本地执行证据 |
-| 恢复材料 | 真正 v0.9.7 的原镜像及摘要、安装器、完整更新文件、原配置和同一备份点的校验清单；必要的私有初始化凭据文件须与数据库状态一致 |
+| 恢复材料 | 真正 v0.9.8 的原镜像及摘要、安装器、完整更新文件、原配置和同一备份点的校验清单；必要的私有初始化凭据文件须与数据库状态一致 |
 
 备份包含敏感数据，应放入访问受限的存储，不得加入公开发布附件、普通日志或测试报告。不要用 `source .env` 加载配置。关闭客户端后再备份其用户数据目录，保留已有草稿和偏好。使用 Web 的用户还应保留原站点的浏览器持久数据和必要草稿；服务端 dump 不包含浏览器本地状态。
 
@@ -122,9 +122,9 @@ uname -m
 假设当前部署目录是 `/opt/multica`：
 
 ```bash
-sha256sum -c multica-server-upgrade-v0.9.8-linux-amd64.tar.gz.sha256
+sha256sum -c multica-server-upgrade-v0.9.9-linux-amd64.tar.gz.sha256
 mkdir -p /opt/multica-upgrade
-tar -xzf multica-server-upgrade-v0.9.8-linux-amd64.tar.gz -C /opt/multica-upgrade --strip-components=1
+tar -xzf multica-server-upgrade-v0.9.9-linux-amd64.tar.gz -C /opt/multica-upgrade --strip-components=1
 
 cd /opt/multica-upgrade
 ./offline-upgrade.sh \
@@ -176,7 +176,7 @@ cd /opt/multica-upgrade
   --deployment-dir /opt/multica \
   --backend-image registry.intra.example.com/multica-backend \
   --web-image registry.intra.example.com/multica-web \
-  --image-tag v0.9.8 \
+  --image-tag v0.9.9 \
   --yes
 ```
 
@@ -193,7 +193,17 @@ curl -fsS http://127.0.0.1:8080/healthz
 
 确认镜像列表中的后端和前端标签是本次升级版本。如果后端端口不是 `8080`，使用现有 `.env` 中配置的端口。
 
-除标签外，还要按发布记录核对实际镜像 ID、`linux/amd64` 平台、应用版本及完整源码提交。保留升级前后的完整 `schema_migrations` 导出；完整 v0.9.7 应只增加 `928_backfill_visual_architecture_role_skill` 共 1 条迁移记录，旧 915 条记录与时间戳不变。核对默认角色模板智能体的 `multica-visual-architecture` 回填结果及 `MULTICA_AI_ASSIST_ALLOW_EXTERNAL_MODELS` 生效策略，不能只看最大编号。
+除标签外，按发布记录核对镜像 ID、`linux/amd64` 平台、应用版本及完整源码提交。比较升级前后的 `schema_migrations` 导出，确认原有 916 条记录和时间戳一致，新增以下 5 条记录，并核对相应对象。
+
+| 迁移 | 验收对象 |
+| --- | --- |
+| `929_task_code_review` | `task_code_review` 和 `task_code_review_file` 两张表 |
+| `930_task_code_review_task_id_uidx` | `uq_task_code_review_task_id` 唯一索引 |
+| `931_task_code_review_workspace_issue_idx` | `idx_task_code_review_workspace_issue` 索引 |
+| `932_task_code_review_file_review_sort_idx` | `idx_task_code_review_file_review_sort` 索引 |
+| `933_task_code_review_multi_repo` | 快照表的 `repos` 列和文件表的 `repo_path`、`git_branch` 列 |
+
+检查三个索引的 `indisvalid` 和 `indisready` 均为 `true`。并发建索引中断后可能残留同名无效索引，先保持停写并让数据库管理员核对定义和状态，再修复并复验。
 
 使用原认证方式验证原账号、工作空间、任务、评论、附件、通知（含置顶、延后与关注分组）、协作、交接说明、个人任务提醒及 AI 对话；验证已有草稿和偏好。完成一次沿用原覆盖文件的普通 Compose 重启，确认版本、认证配置和数据仍保留。以上检查成功后才开放普通写入和桌面更新。
 
@@ -224,7 +234,7 @@ ls -lh /opt/multica/backups/
 
 保留旧镜像和旧 Compose 文件，不要立即删除。不能只改 `MULTICA_IMAGE_TAG` 就认定完成回滚，也不能凭“up 只加了一列”认定旧版本可以继续写入。
 
-**v0.9.8 新增的 `928` 及历史迁移均不作为生产降级手段：** `928` 的 down 为 no-op，不会删除已回填的技能或智能体绑定；既有 `920` 删队列表、`926` 删协作工作台置顶/延后/归档列、`925` no-op、`916`/`917` 模板升级保护、`918` AI 对话延后删列风险、`909` 置顶保护、`907` 输入快照与 `personal_work_inputs_create` 保护继续生效。不要直接执行 down、删除数据或清理迁移账本强行降级。
+**生产回退须恢复协调备份。** v0.9.9 的 `933` 和 `929` 逆向脚本会丢失仓库信息和执行差异。此前 `928` 的逆向脚本保留技能与绑定，`920`、`926`、`925`、`916`、`917`、`918`、`909`、`907` 的历史回退限制仍适用。请保留全部迁移记录和业务数据。
 
 以下为早于 v0.9.0 的历史迁移保护，本次不会重新执行这些迁移。V0.6.5 新增的 568—570 down migration 会拒绝删除已有平台管理员初始化记录；567 的 down 仅恢复列默认值，不改写已保存的工作空间选择。此前 P1/I1 的 down migration 也会保护已使用的历史、进展、请求、通知、版本、规划时区和迭代安排。关闭功能开关不会清空这些数据。
 
@@ -232,13 +242,13 @@ ls -lh /opt/multica/backups/
 
 迁移 745 的 down 只重建两个空的等候名单字段，不恢复已删除的数据；需要原数据时从升级前的 `database.sql` 取回。
 
-生产环境优先向前修复。必须恢复 v0.9.7 时，按以下流程执行；任一步未通过都不能切换回旧版本：
+生产环境优先向前修复。必须恢复 v0.9.8 时，按以下流程执行；任一步未通过都不能切换回旧版本：
 
 1. 停止所有 API、副本、daemon 派发及其他写入方，保留当前失败现场和升级后的独立备份。盘点升级前备份点之后的写入，确认恢复会舍弃哪些任务、评论、文件及其他变更，并安排补录；不得把新快照或回执直接拼接进旧结构。
 2. 找到第二节所述的同一时间点完整备份，校验数据库、附件/资源、配置、密钥引用和旧镜像的摘要。缺少实际业务数据库或关联文件时，先补足恢复方案。
 3. 在与生产隔离、没有其他写入方的全新目标库和卷中恢复，先准备恢复所需的角色、扩展、表空间和空库。脚本生成的 `database.sql` 是普通 SQL dump，使用与原 PostgreSQL/扩展匹配的工具并让 SQL 错误立即终止；不能直接导入已经迁移的非空数据库作为“降级”。外部数据库遵循该实例已验证的完整恢复流程。
 4. 恢复同一备份点的配置、覆盖文件及顺序、附件/资源、变更说明、固定部署 UUID 和必要客户端配置。沿用原认证模式、`JWT_SECRET` 和密钥，密码部署不能靠开启设备登录恢复。初始化凭据文件应与恢复后的数据库状态一致；数据库恢复到初始化前时，妥善隔离升级后产生的文件，避免意图冲突。
-5. 用原始 v0.9.7 镜像在隔离环境启动，验证完整迁移账本（915 条）和旧对象、原账号登录、任务/评论/附件读取、通知与协作历史，以及普通重启。记录结果；“导入无报错”或 `/health` 成功不足以通过恢复验收。
+5. 用原始 v0.9.8 镜像在隔离环境启动，验证完整迁移账本（916 条）和旧对象、原账号登录、任务/评论/附件读取、通知与协作历史，以及普通重启。记录结果；“导入无报错”或 `/health` 成功不足以通过恢复验收。
 6. 全部验证通过后，在持续停写的维护窗口切换到已验证的恢复目标，使用同一套旧版本和匹配客户端重新验收，再开放写入。保留故障现场、备份和恢复证据，不删除生产卷作为清理手段。
 
 不要手工删表、删迁移记录或删数据卷绕过保护。并发索引迁移不能包在总事务中；失败后核对索引的 `indisvalid`、`indisready`，由同版本迁移工具按实际状态恢复，不要仅凭迁移记录或 `IF NOT EXISTS` 判断索引有效。
@@ -516,12 +526,12 @@ SQL
 - [ ] 本次交付说明写明：保持原认证模式，还是计划从设备模式迁移到密码模式。
 - [ ] 升级文档包含两组配置、限流选择、旧账号迁移、应用配置和验收步骤；首次开启后台时，按 7.5 节验证自动初始化、私有密码文件、首次改密和后台访问。
 - [ ] 使用 `scripts/build-offline-upgrade.sh` 或 `make offline-upgrade-bundle` 打包。脚本会把本文件复制为包内的 `README.md` 和 `操作文档.md`；解包确认两份均与源文档一致，包含认证迁移及“旧环境首次开启平台管理后台”完整步骤。
-- [ ] 管理配置使用目标部署已有或首次生成的固定 UUID；示例中没有开发机的真实 UUID、账号凭据或数据库密码。从 v0.9.7 普通升级仍保持原认证方式和后台开关；如需维持禁止桌面端访问外部模型，已在升级前显式设置 `MULTICA_AI_ASSIST_ALLOW_EXTERNAL_MODELS=false`。
+- [ ] 管理配置使用目标部署已有或首次生成的固定 UUID；示例中没有开发机的真实 UUID、账号凭据或数据库密码。从 v0.9.8 普通升级仍保持原认证方式和后台开关；如需维持禁止桌面端访问外部模型，已在升级前显式设置 `MULTICA_AI_ASSIST_ALLOW_EXTERNAL_MODELS=false`。
 - [ ] 交付说明写明：升级执行迁移 `925_collaboration_creation_enable` 后“新建协作任务”默认开放、共享 AI 执行已永久移除；部署需要关闭新建时，在升级完成后按 8.3 节关闭，并把结果写入交付记录。
 - [ ] 升级包包含独立初始化脚本及其辅助文件，不包含 `admin-initial-password.txt` 或 `.admin-initial-password.*` 暂存文件；验证重复升级保留既有凭据。
 - [ ] 仅发布桌面安装包时，随交付说明附上本节或对应服务端升级手册，并明确桌面升级不会自行切换认证模式。
 - [ ] 记录切换前后 `/api/config`、实际登录验收和需要迁移的账号处理结果。迁移窗口使用本次部署确定的时间，不沿用过期示例。
-- [ ] `MULTICA_KNOWLEDGE_CONTEXT_ENABLED` 默认 `true`；保留部署已有的显式 `false`，记录实际容器配置，分别在隔离环境验收开/关。保留知识候选、来源与交付历史，不用 down migration 清除数据或冒充版本回退。v0.9.7 → v0.9.8 新增 `928`（幂等回填 `multica-visual-architecture` 角色技能）；既有 `920`～`927`、`916`/`917`、`909`、`907` 保护继续生效。按第四节验证完整备份恢复方案。
+- [ ] `MULTICA_KNOWLEDGE_CONTEXT_ENABLED` 默认 `true`；保留部署已有的显式 `false`，记录实际容器配置，分别在隔离环境验收开/关。保留知识候选、来源与交付历史，不用 down migration 清除数据或冒充版本回退。v0.9.8 → v0.9.9 新增 `929` 至 `933` 共 5 条迁移，检查审阅表、索引及多仓库字段；既有 `920`～`927`、`916`/`917`、`909`、`907` 保护继续生效。按第四节验证完整备份恢复方案。
 - [ ] 最终升级包中的 `README.md` 与 `操作文档.md` 均与本文件逐字节一致；记录两份指南、镜像、内置 CLI 及外层包的哈希。服务端完成迁移检查、健康与原认证登录验收后，再升级 daemon；更早的 daemon 接新 API 可能持续返回 `knowledge_context_changed`，应升级 daemon，不能反复重试同一输入绕过拒绝。
 
 ## 八、可选功能配置
@@ -558,7 +568,7 @@ P1 的项目概览和进展默认可用。V0.6.5 中，没有保存过设置的�
 
 迁移 `925_collaboration_creation_enable` 会确保新建协作任务在全新部署和版本升级后均为开放状态，同时保留共享 AI 执行的永久退役边界。需要关闭时，超级管理员在升级完成后进入 **设置 → 部署设置 → 协作** 填写原因并关闭；设备认证模式不提供平台管理后台，升级后默认开放新建。关闭创建不影响现有人工任务。
 
-以下是早于 v0.9.0、仍有旧共享执行的部署退役步骤。v0.9.7 → v0.9.8 的迁移 `928` 不重新执行退役，保留共享 AI 执行关闭状态；若仍有等待退出证明的历史运行，继续按原身份收尾。需要从更早版本升级时，在同一维护窗口完成以下步骤：
+以下是早于 v0.9.0、仍有旧共享执行的部署退役步骤。v0.9.8 → v0.9.9 的迁移 `929` 至 `933` 不重新执行退役，保留共享 AI 执行关闭状态；若仍有等待退出证明的历史运行，继续按原身份收尾。需要从更早版本升级时，在同一维护窗口完成以下步骤：
 
 1. 停止所有旧 API 和后台派发进程，确认没有其他旧版本写入同一数据库。
 2. 备份并盘点等待、准备、已领取、已许可、运行中及终止未知的旧协作运行和有效授权。
