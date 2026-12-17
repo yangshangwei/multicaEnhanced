@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState, type ReactElement, type ReactNode, type Ref } from "react";
+import { ArrowUpRight, UsersRound } from "lucide-react";
 import { toast } from "sonner";
 import { isCollaborationDenied, useCollaborationIssue, useCollaborationScope } from "@multica/core/collaboration";
 import type { SourceCollaborationAction } from "@multica/core/issues";
@@ -8,7 +9,9 @@ import { useCollaborationRealtime } from "@multica/core/realtime";
 import { accountPath, type AccountDestination } from "@multica/core/paths";
 import type { Issue } from "@multica/core/types";
 import { Avatar, AvatarFallback, AvatarImage } from "@multica/ui/components/ui/avatar";
+import { buttonVariants } from "@multica/ui/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@multica/ui/components/ui/dialog";
+import { cn } from "@multica/ui/lib/utils";
 import { AppLink } from "../navigation";
 import { useT } from "../i18n";
 import { CollaborationCreationEntry } from "./creation-form";
@@ -41,9 +44,22 @@ export function SourceCollaborationDetail({ issueId, commentId, runId, leading, 
   useCollaborationRealtime(scope, issueId);
   const destination: AccountDestination = { view: "participating", issueId, commentId: runId ? null : commentId ?? null, runId };
   return <section className="flex min-h-0 min-w-0 flex-1 flex-col">
-    <header className="flex shrink-0 flex-wrap items-center gap-3 px-4 py-3">{leading}
-      <AppLink className="inline-flex min-h-11 items-center text-body underline underline-offset-4" href={accountPath(destination)}>{t(($) => $.source.open)}</AppLink>
-      {actions && <div className="ml-auto flex shrink-0 items-center gap-1">{actions}</div>}
+    <header className="shrink-0 px-4 py-3">
+      <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center gap-x-3 gap-y-1">
+        {leading}
+        <AppLink
+          href={accountPath(destination)}
+          className={cn(
+            buttonVariants({ variant: "ghost", size: "sm" }),
+            "max-w-full gap-1.5 px-2 text-muted-foreground first:-ml-2 pointer-coarse:min-h-11",
+          )}
+        >
+          <UsersRound aria-hidden="true" className="size-4" />
+          {t(($) => $.source.open)}
+          <ArrowUpRight aria-hidden="true" className="size-3.5" />
+        </AppLink>
+        {actions && <div className="ml-auto flex shrink-0 items-center gap-1">{actions}</div>}
+      </div>
     </header>
     <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 pb-8" data-tab-scroll-root="account-detail">
       {scope ? <CollaborationDetail key={`${scope.apiScope}:${scope.userId}:${issueId}`} scope={scope} destination={destination} /> : <CollaborationQueryState denied error={null} />}
