@@ -10,6 +10,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiError, setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
 import { projectKeys } from "@multica/core/projects/queries";
+import { useSourceCodeStore } from "@multica/core/source-code/store";
 import { emptyProjectUpdateDraft, projectP1Keys, projectProgressDraftKey, useProjectAccessStore, useProjectProgressDraftStore, writeProjectProgressDraft } from "@multica/core/projects";
 import { p1Overview, p1Preview, p1Project } from "@multica/core/projects/test-fixtures/p1";
 // Knowledge interactions are canonical in collaboration/knowledge-panel.test.tsx.
@@ -112,12 +113,10 @@ vi.mock("@multica/core/chat", () => ({
   ) => selector({ recordVisit: mocks.recordVisit }),
 }));
 
-vi.mock("@multica/core/paths", () => ({
-  useWorkspacePaths: () => ({
-    projects: () => "/test-workspace/projects",
-    projectDetail: (id: string) => `/test-workspace/projects/${id}`,
-  }),
-}));
+vi.mock("@multica/core/paths", async (importOriginal) => {
+  const { paths } = await importOriginal<typeof import("@multica/core/paths")>();
+  return { useWorkspacePaths: () => paths.workspace("test-workspace") };
+});
 
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: () => "User One" }),
@@ -359,20 +358,20 @@ const UNLINKED_ISSUE: Issue = {
   metadata: {}, properties: {}, created_at: "2026-09-28T00:00:00Z", updated_at: "2026-09-28T00:00:00Z",
 };
 
-function renderProjectDetail(locale: "en" | "zh-Hans" = "en") {
+function renderProjectDetail(locale: "en" | "zh-Hans" = "en", initialSection?: "code") {
   const adapter: NavigationAdapter = {
     push: mocks.push,
     replace: vi.fn(),
     back: vi.fn(),
-    pathname: "/test-workspace/projects/project-1",
-    searchParams: new URLSearchParams(),
+    pathname: initialSection ? "/test-workspace/projects/project-1/code" : "/test-workspace/projects/project-1",
+    searchParams: new URLSearchParams(initialSection ? "resource=old&path=old.ts&ref=old" : ""),
     hash: "",
     getShareableUrl: mocks.getShareableUrl,
   };
 
   return renderWithI18n(
     <NavigationProvider value={adapter}>
-      <ProjectDetail projectId={PROJECT.id} />
+      <ProjectDetail projectId={PROJECT.id} initialSection={initialSection} />
     </NavigationProvider>,
     { locale },
   );
@@ -501,6 +500,34 @@ describe("ProjectDetail sharing", () => {
     expect(mocks.copyText).toHaveBeenCalledWith(
       "https://app.example/test-workspace/projects/project-1",
     );
+  });
+
+  it("shares the live code selection and drops stale fields when it changes", async () => {
+    const user = userEvent.setup();
+    const key = "project:workspace-1:project-1";
+    const source = useSourceCodeStore.getState();
+    const file = "src/订单 + #.ts";
+    const copy = async () => {
+      await user.click(screen.getByRole("button", { name: "Copy link" }));
+      const url = new URL(mocks.copyText.mock.lastCall![0]);
+      expect(url.origin + url.pathname).toBe("https://app.example/test-workspace/projects/project-1/code");
+      return Object.fromEntries(url.searchParams);
+    };
+    try {
+      renderProjectDetail("en", "code");
+      source.selectResource(key, "local");
+      source.selectSubRepo(key, "alpha");
+      source.openFile(key, file);
+      source.selectRef(key, "fixture/old");
+      expect(await copy()).toEqual({ resource: "local", subRepo: "alpha", path: file, ref: "fixture/old" });
+      source.selectRef(key, null);
+      source.closeFile(key, file);
+      expect(await copy()).toEqual({ resource: "local", subRepo: "alpha" });
+      source.selectResource(key, "remote");
+      expect(await copy()).toEqual({ resource: "remote" });
+    } finally {
+      source.resetScope(key);
+    }
   });
 });
 

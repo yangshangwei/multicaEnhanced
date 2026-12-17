@@ -15,7 +15,7 @@ interface ProjectSourceProps {
   projectId: string;
   projectName: string;
   issueId?: string;
-  scopeKey?: string;
+  scopeKey: string;
 }
 
 export default function ProjectSource({ projectId, projectName, issueId, scopeKey }: ProjectSourceProps) {
@@ -71,7 +71,7 @@ export default function ProjectSource({ projectId, projectName, issueId, scopeKe
         projectId={projectId}
         projectName={projectName}
         mode={issueId ? "drawer" : "page"}
-        scopeKey={scopeKey ?? `project:${wsId}:${projectId}`}
+        scopeKey={scopeKey}
         sources={sources}
         initialSelection={initialSelection}
       />

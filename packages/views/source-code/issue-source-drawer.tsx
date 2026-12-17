@@ -7,6 +7,7 @@ import { Button, buttonVariants } from "@multica/ui/components/ui/button";
 import { useT } from "../i18n";
 import { AppLink } from "../navigation";
 import ProjectSource from "./project-source";
+import { sourceLinkSelection } from "./source-link";
 
 interface IssueSourceDrawerProps {
   scopeKey: string;
@@ -20,12 +21,7 @@ export default function IssueSourceDrawer({ scopeKey, projectId, projectName, is
   const { t } = useT("issues");
   const paths = useWorkspacePaths();
   const scope = useSourceCodeStore((state) => state.scopes[scopeKey]);
-  const href = paths.projectCode(projectId, {
-    resourceId: scope?.resourceId ?? undefined,
-    subRepo: scope?.subRepoPath,
-    path: scope?.activeFilePath ?? undefined,
-    ref: scope?.selectedRef ?? undefined,
-  });
+  const href = paths.projectCode(projectId, sourceLinkSelection(scope));
   return (
     <aside aria-label={t(($) => $.detail.view_source)} className="flex h-full min-h-0 min-w-0 flex-col border-l bg-background">
       <div className="flex shrink-0 items-center gap-1 border-b px-3 py-2">

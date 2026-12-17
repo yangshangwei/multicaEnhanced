@@ -21,6 +21,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssuesScope } from "@multica/core/issues/stores";
 import { useRecentContextStore } from "@multica/core/chat";
 import { useWorkspacePaths } from "@multica/core/paths";
+import { useSourceCodeStore } from "@multica/core/source-code/store";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { PROJECT_STATUS_ORDER, PROJECT_STATUS_CONFIG, PROJECT_PRIORITY_ORDER } from "@multica/core/projects/config";
 import { projectCapabilitiesOptions, projectOverviewOptions, projectDeleteImpactOptions, useProjectAccessStore } from "@multica/core/projects";
@@ -35,6 +36,7 @@ import { Textarea } from "@multica/ui/components/ui/textarea";
 import { getProjectIssueMetrics } from "./project-issue-metrics";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { currentPath, useNavigation } from "../../navigation";
+import { sourceLinkSelection } from "../../source-code/source-link";
 import { TitleEditor } from "../../editor";
 import { PriorityIcon } from "../../issues/components/priority-icon";
 import { ProjectResourcesSection } from "./project-resources-section";
@@ -322,6 +324,7 @@ export function ProjectDetail({ projectId, initialSection }: { projectId: string
   }
 
   const issueMetrics = getProjectIssueMetrics(project);
+  const sourceKey = `project:${wsId}:${project.id}`;
   const statusCfg = PROJECT_STATUS_CONFIG[project.status] ?? PROJECT_STATUS_CONFIG.planned;
 
   const sidebarContent = (
@@ -596,7 +599,10 @@ export function ProjectDetail({ projectId, initialSection }: { projectId: string
                 />
                 <DropdownMenuContent align="end" className="w-auto">
                   <DropdownMenuItem onClick={() => {
-                    void copyText(router.getShareableUrl(currentPath(router))).then((ok) => {
+                    const path = section === "code"
+                      ? wsPaths.projectCode(project.id, sourceLinkSelection(useSourceCodeStore.getState().scopes[sourceKey]))
+                      : currentPath(router);
+                    void copyText(router.getShareableUrl(path)).then((ok) => {
                       if (ok) toast.success(t(($) => $.detail.toast_link_copied));
                     });
                   }}>
@@ -657,7 +663,7 @@ export function ProjectDetail({ projectId, initialSection }: { projectId: string
           {capabilities.data === null && <p className="px-4 py-2 text-caption text-muted-foreground">{t(($) => $.management.unsupported)}</p>}
           {section === "code" && (
             <Suspense fallback={<Skeleton className="min-h-0 flex-1" />}>
-              <ProjectSource projectId={project.id} projectName={project.title} />
+              <ProjectSource projectId={project.id} projectName={project.title} scopeKey={sourceKey} />
             </Suspense>
           )}
           {section === "settings" && (

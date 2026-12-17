@@ -29,19 +29,36 @@ test("project source deep links and drawer preserve the issue sidebar on close",
     // Keep the browser regression independent of upstream GitHub availability.
     const path = "order.ts";
     const content = "export function isPaid() { return true; }";
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    const historical = "export const previousState = false;";
     const responses = new Map<string, unknown>([
       ["inspect", { kind: "github_repo", is_git_repo: true, resource_id: resource.id, root_name: "orders", availability: "accessible", default_branch: "main" }],
       ["tree", { path: "", entries: [{ name: path, path, kind: "file" }] }],
       ["file", { path, content, size: content.length, line_count: 1 }],
+      ["commits", { commits: [{ sha, short_sha: sha.slice(0, 8), message: "Earlier order state" }] }],
     ]);
     await page.route(`**/resources/${resource.id}/code/**`, (route) => {
-      const action = new URL(route.request().url()).pathname.split("/").at(-1)!;
+      const url = new URL(route.request().url());
+      const action = url.pathname.split("/").at(-1)!;
+      if (action === "file" && url.searchParams.get("ref") === sha) {
+        return route.fulfill({ json: { path, content: historical, size: historical.length, line_count: 1, ref: sha } });
+      }
       return route.fulfill({ json: responses.get(action) });
     });
     await page.setViewportSize({ width: 1440, height: 900 });
     const fileUrl = `${codeUrl}?resource=${resource.id}&path=${path}`;
     await page.goto(fileUrl);
     await expect(page.getByRole("button", { name: "Copy code", exact: true })).toBeVisible();
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.getByRole("button", { name: "Commit", exact: true }).click();
+    await page.getByRole("menuitem", { name: /Earlier order state/ }).click();
+    await expect(page.getByText("previousState")).toBeVisible();
+    await page.getByRole("button", { name: "Project actions" }).click();
+    await page.getByRole("menuitem", { name: "Copy link", exact: true }).click();
+    const shared = await page.evaluate(() => navigator.clipboard.readText());
+    expect(shared).toBe(new URL(`${fileUrl}&ref=${sha}`, page.url()).href);
+    await page.goto(shared);
+    await expect(page.getByText("previousState")).toBeVisible();
     await page.goto(`/${workspace.slug}/issues/${issue.id}`);
     const open = page.getByRole("button", { name: "View source code" });
     const drawer = page.getByRole("complementary", { name: "View source code" });
