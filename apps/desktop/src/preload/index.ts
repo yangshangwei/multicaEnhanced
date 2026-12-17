@@ -1,4 +1,5 @@
 import { APPEARANCE_CHANNELS, type AppearanceAPI, type AppearanceSnapshot } from "../shared/appearance";
+import type { LocalSourceCodeAdapter } from "@multica/core/source-code/transport";
 import {
   AI_ASSIST_CHANNELS,
   type AIAssistConfigPatch,
@@ -278,6 +279,15 @@ const desktopAPI = {
   /** Report the renderer's memory-router path for recovery diagnostics. */
   setRendererRouteContext: (context: RendererRouteContextInput) =>
     ipcRenderer.send(RENDERER_ROUTE_CONTEXT_CHANNEL, context),
+  sourceCode: {
+    inspect: (request) => ipcRenderer.invoke("source-code:inspect", request),
+    tree: (request) => ipcRenderer.invoke("source-code:tree", request),
+    file: (request) => ipcRenderer.invoke("source-code:file", request),
+    search: (request) => ipcRenderer.invoke("source-code:search", request),
+    branches: (request) => ipcRenderer.invoke("source-code:branches", request),
+    commits: (request) => ipcRenderer.invoke("source-code:commits", request),
+    diff: (request) => ipcRenderer.invoke("source-code:diff", request),
+  } satisfies LocalSourceCodeAdapter,
   /** Open the OS folder picker and return the chosen absolute path. */
   pickDirectory: (defaultPath?: string) =>
     ipcRenderer.invoke("local-directory:pick", defaultPath),

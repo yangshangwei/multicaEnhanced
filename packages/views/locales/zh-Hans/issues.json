@@ -494,6 +494,10 @@
       "hint_jump": "跳转",
       "hint_close": "关闭"
     },
+    "view_source": "查看源码",
+    "open_project_source": "在项目中打开源码",
+    "close_source": "关闭源码",
+    "resize_source": "调整源码面板宽度",
     "sidebar_tooltip": "切换右侧边栏",
     "sidebar_widen": "加宽",
     "sidebar_restore": "还原",

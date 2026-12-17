@@ -9,8 +9,9 @@ import { pathToFileURL } from "url";
 import { electronApp, optimizer, is } from "@electron-toolkit/utils";
 import fixPath from "fix-path";
 import { setupAutoUpdater } from "./updater";
-import { resetDaemonForServerSwitch, setupDaemonManager } from "./daemon-manager";
+import { getSourceDaemonSession, resetDaemonForServerSwitch, setupDaemonManager } from "./daemon-manager";
 import { setupLocalDirectory } from "./local-directory";
+import { setupSourceCode } from "./source-code";
 import { openExternalSafely, downloadURLSafely } from "./external-url";
 import { installContextMenu } from "./context-menu";
 import { handleAppShortcut } from "./keyboard-shortcuts";
@@ -1134,6 +1135,20 @@ if (!gotTheLock) {
     });
     setupDaemonManager(() => mainWindow, () => serverSwitch.blocked);
     setupLocalDirectory(() => mainWindow);
+    setupSourceCode(ipcMain, async (event) => {
+      const window = BrowserWindow.fromWebContents(event.sender);
+      const frame = event.senderFrame;
+      const userId = authSessionCoordinator.currentUserId();
+      if (!window || !frame || !userId || !runtimeConfigResult.ok) return null;
+      const generation = authSessionGeneration;
+      const isAuthorized = () => !serverSwitch.blocked && generation === authSessionGeneration &&
+        !window.isDestroyed() && !frame.detached && frame === window.webContents.mainFrame &&
+        (window === mainWindow || (issueWindows.has(window) && authSessionCoordinator.isCurrentIssueSession(window)));
+      if (!isAuthorized()) return null;
+      const session = await getSourceDaemonSession(runtimeConfigResult.config.apiUrl, userId);
+      if (!session) return null;
+      return { ...session, isCurrent: () => isAuthorized() && session.isCurrent() };
+    });
 
     app.on("activate", () => {
       const window = ensureMainWindow();

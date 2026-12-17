@@ -1,0 +1,191 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { api, ApiError } from "@multica/core/api";
+import { registerLocalSourceCodeAdapter, useSourceCodeStore, type LocalSourceCodeAdapter } from "@multica/core/source-code";
+import type { ProjectResource, SourceFileContent, SourceInspection } from "@multica/core/types";
+import { renderWithI18n } from "../test/i18n";
+import { SourceCodeWorkspace, type SourceCodeWorkspaceProps } from "./source-code-workspace";
+
+vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
+vi.mock("@multica/core/api", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@multica/core/api")>(),
+  api: { inspectProjectResourceCode: vi.fn() },
+}));
+vi.mock("@multica/core/paths", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/paths")>();
+  return { ...actual, useWorkspacePaths: () => actual.paths.workspace("acme") };
+});
+vi.mock("@multica/core/runtimes", () => ({
+  runtimeListOptions: () => ({ queryKey: ["runtimes"], queryFn: async () => [] }),
+}));
+vi.mock("../platform/use-local-daemon-status", () => ({
+  useLocalDaemonStatus: () => ({ daemonId: "device", running: true, deviceName: "Studio" }),
+}));
+vi.mock("../navigation", () => ({ AppLink: "a" }));
+
+const resource: ProjectResource = {
+  id: "resource", workspace_id: "ws", project_id: "project", resource_type: "local_directory",
+  resource_ref: { local_path: "/home/work", daemon_id: "device" }, label: null, position: 0,
+  created_at: "2026-12-16T14:00:00Z", created_by: null,
+};
+const remote: ProjectResource = {
+  ...resource, id: "remote", resource_type: "github_repo", resource_ref: { url: "https://github.com/acme/demo" },
+};
+const inspection: SourceInspection = {
+  resource_id: resource.id, kind: "local_directory", is_git_repo: true, is_parent_directory: false,
+  root_name: "work", current_branch: "main", availability: "accessible", sub_repos: [],
+};
+const file: SourceFileContent = {
+  path: "example.ts", content: "// sample\nexport function display() {}", encoding: "utf-8", line_count: 2,
+  size: 38, is_binary: false, truncated: false,
+};
+const adapter = {
+  inspect: vi.fn<LocalSourceCodeAdapter["inspect"]>(),
+  tree: vi.fn<LocalSourceCodeAdapter["tree"]>(),
+  search: vi.fn<LocalSourceCodeAdapter["search"]>(),
+  file: vi.fn<LocalSourceCodeAdapter["file"]>(),
+  branches: vi.fn<LocalSourceCodeAdapter["branches"]>(),
+  commits: vi.fn<LocalSourceCodeAdapter["commits"]>(),
+  diff: vi.fn<LocalSourceCodeAdapter["diff"]>(),
+};
+let client: QueryClient;
+function mount(props: Partial<SourceCodeWorkspaceProps> = {}) {
+  return renderWithI18n(
+    <QueryClientProvider client={client}>
+      <SourceCodeWorkspace projectName="Atlas" projectId="project" mode="page" scopeKey="page" sources={[resource]} {...props} />
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  vi.resetAllMocks();
+  registerLocalSourceCodeAdapter(adapter);
+  adapter.inspect.mockResolvedValue(inspection);
+  adapter.tree.mockResolvedValue({
+    path: "", entries: [{ path: "example.ts", name: "example.ts", kind: "file" }], truncated: false,
+  });
+  adapter.file.mockResolvedValue(file);
+  adapter.branches.mockResolvedValue({ branches: [{ name: "main", is_current: true }, { name: "feature", is_current: false }] });
+  adapter.commits.mockResolvedValue({ commits: [] });
+});
+afterEach(() => {
+  cleanup();
+  client.clear();
+  registerLocalSourceCodeAdapter(null);
+  useSourceCodeStore.setState({ scopes: {} });
+});
+
+describe("SourceCodeWorkspace", () => {
+  it("opens the project settings when the project has no code", () => {
+    mount({ sources: [] });
+    expect(screen.getByRole("link", { name: "Add code directory" })).toHaveAttribute("href", "/acme/projects/project?section=settings");
+    expect(adapter.inspect).not.toHaveBeenCalled();
+  });
+
+  it("locks a directory on a different machine without reading the filesystem", async () => {
+    mount({ sources: [{ ...resource, resource_ref: { daemon_id: "other", local_path: "/other" } }] });
+    expect(await screen.findByText("This directory is on another device")).toBeVisible();
+    expect(screen.queryByText("Empty directory")).toBeNull();
+    expect(adapter.inspect).not.toHaveBeenCalled();
+    expect(adapter.tree).not.toHaveBeenCalled();
+  });
+
+  it("skips an unavailable default source and reads the first accessible repository", async () => {
+    vi.mocked(api.inspectProjectResourceCode).mockRejectedValue(new ApiError("Unavailable", 403, "Forbidden"));
+    mount({ sources: [remote, resource] });
+    expect(await screen.findByRole("button", { name: "example.ts" })).toBeVisible();
+    expect(api.inspectProjectResourceCode).toHaveBeenCalledWith("project", "remote", expect.objectContaining({ workspaceId: "ws" }));
+    expect(adapter.inspect).toHaveBeenCalledOnce();
+  });
+
+  it("does not substitute a different source when the requested repository needs authorization", async () => {
+    vi.mocked(api.inspectProjectResourceCode).mockRejectedValue(new ApiError("Access denied", 403, "Forbidden", { code: "remote_auth_required" }));
+    mount({ sources: [remote, resource], initialSelection: { resourceId: "remote", path: "example.ts" } });
+    expect(await screen.findByText("Allow the GitHub app to read this repository.")).toBeVisible();
+    expect(adapter.inspect).not.toHaveBeenCalled();
+    expect(adapter.file).not.toHaveBeenCalled();
+  });
+
+  it("offers a rescan after losing permission and shows files on recovery", async () => {
+    adapter.inspect.mockResolvedValueOnce({ ...inspection, availability: "permission_denied" });
+    mount();
+    expect(screen.getByText("Scanning directory...")).toBeVisible();
+    expect(await screen.findByText(/permission to read/)).toBeVisible();
+    expect(adapter.tree).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
+    expect(await screen.findByRole("button", { name: "example.ts" })).toBeInTheDocument();
+  });
+
+  it("opens a repository file with syntax highlighting and links outline symbols to their lines", async () => {
+    const view = mount();
+    fireEvent.click(await screen.findByRole("button", { name: "example.ts" }));
+    const symbol = await screen.findByTitle("Go to line 2");
+    expect(symbol).toHaveTextContent("display");
+    expect(view.container.querySelector("code .hljs-keyword")).toBeInTheDocument();
+    fireEvent.click(symbol);
+    expect(view.container.querySelector("code")?.parentElement?.parentElement?.scrollTop).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "Close example.ts" }));
+    expect(screen.getByText("Select a file to view its contents")).toBeVisible();
+  });
+
+  it("fetches directories lazily and selects the subrepository before reading Git history", async () => {
+    adapter.inspect.mockResolvedValue({ ...inspection, is_git_repo: false, is_parent_directory: true,
+      sub_repos: [{ path: "sites/web", name: "web", current_branch: "main" }],
+    });
+    adapter.tree.mockResolvedValueOnce({ path: "", entries: [{ path: "sites", name: "sites", kind: "dir" }], truncated: false })
+      .mockResolvedValueOnce({ path: "sites", entries: [{ path: "sites/web", name: "web", kind: "dir" }], truncated: false });
+    mount();
+    const sites = await screen.findByRole("button", { name: "sites" });
+    expect(adapter.tree).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Branch" })).toBeNull();
+    fireEvent.click(sites);
+    fireEvent.click(await screen.findByTitle("sites/web"));
+    fireEvent.click(await screen.findByRole("button", { name: "example.ts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Branch" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "feature" }));
+    await waitFor(() => expect(adapter.file).toHaveBeenCalledWith(expect.objectContaining({
+      subRepoPath: "sites/web", ref: "feature", path: "example.ts",
+    })));
+    expect(adapter.tree).toHaveBeenLastCalledWith(expect.objectContaining({ path: "", subRepoPath: "sites/web", ref: "feature" }));
+  });
+
+  it("opens the review file in the drawer and keeps the path and retry action on read failure", async () => {
+    adapter.file.mockRejectedValueOnce(new Error("not_found"));
+    mount({ scopeKey: "issue:123", mode: "drawer", initialSelection: { resourceId: resource.id, path: "lib/old.ts", ref: "aaaa" } });
+    expect(await screen.findByText("Could not read this file")).toBeVisible();
+    expect(screen.getByText("lib / old.ts")).toBeVisible();
+    expect(screen.queryByText("Outline")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("button", { name: "Copy code" })).toBeInTheDocument();
+    expect(adapter.file).toHaveBeenLastCalledWith(expect.objectContaining({ path: "lib/old.ts", ref: "aaaa" }));
+  });
+
+  it("keeps search, file and commit requests scoped to the selected repository", async () => {
+    adapter.inspect.mockResolvedValue({ ...inspection, is_git_repo: false, is_parent_directory: true,
+      sub_repos: [{ path: "repo", name: "repo" }],
+    });
+    adapter.search.mockResolvedValue({ query: "example", matches: [{ path: "src/example.ts", name: "example.ts", kind: "file" }], truncated: false });
+    adapter.commits.mockResolvedValue({ commits: [{ sha: "abc123", short_sha: "abc", author: "dev", authored_at: "2026-12-10", message: "Update file" }] });
+    mount({ initialSelection: { subRepo: "repo" } });
+    fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "example" } });
+    fireEvent.click(await screen.findByRole("button", { name: "src/example.ts" }));
+    expect(adapter.search).toHaveBeenCalledWith(expect.objectContaining({ query: "example", subRepoPath: "repo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Commit" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Update file/ }));
+    await waitFor(() => expect(adapter.file).toHaveBeenLastCalledWith(expect.objectContaining({
+      subRepoPath: "repo", ref: "abc123", path: "src/example.ts",
+    })));
+  });
+
+  it("shows the selected file's actual unified diff at its requested revision", async () => {
+    adapter.diff.mockResolvedValue({ repo_path: "", files: [{ path: "example.ts", status: "modified", is_binary: false,
+      truncated: false, additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-previous\n+replacement\n" }] });
+    mount({ initialSelection: { path: "example.ts", ref: "abc123" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Diff" }));
+    expect(await screen.findByText("replacement")).toBeVisible();
+    expect(screen.getByText("previous")).toBeVisible();
+    expect(adapter.diff).toHaveBeenCalledWith(expect.objectContaining({ path: "example.ts", ref: "abc123" }));
+  });
+});

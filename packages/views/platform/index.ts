@@ -1,3 +1,4 @@
+export { registerDesktopSourceCode } from "./source-code";
 export { useImmersiveMode } from "./use-immersive-mode";
 export { useDesktopUnreadBadge } from "./use-desktop-unread-badge";
 export { DragStrip } from "./drag-strip";

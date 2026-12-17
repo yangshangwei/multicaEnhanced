@@ -1,0 +1,189 @@
+// @vitest-environment node
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { devNull, tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { localSourceCode } from "./source-code";
+
+const request = {
+  workspaceId: "f2c8952c-5496-4b09-8c9f-59739cd126a0",
+  projectId: "4b46b75f-84df-452c-9d08-eea6e7fefff4",
+  resourceId: "1a83bd1e-50b4-48c8-9c18-0411b9de9939",
+};
+const session = {
+  apiUrl: "https://multica.invalid",
+  token: "test-only",
+  daemonId: "local-device",
+  isCurrent: () => true,
+};
+const source = localSourceCode(session);
+let tmp: string;
+let root: string;
+
+function binding(daemonId = session.daemonId) {
+  return {
+    id: request.resourceId,
+    workspace_id: request.workspaceId,
+    project_id: request.projectId,
+    resource_type: "local_directory",
+    resource_ref: { local_path: root, daemon_id: daemonId },
+  };
+}
+
+function git(cwd: string, ...args: string[]) {
+  return execFileSync("git", ["-c", "user.email=test@example.invalid", "-c", "user.name=Test", ...args], {
+    cwd,
+    encoding: "utf8",
+    env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: devNull },
+  }).trim();
+}
+
+async function repository(dir: string) {
+  await mkdir(join(dir, "src"), { recursive: true });
+  git(dir, "init", "-q", "-b", "main");
+  await writeFile(join(dir, "src", "index file.ts"), "original\n");
+  git(dir, "add", "src");
+  git(dir, "commit", "-qm", "initial");
+  return git(dir, "rev-parse", "HEAD");
+}
+
+beforeEach(async () => {
+  tmp = await realpath(await mkdtemp(join(tmpdir(), "multica-source-")));
+  root = join(tmp, "bound");
+  await mkdir(root);
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ resources: [binding()] })));
+});
+
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  await rm(tmp, { recursive: true, force: true });
+});
+
+describe("desktop source binding", () => {
+  it("uses the authenticated workspace and re-checks the binding across reads", async () => {
+    await writeFile(join(root, "file"), "bound");
+    const extra = { ...request, path: "file", local_path: tmp };
+    expect(await source.file(extra)).toMatchObject({ content: "bound" });
+    expect(fetch).toHaveBeenCalledWith(`${session.apiUrl}/api/projects/${request.projectId}/resources`, expect.objectContaining({
+      headers: { Authorization: "Bearer test-only", "X-Workspace-ID": request.workspaceId },
+      redirect: "error",
+    }));
+    for (const wrong of [
+      { ...binding(), workspace_id: request.projectId },
+      { ...binding(), project_id: request.workspaceId },
+      { ...binding(), id: request.workspaceId },
+      { ...binding(), resource_type: "github_repo" },
+      { ...binding(), resource_ref: {} },
+    ]) {
+      vi.mocked(fetch).mockResolvedValueOnce(Response.json({ resources: [wrong] }));
+      await expect(source.file(extra)).rejects.toThrow("permission_denied");
+    }
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ resources: [] }));
+    await expect(source.file(extra)).rejects.toThrow("permission_denied");
+  });
+
+  it("distinguishes a remote machine and fails closed on superseded sessions", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ resources: [binding("remote")] }));
+    expect(await source.inspect(request)).toMatchObject({ availability: "other_device" });
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ resources: [binding("remote")] }));
+    await expect(source.tree(request)).rejects.toThrow("other_device");
+    const stale = localSourceCode({ ...session, isCurrent: vi.fn().mockReturnValueOnce(true).mockReturnValue(false) });
+    await expect(stale.tree(request)).rejects.toThrow("permission_denied");
+  });
+
+  it("denies traversal, absolute paths, Git metadata, and links outside the root", async () => {
+    await writeFile(join(tmp, "outside"), "private");
+    await symlink(tmp, join(root, "link"), "junction");
+    for (const path of ["../outside", "link/outside", join(tmp, "outside"), "C:/file", "../", "..\\outside", ".git/config", "test\0abc"]) {
+      await expect(source.file({ ...request, path })).rejects.toThrow("error");
+    }
+    await expect(source.tree({ ...request, path: "link" })).rejects.toThrow();
+    await expect(source.branches({ ...request, subRepoPath: "../outside" })).rejects.toThrow();
+    expect((await source.search({ ...request, query: "outside" })).matches).toEqual([]);
+  });
+
+  it("returns metadata only for oversize and binary content", async () => {
+    await writeFile(join(root, "big"), Buffer.alloc(1024 * 1024 + 1, 1));
+    await writeFile(join(root, "blob"), Buffer.from([255, 0, 67]));
+    expect(await source.file({ ...request, path: "big" })).toMatchObject({ truncated: true, content: "" });
+    expect(await source.file({ ...request, path: "blob" })).toMatchObject({ is_binary: true, content: "" });
+  });
+});
+
+describe("local Git source", () => {
+  it("keeps a new repository browsable before the first commit", async () => {
+    git(root, "init", "-q", "-b", "main");
+    expect(await source.inspect(request)).toMatchObject({ availability: "accessible", current_branch: "main" });
+    expect((await source.commits(request)).commits).toEqual([]);
+    expect((await source.diff(request)).files).toEqual([]);
+  });
+
+  it("resolves registered worktrees and rejects unrelated gitdir pointers", async () => {
+    const primary = join(tmp, "primary");
+    const ref = await repository(primary);
+    git(primary, "worktree", "add", "-q", "-b", "task", root);
+    expect(await source.inspect(request)).toMatchObject({ head_sha: ref, current_branch: "task" });
+    await writeFile(join(root, ".git"), "gitdir: " + join(primary, ".git") + "\n");
+    await expect(source.branches(request)).rejects.toThrow();
+  });
+
+  it("maps patches to the correct files after a rename and handles binary diffs", async () => {
+    const base = await repository(root);
+    git(root, "mv", "src/index file.ts", "src/new.ts");
+    await writeFile(join(root, "test.bin"), Buffer.from([7, 0, 3]));
+    git(root, "add", "test.bin");
+    git(root, "commit", "-qm", "move and add");
+    const diff = await source.diff({ ...request, base, ref: "main" });
+    expect(diff.files).toMatchObject([
+      { path: "src/new.ts", old_path: "src/index file.ts", status: "renamed", patch: expect.stringContaining("rename to src/new.ts") },
+      { path: "test.bin", status: "added", is_binary: true },
+    ]);
+  });
+
+  it("reads the working tree, refs and patches without changing the index or branch", async () => {
+    const ref = await repository(root);
+    git(root, "branch", "feature/test");
+    const path = "src/index file.ts";
+    const index = await readFile(join(root, ".git", "index"));
+    await writeFile(join(root, path), "modified\n");
+    await writeFile(join(root, ".gitattributes"), "*.ts filter=fixture\n");
+    git(root, "config", "filter.fixture.clean", "false");
+    git(root, "config", "filter.fixture.required", "true");
+    expect(await source.inspect(request)).toMatchObject({ is_git_repo: true, current_branch: "main", head_sha: ref });
+    expect((await source.branches(request)).branches).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "feature/test", is_current: false }),
+      expect.objectContaining({ name: "main", is_current: true }),
+    ]));
+    expect((await source.commits({ ...request, limit: 1 })).commits).toMatchObject([{ sha: ref, message: "initial" }]);
+    expect((await source.tree({ ...request, path: "src", ref })).entries).toMatchObject([{ path }]);
+    expect((await source.search({ ...request, query: "INDEX", ref })).matches).toMatchObject([{ path }]);
+    expect((await source.file({ ...request, path })).content).toBe("modified\n");
+    expect((await source.file({ ...request, path, ref: "feature/test" })).content).toBe("original\n");
+    expect((await source.diff({ ...request, path })).files).toMatchObject([
+      { path, status: "modified", additions: 1, deletions: 1, patch: expect.stringContaining("-original\n+modified") },
+    ]);
+    expect((await source.diff({ ...request, ref })).files).toMatchObject([{ path, status: "added", additions: 1 }]);
+    await expect(source.file({ ...request, path, ref: "--help" })).rejects.toThrow();
+    await expect(source.diff({ ...request, base: "HEAD:../" })).rejects.toThrow();
+    expect(await readFile(join(root, ".git", "index"))).toEqual(index);
+    expect(git(root, "branch", "--show-current")).toBe("main");
+  });
+
+  it("discovers sibling repositories to depth three and resolves selected paths relative to the repo", async () => {
+    const subRepoPath = "apps/web/client";
+    const ref = await repository(join(root, subRepoPath));
+    await repository(join(root, "server"));
+    await repository(join(root, "node_modules", "ignored"));
+    await repository(join(root, "too", "deep", "to", "discover"));
+    expect(await source.inspect(request)).toMatchObject({
+      is_parent_directory: true, sub_repos: [{ path: subRepoPath }, { path: "server" }],
+    });
+    expect((await source.tree(request)).entries).toContainEqual(expect.objectContaining({ path: "server", is_git_repo: true }));
+    expect((await source.tree({ ...request, subRepoPath })).entries).toMatchObject([{ path: "src" }]);
+    const path = "src/index file.ts";
+    expect((await source.file({ ...request, subRepoPath, path, ref })).content).toBe("original\n");
+    expect((await source.search({ ...request, subRepoPath, query: "index" })).matches).toMatchObject([{ path }]);
+    await expect(source.file({ ...request, subRepoPath, path: "../../../server/src/index file.ts" })).rejects.toThrow();
+  });
+});

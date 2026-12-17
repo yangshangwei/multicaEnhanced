@@ -5,7 +5,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { projectDetailOptions } from "@multica/core/projects/queries";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 
-export function ProjectDetailPage() {
+export function ProjectDetailPage({ initialSection }: { initialSection?: "code" }) {
   const { id } = useParams<{ id: string }>();
   const wsId = useWorkspaceId();
   const { data: project } = useQuery(projectDetailOptions(wsId, id!));
@@ -15,5 +15,5 @@ export function ProjectDetailPage() {
   useDocumentTitle(project ? project.title : "Project");
 
   if (!id) return null;
-  return <ProjectDetail projectId={id} />;
+  return <ProjectDetail projectId={id} initialSection={initialSection} />;
 }

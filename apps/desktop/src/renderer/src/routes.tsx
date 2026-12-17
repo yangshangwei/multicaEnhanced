@@ -150,6 +150,11 @@ export const appRoutes: RouteObject[] = [
             handle: { title: "Project" },
           },
           {
+            path: "projects/:id/code",
+            element: <ProjectDetailPage initialSection="code" />,
+            handle: { title: "Project" },
+          },
+          {
             path: "autopilots",
             element: <AutopilotsPage />,
             handle: { title: "Autopilot" },

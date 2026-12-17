@@ -502,6 +502,10 @@
       "hint_jump": "jump",
       "hint_close": "close"
     },
+    "view_source": "View source code",
+    "open_project_source": "Open in project",
+    "close_source": "Close source code",
+    "resize_source": "Resize source code panel",
     "sidebar_tooltip": "Toggle right sidebar",
     "sidebar_widen": "Widen",
     "sidebar_restore": "Restore",

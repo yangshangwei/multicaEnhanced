@@ -1,4 +1,5 @@
 import ReactDOM from "react-dom/client";
+import { registerDesktopSourceCode } from "@multica/views/platform";
 import App from "./App";
 import { AppCrashBoundary } from "./components/app-crash-boundary";
 // Inter variable font covers all weights (100-900) in a single file.
@@ -37,6 +38,8 @@ if (import.meta.env.DEV && import.meta.env.VITE_REACT_GRAB) {
   grab.crossOrigin = "anonymous";
   document.head.appendChild(grab);
 }
+
+registerDesktopSourceCode();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <AppCrashBoundary>

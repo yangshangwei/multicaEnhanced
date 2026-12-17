@@ -1729,6 +1729,26 @@ function stopLogTail(): void {
 let serverSwitchBlocked = () => false;
 const pendingCredentialOperations = new Set<Promise<unknown>>();
 
+/** Resolve credentials only for the active Desktop profile, never the CLI default. */
+export async function getSourceDaemonSession(apiUrl: string, userId: string) {
+  const active = activeProfile;
+  const generation = managedGeneration;
+  const daemonId = latestStatus.daemonId;
+  const isCurrent = () =>
+    !serverSwitchBlocked() && !daemonQuitting && generation === managedGeneration &&
+    targetApiBaseUrl === apiUrl && active === activeProfile &&
+    latestStatus.state === "running" && !latestStatus.externallyManaged &&
+    latestStatus.daemonId === daemonId && latestStatus.profile === active?.name;
+  if (!active || !daemonId || !isCurrent()) return null;
+  const [profileUserId, config] = await Promise.all([
+    readProfileUserId(active.name),
+    readProfileConfig(active.name),
+  ]);
+  if (!isCurrent() || profileUserId !== userId || config.server_url !== apiUrl ||
+      typeof config.token !== "string" || !config.token) return null;
+  return { apiUrl, daemonId, token: config.token, isCurrent };
+}
+
 /** Drain already-authorized writes before clearing the old profile. */
 export async function resetDaemonForServerSwitch(): Promise<void> {
   setDesiredDaemonRunning(false, true);

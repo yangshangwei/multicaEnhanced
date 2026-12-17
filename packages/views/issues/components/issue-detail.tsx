@@ -15,7 +15,8 @@ import {
 import { useStatusLabel } from "../utils/status-label";
 import { priorityLabel } from "../utils/priority-label";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
-import { useState, useEffect, useCallback, useMemo, useRef, useId, Fragment, type ReactNode } from "react";
+import { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef, useId, Fragment, type ReactNode } from "react";
+import { useSourceCodeStore } from "@multica/core/source-code/store";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { AppLink, useBackOrReplace } from "../../navigation";
@@ -30,6 +31,7 @@ import {
   ChevronsLeft,
   ChevronsRight,
   CircleCheck,
+  CodeXml,
   GripVertical,
   Milestone,
   MoreHorizontal,
@@ -1243,6 +1245,8 @@ function ScopedIssueDetail(props: IssueDetailProps) {
   return <OrdinaryIssueDetail {...props} />;
 }
 
+const IssueSourceDrawer = lazy(() => import("../../source-code/issue-source-drawer"));
+
 function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistoryOpenChange, onDelete, onDone, defaultSidebarOpen = true, layoutId = "multica_issue_detail_layout", presentation = "default", reviewContext, highlightCommentId, highlightRunId, highlightRequestToken, leadingAction, headerActions, inboxFloatingControls, resolutionError }: IssueDetailProps) {
   const { t, i18n } = useT("issues");
   const timeAgo = useTimeAgo();
@@ -2025,6 +2029,22 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
   // Project segment in the breadcrumb. The issue's project_id is the source of
   // truth — same URL renders the same breadcrumb regardless of entry path.
   const issueProjectId = issue?.project_id;
+  const sourceKey = `issue:${wsId}:${issueProjectId}:${id}`;
+  const sourceOpen = useSourceCodeStore((state) => !!issueProjectId && state.issueDrawerOpen[sourceKey] === true);
+  const setDrawerOpen = useSourceCodeStore((state) => state.setIssueDrawerOpen);
+  const sourceToggle = useRef<HTMLButtonElement>(null);
+  const closeSource = useCallback((revealSidebar = false) => {
+    if (!isMobile) {
+      const restoreOpen = revealSidebar || desktopSidebarOpen;
+      beginDesktopSidebarToggle(restoreOpen);
+      window.requestAnimationFrame(() => {
+        if (restoreOpen) sidebarRef.current?.expand();
+        else sidebarRef.current?.collapse();
+      });
+    }
+    setDrawerOpen(sourceKey, false);
+    sourceToggle.current?.focus();
+  }, [beginDesktopSidebarToggle, desktopSidebarOpen, isMobile, setDrawerOpen, sidebarRef, sourceKey]);
   const { data: breadcrumbProject = null } = useQuery({
     ...projectDetailOptions(wsId, issueProjectId ?? ""),
     enabled: !!issueProjectId,
@@ -2413,6 +2433,10 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
   }, [autoOpenCustomProp]);
 
   const handleToggleSidebar = useCallback(() => {
+    if (sourceOpen) {
+      closeSource(true);
+      return;
+    }
     if (isMobile) {
       setMobileSidebarOpen((open) => !open);
       return;
@@ -2426,7 +2450,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
       if (nextOpen) panel.expand();
       else panel.collapse();
     });
-  }, [beginDesktopSidebarToggle, isMobile, sidebarRef]);
+  }, [beginDesktopSidebarToggle, closeSource, isMobile, sidebarRef, sourceOpen]);
 
   const [sidebarTabChoice, setSidebarTabChoice] = useState<"trace" | "properties" | null>(null);
   const [selectedTraceTaskId, setSelectedTraceTaskId] = useState<string | null>(null);
@@ -2493,8 +2517,8 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
     ? (sidebarTabChoice ?? (liveExecutionTrace.hasActiveTask ? "trace" : "properties"))
     : "properties";
   const sidebarWidth = useIssueSidebarWidth({
-    layoutId, tab: activeSidebarTab, panelRef: sidebarRef,
-    open: desktopSidebarOpen, defaultLayout, onLayoutChanged,
+    layoutId, tab: sourceOpen ? "source" : activeSidebarTab, panelRef: sidebarRef,
+    open: desktopSidebarOpen || sourceOpen, defaultLayout, onLayoutChanged,
   });
   const widthLabel = sidebarWidth.action === "widen"
     ? t(($) => $.detail.sidebar_widen)
@@ -2530,6 +2554,11 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
   const handleOpenExecutionTrace = useCallback(() => {
     if (!showTraceTab) {
       setTopologyOpen(true);
+      return;
+    }
+    if (sourceOpen) {
+      setSidebarTabChoice("trace");
+      handleToggleSidebar();
       return;
     }
 
@@ -2579,6 +2608,8 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
     revealSidebarTrace,
     showTraceTab,
     sidebarRef,
+    sourceOpen,
+    handleToggleSidebar,
   ]);
 
   useRightSidebarShortcut(rightSidebarShortcutTargetRef, handleToggleSidebar);
@@ -3197,6 +3228,19 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
                 it never overlaps the title (which truncates to make room).
                 It self-hides when no agent is active. */}
             <IssueAgentHeaderChip issueId={id} />
+            {issueProjectId && (
+              <Tooltip>
+                <TooltipTrigger render={
+                  <Button ref={sourceToggle} size="icon-sm" variant={sourceOpen ? "secondary" : "ghost"}
+                    className={sourceOpen ? undefined : "text-muted-foreground"}
+                    aria-expanded={sourceOpen} aria-label={t(($) => $.detail.view_source)}
+                    onClick={() => sourceOpen ? closeSource() : setDrawerOpen(sourceKey, true)}>
+                    <CodeXml />
+                  </Button>
+                } />
+                <TooltipContent side="bottom">{t(($) => $.detail.view_source)}</TooltipContent>
+              </Tooltip>
+            )}
             {/* Thread navigator. Leftmost of the action buttons because it
                 navigates the document, while everything to its right acts on
                 the issue. Hidden on mobile with the rail: the panel would work
@@ -3296,12 +3340,12 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
               <TooltipTrigger
                 render={
                   <Button
-                    variant={sidebarOpen ? "secondary" : "ghost"}
+                    variant={sidebarOpen && !sourceOpen ? "secondary" : "ghost"}
                     size="icon-sm"
                     className={sidebarOpen ? "" : "text-muted-foreground"}
                     onClick={handleToggleSidebar}
                     ref={sidebarToggleRef}
-                    aria-expanded={sidebarOpen}
+                    aria-expanded={sidebarOpen && !sourceOpen}
                     aria-label={t(($) => $.detail.sidebar_tooltip)}
                   >
                     <PanelRight />
@@ -4028,10 +4072,24 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
     </CurrentIssueRenderContextProvider>
   );
 
+  const sourceDrawer = sourceOpen && issueProjectId && (
+    <Suspense fallback={<Skeleton className="h-full w-full" />}>
+      <IssueSourceDrawer key={sourceKey} scopeKey={sourceKey} projectId={issueProjectId}
+        projectName={breadcrumbProject?.title ?? ""} issueId={issue.id} onClose={() => closeSource()} />
+    </Suspense>
+  );
+
   if (isMobile) {
     return (
       <div className="flex flex-1 min-h-0">
         {detailContent}
+        <Sheet open={sourceOpen} onOpenChange={(open) => setDrawerOpen(sourceKey, open)}>
+          <SheetContent side="right" showCloseButton={false} showMaximizeButton={false} finalFocus={sourceToggle}
+            className="gap-0 overflow-hidden p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-full">
+            <SheetTitle className="sr-only">{t(($) => $.detail.view_source)}</SheetTitle>
+            {sourceDrawer}
+          </SheetContent>
+        </Sheet>
         {highlightRunId && executionAllowed && <IssueRunAnchor key={highlightRunId} issueId={id} workspaceId={wsId} runId={highlightRunId} />}
         <Sheet open={mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
           <SheetContent side="right" className="w-[320px] overflow-y-auto p-4 pt-16">
@@ -4057,10 +4115,10 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
       </ResizablePanel>
       <ResizableHandle
         {...sidebarWidth.handleProps}
-        aria-label={t(($) => $.detail.sidebar_resize)}
+        aria-label={sourceOpen ? t(($) => $.detail.resize_source) : t(($) => $.detail.sidebar_resize)}
         className="group/grip z-10 after:w-3 hover:before:bg-info focus-visible:before:bg-info data-[separator=active]:before:bg-info"
       >
-        {desktopSidebarOpen && (
+        {(desktopSidebarOpen || sourceOpen) && (
           <span className="pointer-events-none relative z-10 flex h-11 w-3 shrink-0 items-center justify-center rounded-full border border-border bg-background text-muted-foreground group-hover/grip:border-info group-hover/grip:text-info group-focus-visible/grip:border-info group-data-[separator=active]/grip:border-info group-data-[separator=active]/grip:bg-info group-data-[separator=active]/grip:text-primary-foreground">
             <GripVertical className="size-3.5 shrink-0" />
             <span
@@ -4077,14 +4135,14 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
         data-right-sidebar-motion={desktopSidebarMotionEnabled ? "enabled" : undefined}
         defaultSize={desktopSidebarOpen ? DEFAULT_SIDEBAR_WIDTH : 0}
         minSize={sidebarWidth.sidebarMin}
-        collapsible
+        collapsible={!sourceOpen}
         groupResizeBehavior="preserve-pixel-size"
         panelRef={sidebarRef}
-        onResize={handleDesktopSidebarResize}
+        onResize={sourceOpen ? undefined : handleDesktopSidebarResize}
       >
-        <AnimatedRightSidebar open={desktopSidebarVisualOpen} motionEnabled={desktopSidebarMotionEnabled} returnFocusRef={sidebarToggleRef}>
+        {sourceOpen ? sourceDrawer : <AnimatedRightSidebar open={desktopSidebarVisualOpen} motionEnabled={desktopSidebarMotionEnabled} returnFocusRef={sidebarToggleRef}>
           {sidebarContent}
-        </AnimatedRightSidebar>
+        </AnimatedRightSidebar>}
       </ResizablePanel>
     </ResizablePanelGroup>
   );

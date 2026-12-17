@@ -1,0 +1,210 @@
+import { execFile } from "node:child_process";
+import { lstat, readFile, realpath } from "node:fs/promises";
+import { devNull } from "node:os";
+import { isAbsolute, join, posix, resolve } from "node:path";
+import { promisify } from "node:util";
+import type { SourceGitDiff, SourceGitDiffFile, SourceTreeEntry } from "@multica/core/types/source-code";
+
+const run = promisify(execFile);
+const maxOutput = 8 * 1024 * 1024;
+
+export async function hasGitRoot(root: string): Promise<boolean> {
+  try {
+    const marker = await lstat(join(root, ".git"));
+    return marker.isDirectory() || marker.isFile();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+// Pin Git to this directory. A missing marker must never cause discovery of
+// a parent checkout. Accept linked worktrees only when Git's reciprocal
+// pointer confirms that the selected directory owns that worktree.
+export async function gitDirectory(root: string): Promise<string> {
+  const marker = join(root, ".git");
+  const markerInfo = await lstat(marker);
+  if (markerInfo.isSymbolicLink()) throw new Error("invalid_git_root");
+  if (markerInfo.isDirectory()) return realpath(marker);
+  if (!markerInfo.isFile() || markerInfo.size > 4096) throw new Error("invalid_git_root");
+
+  const pointer = (await readFile(marker, "utf8")).trim();
+  const match = /^gitdir: (.+)$/.exec(pointer);
+  if (!match?.[1]) throw new Error("invalid_git_root");
+  const gitDir = await realpath(resolve(root, match[1]));
+  const backlink = join(gitDir, "gitdir");
+  const backlinkInfo = await lstat(backlink);
+  if (!backlinkInfo.isFile() || backlinkInfo.isSymbolicLink() || backlinkInfo.size > 4096) {
+    throw new Error("invalid_git_root");
+  }
+  const backlinkTarget = (await readFile(backlink, "utf8")).trim();
+  const expected = await realpath(marker);
+  if (!isAbsolute(backlinkTarget) || await realpath(backlinkTarget) !== expected) {
+    throw new Error("invalid_git_root");
+  }
+  return gitDir;
+}
+
+// Disable optional index writes and interactive helpers.
+async function git(root: string, args: string[], maxBuffer = maxOutput): Promise<Buffer> {
+  const gitDir = await gitDirectory(root);
+  const { stdout } = await run("git", [
+    "--no-pager", "--literal-pathspecs", "--no-replace-objects",
+    "--git-dir=" + gitDir, "--work-tree=" + root, "-c", "core.fsmonitor=false",
+    "-c", "core.hooksPath=" + devNull, "-c", "log.showSignature=false", ...args,
+  ], {
+    cwd: root,
+    encoding: "buffer",
+    maxBuffer,
+    timeout: 10_000,
+    windowsHide: true,
+    env: {
+      PATH: process.env.PATH,
+      SystemRoot: process.env.SystemRoot,
+      GIT_OPTIONAL_LOCKS: "0",
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_NO_LAZY_FETCH: "1",
+      GIT_ALLOW_PROTOCOL: "",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: devNull,
+      LC_ALL: "C",
+    },
+  });
+  return stdout;
+}
+
+async function currentHead(root: string) {
+  try {
+    return (await git(root, ["rev-parse", "--verify", "--quiet", "HEAD"])).toString().trim();
+  } catch (error) {
+    if ((error as { code?: number }).code === 1) return undefined;
+    throw error;
+  }
+}
+
+export async function gitIdentity(root: string) {
+  const [branch, head] = await Promise.all([
+    git(root, ["branch", "--show-current"]),
+    currentHead(root),
+  ]);
+  return {
+    current_branch: branch.toString().trim() || undefined,
+    head_sha: head,
+  };
+}
+
+async function resolveCommit(root: string, ref: string): Promise<string> {
+  if (typeof ref !== "string" || !ref || ref.length > 1024 || ref.startsWith("-") || ref.includes("..") ||
+      /[\s:\\~^?*[\]{}\0]/.test(ref)) throw new Error("invalid_ref");
+  const hash = await git(root, ["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"]);
+  return hash.toString().trim();
+}
+
+export async function gitTree(root: string, path: string, ref: string, recursive = false) {
+  const commit = await resolveCommit(root, ref);
+  const tree = path ? commit + ":" + path : commit;
+  const output = await git(root, ["ls-tree", "-z", ...(recursive ? ["-r"] : []), tree]);
+  const entries: SourceTreeEntry[] = [];
+  for (const record of output.toString().split("\0")) {
+    const tab = record.indexOf("\t");
+    if (tab < 0 || record.startsWith("120000 ") || record.startsWith("160000 ")) continue;
+    const name = record.slice(tab + 1);
+    entries.push({ name: posix.basename(name), path: posix.join(path, name), kind: record.startsWith("040000 ") ? "dir" : "file" });
+  }
+  return entries;
+}
+
+export async function gitFile(root: string, path: string, ref: string, limit: number) {
+  const commit = await resolveCommit(root, ref);
+  const info = (await git(root, ["ls-tree", "--long", "-z", commit, "--", path])).toString();
+  const blob = /^100[0-7]{3} blob ([a-f0-9]+)\s+(\d+)\t/.exec(info);
+  if (!blob) throw new Error("not_found");
+  const size = Number(blob[2]);
+  const bytes = size > limit ? Buffer.alloc(0) : await git(root, ["cat-file", "blob", blob[1]], limit);
+  return { bytes, size };
+}
+
+export async function gitBranches(root: string) {
+  const output = await git(root, ["for-each-ref", "--format=%(HEAD)%00%(refname:short)%00%(objectname)", "refs/heads/"]);
+  const branches = output.toString().split("\n").filter(Boolean).map((line) => {
+    const [marker, name, sha] = line.split("\0");
+    return { name, sha, is_current: marker === "*" };
+  });
+  return { branches };
+}
+
+export async function gitCommits(root: string, ref: string | undefined, limit: number) {
+  const commit = ref ? await resolveCommit(root, ref) : await currentHead(root);
+  if (!commit) return { commits: [] };
+  const count = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 100)) : 30;
+  const result = await git(root, ["log", "--format=%H%x00%h%x00%an%x00%aI%x00%s", "-n", String(count), commit, "--"]);
+  const commits = result.toString().split("\n").filter(Boolean).map((line) => {
+    const [sha, short_sha, author, authored_at, message] = line.split("\0");
+    return { sha, short_sha, author, authored_at, message };
+  });
+  return { commits };
+}
+
+// Git emits the NUL-delimited raw records and corresponding patches in the
+// same order. Read names from raw records so spaces and quotes are preserved.
+function parseDiff(output: Buffer): SourceGitDiffFile[] {
+  if (!output.length) return [];
+  const boundary = output.indexOf("\0\0");
+  if (boundary < 0) throw new Error("invalid_patch");
+  const records = output.subarray(0, boundary).toString().split("\0");
+  const patches = output.subarray(boundary + 2).toString().split(/(?=^diff --git )/m);
+  const files: SourceGitDiffFile[] = [];
+  for (let i = 0; i < records.length;) {
+    const status = records[i++].split(" ").at(-1)?.[0];
+    const oldPath = status === "R" ? records[i++] : undefined;
+    const path = records[i++];
+    const patch = patches[files.length] ?? "";
+    const hunk = patch.indexOf("\n@@ ");
+    const changes = hunk === -1 ? "" : patch.slice(hunk);
+    const truncated = Buffer.byteLength(patch) > 1024 * 1024;
+    files.push({
+      path,
+      old_path: oldPath,
+      status: oldPath ? "renamed" : status === "A" ? "added" : status === "D" ? "deleted" : "modified",
+      additions: changes.match(/^\+/gm)?.length ?? 0,
+      deletions: changes.match(/^-/gm)?.length ?? 0,
+      is_binary: /^Binary files /m.test(patch),
+      truncated,
+      patch: truncated ? "" : patch,
+    });
+  }
+  return files;
+}
+
+// A working-tree diff can run repository-configured clean/process filters.
+// Override these drivers for the duration of the read, including required ones.
+async function disableWorktreeFilters(root: string): Promise<string[]> {
+  const keys = await git(root, ["config", "--list", "--name-only", "--null"], 256 * 1024);
+  const overrides: string[] = [];
+  for (const key of keys.toString().split("\0")) {
+    if (!/^filter\..+\.(clean|process|required)$/.test(key)) continue;
+    if (!/^filter\.[\w.-]+\.(clean|process|required)$/.test(key)) throw new Error("invalid_filter");
+    overrides.push("-c", key + (key.endsWith(".required") ? "=false" : "="));
+  }
+  return overrides;
+}
+
+export async function gitDiff(
+  root: string,
+  request: { subRepoPath?: string; ref?: string; base?: string; path?: string },
+): Promise<SourceGitDiff> {
+  if (!request.ref && !request.base && !await currentHead(root)) {
+    return { repo_path: request.subRepoPath ?? "", files: [] };
+  }
+  const head = request.ref ? await resolveCommit(root, request.ref) : undefined;
+  const base = request.base ? await resolveCommit(root, request.base) : undefined;
+  const args = head && !base
+    ? ["show", "--format=", "--first-parent", head]
+    : ["diff", base ?? "HEAD", ...(head ? [head] : [])];
+  const overrides = head ? [] : await disableWorktreeFilters(root);
+  const patch = await git(root, [
+    ...overrides, ...args, "--raw", "--patch", "-z", "-M", "--no-color", "--no-ext-diff",
+    "--no-textconv", "--ignore-submodules=all", "--", ...(request.path ? [request.path] : []),
+  ]);
+  return { repo_path: request.subRepoPath ?? "", base_ref: request.base, head_ref: request.ref, files: parseDiff(patch) };
+}

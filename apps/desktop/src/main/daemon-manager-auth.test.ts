@@ -114,6 +114,7 @@ async function managerFixture() {
   const compiled = ts.transpileModule(source + setup, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const module = { exports: {} as {
     setupDaemonManager(getWindow: () => unknown): void;
+    getSourceDaemonSession: typeof import("./daemon-manager").getSourceDaemonSession;
     fixture: {
       configure(active: typeof profile, url: string): void;
       ready(): Promise<void>;
@@ -143,6 +144,7 @@ async function managerFixture() {
 
   return {
     probe, mint, fetch, spawn, send, prepareSession, health, originalConfig, installCli,
+    getSourceDaemonSession: module.exports.getSourceDaemonSession,
     ...module.exports.fixture,
     setRunning: () => { running = true; },
     sync: (user = userId) => handlers.get("daemon:sync-token")!(null, sessionToken, user) as Promise<void>,
@@ -297,6 +299,27 @@ describe("cached daemon credentials in password deployments", () => {
     expect(manager.mint).toHaveBeenCalledTimes(1);
     expect(manager.prepareSession).toHaveBeenCalledTimes(1);
     expect(manager.spawn).not.toHaveBeenCalled();
+  });
+});
+
+describe("local source viewer daemon identity", () => {
+  it("limits active profiles to the signed-in account and current server generation", async () => {
+    const manager = await managerFixture();
+    expect(await manager.getSourceDaemonSession(apiUrl, userId)).toBeNull();
+    manager.supersede();
+    manager.health.mockResolvedValueOnce(Response.json({
+      status: "running", server_url: apiUrl, daemon_id: "local-device",
+    }));
+    await manager.status();
+    expect(await manager.getSourceDaemonSession(apiUrl, "another-user")).toBeNull();
+    expect(await manager.getSourceDaemonSession("https://another.invalid", userId)).toBeNull();
+    const session = await manager.getSourceDaemonSession(apiUrl, userId);
+    expect(session).toMatchObject({ daemonId: "local-device", token: cachedToken });
+    expect(session?.isCurrent()).toBe(true);
+    manager.supersede();
+    expect(session?.isCurrent()).toBe(false);
+    manager.blockServerSwitch();
+    expect(await manager.getSourceDaemonSession(apiUrl, userId)).toBeNull();
   });
 });
 

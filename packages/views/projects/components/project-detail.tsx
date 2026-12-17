@@ -1,7 +1,7 @@
 "use client";
 import { PageLoading } from "../../common/page-loading";
 
-import { useMemo, useState, useCallback, useRef, useEffect, useId } from "react";
+import { lazy, Suspense, useMemo, useState, useCallback, useRef, useEffect, useId } from "react";
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { AlertCircle, Bookmark, Check, ChevronRight, Link2, MoreHorizontal, PanelRight, Trash2, UserMinus } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
@@ -91,6 +91,8 @@ import { useT } from "../../i18n";
 import { useProjectStatusLabels, useProjectPriorityLabels } from "./labels";
 import { matchesPinyin } from "../../editor/extensions/pinyin-match";
 
+const ProjectSource = lazy(() => import("../../source-code/project-source"));
+
 // ---------------------------------------------------------------------------
 // Property row — sidebar property display
 // ---------------------------------------------------------------------------
@@ -116,7 +118,7 @@ function PropRow({
 // ProjectDetail
 // ---------------------------------------------------------------------------
 
-export function ProjectDetail({ projectId }: { projectId: string }) {
+export function ProjectDetail({ projectId, initialSection }: { projectId: string; initialSection?: "code" }) {
   const { t } = useT("projects");
   const statusLabels = useProjectStatusLabels();
   const priorityLabels = useProjectPriorityLabels();
@@ -134,7 +136,11 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   const [completing, setCompleting] = useState(false);
   const [completionReason, setCompletionReason] = useState("");
   const completionOverview = useQuery({ ...projectOverviewOptions(wsId, projectId), enabled: completing && capabilities.data?.overview === true });
-  const section = router.searchParams?.get("section") === "issues" || capabilities.data?.overview !== true ? "issues" : "overview";
+  const requested = router.searchParams?.get("section");
+  const section = initialSection ?? (requested === "settings" || requested === "issues"
+    ? requested
+    : capabilities.data?.overview === true ? "overview" : "issues");
+  const showSidebar = section === "overview" || section === "issues";
   const riskParam = router.searchParams?.get("risk");
   const riskSignal = ["blocked", "overdue", "unassigned", "in_review"].includes(riskParam ?? "") ? riskParam as ProjectRiskSignal : undefined;
   const goOverview = () => router.push(wsPaths.projectDetail(projectId, "overview"));
@@ -539,7 +545,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
           <ChevronRight className={`!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-transform ${descriptionOpen ? "rotate-90" : ""}`} />
         </button>
         <div id={descriptionId} hidden={!descriptionOpen} className="pl-2">
-          <ProjectDescription key={project.id} project={project} supported={capabilities.data?.description_cas === true} isVisible={descriptionOpen && sidebarOpen} />
+          <ProjectDescription key={project.id} project={project} supported={capabilities.data?.description_cas === true} isVisible={descriptionOpen && (sidebarOpen || section === "settings")} />
           <p className="mt-1 px-2 text-caption text-muted-foreground">
             {t(($) => $.detail.description_hint)}
           </p>
@@ -549,16 +555,16 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       {/* Resources */}
       <ManagedKnowledgePanel workspaceId={wsId} projectId={project.id} />
       <ProjectKnowledgePolicy workspaceId={wsId} projectId={project.id} />
-      <ProjectResourcesSection projectId={projectId} />
+      {showSidebar && <ProjectResourcesSection projectId={projectId} />}
       <ProjectAutomationsSection projectId={project.id} defaultSquadId={project.execution_squad?.squad_id ?? null} />
     </div>
   );
 
   return (
     <>
-    <ResizablePanelGroup orientation="horizontal" className="flex-1 min-h-0" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}>
+    <ResizablePanelGroup orientation="horizontal" className="flex-1 min-h-0" defaultLayout={showSidebar ? defaultLayout : undefined} onLayoutChanged={showSidebar ? onLayoutChanged : undefined}>
       <ResizablePanel id="content" minSize="50%">
-        <div ref={rightSidebarShortcutTargetRef} className="flex h-full flex-col">
+        <div ref={showSidebar ? rightSidebarShortcutTargetRef : null} className="flex h-full min-w-0 flex-col">
           <BreadcrumbHeader
             segments={[{ href: wsPaths.projects(), label: t(($) => $.detail.breadcrumb_fallback) }]}
             leaf={<span className="truncate font-medium text-foreground">{project.title}</span>}
@@ -611,7 +617,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
                   )}
                 </DropdownMenuContent>
               </DropdownMenu>
-              <Tooltip>
+              {showSidebar && <Tooltip>
                 <TooltipTrigger
                   render={
                     <Button
@@ -627,7 +633,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
                   }
                 />
                 <TooltipContent side="bottom">{t(($) => $.detail.sidebar_tooltip)}</TooltipContent>
-              </Tooltip>
+              </Tooltip>}
               </>
             }
           />
@@ -640,21 +646,37 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
               </Button>
             </div>
           )}
-          <ProjectSquadSection key={`squad:${project.id}`} project={project} />
-          <div className="flex items-center gap-2 border-b px-4 py-2">
+          {showSidebar && <ProjectSquadSection key={`squad:${project.id}`} project={project} />}
+          <div className="flex shrink-0 items-center gap-2 overflow-x-auto border-b px-4 py-2">
             {capabilities.data?.overview === true && <Button size="sm" variant={section === "overview" ? "secondary" : "ghost"} onClick={goOverview}>{t(($) => $.management.overview)}</Button>}
             <Button size="sm" variant={section === "issues" ? "secondary" : "ghost"} onClick={() => router.push(wsPaths.projectDetail(projectId, "issues"))}>{t(($) => $.management.issues)}</Button>
+            <Button size="sm" variant={section === "code" ? "secondary" : "ghost"} aria-current={section === "code" ? "page" : undefined} onClick={() => router.push(wsPaths.projectCode(projectId))}>{t(($) => $.sourceCode.tab)}</Button>
+            <Button size="sm" variant={section === "settings" ? "secondary" : "ghost"} aria-current={section === "settings" ? "page" : undefined} onClick={() => router.push(wsPaths.projectDetail(projectId, "settings"))}>{t(($) => $.sourceCode.settings)}</Button>
           </div>
           {capabilities.error && <div role="alert" className="px-4 py-2 text-caption text-destructive">{t(($) => $.management.load_error)} <Button size="sm" variant="ghost" onClick={() => void capabilities.refetch()}>{t(($) => $.management.retry)}</Button></div>}
           {capabilities.data === null && <p className="px-4 py-2 text-caption text-muted-foreground">{t(($) => $.management.unsupported)}</p>}
-          {section === "overview" ? riskSignal ? <ProjectRiskIssues key={`${project.id}:${riskSignal}`} project={project} signal={riskSignal} version={router.searchParams?.get("version") ?? undefined} onBack={goOverview} onProtectedError={hideProtected} />
+          {section === "code" && (
+            <Suspense fallback={<Skeleton className="min-h-0 flex-1" />}>
+              <ProjectSource projectId={project.id} projectName={project.title} />
+            </Suspense>
+          )}
+          {section === "settings" && (
+            <section aria-label={t(($) => $.sourceCode.settings)} className="min-h-0 flex-1 overflow-y-auto">
+              <div className="mx-auto max-w-3xl space-y-5 px-6 py-5">
+                <ProjectResourcesSection projectId={projectId} />
+                <ProjectSquadSection project={project} />
+                {sidebarContent}
+              </div>
+            </section>
+          )}
+          {section === "overview" && (riskSignal ? <ProjectRiskIssues key={`${project.id}:${riskSignal}`} project={project} signal={riskSignal} version={router.searchParams?.get("version") ?? undefined} onBack={goOverview} onProtectedError={hideProtected} />
             : <ProjectOverviewPanel key={`${wsId}:${project.id}`} targetUpdateId={router.searchParams?.get("update") ?? undefined} project={project} updatesSupported={capabilities.data?.updates === true} onProtectedError={hideProtected}
-                onRisk={(signal, version) => router.push(wsPaths.projectDetail(projectId, "overview", signal, version))} />
-            : <ProjectIssueSurface key={project.id} project={project} scope={issueScope} fallbackCreateDefaults={projectCreateDefaults} />}
+                onRisk={(signal, version) => router.push(wsPaths.projectDetail(projectId, "overview", signal, version))} />)}
+          {section === "issues" && <ProjectIssueSurface key={project.id} project={project} scope={issueScope} fallbackCreateDefaults={projectCreateDefaults} />}
           </div>
         </ResizablePanel>
-        {!isMobile && <ResizableHandle />}
-        {!isMobile && (
+        {showSidebar && !isMobile && <ResizableHandle />}
+        {showSidebar && !isMobile && (
         <ResizablePanel
           id="sidebar"
           {...rightSidebarPanelMotionProps}
@@ -672,7 +694,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
           </AnimatedRightSidebar>
         </ResizablePanel>
         )}
-        {isMobile && (
+        {showSidebar && isMobile && (
           <Sheet open={mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
             <SheetContent side="right" className="w-[320px] overflow-y-auto p-4 pt-16">
               <SheetTitle className="sr-only">{t(($) => $.detail.properties_title, { title: project.title })}</SheetTitle>

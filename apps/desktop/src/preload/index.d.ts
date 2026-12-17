@@ -1,4 +1,5 @@
 import type { AppearanceAPI } from "../shared/appearance";
+import type { LocalSourceCodeAdapter } from "@multica/core/source-code/transport";
 import type {
   AIAssistConfigPatch,
   AIAssistConfigSnapshot,
@@ -114,6 +115,7 @@ interface DesktopAPI {
   onNavigationGesture: (callback: (gesture: NavigationGesture) => void) => () => void;
   /** Report the renderer's memory-router path for recovery diagnostics. */
   setRendererRouteContext: (context: RendererRouteContextInput) => void;
+  sourceCode: LocalSourceCodeAdapter;
   /** Open the OS folder picker and return the chosen absolute path.
    *  Used by the Project settings "Add local directory" flow. */
   pickDirectory: (

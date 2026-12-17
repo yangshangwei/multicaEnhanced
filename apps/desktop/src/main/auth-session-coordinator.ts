@@ -31,6 +31,10 @@ export class AuthSessionCoordinator<T> {
     return typeof this.mainUserId === "string";
   }
 
+  currentUserId(): AuthSessionUserId {
+    return this.mainUserId ?? null;
+  }
+
   isCurrentIssueSession(window: T): boolean {
     return (
       typeof this.mainUserId === "string" &&

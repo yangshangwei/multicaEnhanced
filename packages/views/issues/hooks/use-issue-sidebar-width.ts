@@ -4,7 +4,7 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject }
 import type { Layout, PanelImperativeHandle } from "react-resizable-panels";
 import { defaultStorage } from "@multica/core/platform";
 
-type SidebarTab = "trace" | "properties";
+type SidebarTab = "trace" | "properties" | "source";
 type Preference = { pixels: number; wide: boolean };
 
 export const DEFAULT_SIDEBAR_WIDTH = 320;
@@ -51,6 +51,7 @@ export function useIssueSidebarWidth({
   const [preferences, setPreferences] = useState(() => ({
     trace: readPreference(`${layoutId}:width:trace`),
     properties: readPreference(`${layoutId}:width:properties`),
+    source: readPreference(`${layoutId}:width:source`),
   }));
   // Only use the previous shared percentage as a migration fallback. The
   // group's current layout also changes on collapse and window resize.
@@ -59,7 +60,7 @@ export function useIssueSidebarWidth({
   );
   const bounds = issueSidebarBounds(width);
   const preference = preferences[tab];
-  const preferred = preference?.pixels ?? (legacy && initialWidth
+  const preferred = preference?.pixels ?? (tab === "source" ? Math.round(width * 0.52) : legacy && initialWidth
     ? Math.max(MIN_SIDEBAR_WIDTH, Math.round(initialWidth * legacy / 100))
     : DEFAULT_SIDEBAR_WIDTH);
   const target = preference?.wide ? bounds.wide : Math.min(preferred, bounds.max);
@@ -141,7 +142,7 @@ export function useIssueSidebarWidth({
         }
       },
       onLayoutChanged(layout: Layout) {
-        onLayoutChanged(layout);
+        if (tab !== "source") onLayoutChanged(layout);
         if (dragging.current && group && layout.sidebar) {
           setPixels(Math.round(group.clientWidth * layout.sidebar / 100));
         }
