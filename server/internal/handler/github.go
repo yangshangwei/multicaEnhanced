@@ -819,15 +819,36 @@ func fetchGitHubInstallationRepositories(
 	installationID int64,
 	page, perPage int,
 ) (GitHubRepositoriesResponse, error) {
-	appJWT, err := signGitHubAppJWT(time.Now())
+	client := &http.Client{Timeout: 15 * time.Second}
+	token, err := githubInstallationReadToken(ctx, client, installationID, "")
 	if err != nil {
 		return GitHubRepositoriesResponse{}, err
 	}
+	defer revokeGitHubInstallationToken(client, token)
+	return listGitHubRepositories(ctx, client, token, page, perPage)
+}
+
+// An empty repository is used only for the metadata-only installation listing.
+// Source reads add contents permission for exactly one repository.
+func githubInstallationReadToken(ctx context.Context, client *http.Client, installationID int64, repository string) (string, error) {
+	appJWT, err := signGitHubAppJWT(time.Now())
+	if err != nil {
+		return "", err
+	}
 	if appJWT == "" {
-		return GitHubRepositoriesResponse{}, errors.New("github App JWT credentials unavailable")
+		return "", errors.New("github App JWT credentials unavailable")
 	}
 
-	client := &http.Client{Timeout: 15 * time.Second}
+	permissions := map[string]string{"metadata": "read"}
+	scope := map[string]any{"permissions": permissions}
+	if repository != "" {
+		permissions["contents"] = "read"
+		scope["repositories"] = []string{repository}
+	}
+	body, err := json.Marshal(scope)
+	if err != nil {
+		return "", err
+	}
 	tokenEndpoint := fmt.Sprintf(
 		"%s/app/installations/%d/access_tokens",
 		strings.TrimRight(githubAPIBase, "/"),
@@ -837,33 +858,35 @@ func fetchGitHubInstallationRepositories(
 		ctx,
 		http.MethodPost,
 		tokenEndpoint,
-		strings.NewReader(`{"permissions":{"metadata":"read"}}`),
+		bytes.NewReader(body),
 	)
 	if err != nil {
-		return GitHubRepositoriesResponse{}, err
+		return "", err
 	}
 	setGitHubAPIHeaders(tokenReq, appJWT)
 	tokenReq.Header.Set("Content-Type", "application/json")
 	tokenResp, err := client.Do(tokenReq)
 	if err != nil {
-		return GitHubRepositoriesResponse{}, fmt.Errorf("create installation token: %w", err)
+		return "", fmt.Errorf("create installation token: %w", err)
 	}
 	defer tokenResp.Body.Close()
 	if tokenResp.StatusCode != http.StatusCreated {
 		_, _ = io.Copy(io.Discard, io.LimitReader(tokenResp.Body, githubAPIResponseLimit))
-		return GitHubRepositoriesResponse{}, fmt.Errorf("create installation token: github status %d", tokenResp.StatusCode)
+		return "", fmt.Errorf("create installation token: github status %d", tokenResp.StatusCode)
 	}
 	var tokenBody struct {
 		Token string `json:"token"`
 	}
 	if err := json.NewDecoder(io.LimitReader(tokenResp.Body, githubAPIResponseLimit)).Decode(&tokenBody); err != nil {
-		return GitHubRepositoriesResponse{}, fmt.Errorf("decode installation token: %w", err)
+		return "", fmt.Errorf("decode installation token: %w", err)
 	}
 	if tokenBody.Token == "" {
-		return GitHubRepositoriesResponse{}, errors.New("github returned an empty installation token")
+		return "", errors.New("github returned an empty installation token")
 	}
-	defer revokeGitHubInstallationToken(client, tokenBody.Token)
+	return tokenBody.Token, nil
+}
 
+func listGitHubRepositories(ctx context.Context, client *http.Client, token string, page, perPage int) (GitHubRepositoriesResponse, error) {
 	repositoriesEndpoint := fmt.Sprintf(
 		"%s/installation/repositories?page=%d&per_page=%d",
 		strings.TrimRight(githubAPIBase, "/"),
@@ -874,7 +897,7 @@ func fetchGitHubInstallationRepositories(
 	if err != nil {
 		return GitHubRepositoriesResponse{}, err
 	}
-	setGitHubAPIHeaders(repositoriesReq, tokenBody.Token)
+	setGitHubAPIHeaders(repositoriesReq, token)
 	repositoriesResp, err := client.Do(repositoriesReq)
 	if err != nil {
 		return GitHubRepositoriesResponse{}, fmt.Errorf("list installation repositories: %w", err)
@@ -916,7 +939,9 @@ func fetchGitHubInstallationRepositories(
 
 func setGitHubAPIHeaders(req *http.Request, token string) {
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("Authorization", "Bearer "+token)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 }
 

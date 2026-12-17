@@ -121,6 +121,55 @@ func (q *Queries) DeleteTaskCodeReviewsByWorkspace(ctx context.Context, workspac
 	return err
 }
 
+const getIssueSourceSelection = `-- name: GetIssueSourceSelection :one
+SELECT review.task_id, resource.id AS resource_id, f.repo_path, f.path,
+       CASE WHEN review.execution_mode = 'worktree' THEN f.git_branch ELSE '' END::text AS ref
+FROM task_code_review review
+JOIN agent_task_queue task ON task.id = review.task_id AND task.issue_id = review.issue_id
+JOIN agent_runtime runtime ON runtime.id = task.runtime_id AND runtime.workspace_id = review.workspace_id
+JOIN project_resource resource ON resource.project_id = $1
+    AND resource.workspace_id = review.workspace_id AND resource.resource_type = 'local_directory'
+    AND resource.resource_ref->>'daemon_id' = runtime.daemon_id
+JOIN task_code_review_file f ON f.review_id = review.id AND f.workspace_id = review.workspace_id
+    AND f.task_id = review.task_id
+WHERE review.workspace_id = $2 AND review.issue_id = $3
+    AND review.unavailable_reason = '' AND f.status <> 'deleted' AND NOT f.is_binary
+    AND resource.resource_ref->>'local_path' = COALESCE(NULLIF(
+        CASE WHEN review.execution_mode = 'worktree' THEN task.durable_work_dir ELSE task.work_dir END,
+        ''), resource.resource_ref->>'local_path')
+ORDER BY review.captured_at DESC, review.id, f.sort_order, f.id
+LIMIT 1
+`
+
+type GetIssueSourceSelectionParams struct {
+	ProjectID   pgtype.UUID `json:"project_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+type GetIssueSourceSelectionRow struct {
+	TaskID     pgtype.UUID `json:"task_id"`
+	ResourceID pgtype.UUID `json:"resource_id"`
+	RepoPath   string      `json:"repo_path"`
+	Path       string      `json:"path"`
+	Ref        string      `json:"ref"`
+}
+
+// Review snapshots are local-directory executions. Resolve them against the
+// current project binding on the same daemon, never a client-supplied root.
+func (q *Queries) GetIssueSourceSelection(ctx context.Context, arg GetIssueSourceSelectionParams) (GetIssueSourceSelectionRow, error) {
+	row := q.db.QueryRow(ctx, getIssueSourceSelection, arg.ProjectID, arg.WorkspaceID, arg.IssueID)
+	var i GetIssueSourceSelectionRow
+	err := row.Scan(
+		&i.TaskID,
+		&i.ResourceID,
+		&i.RepoPath,
+		&i.Path,
+		&i.Ref,
+	)
+	return i, err
+}
+
 const getTaskCodeReviewByTaskAndWorkspace = `-- name: GetTaskCodeReviewByTaskAndWorkspace :one
 SELECT id, workspace_id, task_id, issue_id, execution_mode, git_branch, relative_work_dir, base_tree_oid, current_tree_oid, attribution_mode, concurrent_edit_detected, is_final, unavailable_reason, total_files, total_additions, total_deletions, truncated, snapshot_seq, captured_at, created_at, updated_at, repos FROM task_code_review
 WHERE task_id = $1 AND workspace_id = $2

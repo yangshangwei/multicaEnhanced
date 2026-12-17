@@ -6,6 +6,27 @@ WHERE task_id = $1;
 SELECT * FROM task_code_review
 WHERE task_id = $1 AND workspace_id = $2;
 
+-- name: GetIssueSourceSelection :one
+-- Review snapshots are local-directory executions. Resolve them against the
+-- current project binding on the same daemon, never a client-supplied root.
+SELECT review.task_id, resource.id AS resource_id, f.repo_path, f.path,
+       CASE WHEN review.execution_mode = 'worktree' THEN f.git_branch ELSE '' END::text AS ref
+FROM task_code_review review
+JOIN agent_task_queue task ON task.id = review.task_id AND task.issue_id = review.issue_id
+JOIN agent_runtime runtime ON runtime.id = task.runtime_id AND runtime.workspace_id = review.workspace_id
+JOIN project_resource resource ON resource.project_id = sqlc.arg(project_id)
+    AND resource.workspace_id = review.workspace_id AND resource.resource_type = 'local_directory'
+    AND resource.resource_ref->>'daemon_id' = runtime.daemon_id
+JOIN task_code_review_file f ON f.review_id = review.id AND f.workspace_id = review.workspace_id
+    AND f.task_id = review.task_id
+WHERE review.workspace_id = sqlc.arg(workspace_id) AND review.issue_id = sqlc.arg(issue_id)
+    AND review.unavailable_reason = '' AND f.status <> 'deleted' AND NOT f.is_binary
+    AND resource.resource_ref->>'local_path' = COALESCE(NULLIF(
+        CASE WHEN review.execution_mode = 'worktree' THEN task.durable_work_dir ELSE task.work_dir END,
+        ''), resource.resource_ref->>'local_path')
+ORDER BY review.captured_at DESC, review.id, f.sort_order, f.id
+LIMIT 1;
+
 -- name: GetTaskCodeReviewForUpdate :one
 SELECT * FROM task_code_review
 WHERE task_id = $1
