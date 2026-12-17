@@ -21,6 +21,7 @@ import {
 import { ActorAvatar } from "../../common/actor-avatar";
 import { formatDuration } from "../../agents/components/agent-activity-hover-content";
 import { TranscriptButton } from "../../common/task-transcript";
+import { CodeReviewButton } from "../../code-review";
 import { cancelReasonLabel, failureReasonLabel } from "../../agents/components/tabs/task-failure";
 import { useT } from "../../i18n";
 import {
@@ -404,6 +405,9 @@ export function ActiveTaskRow({
       </RowStatus>
       <RowActions>
         {showTranscript && (
+          <CodeReviewButton task={task} workspaceId={workspaceId} compact />
+        )}
+        {showTranscript && (
           <TranscriptButton
             task={task}
             headerSlot={workspaceId ? <TaskKnowledgePanel workspaceId={workspaceId} issueId={issueId} taskId={task.id} /> : undefined}
@@ -545,6 +549,7 @@ function PastRow({ task, issueId, workspaceId }: { task: AgentTask; issueId: str
         )}
       </RowStatus>
       <RowActions>
+        <CodeReviewButton task={task} workspaceId={workspaceId} compact />
         <TranscriptButton task={task} headerSlot={workspaceId ? <TaskKnowledgePanel workspaceId={workspaceId} issueId={issueId} taskId={task.id} /> : undefined} agentName="" title={t(($) => $.execution_log.transcript_tooltip)} />
         {canRetry && (
           <Tooltip>

@@ -3189,6 +3189,49 @@ type SysCronExecution struct {
 	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
 }
 
+type TaskCodeReview struct {
+	ID                     pgtype.UUID        `json:"id"`
+	WorkspaceID            pgtype.UUID        `json:"workspace_id"`
+	TaskID                 pgtype.UUID        `json:"task_id"`
+	IssueID                pgtype.UUID        `json:"issue_id"`
+	ExecutionMode          string             `json:"execution_mode"`
+	GitBranch              string             `json:"git_branch"`
+	RelativeWorkDir        string             `json:"relative_work_dir"`
+	BaseTreeOid            string             `json:"base_tree_oid"`
+	CurrentTreeOid         string             `json:"current_tree_oid"`
+	AttributionMode        string             `json:"attribution_mode"`
+	ConcurrentEditDetected bool               `json:"concurrent_edit_detected"`
+	IsFinal                bool               `json:"is_final"`
+	UnavailableReason      string             `json:"unavailable_reason"`
+	TotalFiles             int32              `json:"total_files"`
+	TotalAdditions         int32              `json:"total_additions"`
+	TotalDeletions         int32              `json:"total_deletions"`
+	Truncated              bool               `json:"truncated"`
+	SnapshotSeq            int32              `json:"snapshot_seq"`
+	CapturedAt             pgtype.Timestamptz `json:"captured_at"`
+	CreatedAt              pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt              pgtype.Timestamptz `json:"updated_at"`
+	Repos                  []byte             `json:"repos"`
+}
+
+type TaskCodeReviewFile struct {
+	ID          pgtype.UUID `json:"id"`
+	ReviewID    pgtype.UUID `json:"review_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	TaskID      pgtype.UUID `json:"task_id"`
+	Path        string      `json:"path"`
+	OldPath     string      `json:"old_path"`
+	Status      string      `json:"status"`
+	Additions   int32       `json:"additions"`
+	Deletions   int32       `json:"deletions"`
+	IsBinary    bool        `json:"is_binary"`
+	Truncated   bool        `json:"truncated"`
+	Patch       string      `json:"patch"`
+	SortOrder   int32       `json:"sort_order"`
+	RepoPath    string      `json:"repo_path"`
+	GitBranch   string      `json:"git_branch"`
+}
+
 type TaskMessage struct {
 	ID        pgtype.UUID        `json:"id"`
 	TaskID    pgtype.UUID        `json:"task_id"`

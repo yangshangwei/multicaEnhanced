@@ -11,6 +11,7 @@
   "exports": {
     "./collaboration": "./collaboration/index.ts",
     "./changelog": "./changelog/index.ts",
+    "./code-review": "./code-review/index.ts",
     "./navigation": "./navigation/index.ts",
     "./common/actor-avatar": "./common/actor-avatar.tsx",
     "./common/page-loading": "./common/page-loading.tsx",

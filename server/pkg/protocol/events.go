@@ -41,6 +41,7 @@ const (
 	EventTaskCompleted             = "task:completed" // running → completed
 	EventTaskFailed                = "task:failed"    // running → failed
 	EventTaskMessage               = "task:message"
+	EventTaskCodeReviewUpdated     = "task:code_review_updated"
 	EventTaskCancelled             = "task:cancelled" // * → cancelled
 
 	// Inbox events

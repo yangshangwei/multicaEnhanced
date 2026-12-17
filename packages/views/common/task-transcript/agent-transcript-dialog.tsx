@@ -43,6 +43,7 @@ import {
 } from "@multica/ui/components/ui/dropdown-menu";
 import { ActorAvatar } from "../actor-avatar";
 import { AttributionBadge } from "../../issues/components/attribution-badge";
+import { CodeReviewButton } from "../../code-review";
 import { cancelReasonLabel, failureReasonLabel } from "../../agents/components/tabs/task-failure";
 import { RichContent } from "../../rich-content";
 import { useOptionalWorkspaceId } from "@multica/core/hooks";
@@ -953,6 +954,7 @@ export function AgentTranscriptDialog({
             )}
 
             <div className="flex shrink-0 items-center gap-0.5">
+              <CodeReviewButton task={task} compact className="mr-1" />
               {hasRunDetails && (
                 <Popover>
                   <PopoverTrigger

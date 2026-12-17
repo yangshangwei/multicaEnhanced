@@ -7503,6 +7503,40 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		d.markActiveEnvRoot(env.RootDir)
 		defer d.unmarkActiveEnvRoot(env.RootDir)
 	}
+	// Start execution-scoped code review tracking for local_directory tasks
+	// (both in_place and worktree modes; github_repo is out of Phase 1 scope).
+	var reviewTracker *codeReviewTracker
+	if localAssignment != nil && env.RootDir != "" {
+		if env.LocalWorktree != nil {
+			reviewTracker = startCodeReviewTracker(
+				ctx,
+				d.client,
+				task.ID,
+				env.LocalWorktree.WorkDir,
+				env.RootDir,
+				protocol.CodeReviewExecutionModeWorktree,
+				env.LocalWorktree.Branch,
+				env.LocalWorktree.BaseCommit,
+				taskLog,
+			)
+		} else {
+			reviewTracker = startCodeReviewTracker(
+				ctx,
+				d.client,
+				task.ID,
+				env.WorkDir,
+				env.RootDir,
+				protocol.CodeReviewExecutionModeInPlace,
+				"",
+				"",
+				taskLog,
+			)
+		}
+		if reviewTracker != nil {
+			defer reviewTracker.Finalize("")
+		}
+	}
+
 	// Finalize the worktree on EVERY exit path, success or failure: commit
 	// whatever the agent left uncommitted, then unregister the worktree from
 	// the user's repo. Deferred against the named return so a task that fails
@@ -7522,6 +7556,13 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				taskResult.EnvRoot = env.RootDir
 			}
 			outcome, finalizeErr := env.LocalWorktree.Finalize(taskLog)
+			if reviewTracker != nil {
+				finalTree := ""
+				if outcome.Candidate != nil {
+					finalTree = outcome.Candidate.Tree
+				}
+				reviewTracker.Finalize(finalTree)
+			}
 			if outcome.Branch != "" {
 				taskResult.BranchName = outcome.Branch
 			}

@@ -33,6 +33,7 @@ import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-sto
 import type { AgentTask } from "@multica/core/types";
 import { ActorAvatar } from "../../../common/actor-avatar";
 import { TranscriptButton } from "../../../common/task-transcript";
+import { CodeReviewButton } from "../../../code-review";
 import { RunTimeline } from "../../../common/task-transcript/run-timeline";
 import { useFailureLabel } from "../../../common/task-failure";
 import {
@@ -1104,6 +1105,7 @@ export function ExecutionTracePanel({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            <CodeReviewButton task={focusTask} workspaceId={workspaceId} compact />
             {onPrefillComment && (
               <Button
                 type="button"

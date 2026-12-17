@@ -9,6 +9,7 @@ import type { Project } from "./project";
 import type { Label } from "./label";
 
 // WebSocket event types (matching Go server protocol/events.go)
+import type { TaskCodeReviewUpdatedPayload } from "./code-review";
 export type WSEventType =
   | "subscribe_ack"
   | "subscribe_error"
@@ -41,6 +42,7 @@ export type WSEventType =
   | "task:completed"
   | "task:failed"
   | "task:message"
+  | "task:code_review_updated"
   | "task:cancelled"
   | "inbox:new"
   | "inbox:updated"
@@ -604,6 +606,7 @@ export interface WSEventPayloadMap {
   "task:completed": TaskCompletedPayload;
   "task:failed": TaskFailedPayload;
   "task:message": TaskMessagePayload;
+  "task:code_review_updated": TaskCodeReviewUpdatedPayload;
   "task:cancelled": TaskCancelledPayload;
   "task:progress": unknown;
   "inbox:new": InboxNewPayload;

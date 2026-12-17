@@ -15,6 +15,8 @@
     "./triage/queries": "./triage/queries.ts",
     "./triage/mutations": "./triage/mutations.ts",
     "./changelog": "./changelog/index.ts",
+    "./code-review": "./code-review/index.ts",
+    "./code-review/queries": "./code-review/queries.ts",
     ".": "./index.ts",
     "./markdown": "./markdown/index.ts",
     "./types": "./types/index.ts",

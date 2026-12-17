@@ -15,6 +15,7 @@ import { createLogger } from "../logger";
 import { clearWorkspaceStorage } from "../platform/storage-cleanup";
 import { defaultStorage } from "../platform/storage";
 import { getCurrentWsId, getCurrentSlug } from "../platform/workspace-storage";
+import { codeReviewKeys } from "../code-review/queries";
 import { issueKeys } from "../issues/queries";
 import { issueReminderKeys, upsertIssueReminderInList } from "../issues/reminders";
 import type { IssueReminder } from "../types";
@@ -1019,6 +1020,7 @@ export function useRealtimeSync(
       // every message would flood the network. Specific chat handlers below
       // still receive it via ws.on() (a separate subscription channel).
       "task:message",
+      "task:code_review_updated",
       // task:completed / task:failed deliberately NOT here. They go through
       // both the task-prefix invalidate (refreshes the agent-task-snapshot
       // cache) AND the chat-specific ws.on() handlers below. The two
@@ -1553,6 +1555,13 @@ export function useRealtimeSync(
       qc.setQueryData(key, nextList);
     };
 
+    const unsubTaskCodeReview = ws.on("task:code_review_updated", (p) => {
+      const payload = p as { task_id?: string };
+      const wsId = getCurrentWsId();
+      if (!wsId || !payload?.task_id) return;
+      qc.invalidateQueries({ queryKey: codeReviewKeys.taskRoot(wsId, payload.task_id) });
+    });
+
     const unsubTaskMessage = ws.on("task:message", (p) => {
       const payload = p as TaskMessagePayload;
       patchExecutionSummaryFromMessage(payload);
@@ -1909,6 +1918,7 @@ export function useRealtimeSync(
       unsubInvitationAccepted();
       unsubInvitationDeclined();
       unsubInvitationRevoked();
+      unsubTaskCodeReview();
       unsubTaskMessage();
       unsubChatMessage();
       unsubChatDone();

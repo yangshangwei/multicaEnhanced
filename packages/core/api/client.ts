@@ -384,6 +384,14 @@ import { getCurrentSlug, getCurrentWsId } from "../platform/workspace-storage";
 import { parseWithFallback } from "./schema";
 import { parseIssueExecutionSummaries } from "./execution-summary-schema";
 import {
+  parseTaskCodeReviewFileDiff,
+  parseTaskCodeReviewSummary,
+} from "./code-review-schemas";
+import type {
+  TaskCodeReviewFileDiff,
+  TaskCodeReviewSummary,
+} from "../types/code-review";
+import {
   getAIAssistPlatformAdapter,
   type AIAssistServerPolicyResponse,
   type CreatorRecommendationCatalogResponse,
@@ -5417,6 +5425,33 @@ export class ApiClient {
 
   async listTaskMessages(taskId: string, options?: { workspaceId?: string; signal?: AbortSignal }): Promise<TaskMessagePayload[]> {
     return this.fetch(`/api/tasks/${taskId}/messages`, workspaceRequestInit(options));
+  }
+
+  async getTaskCodeReview(
+    taskId: string,
+    options?: { workspaceId?: string; signal?: AbortSignal },
+  ): Promise<TaskCodeReviewSummary> {
+    const raw = await this.fetch<unknown>(
+      `/api/tasks/${taskId}/code-review`,
+      workspaceRequestInit(options),
+    );
+    return parseTaskCodeReviewSummary(raw, taskId, "GET /api/tasks/:id/code-review");
+  }
+
+  async getTaskCodeReviewFileDiff(
+    taskId: string,
+    fileId: string,
+    options?: { workspaceId?: string; signal?: AbortSignal },
+  ): Promise<TaskCodeReviewFileDiff> {
+    const raw = await this.fetch<unknown>(
+      `/api/tasks/${taskId}/code-review/files/${fileId}`,
+      workspaceRequestInit(options),
+    );
+    return parseTaskCodeReviewFileDiff(
+      raw,
+      fileId,
+      "GET /api/tasks/:id/code-review/files/:fileId",
+    );
   }
 
   async listTasksByIssue(issueId: string, options?: { workspaceId?: string; signal?: AbortSignal }): Promise<AgentTask[]> {

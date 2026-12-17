@@ -533,6 +533,10 @@ func (c *Client) ReportTaskMessages(ctx context.Context, taskID string, messages
 	}, nil)
 }
 
+func (c *Client) ReportTaskCodeReview(ctx context.Context, taskID string, report *protocol.TaskCodeReviewReport) error {
+	return c.putJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/code-review", taskID), report, nil)
+}
+
 func (c *Client) CompleteTask(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, fence ...*protocol.TaskKnowledgeFence) error {
 	report := terminalTaskReport{taskID: taskID, output: output, branchName: branchName, sessionID: sessionID, workDir: workDir,
 		sessionRolloutMissing: sessionRolloutMissing, retiredSessionID: retiredSessionID, durableWorkDir: durableWorkDir}
@@ -1186,6 +1190,50 @@ func (c *Client) postJSONViaWithRetry(ctx context.Context, httpClient *http.Clie
 
 func (c *Client) postJSON(ctx context.Context, path string, reqBody any, respBody any) error {
 	return c.postJSONVia(ctx, c.client, path, reqBody, respBody)
+}
+
+func (c *Client) putJSON(ctx context.Context, path string, reqBody any, respBody any) error {
+	if c.managed != nil {
+		scoped, err := c.managedRequestClient(path, reqBody)
+		if err != nil {
+			return err
+		}
+		if scoped != c {
+			return scoped.putJSON(ctx, path, reqBody, respBody)
+		}
+	}
+	var body io.Reader
+	if reqBody != nil {
+		data, err := json.Marshal(reqBody)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.baseURL+path, body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if token := c.Token(); token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	c.setIdentityHeaders(req)
+
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return &requestError{Method: http.MethodPut, Path: path, StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(data))}
+	}
+	if respBody == nil {
+		io.Copy(io.Discard, resp.Body)
+		return nil
+	}
+	return json.NewDecoder(resp.Body).Decode(respBody)
 }
 
 // postJSONVia is postJSON over an explicit http.Client. Callers pick the client

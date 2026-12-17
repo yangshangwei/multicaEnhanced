@@ -1,0 +1,727 @@
+package execenv
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/multica-ai/multica/server/pkg/protocol"
+)
+
+const (
+	// Dedicated private index filename for code review snapshots so it never
+	// collides with local_worktree.go's snapshotIndexFileName.
+	codeReviewIndexFileName = ".multica-code-review-index"
+
+	// Git's well-known empty tree OID (SHA-1) used when a repo has no commits yet.
+	gitEmptyTreeSHA1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+	codeReviewGitTimeout = 15 * time.Second
+
+	// Bounds for discovering multiple sibling Git repositories under one parent directory.
+	maxMultiRepoScanDepth = 3
+	maxMultiRepoCount     = 32
+)
+
+var skippedScanDirs = map[string]struct{}{
+	".git":         {},
+	"node_modules": {},
+	"vendor":       {},
+	"target":       {},
+	"dist":         {},
+	"build":        {},
+	"out":          {},
+	".next":        {},
+	".nuxt":        {},
+	".turbo":       {},
+	".cache":       {},
+	".venv":        {},
+	"venv":         {},
+	"__pycache__":  {},
+	".idea":        {},
+	".vscode":      {},
+	".trellis":     {},
+	".gradle":      {},
+	".mvn":         {},
+}
+
+// CodeReviewDiffLimits bounds diff payload size for database and UI safety.
+type CodeReviewDiffLimits struct {
+	MaxFiles           int
+	MaxFilePatchBytes  int
+	MaxTotalPatchBytes int
+}
+
+// DefaultCodeReviewDiffLimits returns the Phase 1 safety limits.
+func DefaultCodeReviewDiffLimits() CodeReviewDiffLimits {
+	return CodeReviewDiffLimits{
+		MaxFiles:           200,
+		MaxFilePatchBytes:  200 * 1024,
+		MaxTotalPatchBytes: 2 * 1024 * 1024,
+	}
+}
+
+// CodeReviewRepoBaseline pins one Git repository's pre-execution baseline.
+type CodeReviewRepoBaseline struct {
+	// RepoPath is empty for a single-repo workspace, or the slash-separated
+	// relative path from the parent workDir (e.g. "backend", "services/auth").
+	RepoPath    string
+	GitRoot     string
+	RelSubdir   string
+	GitBranch   string
+	HeadSHA     string
+	BaseTreeOID string
+}
+
+// CodeReviewBaseline pins the starting Git tree state of a single local_directory
+// task execution — supporting both a single Git repository and a parent directory
+// containing multiple independent Git repositories.
+type CodeReviewBaseline struct {
+	RelativeWorkDir   string
+	ExecutionMode     string
+	AttributionMode   string
+	GitBranch         string
+	BaseTreeOID       string
+	Repos             []CodeReviewRepoBaseline
+	UnavailableReason string
+}
+
+// CaptureCodeReviewBaseline records the pre-execution baseline for a
+// local_directory task without mutating any repository's real .git/index,
+// HEAD, branches, or working tree.
+func CaptureCodeReviewBaseline(
+	workDir string,
+	envRoot string,
+	executionMode string,
+	branchHint string,
+	baseCommitHint string,
+	logger *slog.Logger,
+) (*CodeReviewBaseline, error) {
+	attributionMode := protocol.CodeReviewAttributionInPlaceWindowNetDiff
+	if executionMode == protocol.CodeReviewExecutionModeWorktree {
+		attributionMode = protocol.CodeReviewAttributionIsolatedWorktree
+	}
+
+	cleanWorkDir := filepath.Clean(workDir)
+	relWorkDir := filepath.Base(cleanWorkDir)
+	if relWorkDir == "." || relWorkDir == string(filepath.Separator) {
+		relWorkDir = ""
+	}
+
+	// Fast path: workDir itself is inside a Git repository.
+	if gitRoot, err := resolveGitRoot(cleanWorkDir); err == nil {
+		relSubdir := ""
+		if rel, relErr := filepath.Rel(gitRoot, cleanWorkDir); relErr == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+			relSubdir = filepath.ToSlash(rel)
+			relWorkDir = filepath.ToSlash(filepath.Join(filepath.Base(gitRoot), rel))
+		} else {
+			relWorkDir = filepath.Base(gitRoot)
+		}
+
+		repoBase, capErr := captureSingleRepoBaseline("", gitRoot, relSubdir, envRoot, branchHint, baseCommitHint, logger)
+		if capErr != nil {
+			return nil, capErr
+		}
+		return &CodeReviewBaseline{
+			RelativeWorkDir: relWorkDir,
+			ExecutionMode:   executionMode,
+			AttributionMode: attributionMode,
+			GitBranch:       repoBase.GitBranch,
+			BaseTreeOID:     repoBase.BaseTreeOID,
+			Repos:           []CodeReviewRepoBaseline{repoBase},
+		}, nil
+	}
+
+	// Multi-repo parent directory path: discover child Git repositories.
+	discovered := discoverChildGitRepos(cleanWorkDir, maxMultiRepoScanDepth, maxMultiRepoCount)
+	if len(discovered) == 0 {
+		return &CodeReviewBaseline{
+			RelativeWorkDir:   relWorkDir,
+			ExecutionMode:     executionMode,
+			AttributionMode:   attributionMode,
+			GitBranch:         branchHint,
+			UnavailableReason: "not_git_repo",
+		}, nil
+	}
+
+	repos := make([]CodeReviewRepoBaseline, 0, len(discovered))
+	for _, cand := range discovered {
+		repoBase, capErr := captureSingleRepoBaseline(cand.repoPath, cand.gitRoot, "", envRoot, "", "", logger)
+		if capErr != nil {
+			if logger != nil {
+				logger.Warn("code_review: child repo baseline skipped", "repo_path", cand.repoPath, "error", capErr)
+			}
+			continue
+		}
+		repos = append(repos, repoBase)
+	}
+	if len(repos) == 0 {
+		return nil, errors.New("execenv: failed to capture baseline for discovered child git repositories")
+	}
+
+	topBranch := ""
+	if len(repos) == 1 {
+		topBranch = repos[0].GitBranch
+	}
+
+	return &CodeReviewBaseline{
+		RelativeWorkDir: relWorkDir,
+		ExecutionMode:   executionMode,
+		AttributionMode: attributionMode,
+		GitBranch:       topBranch,
+		BaseTreeOID:     compositeBaselineTreeDigest(repos),
+		Repos:           repos,
+	}, nil
+}
+
+type discoveredRepo struct {
+	repoPath string
+	gitRoot  string
+}
+
+func discoverChildGitRepos(parentDir string, maxDepth int, maxCount int) []discoveredRepo {
+	var found []discoveredRepo
+	seenRoots := make(map[string]struct{})
+
+	_ = filepath.WalkDir(parentDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if len(found) >= maxCount {
+			return filepath.SkipAll
+		}
+		if path == parentDir {
+			return nil
+		}
+		if !d.IsDir() {
+			return nil
+		}
+
+		name := d.Name()
+		if _, skip := skippedScanDirs[name]; skip {
+			return filepath.SkipDir
+		}
+
+		rel, relErr := filepath.Rel(parentDir, path)
+		if relErr != nil || rel == "." || strings.HasPrefix(rel, "..") {
+			return filepath.SkipDir
+		}
+		relSlash := filepath.ToSlash(rel)
+		if isMulticaSidecarPath(relSlash) {
+			return filepath.SkipDir
+		}
+
+		depth := strings.Count(relSlash, "/") + 1
+		if _, statErr := os.Stat(filepath.Join(path, ".git")); statErr == nil {
+			if gitRoot, rootErr := resolveGitRoot(path); rootErr == nil {
+				if _, dup := seenRoots[gitRoot]; !dup {
+					seenRoots[gitRoot] = struct{}{}
+					found = append(found, discoveredRepo{
+						repoPath: relSlash,
+						gitRoot:  gitRoot,
+					})
+				}
+			}
+			// Do not traverse inside a matched repo's tree during parent scan.
+			return filepath.SkipDir
+		}
+
+		if depth >= maxDepth {
+			return filepath.SkipDir
+		}
+		return nil
+	})
+
+	sort.Slice(found, func(i, j int) bool {
+		return found[i].repoPath < found[j].repoPath
+	})
+	return found
+}
+
+func captureSingleRepoBaseline(
+	repoPath string,
+	gitRoot string,
+	relSubdir string,
+	envRoot string,
+	branchHint string,
+	baseCommitHint string,
+	logger *slog.Logger,
+) (CodeReviewRepoBaseline, error) {
+	branch := strings.TrimSpace(branchHint)
+	if branch == "" {
+		branch = readGitBranchLabel(gitRoot)
+	}
+	headSHA, _ := runGitTrimmedTimeout(gitRoot, nil, "rev-parse", "--verify", "HEAD")
+
+	var baseTreeOID string
+	if strings.TrimSpace(baseCommitHint) != "" {
+		treeOID, treeErr := runGitTrimmedTimeout(gitRoot, nil, "rev-parse", "--verify", baseCommitHint+"^{tree}")
+		if treeErr != nil {
+			return CodeReviewRepoBaseline{}, fmt.Errorf("resolve base commit tree %s: %w", baseCommitHint, treeErr)
+		}
+		baseTreeOID = treeOID
+	} else {
+		treeOID, treeErr := CaptureWorkingTreeOID(gitRoot, envRoot, headSHA, logger)
+		if treeErr != nil {
+			return CodeReviewRepoBaseline{}, fmt.Errorf("capture baseline working tree (%s): %w", repoPath, treeErr)
+		}
+		baseTreeOID = treeOID
+	}
+
+	return CodeReviewRepoBaseline{
+		RepoPath:    repoPath,
+		GitRoot:     gitRoot,
+		RelSubdir:   relSubdir,
+		GitBranch:   branch,
+		HeadSHA:     headSHA,
+		BaseTreeOID: baseTreeOID,
+	}, nil
+}
+
+func readGitBranchLabel(gitRoot string) string {
+	if b, err := runGitTrimmedTimeout(gitRoot, nil, "symbolic-ref", "--short", "HEAD"); err == nil && b != "" {
+		return b
+	}
+	if shortHead, err := runGitTrimmedTimeout(gitRoot, nil, "rev-parse", "--short", "HEAD"); err == nil && shortHead != "" {
+		return "detached@" + shortHead
+	}
+	return ""
+}
+
+func compositeBaselineTreeDigest(repos []CodeReviewRepoBaseline) string {
+	if len(repos) == 1 {
+		return repos[0].BaseTreeOID
+	}
+	h := sha256.New()
+	for _, r := range repos {
+		_, _ = fmt.Fprintf(h, "%s=%s\n", r.RepoPath, r.BaseTreeOID)
+	}
+	return hex.EncodeToString(h.Sum(nil))[:40]
+}
+
+func compositeCurrentTreeDigest(repos []protocol.TaskCodeReviewRepoSummary) string {
+	if len(repos) == 1 {
+		return repos[0].CurrentTreeOID
+	}
+	h := sha256.New()
+	for _, r := range repos {
+		_, _ = fmt.Fprintf(h, "%s=%s\n", r.RepoPath, r.CurrentTreeOID)
+	}
+	return hex.EncodeToString(h.Sum(nil))[:40]
+}
+
+// CaptureWorkingTreeOID writes a dangling Git tree object representing the
+// current working directory (tracked + staged + untracked, excluding Multica
+// sidecars) using a private GIT_INDEX_FILE inside envRoot. It never acquires
+// the repository's real index lock or modifies .git/index bytes/mtime, refs,
+// or working files.
+func CaptureWorkingTreeOID(gitRoot, envRoot, headSHA string, logger *slog.Logger) (string, error) {
+	if envRoot == "" {
+		return "", errors.New("execenv: code review snapshot requires an env root")
+	}
+	indexPath := filepath.Join(envRoot, codeReviewIndexFileName)
+	if err := os.Remove(indexPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("clear code review index: %w", err)
+	}
+	defer os.Remove(indexPath)
+
+	env := []string{"GIT_INDEX_FILE=" + indexPath}
+	seeded := seedSnapshotIndex(gitRoot, indexPath)
+	if !seeded {
+		if err := os.Remove(indexPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("clear unusable code review index: %w", err)
+		}
+		seedTree := headSHA
+		if seedTree == "" {
+			seedTree = gitEmptyTreeSHA1
+		}
+		if out, err := runGitTimeout(gitRoot, env, "read-tree", seedTree); err != nil {
+			return "", fmt.Errorf("git read-tree: %s: %w", strings.TrimSpace(out), err)
+		}
+	}
+
+	addArgs := append([]string{"add", "-A", "--"}, snapshotExcludes()...)
+	if out, err := runGitTimeout(gitRoot, env, addArgs...); err != nil {
+		if !seeded {
+			return "", fmt.Errorf("git add: %s: %w", strings.TrimSpace(out), err)
+		}
+		if logger != nil {
+			logger.Debug("execenv: code review seeded index unusable; rebuilding",
+				"git_root", gitRoot, "output", strings.TrimSpace(out), "error", err)
+		}
+		_ = os.Remove(indexPath)
+		seedTree := headSHA
+		if seedTree == "" {
+			seedTree = gitEmptyTreeSHA1
+		}
+		if out, resetErr := runGitTimeout(gitRoot, env, "read-tree", seedTree); resetErr != nil {
+			return "", fmt.Errorf("git read-tree rebuild: %s: %w", strings.TrimSpace(out), resetErr)
+		}
+		if out, retryErr := runGitTimeout(gitRoot, env, addArgs...); retryErr != nil {
+			return "", fmt.Errorf("git add rebuild: %s: %w", strings.TrimSpace(out), retryErr)
+		}
+	}
+
+	treeOID, err := runGitTrimmedTimeout(gitRoot, env, "write-tree")
+	if err != nil {
+		return "", fmt.Errorf("git write-tree: %w", err)
+	}
+	return treeOID, nil
+}
+
+// ComputeCodeReviewReport diffs each repository's BaseTreeOID against its
+// current working tree (or targetTreeOID for single-repo worktree delivery)
+// and builds a bounded TaskCodeReviewReport ready to upload to the server.
+func ComputeCodeReviewReport(
+	baseline *CodeReviewBaseline,
+	envRoot string,
+	snapshotSeq int,
+	isFinal bool,
+	targetTreeOID string,
+	limits CodeReviewDiffLimits,
+	logger *slog.Logger,
+) (*protocol.TaskCodeReviewReport, error) {
+	if baseline == nil {
+		return nil, errors.New("execenv: nil code review baseline")
+	}
+	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
+	if baseline.UnavailableReason != "" || len(baseline.Repos) == 0 {
+		reason := baseline.UnavailableReason
+		if reason == "" {
+			reason = "not_git_repo"
+		}
+		return &protocol.TaskCodeReviewReport{
+			ExecutionMode:     baseline.ExecutionMode,
+			GitBranch:         baseline.GitBranch,
+			RelativeWorkDir:   baseline.RelativeWorkDir,
+			AttributionMode:   baseline.AttributionMode,
+			IsFinal:           isFinal,
+			UnavailableReason: reason,
+			SnapshotSeq:       snapshotSeq,
+			CapturedAt:        nowStr,
+			Repos:             []protocol.TaskCodeReviewRepoSummary{},
+			Files:             []protocol.TaskCodeReviewFileReport{},
+		}, nil
+	}
+
+	if limits.MaxFiles <= 0 {
+		limits = DefaultCodeReviewDiffLimits()
+	}
+
+	report := &protocol.TaskCodeReviewReport{
+		ExecutionMode:   baseline.ExecutionMode,
+		GitBranch:       baseline.GitBranch,
+		RelativeWorkDir: baseline.RelativeWorkDir,
+		BaseTreeOID:     baseline.BaseTreeOID,
+		AttributionMode: baseline.AttributionMode,
+		IsFinal:         isFinal,
+		SnapshotSeq:     snapshotSeq,
+		CapturedAt:      nowStr,
+		Repos:           make([]protocol.TaskCodeReviewRepoSummary, 0, len(baseline.Repos)),
+		Files:           []protocol.TaskCodeReviewFileReport{},
+	}
+
+	totalPatchBytes := 0
+	isSingleRepo := len(baseline.Repos) == 1
+
+	for _, repoBase := range baseline.Repos {
+		currentTreeOID := ""
+		if isSingleRepo {
+			currentTreeOID = strings.TrimSpace(targetTreeOID)
+		}
+		repoConcurrent := false
+		currentBranch := repoBase.GitBranch
+
+		if currentTreeOID == "" {
+			currentHead, _ := runGitTrimmedTimeout(repoBase.GitRoot, nil, "rev-parse", "--verify", "HEAD")
+			if baseline.ExecutionMode == protocol.CodeReviewExecutionModeInPlace &&
+				repoBase.HeadSHA != "" && currentHead != "" && currentHead != repoBase.HeadSHA {
+				repoConcurrent = true
+				report.ConcurrentEditDetected = true
+			}
+			if b := readGitBranchLabel(repoBase.GitRoot); b != "" {
+				currentBranch = b
+			}
+			oid, err := CaptureWorkingTreeOID(repoBase.GitRoot, envRoot, currentHead, logger)
+			if err != nil {
+				if isSingleRepo {
+					return nil, fmt.Errorf("capture current working tree: %w", err)
+				}
+				if logger != nil {
+					logger.Warn("code_review: child repo capture skipped", "repo_path", repoBase.RepoPath, "error", err)
+				}
+				continue
+			}
+			currentTreeOID = oid
+		}
+
+		repoSummary := protocol.TaskCodeReviewRepoSummary{
+			RepoPath:               repoBase.RepoPath,
+			GitBranch:              currentBranch,
+			BaseTreeOID:            repoBase.BaseTreeOID,
+			CurrentTreeOID:         currentTreeOID,
+			ConcurrentEditDetected: repoConcurrent,
+		}
+
+		if isSingleRepo {
+			report.GitBranch = currentBranch
+		}
+
+		if repoBase.BaseTreeOID != currentTreeOID {
+			rawFiles, err := diffTreeRawEntries(repoBase.GitRoot, repoBase.BaseTreeOID, currentTreeOID, repoBase.RelSubdir)
+			if err != nil {
+				if isSingleRepo {
+					return nil, err
+				}
+				if logger != nil {
+					logger.Warn("code_review: child repo diff skipped", "repo_path", repoBase.RepoPath, "error", err)
+				}
+				report.Repos = append(report.Repos, repoSummary)
+				continue
+			}
+
+			if len(rawFiles) > 0 {
+				numstats, err := diffTreeNumstat(repoBase.GitRoot, repoBase.BaseTreeOID, currentTreeOID, repoBase.RelSubdir)
+				if err != nil {
+					if isSingleRepo {
+						return nil, err
+					}
+					report.Repos = append(report.Repos, repoSummary)
+					continue
+				}
+
+				sort.Slice(rawFiles, func(i, j int) bool {
+					return rawFiles[i].path < rawFiles[j].path
+				})
+
+				repoSummary.TotalFiles = len(rawFiles)
+				report.TotalFiles += len(rawFiles)
+
+				for _, entry := range rawFiles {
+					ns := numstats[entry.path]
+					repoSummary.TotalAdditions += ns.additions
+					repoSummary.TotalDeletions += ns.deletions
+					report.TotalAdditions += ns.additions
+					report.TotalDeletions += ns.deletions
+
+					if len(report.Files) >= limits.MaxFiles {
+						report.Truncated = true
+						continue
+					}
+
+					f := protocol.TaskCodeReviewFileReport{
+						RepoPath:  repoBase.RepoPath,
+						GitBranch: currentBranch,
+						Path:      entry.path,
+						OldPath:   entry.oldPath,
+						Status:    entry.status,
+						Additions: ns.additions,
+						Deletions: ns.deletions,
+						IsBinary:  ns.isBinary,
+					}
+
+					if !f.IsBinary {
+						if totalPatchBytes >= limits.MaxTotalPatchBytes {
+							f.Truncated = true
+							report.Truncated = true
+						} else {
+							patch, patchErr := diffSingleFilePatch(repoBase.GitRoot, repoBase.BaseTreeOID, currentTreeOID, entry.oldPath, entry.path)
+							if patchErr == nil {
+								if len(patch) > limits.MaxFilePatchBytes || totalPatchBytes+len(patch) > limits.MaxTotalPatchBytes {
+									f.Truncated = true
+									report.Truncated = true
+								} else {
+									f.Patch = patch
+									totalPatchBytes += len(patch)
+								}
+							}
+						}
+					}
+
+					report.Files = append(report.Files, f)
+				}
+			}
+		}
+
+		report.Repos = append(report.Repos, repoSummary)
+	}
+
+	report.CurrentTreeOID = compositeCurrentTreeDigest(report.Repos)
+	return report, nil
+}
+
+type rawDiffEntry struct {
+	status  string
+	path    string
+	oldPath string
+}
+
+type fileNumstat struct {
+	additions int
+	deletions int
+	isBinary  bool
+}
+
+func diffTreeRawEntries(gitRoot, baseTree, currentTree, relSubdir string) ([]rawDiffEntry, error) {
+	args := []string{"diff", "--raw", "-z", "-M", "--no-ext-diff", baseTree, currentTree}
+	if relSubdir != "" {
+		args = append(args, "--", relSubdir)
+	}
+	out, err := runGitBytesTimeout(gitRoot, nil, args...)
+	if err != nil {
+		return nil, fmt.Errorf("git diff --raw: %w", err)
+	}
+	return parseRawDiffZ(out), nil
+}
+
+func parseRawDiffZ(data []byte) []rawDiffEntry {
+	if len(data) == 0 {
+		return nil
+	}
+	tokens := bytes.Split(data, []byte{0})
+	var entries []rawDiffEntry
+	for i := 0; i < len(tokens); {
+		meta := string(tokens[i])
+		i++
+		if !strings.HasPrefix(meta, ":") {
+			continue
+		}
+		fields := strings.Fields(meta)
+		if len(fields) < 5 {
+			continue
+		}
+		code := fields[4]
+		if len(code) == 0 {
+			continue
+		}
+		switch code[0] {
+		case 'R', 'C':
+			if i+1 >= len(tokens) {
+				return entries
+			}
+			oldPath := string(tokens[i])
+			newPath := string(tokens[i+1])
+			i += 2
+			st := protocol.CodeReviewFileStatusRenamed
+			if code[0] == 'C' {
+				st = protocol.CodeReviewFileStatusCopied
+			}
+			entries = append(entries, rawDiffEntry{status: st, oldPath: oldPath, path: newPath})
+		default:
+			if i >= len(tokens) {
+				return entries
+			}
+			p := string(tokens[i])
+			i++
+			st := protocol.CodeReviewFileStatusModified
+			switch code[0] {
+			case 'A':
+				st = protocol.CodeReviewFileStatusAdded
+			case 'D':
+				st = protocol.CodeReviewFileStatusDeleted
+			}
+			entries = append(entries, rawDiffEntry{status: st, path: p})
+		}
+	}
+	return entries
+}
+
+func diffTreeNumstat(gitRoot, baseTree, currentTree, relSubdir string) (map[string]fileNumstat, error) {
+	args := []string{"diff", "--numstat", "-z", "-M", "--no-ext-diff", baseTree, currentTree}
+	if relSubdir != "" {
+		args = append(args, "--", relSubdir)
+	}
+	out, err := runGitBytesTimeout(gitRoot, nil, args...)
+	if err != nil {
+		return nil, fmt.Errorf("git diff --numstat: %w", err)
+	}
+	return parseNumstatZ(out), nil
+}
+
+func parseNumstatZ(data []byte) map[string]fileNumstat {
+	stats := make(map[string]fileNumstat)
+	if len(data) == 0 {
+		return stats
+	}
+	tokens := bytes.Split(data, []byte{0})
+	for i := 0; i < len(tokens); {
+		tok := string(tokens[i])
+		i++
+		if tok == "" {
+			continue
+		}
+		parts := strings.SplitN(tok, "\t", 3)
+		if len(parts) < 3 {
+			continue
+		}
+		addStr, delStr, pathPart := parts[0], parts[1], parts[2]
+		path := pathPart
+		// For renames/copies under -z, pathPart is empty and the next two NUL-separated tokens are oldPath and newPath.
+		if pathPart == "" {
+			if i+1 >= len(tokens) {
+				break
+			}
+			_ = tokens[i]
+			path = string(tokens[i+1])
+			i += 2
+		}
+		if addStr == "-" && delStr == "-" {
+			stats[path] = fileNumstat{isBinary: true}
+			continue
+		}
+		add, _ := strconv.Atoi(addStr)
+		del, _ := strconv.Atoi(delStr)
+		stats[path] = fileNumstat{additions: add, deletions: del}
+	}
+	return stats
+}
+
+func diffSingleFilePatch(gitRoot, baseTree, currentTree, oldPath, newPath string) (string, error) {
+	args := []string{"diff", "-U3", "-M", "--no-ext-diff", "--no-color", baseTree, currentTree, "--"}
+	if oldPath != "" && oldPath != newPath {
+		args = append(args, oldPath, newPath)
+	} else {
+		args = append(args, newPath)
+	}
+	out, err := runGitBytesTimeout(gitRoot, nil, args...)
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
+}
+
+func runGitTimeout(dir string, extraEnv []string, args ...string) (string, error) {
+	out, err := runGitBytesTimeout(dir, extraEnv, args...)
+	return string(out), err
+}
+
+func runGitTrimmedTimeout(dir string, extraEnv []string, args ...string) (string, error) {
+	out, err := runGitBytesTimeout(dir, extraEnv, args...)
+	return strings.TrimSpace(string(out)), err
+}
+
+func runGitBytesTimeout(dir string, extraEnv []string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), codeReviewGitTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...)
+	}
+	out, err := cmd.Output()
+	if err != nil {
+		return out, withGitStderr(err)
+	}
+	return out, nil
+}

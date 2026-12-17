@@ -1358,6 +1358,14 @@ func (h *Handler) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 			run:  func() error { return qtx.ExpireWorkspaceInstallationChallenges(ctx, requester.WorkspaceID) },
 		},
 		{
+			name: "delete task code review files",
+			run:  func() error { return qtx.DeleteTaskCodeReviewFilesByWorkspace(ctx, requester.WorkspaceID) },
+		},
+		{
+			name: "delete task code reviews",
+			run:  func() error { return qtx.DeleteTaskCodeReviewsByWorkspace(ctx, requester.WorkspaceID) },
+		},
+		{
 			// At this point workspaceMember has resolved → workspaceID is a
 			// valid UUID, so reuse the resolved value. The existing final
 			// statement also sweeps any expand-phase compatibility leftovers.
