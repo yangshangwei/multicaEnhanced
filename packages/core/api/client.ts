@@ -387,6 +387,25 @@ import {
   parseTaskCodeReviewFileDiff,
   parseTaskCodeReviewSummary,
 } from "./code-review-schemas";
+import {
+  parseIssueSourceSelection,
+  parseSourceFileContent,
+  parseSourceGitBranchesResponse,
+  parseSourceGitCommitsResponse,
+  parseSourceGitDiff,
+  parseSourceInspection,
+  parseSourceSearchResponse,
+  parseSourceTreeResponse,
+} from "./source-code-schemas";
+import type {
+  SourceFileContent,
+  SourceGitBranchesResponse,
+  SourceGitCommitsResponse,
+  SourceGitDiff,
+  SourceInspection,
+  SourceSearchResponse,
+  SourceTreeResponse,
+} from "../types/source-code";
 import type {
   TaskCodeReviewFileDiff,
   TaskCodeReviewSummary,
@@ -5452,6 +5471,123 @@ export class ApiClient {
       fileId,
       "GET /api/tasks/:id/code-review/files/:fileId",
     );
+  }
+
+  async getIssueSourceSelection(
+    issueId: string,
+    options: { workspaceId: string; signal?: AbortSignal },
+  ) {
+    const raw = await this.fetch<unknown>(
+      `/api/issues/${encodeURIComponent(issueId)}/source-selection`,
+      workspaceRequestInit(options),
+    );
+    return parseIssueSourceSelection(raw);
+  }
+
+  async inspectProjectResourceCode(
+    projectId: string,
+    resourceId: string,
+    options?: { workspaceId?: string; signal?: AbortSignal },
+  ): Promise<SourceInspection> {
+    const raw = await this.fetch<unknown>(
+      `/api/projects/${encodeURIComponent(projectId)}/resources/${encodeURIComponent(resourceId)}/code/inspect`,
+      workspaceRequestInit(options),
+    );
+    return parseSourceInspection(raw, resourceId, "github_repo");
+  }
+
+  async listProjectResourceCodeTree(
+    projectId: string,
+    resourceId: string,
+    params?: { path?: string; ref?: string },
+    options?: { workspaceId?: string; signal?: AbortSignal },
+  ): Promise<SourceTreeResponse> {
+    const qs = new URLSearchParams();
+    if (params?.path) qs.set("path", params.path);
+    if (params?.ref) qs.set("ref", params.ref);
+    const suffix = qs.size ? `?${qs}` : "";
+    const raw = await this.fetch<unknown>(
+      `/api/projects/${encodeURIComponent(projectId)}/resources/${encodeURIComponent(resourceId)}/code/tree${suffix}`,
+      workspaceRequestInit(options),
+    );
+    return parseSourceTreeResponse(raw, params?.path ?? "");
+  }
+
+  async getProjectResourceCodeFile(
+    projectId: string,
+    resourceId: string,
+    params: { path: string; ref?: string },
+    options?: { workspaceId?: string; signal?: AbortSignal },
+  ): Promise<SourceFileContent> {
+    const qs = new URLSearchParams({ path: params.path });
+    if (params.ref) qs.set("ref", params.ref);
+    const raw = await this.fetch<unknown>(
+      `/api/projects/${encodeURIComponent(projectId)}/resources/${encodeURIComponent(resourceId)}/code/file?${qs}`,
+      workspaceRequestInit(options),
+    );
+    return parseSourceFileContent(raw, params.path);
+  }
+
+  async searchProjectResourceCode(
+    projectId: string,
+    resourceId: string,
+    params: { q: string; ref?: string },
+    options?: { workspaceId?: string; signal?: AbortSignal },
+  ): Promise<SourceSearchResponse> {
+    const qs = new URLSearchParams({ q: params.q });
+    if (params.ref) qs.set("ref", params.ref);
+    const raw = await this.fetch<unknown>(
+      `/api/projects/${encodeURIComponent(projectId)}/resources/${encodeURIComponent(resourceId)}/code/search?${qs}`,
+      workspaceRequestInit(options),
+    );
+    return parseSourceSearchResponse(raw, params.q);
+  }
+
+  async listProjectResourceCodeBranches(
+    projectId: string,
+    resourceId: string,
+    options?: { workspaceId?: string; signal?: AbortSignal },
+  ): Promise<SourceGitBranchesResponse> {
+    const raw = await this.fetch<unknown>(
+      `/api/projects/${encodeURIComponent(projectId)}/resources/${encodeURIComponent(resourceId)}/code/branches`,
+      workspaceRequestInit(options),
+    );
+    return parseSourceGitBranchesResponse(raw);
+  }
+
+  async listProjectResourceCodeCommits(
+    projectId: string,
+    resourceId: string,
+    params?: { ref?: string; limit?: number },
+    options?: { workspaceId?: string; signal?: AbortSignal },
+  ): Promise<SourceGitCommitsResponse> {
+    const qs = new URLSearchParams();
+    if (params?.ref) qs.set("ref", params.ref);
+    if (params?.limit) qs.set("limit", String(params.limit));
+    const suffix = qs.size ? `?${qs}` : "";
+    const raw = await this.fetch<unknown>(
+      `/api/projects/${encodeURIComponent(projectId)}/resources/${encodeURIComponent(resourceId)}/code/commits${suffix}`,
+      workspaceRequestInit(options),
+    );
+    return parseSourceGitCommitsResponse(raw);
+  }
+
+  async getProjectResourceCodeDiff(
+    projectId: string,
+    resourceId: string,
+    params?: { ref?: string; base?: string; path?: string },
+    options?: { workspaceId?: string; signal?: AbortSignal },
+  ): Promise<SourceGitDiff> {
+    const qs = new URLSearchParams();
+    if (params?.ref) qs.set("ref", params.ref);
+    if (params?.base) qs.set("base", params.base);
+    if (params?.path) qs.set("path", params.path);
+    const suffix = qs.size ? `?${qs}` : "";
+    const raw = await this.fetch<unknown>(
+      `/api/projects/${encodeURIComponent(projectId)}/resources/${encodeURIComponent(resourceId)}/code/diff${suffix}`,
+      workspaceRequestInit(options),
+    );
+    return parseSourceGitDiff(raw, "");
   }
 
   async listTasksByIssue(issueId: string, options?: { workspaceId?: string; signal?: AbortSignal }): Promise<AgentTask[]> {

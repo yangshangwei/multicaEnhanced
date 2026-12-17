@@ -20,6 +20,8 @@ import { issueKeys } from "../issues/queries";
 import { issueReminderKeys, upsertIssueReminderInList } from "../issues/reminders";
 import type { IssueReminder } from "../types";
 import { projectKeys } from "../projects/queries";
+import { refreshProjectResources } from "../projects/resource-queries";
+import { sourceCodeKeys } from "../source-code/queries";
 import { triageKeys } from "../triage/queries";
 import { onTriageUpdated, invalidateTriageIssue } from "../triage/cache";
 import { pinKeys } from "../pins/queries";
@@ -700,6 +702,7 @@ function invalidateWorkspaceScopedQueries(qc: QueryClient): void {
     qc.invalidateQueries({ queryKey: workspaceKeys.skills(wsId) });
     qc.invalidateQueries({ queryKey: workspaceKeys.invitations(wsId) });
     qc.invalidateQueries({ queryKey: projectKeys.all(wsId) });
+    qc.invalidateQueries({ queryKey: sourceCodeKeys.workspace(wsId) });
     qc.invalidateQueries({ queryKey: runtimeKeys.all(wsId) });
     qc.invalidateQueries({ queryKey: autopilotKeys.all(wsId) });
     qc.invalidateQueries({ queryKey: agentTaskSnapshotKeys.all(wsId) });
@@ -1040,6 +1043,15 @@ export function useRealtimeSync(
         const workspaceId = getCurrentWsId();
         if (workspaceId && isCollaborationInvalidation(msg.payload)) {
           debouncedRefresh(`collaboration-source:${workspaceId}`, () => invalidateSourceIssueViews(qc, workspaceId));
+        }
+        return;
+      }
+      if (msg.type.startsWith("project_resource:")) {
+        const wsId = getCurrentWsId();
+        const payload = msg.payload;
+        if (wsId && payload && typeof payload === "object" && "project_id" in payload &&
+            typeof payload.project_id === "string" && payload.project_id) {
+          refreshProjectResources(qc, wsId, payload.project_id);
         }
         return;
       }

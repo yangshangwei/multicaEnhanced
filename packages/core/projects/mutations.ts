@@ -4,6 +4,7 @@ import { clearProjectDescriptionDrafts } from "./description-draft-store";
 import { clearProjectProgressDrafts } from "./progress-draft-store";
 import { canAccessProject, protectProjectRequest, beginProjectDelete } from "./access";
 import { projectKeys } from "./queries";
+import { clearProjectSource } from "../source-code/queries";
 import { useWorkspaceId } from "../hooks";
 import { useRecentContextStore } from "../chat/recent-context-store";
 import { clearIssueSurfaceViewState } from "../issues/stores/surface-view-store";
@@ -144,6 +145,7 @@ export function useDeleteProject() {
         total: Math.max(0, old.total - (old.projects.some((p) => p.id === id) ? 1 : 0)),
       } : old);
       qc.removeQueries({ queryKey: projectKeys.detail(wsId, id) });
+      clearProjectSource(qc, wsId, id);
       clearProjectProgressDrafts(wsId, id);
       clearProjectDescriptionDrafts(wsId, id);
       qc.invalidateQueries({ queryKey: ["issues", wsId] });

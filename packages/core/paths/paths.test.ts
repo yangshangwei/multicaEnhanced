@@ -5,6 +5,17 @@ import { paths, isGlobalPath } from "./paths";
 describe("paths.workspace(slug)", () => {
   const ws = paths.workspace("acme");
 
+  it("keeps project source selection and settings in workspace links", () => {
+    expect(ws.projectDetail("p1", "settings")).toBe("/acme/projects/p1?section=settings");
+    const url = new URL(ws.projectCode("p1", {
+      resourceId: "r1", subRepo: "a/b", path: "src/main #1.ts", ref: "fix/a+b",
+    }), "https://example.com");
+    expect(url.pathname).toBe("/acme/projects/p1/code");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      resource: "r1", subRepo: "a/b", path: "src/main #1.ts", ref: "fix/a+b",
+    });
+  });
+
   it("builds workspace paths with slug prefix", () => {
     expect(ws.usage()).toBe("/acme/usage");
     expect(ws.issues()).toBe("/acme/issues");

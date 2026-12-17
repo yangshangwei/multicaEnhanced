@@ -15,6 +15,8 @@ import { workspaceWorkingAgentsKeys } from "../agents/queries";
 import { workspaceKeys } from "../workspace/queries";
 import { triageKeys } from "../triage/queries";
 import { projectKeys } from "../projects/queries";
+import { projectResourceKeys } from "../projects/resource-queries";
+import { sourceCodeKeys } from "../source-code/queries";
 import { issueStatusKeys } from "../issue-statuses/queries";
 import {
   markWorkspaceDeletePending,
@@ -98,6 +100,28 @@ describe("useRealtimeSync — ws instance change", () => {
     invalidateSpy.mockClear();
     vi.mocked(ws.onReconnect).mock.calls[0]?.[0]();
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["inbox"] });
+  });
+
+  it("refreshes source snapshots only for the project whose binding changed", () => {
+    vi.useFakeTimers();
+    try {
+      const ws = createMockWs();
+      renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });
+      const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
+      const file = sourceCodeKeys.file("ws-1", "p1", "r", "github_repo", "index.ts");
+      const other = sourceCodeKeys.file("ws-1", "p2", "r2", "github_repo", "index.ts");
+      qc.setQueryData(file, "original");
+      qc.setQueryData(other, "unrelated");
+      onAny({ type: "issue:updated", payload: { issue: { id: "i1", workspace_id: "ws-1" } } });
+      vi.advanceTimersByTime(100);
+      expect(qc.getQueryState(file)?.isInvalidated).toBe(false);
+
+      onAny({ type: "project_resource:updated", payload: { project_id: "p1", resource: { id: "r" } } });
+      vi.advanceTimersByTime(100);
+      expect(qc.getQueryData(file)).toBeUndefined();
+      expect(qc.getQueryData(other)).toBe("unrelated");
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: projectResourceKeys.list("ws-1", "p1") });
+    } finally { vi.useRealTimers(); }
   });
 
   it("debounces ordinary issue updates into iteration projection invalidation", () => {
@@ -227,8 +251,9 @@ describe("useRealtimeSync — ws instance change", () => {
     // prefixes + the workspace working-agents projection + issue execution
     // summary + 5 per-chat prefixes + 1 workspaceKeys.list() + 1
     // cross-workspace inbox unread summary + unified inbox entry + triage
-    // + iterations = 35 calls)
-    expect(invalidateSpy).toHaveBeenCalledTimes(35);
+    // + iterations + source code = 36 calls)
+    expect(invalidateSpy).toHaveBeenCalledTimes(36);
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: sourceCodeKeys.workspace("ws-1") });
     expect(invalidateSpy.mock.calls.filter(([filters]) => filters?.queryKey?.[0] === "inbox-entry")).toHaveLength(1);
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["iterations", "ws-1"] });
   });

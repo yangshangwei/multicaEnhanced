@@ -15,6 +15,7 @@ import { workspaceKeys } from "../workspace/queries";
 import { clearClientSessionData } from "./session-cleanup";
 import { ApiClient } from "../api/client";
 import { useModalStore } from "../modals";
+import { useSourceCodeStore } from "../source-code/store";
 import { configureAdminControlStorage, saveAdminControlDraft, readAdminControlDraft } from "../admin/operation-draft";
 import {
   createIterationParticipationStore,
@@ -44,6 +45,19 @@ beforeEach(() => {
 });
 
 describe("clearClientSessionData", () => {
+  it("drops open source paths and drawer state before another viewer signs in", () => {
+    const key = "issue:workspace:project:issue";
+    const source = useSourceCodeStore.getState();
+    source.selectResource(key, "resource");
+    source.openFile(key, "src/private.ts");
+    source.setIssueDrawerOpen(key, true);
+
+    clearClientSessionData(new QueryClient(), makeStorage());
+
+    expect(useSourceCodeStore.getState().scopes[key]).toBeUndefined();
+    expect(useSourceCodeStore.getState().issueDrawerOpen[key]).toBeUndefined();
+  });
+
   it("clears the pending workspace creation handoff on session teardown", () => {
     const api = new ApiClient("https://api.example.test");
     useModalStore.getState().queueWorkspaceIssueCreation({

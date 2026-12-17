@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type { QueryClient } from "@tanstack/react-query";
 import { ApiError, errorCode } from "../api";
 import { projectKeys } from "./queries";
+import { clearProjectSource } from "../source-code/queries";
 import { clearProjectDescriptionDrafts, useProjectDescriptionDraftStore } from "./description-draft-store";
 import { clearProjectProgressDrafts, useProjectProgressDraftStore } from "./progress-draft-store";
 
@@ -39,6 +40,7 @@ export function isProjectDeleted(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404 && errorCode(error) === "project_not_found";
 }
 function clearProjectCaches(qc: QueryClient, wsId: string, projectId?: string) {
+  clearProjectSource(qc, wsId, projectId);
   const filters = projectId ? { queryKey: projectKeys.detail(wsId, projectId) } : { predicate: (query: { queryKey: readonly unknown[] }) => query.queryKey[1] === wsId };
   void qc.cancelQueries(filters); qc.removeQueries(filters);
   qc.removeQueries({ queryKey: projectKeys.list(wsId) });

@@ -66,6 +66,7 @@ describe("resolveTabPresentation — direct resources", () => {
   });
 
   it("project shows its own icon + title, pending shows default glyph + label", () => {
+    expect(present("/acme/projects/p1/code")).toEqual(present("/acme/projects/p1"));
     expect(present("/acme/projects/p1")).toEqual({
       visual: { kind: "project-icon", icon: null },
       title: { kind: "tab", tabKey: "project" },

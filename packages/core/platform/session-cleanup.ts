@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { resetProjectAccessSession } from "../projects/access";
+import { useSourceCodeStore } from "../source-code/store";
 import { resetAllRegisteredDrafts } from "../drafts/cleanup-registry";
 import { clearAdminControlDrafts } from "../admin/operation-draft";
 import { clearCollaborationDrafts } from "../collaboration/draft";
@@ -45,6 +46,7 @@ export function clearClientSessionData(
   // reload the page, so the singletons would otherwise surface the previous
   // user's draft after the next login.
   resetProjectAccessSession(queryClient);
+  useSourceCodeStore.setState(useSourceCodeStore.getInitialState());
   useModalStore.getState().cancelWorkspaceIssueCreation();
   resetAllRegisteredDrafts();
   resetIterationParticipationStores();

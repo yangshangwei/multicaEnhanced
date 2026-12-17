@@ -1,5 +1,6 @@
-import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api } from "../api";
+import { sourceCodeKeys } from "../source-code/queries";
 import { protectProjectRequest, canAccessProject } from "./access";
 import { projectKeys } from "./queries";
 import type {
@@ -13,6 +14,14 @@ export const projectResourceKeys = {
   list: (wsId: string, projectId: string) =>
     [...projectKeys.detail(wsId, projectId), "resources"] as const,
 };
+
+export function refreshProjectResources(qc: QueryClient, wsId: string, projectId: string) {
+  if (!canAccessProject(wsId, projectId)) return;
+  // A binding can point to a different root without changing its ID. Drop the
+  // previous contents while active observers re-check the new binding.
+  void qc.resetQueries({ queryKey: sourceCodeKeys.all(wsId, projectId) });
+  void qc.invalidateQueries({ queryKey: projectResourceKeys.list(wsId, projectId) });
+}
 
 export function projectResourcesOptions(wsId: string, projectId: string) {
   return queryOptions({
@@ -42,12 +51,7 @@ export function useCreateProjectResource(wsId: string, projectId: string) {
             : old,
       );
     },
-    onSettled: () => {
-      if (!canAccessProject(wsId, projectId)) return;
-      qc.invalidateQueries({
-        queryKey: projectResourceKeys.list(wsId, projectId),
-      });
-    },
+    onSettled: () => refreshProjectResources(qc, wsId, projectId),
   });
 }
 
@@ -77,12 +81,7 @@ export function useUpdateProjectResource(wsId: string, projectId: string) {
             : old,
       );
     },
-    onSettled: () => {
-      if (!canAccessProject(wsId, projectId)) return;
-      qc.invalidateQueries({
-        queryKey: projectResourceKeys.list(wsId, projectId),
-      });
-    },
+    onSettled: () => refreshProjectResources(qc, wsId, projectId),
   });
 }
 
@@ -121,11 +120,6 @@ export function useDeleteProjectResource(wsId: string, projectId: string) {
         qc.setQueryData(projectResourceKeys.list(wsId, projectId), ctx.prev);
       }
     },
-    onSettled: () => {
-      if (!canAccessProject(wsId, projectId)) return;
-      qc.invalidateQueries({
-        queryKey: projectResourceKeys.list(wsId, projectId),
-      });
-    },
+    onSettled: () => refreshProjectResources(qc, wsId, projectId),
   });
 }

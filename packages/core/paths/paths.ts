@@ -43,12 +43,23 @@ function workspaceScoped(slug: string) {
     iterations: () => `${ws}/iterations`,
     iterationDetail: (id: string) => `${ws}/iterations/${encode(id)}`,
     projects: () => `${ws}/projects`,
-    projectDetail: (id: string, section?: "overview" | "issues", risk?: string, version?: string) => {
+    projectDetail: (id: string, section?: "overview" | "issues" | "settings", risk?: string, version?: string) => {
       const params = new URLSearchParams();
       if (section) params.set("section", section);
       if (risk) params.set("risk", risk);
       if (version) params.set("version", version);
       return `${ws}/projects/${encode(id)}${params.size ? `?${params}` : ""}`;
+    },
+    projectCode: (
+      id: string,
+      selection?: { resourceId?: string; path?: string; ref?: string; subRepo?: string },
+    ) => {
+      const params = new URLSearchParams();
+      if (selection?.resourceId) params.set("resource", selection.resourceId);
+      if (selection?.path) params.set("path", selection.path);
+      if (selection?.ref) params.set("ref", selection.ref);
+      if (selection?.subRepo) params.set("subRepo", selection.subRepo);
+      return `${ws}/projects/${encode(id)}/code${params.size ? `?${params}` : ""}`;
     },
     projectUpdate: (id: string, updateId: string) => `${ws}/projects/${encode(id)}?section=overview&update=${encode(updateId)}`,
     autopilots: () => `${ws}/autopilots`,

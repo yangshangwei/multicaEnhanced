@@ -58,6 +58,7 @@ const WORKSPACE_ROUTES: readonly RoutePattern[] = [
   ["issues", ":id"],
   ["projects"],
   ["projects", ":id"],
+  ["projects", ":id", "code"],
   ["iterations"],
   ["iterations", ":id"],
   ["autopilots"],
