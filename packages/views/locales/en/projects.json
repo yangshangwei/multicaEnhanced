@@ -17,6 +17,8 @@
     "unavailable": "Could not open this source",
     "forbidden": "You don’t have permission to read this source.",
     "offline": "Start the daemon on this device to read local files.",
+    "networkError": "Could not connect to the server. Check your connection and rescan.",
+    "sessionUnavailable": "Could not verify the local daemon session. Check the daemon status and rescan.",
     "unsupported": "Only GitHub repositories support remote browsing.",
     "auth": "Allow the GitHub app to read this repository.",
     "rateLimited": "GitHub has reached its request limit. Try again later.",

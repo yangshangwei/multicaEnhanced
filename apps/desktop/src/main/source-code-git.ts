@@ -7,6 +7,12 @@ import type { SourceGitDiff, SourceGitDiffFile, SourceTreeEntry } from "@multica
 
 const run = promisify(execFile);
 const maxOutput = 8 * 1024 * 1024;
+const verifyHead = ["rev-parse", "--verify", "--quiet", "HEAD"];
+
+// Git for Windows accepts NUL but can reject Node's Win32 device path.
+export function gitNullDevice(platform: NodeJS.Platform = process.platform) {
+  return platform === "win32" ? "NUL" : devNull;
+}
 
 export async function hasGitRoot(root: string): Promise<boolean> {
   try {
@@ -45,13 +51,16 @@ export async function gitDirectory(root: string): Promise<string> {
   return gitDir;
 }
 
+async function git(root: string, args: string[], maxBuffer?: number): Promise<Buffer> {
+  return runGit(root, await gitDirectory(root), args, maxBuffer);
+}
+
 // Disable optional index writes and interactive helpers.
-async function git(root: string, args: string[], maxBuffer = maxOutput): Promise<Buffer> {
-  const gitDir = await gitDirectory(root);
+async function runGit(root: string, gitDir: string, args: string[], maxBuffer = maxOutput): Promise<Buffer> {
   const { stdout } = await run("git", [
     "--no-pager", "--literal-pathspecs", "--no-replace-objects",
     "--git-dir=" + gitDir, "--work-tree=" + root, "-c", "core.fsmonitor=false",
-    "-c", "core.hooksPath=" + devNull, "-c", "log.showSignature=false", ...args,
+    "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false", ...args,
   ], {
     cwd: root,
     encoding: "buffer",
@@ -66,7 +75,7 @@ async function git(root: string, args: string[], maxBuffer = maxOutput): Promise
       GIT_NO_LAZY_FETCH: "1",
       GIT_ALLOW_PROTOCOL: "",
       GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: devNull,
+      GIT_CONFIG_GLOBAL: gitNullDevice(),
       LC_ALL: "C",
     },
   });
@@ -75,7 +84,7 @@ async function git(root: string, args: string[], maxBuffer = maxOutput): Promise
 
 async function currentHead(root: string) {
   try {
-    return (await git(root, ["rev-parse", "--verify", "--quiet", "HEAD"])).toString().trim();
+    return (await git(root, verifyHead)).toString().trim();
   } catch (error) {
     if ((error as { code?: number }).code === 1) return undefined;
     throw error;
@@ -83,13 +92,15 @@ async function currentHead(root: string) {
 }
 
 export async function gitIdentity(root: string) {
+  // Validate the worktree first. Branch and HEAD labels are optional for browsing local files.
+  const gitDir = await gitDirectory(root);
   const [branch, head] = await Promise.all([
-    git(root, ["branch", "--show-current"]),
-    currentHead(root),
+    runGit(root, gitDir, ["branch", "--show-current"]).catch(() => undefined),
+    runGit(root, gitDir, verifyHead).catch(() => undefined),
   ]);
   return {
-    current_branch: branch.toString().trim() || undefined,
-    head_sha: head,
+    current_branch: branch?.toString().trim() || undefined,
+    head_sha: head?.toString().trim() || undefined,
   };
 }
 

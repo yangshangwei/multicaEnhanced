@@ -1,10 +1,12 @@
 // @vitest-environment node
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { devNull, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { IpcMain, IpcMainInvokeEvent } from "electron";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { localSourceCode } from "./source-code";
+import { localSourceCode, setupSourceCode } from "./source-code";
+import { gitNullDevice } from "./source-code-git";
 
 const request = {
   workspaceId: "f2c8952c-5496-4b09-8c9f-59739cd126a0",
@@ -35,7 +37,7 @@ function git(cwd: string, ...args: string[]) {
   return execFileSync("git", ["-c", "user.email=test@example.invalid", "-c", "user.name=Test", ...args], {
     cwd,
     encoding: "utf8",
-    env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: devNull },
+    env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: gitNullDevice() },
   }).trim();
 }
 
@@ -61,6 +63,29 @@ afterEach(async () => {
 });
 
 describe("desktop source binding", () => {
+  it("reports connection failures separately from expired sessions and denied access", async () => {
+    vi.mocked(fetch).mockRejectedValueOnce(new TypeError("private network detail"));
+    const failure = await source.inspect(request);
+    expect(failure).toMatchObject({ availability: "error", error_code: "network_error" });
+    expect(JSON.stringify(failure)).not.toContain("private network detail");
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 401 }));
+    expect(await source.inspect(request)).toMatchObject({ availability: "error", error_code: "session_unavailable" });
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 403 }));
+    expect(await source.inspect(request)).toMatchObject({ availability: "permission_denied" });
+  });
+
+  it("reports an unavailable desktop session before inspecting any binding", async () => {
+    const handle = vi.fn<IpcMain["handle"]>();
+    setupSourceCode({ handle }, async () => null);
+    const handlers = new Map(handle.mock.calls);
+    const event = {} as IpcMainInvokeEvent;
+    await expect(handlers.get("source-code:inspect")!(event, request)).resolves.toMatchObject({
+      resource_id: request.resourceId, availability: "error", error_code: "session_unavailable",
+    });
+    await expect(handlers.get("source-code:tree")!(event, request)).rejects.toThrow("permission_denied");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("uses the authenticated workspace and re-checks the binding across reads", async () => {
     await writeFile(join(root, "file"), "bound");
     const extra = { ...request, path: "file", local_path: tmp };
@@ -112,6 +137,22 @@ describe("desktop source binding", () => {
 });
 
 describe("local Git source", () => {
+  it("uses the null device name accepted by Git for Windows", () => {
+    expect(gitNullDevice("win32")).toBe("NUL");
+  });
+
+  it("keeps working files browsable when Git cannot read the repository configuration", async () => {
+    const ref = await repository(root);
+    await writeFile(join(root, ".git", "config"), "[invalid section");
+    const path = "src/index file.ts";
+    expect(await source.inspect(request)).toMatchObject({ availability: "accessible", is_git_repo: true });
+    expect((await source.tree(request)).entries).toMatchObject([{ path: "src" }]);
+    expect((await source.tree({ ...request, path: "src" })).entries).toMatchObject([{ path }]);
+    expect((await source.file({ ...request, path })).content).toBe("original\n");
+    await expect(source.file({ ...request, path, ref })).rejects.toThrow("error");
+    await expect(source.branches(request)).rejects.toThrow("error");
+  });
+
   it("keeps a new repository browsable before the first commit", async () => {
     git(root, "init", "-q", "-b", "main");
     expect(await source.inspect(request)).toMatchObject({ availability: "accessible", current_branch: "main" });
@@ -125,6 +166,7 @@ describe("local Git source", () => {
     git(primary, "worktree", "add", "-q", "-b", "task", root);
     expect(await source.inspect(request)).toMatchObject({ head_sha: ref, current_branch: "task" });
     await writeFile(join(root, ".git"), "gitdir: " + join(primary, ".git") + "\n");
+    expect(await source.inspect(request)).toMatchObject({ availability: "not_found" });
     await expect(source.branches(request)).rejects.toThrow();
   });
 

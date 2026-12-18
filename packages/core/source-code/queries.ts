@@ -148,6 +148,7 @@ export function sourceInspectionOptions(params: {
   resourceId: string;
   kind: SourceCodeKind;
   localDaemonId?: string | null;
+  localDaemonRunning?: boolean;
   resourceDaemonId?: string | null;
   deviceName?: string | null;
   rootName?: string;
@@ -159,6 +160,7 @@ export function sourceInspectionOptions(params: {
     resourceId,
     kind,
     localDaemonId,
+    localDaemonRunning = true,
     resourceDaemonId,
     deviceName,
     rootName = "",
@@ -169,20 +171,23 @@ export function sourceInspectionOptions(params: {
     queryKey: [
       ...sourceCodeKeys.inspect(wsId, projectId, resourceId, kind),
       localDaemonId ?? "",
+      localDaemonRunning,
       resourceDaemonId ?? "",
       deviceName ?? "",
       rootName,
     ] as const,
     enabled: enabled && Boolean(wsId) && Boolean(projectId) && Boolean(resourceId),
-    staleTime: 15_000,
+    // A restarted daemon can keep its ID but needs a fresh session check.
+    staleTime: kind === "local_directory" ? 0 : 15_000,
     queryFn: async ({ signal }): Promise<SourceInspection> => {
       if (kind === "local_directory") {
         const adapter = getLocalSourceCodeAdapter();
-        if (!adapter || !localDaemonId || (resourceDaemonId && resourceDaemonId !== localDaemonId)) {
+        const otherDevice = !adapter || !localDaemonId || (resourceDaemonId && resourceDaemonId !== localDaemonId);
+        if (otherDevice || !localDaemonRunning) {
           return {
             resource_id: resourceId,
             kind: "local_directory",
-            availability: "other_device",
+            availability: otherDevice ? "other_device" : "daemon_offline",
             is_git_repo: false,
             is_parent_directory: false,
             root_name: rootName,

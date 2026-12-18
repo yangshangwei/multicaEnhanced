@@ -47,13 +47,17 @@ function validatePath(path: string): void {
   }
 }
 
+function connectionFailed(): never {
+  throw new Error("network_error");
+}
+
 async function readBindings(response: Response) {
   const reader = response.body?.getReader();
   if (!reader) throw new Error("permission_denied");
   const chunks: Uint8Array[] = [];
   let size = 0;
   while (true) {
-    const chunk = await reader.read();
+    const chunk = await reader.read().catch(connectionFailed);
     if (chunk.done) break;
     size += chunk.value.length;
     if (size > maxBindingBytes) {
@@ -81,7 +85,8 @@ async function boundRoot(session: SourceSession, request: LocalSourceCodeRequest
     headers: { Authorization: `Bearer ${session.token}`, "X-Workspace-ID": workspaceId },
     redirect: "error",
     signal: AbortSignal.timeout(10_000),
-  });
+  }).catch(connectionFailed);
+  if (response.status === 401) throw new Error("session_unavailable");
   if (!response.ok) throw new Error("permission_denied");
   const bindings = await readBindings(response);
   checkSession(session);
@@ -238,14 +243,32 @@ async function search(root: string, query: string, ref?: string) {
   return { query, matches: matches.slice(0, maxMatches), truncated };
 }
 
-function errorCode(error: unknown): SourceCodeAvailability {
+type SourceReadError = SourceCodeAvailability | "network_error" | "session_unavailable";
+
+function errorCode(error: unknown): SourceReadError {
   const code = (error as NodeJS.ErrnoException)?.code;
   if (code === "ENOENT" || code === "ENOTDIR") return "not_found";
   if (code === "EACCES" || code === "EPERM") return "permission_denied";
-  if (error instanceof Error && ["other_device", "permission_denied", "not_found"].includes(error.message)) {
-    return error.message as SourceCodeAvailability;
+  if (error instanceof Error) {
+    switch (error.message) {
+      case "other_device":
+      case "permission_denied":
+      case "not_found":
+      case "network_error":
+      case "session_unavailable":
+        return error.message;
+    }
   }
   return "error";
+}
+
+function failedInspection(resourceId: string, code: SourceReadError): SourceInspection {
+  const detail = code === "network_error" || code === "session_unavailable";
+  return {
+    resource_id: resourceId, kind: "local_directory", availability: detail ? "error" : code,
+    ...(detail ? { error_code: code } : {}),
+    root_name: "", is_git_repo: false, is_parent_directory: false, sub_repos: [],
+  };
 }
 
 export function localSourceCode(session: SourceSession): LocalSourceCodeAdapter {
@@ -268,10 +291,7 @@ export function localSourceCode(session: SourceSession): LocalSourceCodeAdapter 
       try {
         return await read(request, root => inspectRoot(root, request.resourceId, session.daemonId));
       } catch (error) {
-        return {
-          resource_id: request.resourceId, kind: "local_directory", availability: errorCode(error),
-          root_name: "", is_git_repo: false, is_parent_directory: false, sub_repos: [],
-        };
+        return failedInspection(request.resourceId, errorCode(error));
       }
     },
     tree: request => read(request, async root => {
@@ -300,7 +320,10 @@ export function setupSourceCode(
   for (const method of methods) {
     ipc.handle(`source-code:${method}`, async (event, request) => {
       const session = await sessionFor(event);
-      if (!session) throw new Error("permission_denied");
+      if (!session) {
+        if (method === "inspect") return failedInspection(request.resourceId, "session_unavailable");
+        throw new Error("permission_denied");
+      }
       return localSourceCode(session)[method](request);
     });
   }

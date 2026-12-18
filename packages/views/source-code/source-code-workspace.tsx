@@ -80,6 +80,8 @@ function SourceUnavailable({ info, error, onRetry }: {
     case "rate_limited": message = t(($) => $.sourceCode.rateLimited); break;
     case "permission_denied": message = t(($) => $.sourceCode.forbidden); break;
     case "daemon_offline": message = t(($) => $.sourceCode.offline); break;
+    case "network_error": message = t(($) => $.sourceCode.networkError); break;
+    case "session_unavailable": message = t(($) => $.sourceCode.sessionUnavailable); break;
     case "not_found": message = t(($) => $.sourceCode.notFound); break;
     default:
       if (error instanceof ApiError && error.status === 403) message = t(($) => $.sourceCode.forbidden);
@@ -139,7 +141,8 @@ function BoundSourceWorkspace({ projectId, projectName, sources, mode, scopeKey,
   const inspection = useQuery({
     ...sourceInspectionOptions({
       wsId, projectId, resourceId: source.value, kind: source.kind, rootName: source.label,
-      localDaemonId: local ? localDaemonId : null, resourceDaemonId: source.daemonId, deviceName,
+      localDaemonId: local ? localDaemonId : null, localDaemonRunning: local ? daemon.running : undefined,
+      resourceDaemonId: source.daemonId, deviceName,
     }),
     retry: false,
   });

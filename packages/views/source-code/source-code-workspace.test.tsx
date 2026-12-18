@@ -19,8 +19,9 @@ vi.mock("@multica/core/paths", async (importOriginal) => {
 vi.mock("@multica/core/runtimes", () => ({
   runtimeListOptions: () => ({ queryKey: ["runtimes"], queryFn: async () => [] }),
 }));
+const daemon = vi.hoisted(() => ({ daemonId: "device", running: true, deviceName: "Studio" }));
 vi.mock("../platform/use-local-daemon-status", () => ({
-  useLocalDaemonStatus: () => ({ daemonId: "device", running: true, deviceName: "Studio" }),
+  useLocalDaemonStatus: () => daemon,
 }));
 vi.mock("../navigation", () => ({ AppLink: "a" }));
 
@@ -50,17 +51,22 @@ const adapter = {
   diff: vi.fn<LocalSourceCodeAdapter["diff"]>(),
 };
 let client: QueryClient;
-function mount(props: Partial<SourceCodeWorkspaceProps> = {}) {
-  return renderWithI18n(
+function workspace(props: Partial<SourceCodeWorkspaceProps> = {}) {
+  return (
     <QueryClientProvider client={client}>
       <SourceCodeWorkspace projectName="Atlas" projectId="project" mode="page" scopeKey="page" sources={[resource]} {...props} />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+}
+
+function mount(props?: Partial<SourceCodeWorkspaceProps>) {
+  return renderWithI18n(workspace(props));
 }
 
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   vi.resetAllMocks();
+  daemon.running = true;
   registerLocalSourceCodeAdapter(adapter);
   adapter.inspect.mockResolvedValue(inspection);
   adapter.tree.mockResolvedValue({
@@ -85,10 +91,39 @@ describe("SourceCodeWorkspace", () => {
   });
 
   it("locks a directory on a different machine without reading the filesystem", async () => {
+    daemon.running = false;
     mount({ sources: [{ ...resource, resource_ref: { daemon_id: "other", local_path: "/other" } }] });
     expect(await screen.findByText("This directory is on another device")).toBeVisible();
     expect(screen.queryByText("Empty directory")).toBeNull();
     expect(adapter.inspect).not.toHaveBeenCalled();
+    expect(adapter.tree).not.toHaveBeenCalled();
+  });
+
+  it("waits for the local daemon and recovers a failed session when the same daemon restarts", async () => {
+    daemon.running = false;
+    adapter.inspect.mockResolvedValueOnce({ ...inspection, availability: "error", error_code: "session_unavailable" });
+    const view = mount();
+    expect(await screen.findByText(/Start the daemon/)).toBeVisible();
+    expect(adapter.inspect).not.toHaveBeenCalled();
+
+    daemon.running = true;
+    view.rerender(workspace());
+    expect(await screen.findByText(/Could not verify the local daemon session/)).toBeVisible();
+    expect(adapter.tree).not.toHaveBeenCalled();
+
+    daemon.running = false;
+    view.rerender(workspace());
+    expect(await screen.findByText(/Start the daemon/)).toBeVisible();
+    daemon.running = true;
+    view.rerender(workspace());
+    expect(await screen.findByRole("button", { name: "example.ts" })).toBeVisible();
+    expect(adapter.inspect).toHaveBeenCalledTimes(2);
+  });
+
+  it("explains a network failure while checking the local binding", async () => {
+    adapter.inspect.mockResolvedValueOnce({ ...inspection, availability: "error", error_code: "network_error" });
+    mount();
+    expect(await screen.findByText(/Could not connect to the server/)).toBeVisible();
     expect(adapter.tree).not.toHaveBeenCalled();
   });
 
