@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api, ApiError } from "@multica/core/api";
 import { registerLocalSourceCodeAdapter, useSourceCodeStore, type LocalSourceCodeAdapter } from "@multica/core/source-code";
 import type { ProjectResource, SourceFileContent, SourceInspection } from "@multica/core/types";
+import type { LocalDaemonStatus } from "../platform/use-local-daemon-status";
 import { renderWithI18n } from "../test/i18n";
 import { SourceCodeWorkspace, type SourceCodeWorkspaceProps } from "./source-code-workspace";
 
@@ -19,7 +20,7 @@ vi.mock("@multica/core/paths", async (importOriginal) => {
 vi.mock("@multica/core/runtimes", () => ({
   runtimeListOptions: () => ({ queryKey: ["runtimes"], queryFn: async () => [] }),
 }));
-const daemon = vi.hoisted(() => ({ daemonId: "device", running: true, deviceName: "Studio" }));
+const daemon = vi.hoisted((): LocalDaemonStatus => ({ daemonId: "device", running: true, deviceName: "Studio" }));
 vi.mock("../platform/use-local-daemon-status", () => ({
   useLocalDaemonStatus: () => daemon,
 }));
@@ -66,6 +67,7 @@ function mount(props?: Partial<SourceCodeWorkspaceProps>) {
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   vi.resetAllMocks();
+  daemon.daemonId = "device";
   daemon.running = true;
   registerLocalSourceCodeAdapter(adapter);
   adapter.inspect.mockResolvedValue(inspection);
@@ -99,13 +101,36 @@ describe("SourceCodeWorkspace", () => {
     expect(adapter.tree).not.toHaveBeenCalled();
   });
 
-  it("waits for the local daemon and recovers a failed session when the same daemon restarts", async () => {
+  it("keeps local directories locked on the web without a desktop bridge", async () => {
+    registerLocalSourceCodeAdapter(null);
+    daemon.daemonId = null;
+    daemon.running = false;
+    mount();
+    expect(await screen.findByText("This directory is on another device")).toBeVisible();
+  });
+
+  it("waits for a verified device identity before reading from a running daemon", async () => {
+    daemon.daemonId = null;
+    const view = mount();
+    expect(await screen.findByText(/Could not verify the local daemon session/)).toBeVisible();
+    expect(adapter.inspect).not.toHaveBeenCalled();
+    expect(adapter.tree).not.toHaveBeenCalled();
+
+    daemon.daemonId = "other";
+    view.rerender(workspace());
+    expect(await screen.findByText("This directory is on another device")).toBeVisible();
+    expect(adapter.inspect).not.toHaveBeenCalled();
+  });
+
+  it("waits for the local daemon when stopped status omits its ID and recovers after restart", async () => {
+    daemon.daemonId = null;
     daemon.running = false;
     adapter.inspect.mockResolvedValueOnce({ ...inspection, availability: "error", error_code: "session_unavailable" });
     const view = mount();
     expect(await screen.findByText(/Start the daemon/)).toBeVisible();
     expect(adapter.inspect).not.toHaveBeenCalled();
 
+    daemon.daemonId = "device";
     daemon.running = true;
     view.rerender(workspace());
     expect(await screen.findByText(/Could not verify the local daemon session/)).toBeVisible();

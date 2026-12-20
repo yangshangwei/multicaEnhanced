@@ -182,25 +182,26 @@ export function sourceInspectionOptions(params: {
     queryFn: async ({ signal }): Promise<SourceInspection> => {
       if (kind === "local_directory") {
         const adapter = getLocalSourceCodeAdapter();
-        const otherDevice = !adapter || !localDaemonId || (resourceDaemonId && resourceDaemonId !== localDaemonId);
-        if (otherDevice || !localDaemonRunning) {
-          return {
-            resource_id: resourceId,
-            kind: "local_directory",
-            availability: otherDevice ? "other_device" : "daemon_offline",
-            is_git_repo: false,
-            is_parent_directory: false,
-            root_name: rootName,
-            sub_repos: [],
-            device_name: deviceName ?? null,
-            daemon_id: resourceDaemonId ?? null,
-          };
+        if (adapter && localDaemonRunning && localDaemonId && localDaemonId === resourceDaemonId) {
+          return adapter.inspect({ workspaceId: wsId, projectId, resourceId });
         }
-        return adapter.inspect({
-          workspaceId: wsId,
-          projectId,
-          resourceId,
-        });
+        // Desktop omits the daemon ID when stopped. Only known IDs can establish a mismatch.
+        const otherDevice = !adapter || (localDaemonId && resourceDaemonId && resourceDaemonId !== localDaemonId);
+        const unavailable: SourceInspection = {
+          resource_id: resourceId,
+          kind: "local_directory",
+          availability: otherDevice ? "other_device" : "daemon_offline",
+          is_git_repo: false,
+          is_parent_directory: false,
+          root_name: rootName,
+          sub_repos: [],
+          device_name: deviceName ?? null,
+          daemon_id: resourceDaemonId ?? null,
+        };
+        if (!otherDevice && localDaemonRunning) {
+          return { ...unavailable, availability: "error", error_code: "session_unavailable" };
+        }
+        return unavailable;
       }
       return api.inspectProjectResourceCode(projectId, resourceId, {
         workspaceId: wsId,
