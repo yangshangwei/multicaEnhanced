@@ -25,12 +25,13 @@ type codeReviewReporter interface {
 // and freezes a final snapshot when the execution exits. All errors are logged
 // as warnings so snapshot issues never disrupt task execution or delivery.
 type codeReviewTracker struct {
-	taskID   string
-	envRoot  string
-	baseline *execenv.CodeReviewBaseline
-	reporter codeReviewReporter
-	logger   *slog.Logger
-	limits   execenv.CodeReviewDiffLimits
+	taskID          string
+	envRoot         string
+	worktreeGitRoot string
+	baseline        *execenv.CodeReviewBaseline
+	reporter        codeReviewReporter
+	logger          *slog.Logger
+	limits          execenv.CodeReviewDiffLimits
 
 	interval time.Duration
 	cancel   context.CancelFunc
@@ -46,22 +47,24 @@ func startCodeReviewTracker(
 	parentCtx context.Context,
 	reporter codeReviewReporter,
 	taskID string,
-	workDir string,
-	envRoot string,
-	executionMode string,
-	branchHint string,
-	baseCommitHint string,
+	env *execenv.Environment,
+	provider string,
 	logger *slog.Logger,
 ) *codeReviewTracker {
-	if reporter == nil || taskID == "" || workDir == "" || envRoot == "" {
+	if reporter == nil || taskID == "" || env.WorkDir == "" || env.RootDir == "" {
 		return nil
 	}
+	mode := protocol.CodeReviewExecutionModeInPlace
+	var branch, baseCommit string
+	if wt := env.LocalWorktree; wt != nil {
+		mode, branch, baseCommit = protocol.CodeReviewExecutionModeWorktree, wt.Branch, wt.BaseCommit
+	}
 	baseline, err := execenv.CaptureCodeReviewBaseline(
-		workDir,
-		envRoot,
-		executionMode,
-		branchHint,
-		baseCommitHint,
+		env.WorkDir,
+		env.RootDir,
+		mode,
+		branch,
+		baseCommit,
 		logger,
 	)
 	if err != nil {
@@ -71,16 +74,20 @@ func startCodeReviewTracker(
 		return nil
 	}
 
+	baseline.Provider = provider
 	watchCtx, cancel := context.WithCancel(parentCtx)
 	t := &codeReviewTracker{
 		taskID:   taskID,
-		envRoot:  envRoot,
+		envRoot:  env.RootDir,
 		baseline: baseline,
 		reporter: reporter,
 		logger:   logger,
 		limits:   execenv.DefaultCodeReviewDiffLimits(),
 		interval: codeReviewLivePollInterval,
 		cancel:   cancel,
+	}
+	if wt := env.LocalWorktree; wt != nil {
+		t.worktreeGitRoot = wt.GitRoot
 	}
 
 	// Publish initial metadata snapshot synchronously-or-best-effort so live UI
@@ -112,9 +119,14 @@ func (t *codeReviewTracker) pollLoop(ctx context.Context) {
 	}
 }
 
+func (t *codeReviewTracker) stopPolling() {
+	t.cancel()
+	t.wg.Wait()
+}
+
 // Finalize stops the live poller and uploads one terminal frozen snapshot.
 // Safe to call multiple times; subsequent calls are no-ops.
-func (t *codeReviewTracker) Finalize(finalTreeOID string) {
+func (t *codeReviewTracker) Finalize(outcome execenv.LocalWorktreeOutcome) {
 	if t == nil {
 		return
 	}
@@ -126,14 +138,24 @@ func (t *codeReviewTracker) Finalize(finalTreeOID string) {
 	t.finalized = true
 	t.mu.Unlock()
 
-	if t.cancel != nil {
-		t.cancel()
+	t.stopPolling()
+	var tree string
+	if t.worktreeGitRoot != "" && outcome.PreservedPath == "" && len(t.baseline.Repos) == 1 {
+		// A successful Finalize removed the checkout. Diff immutable trees
+		// through the shared object database, never the user's working files.
+		tree = outcome.ReviewTree
+		if outcome.Branch == "" {
+			// A discarded no-op or a clean verification checkout.
+			tree = t.baseline.BaseTreeOID
+		}
+		if tree == "" {
+			return
+		}
+		t.baseline.Repos[0].GitRoot = t.worktreeGitRoot
 	}
-	t.wg.Wait()
-
-	finalCtx, cancel := context.WithTimeout(context.Background(), codeReviewReportTimeout)
-	defer cancel()
-	t.publish(finalCtx, true, finalTreeOID)
+	// The upload timeout starts after the Git diff is ready. A large diff
+	// must not spend the request budget before it can be sent.
+	t.publish(context.Background(), true, tree)
 }
 
 func (t *codeReviewTracker) publish(ctx context.Context, isFinal bool, targetTreeOID string) {

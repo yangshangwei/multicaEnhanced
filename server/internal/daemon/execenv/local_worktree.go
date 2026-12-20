@@ -289,6 +289,9 @@ func (w *LocalWorktree) UnmarshalJSON(data []byte) error {
 type LocalWorktreeOutcome struct {
 	// Candidate is absent for failed finalization and for turns with no tree change.
 	Candidate *protocol.LocalWorktreeCandidate
+	// ReviewTree pins the retained branch's content, including task-scoped
+	// branches which do not produce a delivery candidate.
+	ReviewTree string
 	// Branch is the branch holding the task's work, or "" when the task made
 	// no changes at all (a read-only run) — in that case the branch is deleted
 	// so it never shows up in the user's `git branch` as an empty artifact.
@@ -811,6 +814,18 @@ func (w *LocalWorktree) Finalize(logger *slog.Logger) (finalOutcome LocalWorktre
 		outcome.Branch = ""
 	} else {
 		outcome.Candidate = candidate
+		if candidate != nil {
+			outcome.ReviewTree = candidate.Tree
+		} else {
+			// An ungated task can finish on a different branch. Pin the
+			// actual delivery before releasing the repository lock.
+			tree, err := runGitTrimmedTimeout(w.GitRoot, nil, "rev-parse", "--verify", "refs/heads/"+w.Branch+"^{tree}")
+			if err == nil {
+				outcome.ReviewTree = tree
+			} else if logger != nil {
+				logger.Warn("code_review: failed to resolve retained branch tree", "error", err)
+			}
+		}
 	}
 
 	if logger != nil {

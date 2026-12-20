@@ -83,12 +83,14 @@ type CodeReviewRepoBaseline struct {
 	GitBranch   string
 	HeadSHA     string
 	BaseTreeOID string
+	sidecars    []string
 }
 
 // CodeReviewBaseline pins the starting Git tree state of a single local_directory
 // task execution — supporting both a single Git repository and a parent directory
 // containing multiple independent Git repositories.
 type CodeReviewBaseline struct {
+	Provider          string
 	RelativeWorkDir   string
 	ExecutionMode     string
 	AttributionMode   string
@@ -122,15 +124,33 @@ func CaptureCodeReviewBaseline(
 
 	// Fast path: workDir itself is inside a Git repository.
 	if gitRoot, err := resolveGitRoot(cleanWorkDir); err == nil {
+		realWorkDir, err := filepath.EvalSymlinks(cleanWorkDir)
+		if err != nil {
+			return nil, err
+		}
 		relSubdir := ""
-		if rel, relErr := filepath.Rel(gitRoot, cleanWorkDir); relErr == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+		if rel, relErr := filepath.Rel(gitRoot, realWorkDir); relErr == nil && rel != "." && filepath.IsLocal(rel) {
 			relSubdir = filepath.ToSlash(rel)
 			relWorkDir = filepath.ToSlash(filepath.Join(filepath.Base(gitRoot), rel))
 		} else {
 			relWorkDir = filepath.Base(gitRoot)
 		}
 
-		repoBase, capErr := captureSingleRepoBaseline("", gitRoot, relSubdir, envRoot, branchHint, baseCommitHint, logger)
+		// Prepare already injected provider-specific skills. Pin only the
+		// files it created, since users can own siblings in the same folder.
+		manifest, err := readSidecarManifest(filepath.Join(envRoot, sidecarManifestFile))
+		if err != nil {
+			return nil, err
+		}
+		var sidecars []string
+		if manifest != nil {
+			for _, path := range manifest.Files {
+				if rel, err := filepath.Rel(cleanWorkDir, path); err == nil && filepath.IsLocal(rel) {
+					sidecars = append(sidecars, filepath.ToSlash(filepath.Join(relSubdir, rel)))
+				}
+			}
+		}
+		repoBase, capErr := captureSingleRepoBaseline("", gitRoot, relSubdir, envRoot, branchHint, baseCommitHint, sidecars, logger)
 		if capErr != nil {
 			return nil, capErr
 		}
@@ -158,7 +178,7 @@ func CaptureCodeReviewBaseline(
 
 	repos := make([]CodeReviewRepoBaseline, 0, len(discovered))
 	for _, cand := range discovered {
-		repoBase, capErr := captureSingleRepoBaseline(cand.repoPath, cand.gitRoot, "", envRoot, "", "", logger)
+		repoBase, capErr := captureSingleRepoBaseline(cand.repoPath, cand.gitRoot, "", envRoot, "", "", nil, logger)
 		if capErr != nil {
 			if logger != nil {
 				logger.Warn("code_review: child repo baseline skipped", "repo_path", cand.repoPath, "error", capErr)
@@ -257,6 +277,7 @@ func captureSingleRepoBaseline(
 	envRoot string,
 	branchHint string,
 	baseCommitHint string,
+	sidecars []string,
 	logger *slog.Logger,
 ) (CodeReviewRepoBaseline, error) {
 	branch := strings.TrimSpace(branchHint)
@@ -273,7 +294,7 @@ func captureSingleRepoBaseline(
 		}
 		baseTreeOID = treeOID
 	} else {
-		treeOID, treeErr := CaptureWorkingTreeOID(gitRoot, envRoot, headSHA, logger)
+		treeOID, treeErr := captureWorkingTreeOID(gitRoot, envRoot, headSHA, sidecars, "", logger)
 		if treeErr != nil {
 			return CodeReviewRepoBaseline{}, fmt.Errorf("capture baseline working tree (%s): %w", repoPath, treeErr)
 		}
@@ -287,6 +308,7 @@ func captureSingleRepoBaseline(
 		GitBranch:   branch,
 		HeadSHA:     headSHA,
 		BaseTreeOID: baseTreeOID,
+		sidecars:    sidecars,
 	}, nil
 }
 
@@ -322,12 +344,12 @@ func compositeCurrentTreeDigest(repos []protocol.TaskCodeReviewRepoSummary) stri
 	return hex.EncodeToString(h.Sum(nil))[:40]
 }
 
-// CaptureWorkingTreeOID writes a dangling Git tree object representing the
+// captureWorkingTreeOID writes a dangling Git tree object representing the
 // current working directory (tracked + staged + untracked, excluding Multica
 // sidecars) using a private GIT_INDEX_FILE inside envRoot. It never acquires
 // the repository's real index lock or modifies .git/index bytes/mtime, refs,
 // or working files.
-func CaptureWorkingTreeOID(gitRoot, envRoot, headSHA string, logger *slog.Logger) (string, error) {
+func captureWorkingTreeOID(gitRoot, envRoot, headSHA string, sidecars []string, config string, logger *slog.Logger) (string, error) {
 	if envRoot == "" {
 		return "", errors.New("execenv: code review snapshot requires an env root")
 	}
@@ -374,11 +396,56 @@ func CaptureWorkingTreeOID(gitRoot, envRoot, headSHA string, logger *slog.Logger
 		}
 	}
 
+	// A provider may have staged its injected skills with git add -A. Strip
+	// their exact paths even when they were already in the seed index.
+	if len(sidecars) > 0 {
+		paths := strings.Join(sidecars, "\x00") + "\x00"
+		if _, err := runGitInputTimeout(gitRoot, env, paths, "update-index", "--force-remove", "-z", "--stdin"); err != nil {
+			return "", fmt.Errorf("remove review sidecars from private index: %w", err)
+		}
+	}
+	if config != "" {
+		if err := stripReviewBrief(gitRoot, env, config); err != nil {
+			return "", fmt.Errorf("strip review runtime brief: %w", err)
+		}
+	}
+
 	treeOID, err := runGitTrimmedTimeout(gitRoot, env, "write-tree")
 	if err != nil {
 		return "", fmt.Errorf("git write-tree: %w", err)
 	}
 	return treeOID, nil
+}
+
+// Read the private index so ignored files stay ignored and symlinks are
+// never followed. Preserve staged file mode and user edits outside the block.
+func stripReviewBrief(root string, env []string, path string) error {
+	entry, err := runGitTrimmedTimeout(root, env, "--literal-pathspecs", "ls-files", "--stage", "--", path)
+	if err != nil || entry == "" {
+		return err
+	}
+	fields := strings.Fields(entry)
+	if len(fields) < 2 || (fields[0] != "100644" && fields[0] != "100755") {
+		return nil
+	}
+	content, err := runGitTimeout(root, env, "cat-file", "blob", fields[1])
+	if err != nil {
+		return err
+	}
+	remainder, remove, found := withoutRuntimeBrief(content)
+	if !found {
+		return nil
+	}
+	if remove {
+		_, err = runGitTimeout(root, env, "update-index", "--force-remove", "--", path)
+		return err
+	}
+	blob, err := runGitInputTimeout(root, env, remainder, "hash-object", "-w", "--stdin")
+	if err != nil {
+		return err
+	}
+	_, err = runGitTimeout(root, env, "update-index", "--cacheinfo", fields[0], strings.TrimSpace(string(blob)), path)
+	return err
 }
 
 // ComputeCodeReviewReport diffs each repository's BaseTreeOID against its
@@ -454,7 +521,11 @@ func ComputeCodeReviewReport(
 			if b := readGitBranchLabel(repoBase.GitRoot); b != "" {
 				currentBranch = b
 			}
-			oid, err := CaptureWorkingTreeOID(repoBase.GitRoot, envRoot, currentHead, logger)
+			var config string
+			if repoBase.RepoPath == "" && !isFinal {
+				config = filepath.ToSlash(runtimeConfigPath(repoBase.RelSubdir, baseline.Provider))
+			}
+			oid, err := captureWorkingTreeOID(repoBase.GitRoot, envRoot, currentHead, repoBase.sidecars, config, logger)
 			if err != nil {
 				if isSingleRepo {
 					return nil, fmt.Errorf("capture current working tree: %w", err)
@@ -713,9 +784,14 @@ func runGitTrimmedTimeout(dir string, extraEnv []string, args ...string) (string
 }
 
 func runGitBytesTimeout(dir string, extraEnv []string, args ...string) ([]byte, error) {
+	return runGitInputTimeout(dir, extraEnv, "", args...)
+}
+
+func runGitInputTimeout(dir string, extraEnv []string, input string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), codeReviewGitTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd.Stdin = strings.NewReader(input)
 	if len(extraEnv) > 0 {
 		cmd.Env = append(os.Environ(), extraEnv...)
 	}

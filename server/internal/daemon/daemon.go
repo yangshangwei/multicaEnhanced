@@ -7507,34 +7507,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// (both in_place and worktree modes; github_repo is out of Phase 1 scope).
 	var reviewTracker *codeReviewTracker
 	if localAssignment != nil && env.RootDir != "" {
-		if env.LocalWorktree != nil {
-			reviewTracker = startCodeReviewTracker(
-				ctx,
-				d.client,
-				task.ID,
-				env.LocalWorktree.WorkDir,
-				env.RootDir,
-				protocol.CodeReviewExecutionModeWorktree,
-				env.LocalWorktree.Branch,
-				env.LocalWorktree.BaseCommit,
-				taskLog,
-			)
-		} else {
-			reviewTracker = startCodeReviewTracker(
-				ctx,
-				d.client,
-				task.ID,
-				env.WorkDir,
-				env.RootDir,
-				protocol.CodeReviewExecutionModeInPlace,
-				"",
-				"",
-				taskLog,
-			)
-		}
-		if reviewTracker != nil {
-			defer reviewTracker.Finalize("")
-		}
+		reviewTracker = startCodeReviewTracker(ctx, d.client, task.ID, env, provider, taskLog)
 	}
 
 	// Finalize the worktree on EVERY exit path, success or failure: commit
@@ -7557,11 +7530,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			}
 			outcome, finalizeErr := env.LocalWorktree.Finalize(taskLog)
 			if reviewTracker != nil {
-				finalTree := ""
-				if outcome.Candidate != nil {
-					finalTree = outcome.Candidate.Tree
-				}
-				reviewTracker.Finalize(finalTree)
+				reviewTracker.Finalize(outcome)
 			}
 			if outcome.Branch != "" {
 				taskResult.BranchName = outcome.Branch
@@ -7605,6 +7574,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				returnErr = errors.Join(returnErr, wrapped)
 			}
 		}()
+	} else if reviewTracker != nil {
+		defer reviewTracker.Finalize(execenv.LocalWorktreeOutcome{})
 	}
 	// Workdir is preserved for reuse by future tasks on the same (agent,
 	// issue) pair in cloud mode; the work_dir path is stored in DB on task
@@ -7629,7 +7600,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// both narrower and exact; it also leaves a genuine agent edit to a tracked
 	// CLAUDE.md intact, since CleanupRuntimeConfig only excises our marker block.
 	//
-	// Ordering: registered immediately after the Finalize defer above, so LIFO
+	// Ordering: registered after the review and Finalize defers above, so LIFO
 	// runs cleanup first and Finalize commits an already-clean worktree. It must
 	// also precede every early return between here and provider launch
 	// (temp-dir setup, StartTask): those paths still run Finalize, and without
@@ -7671,6 +7642,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 					"could not remove the runtime's own files from the worktree before committing: %w", cleanupErr))
 			}
 		}()
+	}
+	if reviewTracker != nil {
+		// Join the live watcher before cleanup or worktree removal can
+		// invalidate a snapshot in progress.
+		defer reviewTracker.stopPolling()
 	}
 	taskTempDir, taskTempLock, err := ensureTaskTempDir(env.RootDir, task.WorkspaceID, task.ID)
 	if err != nil {

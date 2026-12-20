@@ -358,10 +358,27 @@ func CleanupRuntimeConfig(workDir, provider string) error {
 	if err != nil {
 		return fmt.Errorf("read runtime config %s: %w", path, err)
 	}
-	existingStr := string(existing)
+	remainder, remove, found := withoutRuntimeBrief(string(existing))
+	if !found {
+		return nil
+	}
+	if remove {
+		// Inject created the file (no managed separator → block was the
+		// only content). Restore the missing-file state.
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("remove runtime config %s: %w", path, err)
+		}
+		return nil
+	}
+	// Preserve even an empty file if it existed before injection.
+	return os.WriteFile(path, []byte(remainder), 0o644)
+}
+
+// Live review must see exactly the bytes that cleanup will leave in place.
+func withoutRuntimeBrief(existingStr string) (remainder string, remove, found bool) {
 	start, end, ok := locateMarkerBlock(existingStr)
 	if !ok {
-		return nil
+		return existingStr, false, false
 	}
 	pre := existingStr[:start]
 	post := existingStr[end:]
@@ -375,22 +392,8 @@ func CleanupRuntimeConfig(workDir, provider string) error {
 	if hadManagedSeparator {
 		pre = pre[:len(pre)-len(runtimeManagedSeparator)]
 	}
-	remainder := pre + post
-
-	if !hadManagedSeparator && remainder == "" {
-		// Inject created the file (no managed separator → block was the
-		// only content). Restore the missing-file state.
-		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("remove runtime config %s: %w", path, err)
-		}
-		return nil
-	}
-	// File pre-existed (possibly empty, possibly whitespace-only,
-	// possibly with user content) — write the remainder back exactly,
-	// without any normalisation. An empty `remainder` here means the
-	// user's original file was empty; we still write it (zero-byte file)
-	// so the file's existence is preserved.
-	return os.WriteFile(path, []byte(remainder), 0o644)
+	remainder = pre + post
+	return remainder, !hadManagedSeparator && remainder == "", true
 }
 
 // buildMetaSkillContent generates the meta skill markdown that teaches the

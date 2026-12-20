@@ -277,19 +277,26 @@ func CleanupSidecars(envRoot string) error {
 		return nil
 	}
 	manifestPath := filepath.Join(envRoot, sidecarManifestFile)
+	m, err := readSidecarManifest(manifestPath)
+	if err != nil || m == nil {
+		return err
+	}
+	return rollBackManifest(*m, manifestPath)
+}
+
+func readSidecarManifest(manifestPath string) (*sidecarManifest, error) {
 	data, err := os.ReadFile(manifestPath)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return fmt.Errorf("read sidecar manifest %s: %w", manifestPath, err)
+		return nil, fmt.Errorf("read sidecar manifest %s: %w", manifestPath, err)
 	}
 	var m sidecarManifest
 	if err := json.Unmarshal(data, &m); err != nil {
-		return fmt.Errorf("parse sidecar manifest %s: %w", manifestPath, err)
+		return nil, fmt.Errorf("parse sidecar manifest %s: %w", manifestPath, err)
 	}
-
-	return rollBackManifest(m, manifestPath)
+	return &m, nil
 }
 
 // rollBackManifest removes everything m records, then removes manifestPath

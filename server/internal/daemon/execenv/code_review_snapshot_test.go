@@ -121,6 +121,61 @@ func TestCodeReviewSnapshot_ExcludesPreExistingDirtyStateAndPreservesIndex(t *te
 	}
 }
 
+func TestCodeReviewSnapshot_PreservesUserSkillAndRuntimeConfigEdits(t *testing.T) {
+	repo, envRoot := initTestGitRepo(t), t.TempDir()
+	workDir := filepath.Join(repo, "project")
+	skill := filepath.Join(workDir, ".claude", "skills", "review", "SKILL.md")
+	config := filepath.Join(workDir, "CLAUDE.md")
+	writeFile(t, skill, "my skill\n")
+	writeFile(t, config, "my instructions")
+	ctx := TaskContextForEnv{AgentSkills: []SkillContextForEnv{{Name: "Review", Content: "injected"}}}
+	manifest := &sidecarManifest{}
+	if err := writeContextFiles(workDir, "claude", ctx, manifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeSidecarManifest(envRoot, manifest); err != nil {
+		t.Fatal(err)
+	}
+	baseline, err := CaptureCodeReviewBaseline(workDir, envRoot, protocol.CodeReviewExecutionModeInPlace, "", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline.Provider = "claude"
+	if _, err := InjectRuntimeConfig(workDir, "claude", ctx); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, skill, "my new skill\n")
+	writeFile(t, config, "new "+readFile(t, config))
+	// An agent can stage both the user's files and the runtime's files.
+	gitRun(t, repo, "add", "-A")
+	indexBefore := readFile(t, filepath.Join(repo, ".git", "index"))
+	live, err := ComputeCodeReviewReport(baseline, envRoot, 1, false, "", DefaultCodeReviewDiffLimits(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(live.Files) != 2 || live.Files[0].Path != "project/.claude/skills/review/SKILL.md" ||
+		!strings.Contains(live.Files[0].Patch, "+my new skill") || live.Files[1].Path != "project/CLAUDE.md" ||
+		!strings.Contains(live.Files[1].Patch, "+new my instructions") || strings.Contains(live.Files[1].Patch, runtimeMarkerBegin) {
+		t.Fatalf("unexpected live changes: %+v", live.Files)
+	}
+	if !strings.Contains(readFile(t, config), runtimeMarkerBegin) {
+		t.Fatal("live capture removed the provider's runtime brief")
+	}
+	if err := CleanupRuntimeConfig(workDir, "claude"); err != nil {
+		t.Fatal(err)
+	}
+	if err := CleanupSidecars(envRoot); err != nil {
+		t.Fatal(err)
+	}
+	final, err := ComputeCodeReviewReport(baseline, envRoot, 2, true, "", DefaultCodeReviewDiffLimits(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if final.CurrentTreeOID != live.CurrentTreeOID || readFile(t, filepath.Join(repo, ".git", "index")) != indexBefore {
+		t.Fatalf("cleanup changed the reviewed tree or real Git index: %+v", final.Files)
+	}
+}
+
 // TestCodeReviewSnapshot_SequentialExecutionsAreIsolated verifies AC3: two
 // consecutive runs on the same directory produce separate incremental diffs.
 func TestCodeReviewSnapshot_SequentialExecutionsAreIsolated(t *testing.T) {
