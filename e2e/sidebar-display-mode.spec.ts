@@ -198,11 +198,10 @@ test("Web account menu keeps both modes, editor focus and compact controls", asy
     await page.setViewportSize({ width: 1440, height: 960 });
     await page.goto(`/${fixture.first.slug}/issues/${fixture.issue.id}`);
     await expect(nav(page)).toBeVisible();
-    await expectMode(page, "Full");
     await expect(nav(page).getByRole("button", { name: "Navigation mode", exact: true })).toHaveCount(0);
     await expect(nav(page).getByRole("button", { name: "Customize navigation", exact: true })).toHaveCount(0);
-    await mode(page, "Simple");
     await openAccountPreferences(page);
+    await expect(page.getByRole("menuitemradio", { name: "Simple", exact: true })).toHaveAttribute("aria-checked", "true");
     await expect(page.getByRole("menuitem", { name: "Edit simple navigation", exact: true })).toBeVisible();
     await capture(page, undefined, info, "account-menu-en-light");
     await page.getByRole("menuitemradio", { name: "Full", exact: true }).click();
@@ -299,7 +298,7 @@ for (const platform of ["Web", "Desktop"] as const) {
       } else { await resize(page, native, 1440, 960); await page.goto(path); }
       await expect(page.getByText(fixture.issue.title, { exact: true }).last()).toBeVisible();
       await expect(nav(page).getByRole("group", { name: "Navigation mode" })).toHaveCount(0);
-      await expectMode(page, "Full");
+      await expectMode(page, "Simple");
       const legacyGroups = (await preferences(page)).state.groups;
 
       // Keep a real Tiptap node and unsent text alive through both content modes.
@@ -381,7 +380,7 @@ for (const platform of ["Web", "Desktop"] as const) {
       expect(Object.keys(stored.state.navigationByOwner)).toHaveLength(1);
       const owner = Object.keys(stored.state.navigationByOwner)[0]!;
       expect(JSON.parse(owner)).toEqual([platform === "Desktop" ? apiUrl : (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/+$/, ""), fixture.viewer.id]);
-      expect(stored.state.navigationByOwner[owner]).toEqual({ mode: "simple", pinnedEntryIds: ["chat", "myIssues", "projects", "agents", "collaboration"] });
+      expect(stored.state.navigationByOwner[owner]).toEqual({ mode: "simple", simpleModeHintSeen: true, pinnedEntryIds: ["chat", "myIssues", "projects", "agents", "collaboration"] });
       await page.reload();
       await expect(moreButton(page)).toBeVisible();
       expect((await preferences(page)).state.navigationByOwner[owner]).toEqual(stored.state.navigationByOwner[owner]);
@@ -421,7 +420,7 @@ for (const platform of ["Web", "Desktop"] as const) {
       await moreDialog(page).getByRole("button", { name: "Start collaboration", exact: true }).click();
       const creation = page.getByRole("dialog", { name: "New collaboration issue", exact: true });
       await expect(creation).toBeVisible();
-      await expect(creation.getByRole("combobox", { name: "Source workspace", exact: true })).toHaveValue(fixture.second.id);
+      await expect(creation.getByRole("button", { name: "Source workspace", exact: true })).toHaveAttribute("data-source-workspace-id", fixture.second.id);
       await creation.getByRole("textbox", { name: "Title", exact: true }).fill(draft);
       await resize(page, native, 1440, 960);
       await expect(creation.getByRole("textbox", { name: "Title", exact: true })).toHaveValue(draft);

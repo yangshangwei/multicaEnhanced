@@ -372,7 +372,7 @@ for (const platform of ["Web", "Desktop"] as const) {
       await expect(panel(page).getByRole("tab", { name: "Appearance", exact: true })).toHaveCount(native ? 1 : 0);
       if (native) {
         await panel(page).getByRole("tab", { name: "Appearance", exact: true }).click();
-        await expect(panel(page).getByRole("radio")).toHaveCount(5);
+        await expect(panel(page).getByRole("radio")).toHaveCount(11);
       }
       await closePanel(page); expect(page.url()).toBe(originalUrl);
       await expect(accountButton(page)).toBeFocused();

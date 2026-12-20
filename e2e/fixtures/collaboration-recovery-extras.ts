@@ -5,7 +5,8 @@ import {
   CollaborationAttachmentSchema, CollaborationAttachmentsSchema, CollaborationCommentInputSchema,
   CollaborationCommentReceiptSchema, CollaborationCommentsSchema,
   CollaborationDraftAttachmentsSchema, CollaborationIssueSchema,
-  CollaborationMentionTargetsSchema, CollaborationNotificationReceiptSchema, CollaborationNotificationsSchema, CollaborationParticipantsSchema,
+  CollaborationMentionTargetsSchema, CollaborationNotificationBatchReceiptSchema, CollaborationNotificationReceiptSchema,
+  CollaborationNotificationsSchema, CollaborationParticipantsSchema,
   parseCollaborationAttachmentCapability, readCollaborationDeliveryRecords,
   type CollaborationAttachment, type CollaborationCommentInput, type CollaborationCommentReceipt,
   type CollaborationIssue, type CollaborationNotification, type CollaborationUploadDraft,
@@ -245,17 +246,19 @@ export async function exerciseRecoveryNotifications(browser: Browser, platform: 
       const destination = new URL(href, fixture.surface.apiUrl);
       expect(destination.pathname + destination.search + destination.hash).toBe(notificationPath("all", notification.id, fixture.issueId, `#comment-${original.receipt.comment_id}`));
       expect(notification.read_at).toBeNull();
-      const readResponse = await clickResponse(human, `/api/me/collaboration-notifications/${notification.id}/read`, "POST",
+      const readResponse = await clickResponse(human, `/api/me/collaboration-notifications/issues/${fixture.issueId}/read`, "POST",
         () => row.getByRole("button", { name: "Mark read", exact: true }).click());
       expect(readResponse.status()).toBe(200);
-      const readReceipt = CollaborationNotificationReceiptSchema.parse(await readResponse.json());
+      const batch = CollaborationNotificationBatchReceiptSchema.parse(await readResponse.json());
+      const unread = after.notifications[human.actor.id]!.filter((item) => item.read_at === null && item.archived_at === null);
+      expect(batch.updated_count).toBe(unread.length);
+      const updated = await notificationPages(fixture, [human.actor]);
+      const readReceipt = CollaborationNotificationReceiptSchema.parse(updated[human.actor.id]!.find((item) => item.id === notification.id));
       expect(readReceipt).toMatchObject({ id: notification.id, archived_at: notification.archived_at });
       expect(readReceipt.read_at).not.toBeNull();
       evidence.checkpoint("original_notification_explicit_UI_read_acknowledged", { notification_id: notification.id,
         original_event_id: original.receipt.event_id, original_comment_id: original.receipt.comment_id,
-        method: "POST", status: readResponse.status(), receipt: readReceipt, automatic_read_on_navigation_claim: false });
-      await expect.poll(async () => (await notificationPages(fixture, actors))[fixture.actors.handler.id]!
-        .find((item) => item.id === notification.id)?.read_at).toBe(readReceipt.read_at);
+        method: "POST", status: readResponse.status(), receipt: batch, notification: readReceipt, automatic_read_on_navigation_claim: false });
       await expect(row.getByRole("button", { name: "Mark read", exact: true })).toHaveCount(0);
       await expect(row).toHaveCount(1); await link.click();
       await expect(row).toHaveAttribute("data-selected", "true");

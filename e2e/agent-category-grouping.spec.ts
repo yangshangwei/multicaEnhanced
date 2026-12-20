@@ -98,8 +98,8 @@ test("saved categories drive the default directory, counts and filters after leg
 
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto(`/${slug}/agents/${openCode.id}?view=general`);
-    await page.getByRole("button", { name: "展开分类列表", exact: true }).click();
-    await page.getByRole("option", { name: "使用默认分类", exact: true }).click();
+    await categoryInput.clear();
+    await categoryInput.blur();
     await expect.poll(async () => (await api.requestJSON<SavedAgent>(`/api/agents/${openCode.id}`)).category).toBe("");
     await page.goto(`/${slug}/agents`);
     await expect.poll(() => groupLabel(row)).toBe("通用智能体");

@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import { switchToFullMode } from "./fixtures/sidebar-navigation";
 import { TestApiClient } from "./fixtures";
 import { verifyDeploymentMcpCatalog } from "./fixtures/mcp-deployment";
 
@@ -166,6 +167,7 @@ test("native desktop MCP preserves collection, settings and agent discovery flow
       localStorage.setItem("theme", "dark");
     }, api.getToken());
     await page.reload();
+    await switchToFullMode(page);
     const resources = page.getByRole("navigation", { name: "Application navigation", exact: true })
       .getByRole("button", { name: "Resources & connections", exact: true });
     if (await resources.getAttribute("aria-expanded") !== "true") await resources.click();

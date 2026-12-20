@@ -7,6 +7,7 @@ import { CollaborationIssueSchema, CollaborationOperationSchema, CollaborationSt
   type CollaborationIssue, type CollaborationStatusAction } from "../../packages/core/collaboration";
 import { PasswordUsernameTakenError, TestApiClient } from "../fixtures";
 import { openNewCollaborationIssue } from "./sidebar-navigation";
+import { selectCollaborationSource } from "./collaboration-editing";
 import { selectCollaborationRecipient } from "./collaboration-offline-handoff";
 import { refreshDirectedIssue } from "./collaboration-handoff-chain";
 import { revealCollaborationDisclosure } from "./collaboration-disclosures";
@@ -185,7 +186,7 @@ export async function createFourRoleIssue(page: Page, key: string, title: string
   await page.goto(`${manifest.web_url}/account`);
   await openNewCollaborationIssue(page);
   const form = page.getByRole("dialog", { name: "New collaboration issue", exact: true });
-  await form.getByRole("combobox", { name: "Source workspace", exact: true }).selectOption(manifest.workspace.id);
+  await selectCollaborationSource(form, manifest.workspace);
   await form.getByLabel("Title", { exact: true }).fill(title);
   await form.getByLabel("Description", { exact: true }).fill("【合成验收样例】订单CSV导出：包含订单号、金额和日期；保持顺序与合计正确。四岗位按交接、测试、返工、交付和产品验收推进。所有附件仅为模拟业务材料。");
   await selectCollaborationRecipient(page, form, recipient);

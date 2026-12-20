@@ -278,8 +278,9 @@ test("real API actors keep favorites and accepted recents local to their workspa
     if (!other?.id || !other.slug) throw new Error("Actor picker fixture did not create its second workspace");
     await openCreate(page, other.slug);
     await openPicker(page);
-    await expect(page.getByText("Favorites", { exact: true })).toHaveCount(0);
-    await expect(page.getByText("Recently used", { exact: true })).toHaveCount(0);
+    const picker = page.locator('[data-slot="popover-content"]');
+    await expect(picker.getByText("Favorites", { exact: true })).toHaveCount(0);
+    await expect(picker.getByText("Recently used", { exact: true })).toHaveCount(0);
     await expect(items(page)).toHaveCount(0);
     await openCreate(page, workspace.slug);
     await openPicker(page);

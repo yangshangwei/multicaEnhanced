@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { _electron as electron, test, expect, type ElectronApplication, type Page } from "@playwright/test";
 import { p1DB, p1Authenticate } from "./fixtures/project-p1";
-import { openHelpMenu, openSidebarNavigation } from "./fixtures/sidebar-navigation";
+import { openHelpMenu, openSidebarNavigation, switchToFullMode } from "./fixtures/sidebar-navigation";
 
 type AppearanceWindow = Window & typeof globalThis & { desktopAPI: { appearance: AppearanceAPI; openIssueWindow(request: IssueWindowRequest): Promise<void> }; __appearanceFirstFrame?: { skin?: string; dark: boolean; background: string } };
 
@@ -91,6 +91,7 @@ test("desktop skin matrix, independent modes, persisted native windows and real 
       await expect(page!.locator("html")).toHaveAttribute("data-desktop-skin", skin);
       await expect(page!.locator("html")).toHaveClass(new RegExp(colorMode));
     };
+    await switchToFullMode(page);
     const taskLink = page.getByRole("link", { name: "任务", exact: true }).and(page.locator('[data-sidebar="menu-button"]'));
     await taskLink.click();
     await expect(page.getByText(issue.title, { exact: true }).first()).toBeVisible();

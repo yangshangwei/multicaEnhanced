@@ -488,8 +488,8 @@ test("Smaller gaps: title/date edits leave attributed records, the exact recipie
     await creatorSide.page.getByRole("menuitem", { name: "Add participant", exact: true }).click();
     const invite = creatorSide.page.locator("form").filter({ has: creatorSide.page.getByRole("heading", { name: "Add participant", exact: true }) });
     await invite.getByRole("button", { name: "Recipient", exact: true }).click();
-    const list = creatorSide.page.getByRole("listbox", { name: "Recipient", exact: true });
-    const popup = creatorSide.page.locator('[data-slot="popover-content"]').filter({ has: list });
+    const contacts = creatorSide.page.getByRole("button", { name: "Contacts", exact: true });
+    const popup = creatorSide.page.locator('[data-slot="popover-content"]').filter({ has: contacts });
     await popup.getByRole("textbox", { name: "Filter options", exact: true }).fill(fixture.key);
     const lookupLabel = "Find by full username, email, or account ID";
     await popup.getByRole("button", { name: lookupLabel, exact: true }).click();

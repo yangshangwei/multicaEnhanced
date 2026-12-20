@@ -10,7 +10,7 @@ import {
   notificationGroup, notificationList, notificationPage, notificationPath, notificationRow, notificationViews,
   openCollaborationNotifications, openNotificationTarget, seedCollaborationNotifications,
 } from "./fixtures/collaboration-notifications";
-import { openSidebarNavigation } from "./fixtures/sidebar-navigation";
+import { openSidebarNavigation, switchToFullMode } from "./fixtures/sidebar-navigation";
 
 test.use({ actionTimeout: 15_000 });
 
@@ -141,6 +141,7 @@ for (const platform of ["Web", "Desktop"] as const) {
       await expect(page.getByRole("button", { name: fixture.ordinary.title, exact: true })).toBeVisible();
       const unreadBefore = fixture.rows.filter((row) => row.read_at === null && row.archived_at === null).length;
       await test.step("The single Inbox exposes collaboration Unread with authoritative feedback", async () => {
+        await switchToFullMode(page);
         const sidebar = await openSidebarNavigation(page);
         const directory = sidebar.locator('[data-sidebar-scope="collaboration"]');
         await expect(directory.getByRole("button", { name: "Expand collaboration navigation", exact: true })).toHaveAttribute("aria-expanded", "false");

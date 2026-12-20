@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
+import { switchToFullMode } from "./fixtures/sidebar-navigation";
 import { authenticate, test, type Issue } from "./fixtures/core-journeys";
 import { issueDetailButton } from "./fixtures/issue-detail";
 
@@ -21,6 +22,7 @@ test("canonical issue URLs preserve a status picker opened before normalization 
   await authenticate(page, owner);
   try {
     await page.goto(`/${owner.workspace.slug}/issues`, { waitUntil: "domcontentloaded" });
+    await switchToFullMode(page);
     await expect(page.getByRole("button", { name: "Board", exact: true })).toBeVisible();
     await page.goto(`/${owner.workspace.slug}/issues/${issue.id}${queryAndHash}`, { waitUntil: "domcontentloaded" });
     const status = issueDetailButton(page, "Todo");

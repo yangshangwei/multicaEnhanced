@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { _electron as electron, request as playwrightRequest, test, expect, type Page, type ElectronApplication, type Cookie } from "@playwright/test";
 import { TestApiClient } from "./fixtures";
-import { openSidebarNavigation } from "./fixtures/sidebar-navigation";
+import { openSidebarNavigation, switchToFullMode } from "./fixtures/sidebar-navigation";
 
 const report = resolve(process.env.E2E_RESOURCE_PUBLISHING_OUTPUT_DIR ?? ".omx/reports/admin-resource-publishing/qa");
 const apiURL = process.env.NEXT_PUBLIC_API_URL!;
@@ -147,6 +147,7 @@ async function nativeConsumer(api: TestApiClient, workspace: { id: string; slug:
     await page.context().addInitScript(token => { localStorage.setItem("multica_token", token!); localStorage.setItem("multica:chat:isOpen", "false"); localStorage.setItem("theme", "dark"); }, api.getToken());
     await page.reload();
     const navigation = await openSidebarNavigation(page);
+    await switchToFullMode(page);
     const resources = navigation.getByRole("button", { name: "Resources & connections", exact: true });
     if (await resources.getAttribute("aria-expanded") !== "true") await resources.click();
     await navigation.getByRole("link", { name: "Skills", exact: true }).click();

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { test, expect } from "@playwright/test";
+import { switchToFullMode } from "./fixtures/sidebar-navigation";
 import { TestApiClient } from "./fixtures";
 import enSkills from "../packages/views/locales/en/skills.json" with { type: "json" };
 
@@ -23,6 +24,7 @@ test("capability market restores type and draft through history while resource m
     }, api.getToken());
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/${slug}/skills`);
+    await switchToFullMode(page);
     await expect(page.getByRole("heading", { name: enSkills.welcome.title, exact: true })).toBeVisible();
     for (const [label, path] of [["Skills", "skills"], ["MCP", "mcp"], ["Runtimes", "runtimes"], ["Capability market", "marketplace"]]) {
       await expect(page.getByRole("link", { name: label, exact: true })).toHaveAttribute("href", `/${slug}/${path}`);
@@ -163,6 +165,7 @@ test("capability market isolates workspace resources, preferences and transient 
     }, { token: api.getToken(), slug: first.slug });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/${first.slug}/skills`);
+    await switchToFullMode(page);
     await expect(page.getByText(firstName, { exact: true })).toBeVisible();
     await expect(page.getByText(secondName, { exact: true })).toHaveCount(0);
     await expect(page.getByRole("textbox", { name: "Search templates", exact: true })).toHaveCount(0);

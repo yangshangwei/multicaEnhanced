@@ -5,6 +5,8 @@ interface SidebarOptions {
 }
 
 const navigationName = /^(Application navigation|应用导航)$/;
+const moreName = /^(More|更多功能)$/;
+const startCollaborationName = /^(Start collaboration|发起协作)$/;
 
 export function sidebarNewButton(page: Page) {
   return page.getByRole("navigation", { name: navigationName }).getByRole("button", { name: /^(New Issue|新建任务)$/ });
@@ -46,9 +48,31 @@ export async function openNewIssue(page: Page, options: SidebarOptions = {}) {
   await sidebarNewButton(page).click(options);
 }
 
+export async function switchToFullMode(page: Page) {
+  const navigation = await openSidebarNavigation(page);
+  const more = navigation.getByRole("button", { name: moreName });
+  const groups = navigation.getByRole("button", {
+    name: /^(Resources & connections|资源与连接|Expand collaboration navigation|展开协作空间导航|Collapse collaboration navigation|收起协作空间导航)$/,
+  }).first();
+  await expect(more.or(groups)).toBeVisible({ timeout: 15_000 });
+  if (await groups.isVisible()) return;
+  await more.click();
+  const panel = page.getByRole("dialog", { name: moreName });
+  await panel.getByRole("button", { name: /^(Switch to full mode|切换到完整模式)$/ }).click();
+  await expect(groups).toBeVisible();
+  await expect(more).toBeHidden();
+}
+
 export async function openNewCollaborationIssue(page: Page, options: SidebarOptions = {}) {
   const navigation = await openSidebarNavigation(page, options);
-  await navigation.getByRole("button", { name: /^(Start collaboration|发起协作)$/ }).click(options);
+  const start = navigation.getByRole("button", { name: startCollaborationName });
+  const collaborationName = /^(Collaboration|协作)$/;
+  const collaboration = navigation.getByRole("button", { name: collaborationName });
+  await expect(start.or(collaboration)).toBeVisible({ timeout: options.timeout ?? 15_000 });
+  if (await start.isVisible()) return start.click(options);
+  await collaboration.click(options);
+  await page.getByRole("dialog", { name: collaborationName })
+    .getByRole("button", { name: startCollaborationName }).click(options);
 }
 
 export async function openAccountMenu(page: Page, options: SidebarOptions & { keyboard?: boolean; preserveCollapsed?: boolean } = {}) {

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { TestApiClient } from "./fixtures";
-import { openSidebarNavigation } from "./fixtures/sidebar-navigation";
+import { openSidebarNavigation, switchToFullMode } from "./fixtures/sidebar-navigation";
 
 async function openSidebarGroup(page: Page, name: string) {
   const navigation = await openSidebarNavigation(page);
@@ -59,6 +59,7 @@ test("native desktop keeps market and direct role creation entrances with source
         localStorage.setItem("theme", "light");
       }, api.getToken());
       await page.reload({ waitUntil: "domcontentloaded" });
+      await switchToFullMode(page);
       await openSidebarGroup(page, "Resources & connections");
       const marketLink = page.getByRole("link", { name: "Capability market", exact: true });
       await expect(marketLink).toBeVisible({ timeout: 45_000 });

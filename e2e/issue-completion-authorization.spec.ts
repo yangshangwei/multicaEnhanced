@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { _electron as electron, expect, test, type Page, type TestInfo } from "@playwright/test";
+import { switchToFullMode } from "./fixtures/sidebar-navigation";
 
 interface FixtureIssue {
   surface: "web" | "desktop";
@@ -296,6 +297,7 @@ test("Electron renderer enforces the explicit evidence authorization in a narrow
     const page = await desktop.firstWindow();
     await page.locator("#root > *").first().waitFor({ state: "attached" });
     const result = await completeFromKeyboard(page, fixture, item, info, async () => {
+      await switchToFullMode(page);
       await page.getByRole("link", { name: "Workspace issues", exact: true }).click();
       await page.getByRole("link", { name: new RegExp(item.issueIdentifier) }).click();
     },

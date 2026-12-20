@@ -1,4 +1,5 @@
 import { openNewCollaborationIssue } from "./sidebar-navigation";
+import { selectCollaborationSource } from "./collaboration-editing";
 import { closeCommentHistory, commentMenuItem, openCommentHistory } from "./collaboration-comment-menu";
 import { revealCollaborationDisclosure } from "./collaboration-disclosures";
 import { createHash, randomUUID } from "node:crypto";
@@ -106,7 +107,7 @@ export async function exerciseTypedCreation(session: RetainedSession, fixture: R
   await session.navigate("/account");
   await openNewCollaborationIssue(page);
   const dialog = page.getByRole("dialog", { name: "New collaboration issue", exact: true });
-  await dialog.getByLabel("Source workspace", { exact: true }).selectOption(fixture.executionWorkspace.id);
+  await selectCollaborationSource(dialog, fixture.executionWorkspace);
   await dialog.getByLabel("Title", { exact: true }).fill(title);
   await dialog.getByLabel("Description", { exact: true }).fill(body);
   await selectCollaborationRecipient(page, dialog, { id: fixture.creatorId, name: fixture.human.name });

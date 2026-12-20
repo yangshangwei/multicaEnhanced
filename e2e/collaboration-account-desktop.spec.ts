@@ -7,7 +7,7 @@ import pg from "pg";
 import { test, expect, type ElectronApplication, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { TestApiClient } from "./fixtures";
 import { openDesktop, deepLink, selectDesktopWorkspace, nativeScreenshot, captureNativeSection, responseEvidence, type NativeHarness } from "./fixtures/collaboration-native";
-import { openNewCollaborationIssue } from "./fixtures/sidebar-navigation";
+import { openNewCollaborationIssue, switchToFullMode } from "./fixtures/sidebar-navigation";
 import { issueDetailButton } from "./fixtures/issue-detail";
 import { createCollaborationWithInitialFields, exerciseCollaborationDiscussion, exerciseCollaborationFields,
   revealCollaborationEditingAction, seedCollaborationEditing } from "./fixtures/collaboration-editing";
@@ -580,6 +580,7 @@ test("Desktop account links retain one tab across workspaces, popouts and restar
     app = native.app;
     const page = native.page;
     await native.start();
+    await switchToFullMode(page);
     // A fresh sign-in with workspaces opens a workspace; its collaboration
     // directory discloses before an explicit account destination is chosen.
     // The workspace sidebar renders only once a workspace resolves; locator assertions

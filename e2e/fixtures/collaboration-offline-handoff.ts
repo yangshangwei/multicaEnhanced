@@ -3,6 +3,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import type { CollaborationIssue, CollaborationWorkbench, CollaborationOperation } from "@multica/core/collaboration";
 import { TestApiClient } from "../fixtures";
 import { revealCollaborationDisclosure } from "./collaboration-disclosures";
+import { openSidebarNavigation } from "./sidebar-navigation";
 import { collaborationMessagesTab, notificationGroup, notificationPath, openCollaborationNotifications, openNotificationTarget } from "./collaboration-notifications";
 
 interface Notification {
@@ -241,7 +242,10 @@ export async function checkVisibleLists(session: HandoffSession, fixture: Offlin
     expect(emptyCurrent.total).toBe(0);
     expect(emptyCurrent.items).toEqual([]);
   }
-  await session.page.getByRole("link", { name: "Participating", exact: true }).click();
+  const navigation = await openSidebarNavigation(session.page);
+  await navigation.getByRole("button", { name: "Collaboration", exact: true }).click();
+  await session.page.getByRole("dialog", { name: "Collaboration", exact: true })
+    .getByRole("link", { name: "Participating", exact: true }).click();
   await expect(region.getByRole("link", { name: new RegExp(fixture.title) })).toHaveCount(1);
   await region.getByRole("link", { name: new RegExp(fixture.title) }).click();
   await expect(session.page.getByRole("heading", { name: fixture.title, exact: true })).toBeVisible();

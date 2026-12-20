@@ -371,6 +371,7 @@ export function journeyCopy(locale: DetailJourneyLocale) {
     context: read("detail", "context"), permissionContext: read("participants", "permissionContext"),
     navigation: textField(object(layout.global_navigation), "label"), workspaces: textField(object(layout.sidebar), "workspaces_label"),
     switchWorkspace: textField(object(layout.sidebar), "switch_workspace"),
+    openInCollaboration: read("source", "open"), expandNavigation: read("page", "expandNavigation"),
     collaboration: read("page", "title"), participating: read("page", "participating"), participants: read("participants", "title"), refresh: read("page", "refresh"),
     closeParticipants: read("participants", "close"),
   };
@@ -1093,7 +1094,13 @@ export async function assertJourneyScopeRestoration(session: DetailJourneySessio
   // last-workspace route. Establish the source memento before measuring return.
   await session.openSource(id, title);
   await expect(session.page.getByRole("heading", { name: title, exact: true })).toBeVisible();
-  await session.openAccount(id);
+  const openInCollaboration = session.page.getByRole("link", { name: copy.openInCollaboration, exact: true });
+  const href = await openInCollaboration.getAttribute("href");
+  if (!href) throw new Error("The source issue has no collaboration link");
+  const target = new URL(href, session.page.url());
+  expect(target.pathname + target.search + target.hash).toBe(accountPath(id));
+  await openInCollaboration.click();
+  await expect(openInCollaboration).toBeHidden();
   await expect(session.page.getByRole("heading", { name: title, exact: true })).toBeVisible();
   const nav = session.page.getByRole("navigation", { name: copy.navigation, exact: true });
   await expect(nav).toBeVisible();
@@ -1102,13 +1109,20 @@ export async function assertJourneyScopeRestoration(session: DetailJourneySessio
   await detail.evaluate((element) => { element.scrollTop = 620; });
   await session.page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
   const saved = await detail.evaluate((element) => element.scrollTop);
+  expect(saved).toBe(620);
   await nav.getByRole("button", { name: copy.switchWorkspace, exact: true }).click();
   await session.page.getByRole("menuitem").filter({ hasText: workspaceName }).click();
   if (session.native) await expect.poll(() => session.page.evaluate(() =>
     JSON.parse(localStorage.getItem("multica_tabs") ?? "null")?.state?.activeScope)).toBe("workspace");
   else await expect(session.page).not.toHaveURL(/\/account(?:\?|$)/);
   await expect(session.page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+  await expect(openInCollaboration).toBeVisible();
   if (session.native) {
+    // Desktop Back traverses the active tab. Re-enter the account tab first.
+    const expand = nav.getByRole("button", { name: copy.expandNavigation, exact: true });
+    if (await expand.isVisible()) await expand.click();
+    await nav.getByRole("link", { name: copy.participating, exact: true }).click();
+    await expect(session.page.getByRole("heading", { name: copy.participating, exact: true })).toBeVisible();
     const desktop = object(JSON.parse(readFileSync(join(checkout, `packages/views/locales/${session.locale}/desktop.json`), "utf8")));
     const back = textField(object(desktop.navigation), "go_back");
     await session.page.locator('[data-slot="window-toolbar"]').getByRole("button", { name: back, exact: true }).click();

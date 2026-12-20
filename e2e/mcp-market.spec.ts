@@ -1,4 +1,5 @@
 import { test, expect, type Page, type TestInfo } from "@playwright/test";
+import { switchToFullMode } from "./fixtures/sidebar-navigation";
 import { TestApiClient } from "./fixtures";
 import { verifyDeploymentMcpCatalog } from "./fixtures/mcp-deployment";
 
@@ -74,6 +75,7 @@ test("deployment MCP files appear live and saved snapshots survive updates and w
   const { api, workspace, agents, slug } = await setup(page);
   try {
     await page.goto(`/${slug}/marketplace?type=mcp`);
+    await switchToFullMode(page);
     await verifyDeploymentMcpCatalog({ page, api, workspaceId: workspace.id, agent: agents[0]!, capture: (name) => capture(page, info, name) });
   } finally {
     await api.deleteFeatureWorkspace(workspace.id);
@@ -194,6 +196,7 @@ test("creates and explicitly assigns all sixteen recipes, preserves source after
   try {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto(`/${slug}/marketplace?type=mcp`);
+    await switchToFullMode(page);
     const marketTab = page.getByRole("tab", { name: "MCP", exact: true });
     await expect(marketTab).toHaveAttribute("aria-selected", "true");
     await capture(page, info, "market-wide");

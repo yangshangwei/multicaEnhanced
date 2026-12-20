@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron, expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
+import { switchToFullMode } from "./fixtures/sidebar-navigation";
 import en from "../packages/views/locales/en/editor.json" with { type: "json" };
 import zh from "../packages/views/locales/zh-Hans/editor.json" with { type: "json" };
 import enIssues from "../packages/views/locales/en/issues.json" with { type: "json" };
@@ -189,6 +190,7 @@ test("native Electron mention discovery preserves its draft without daemon execu
     const diagnostics = await prepareMentionPage(page, fixture, process.env.CHANGELOG_ELECTRON_RENDERER_URL!, "en", "light", true);
     closeMocks = diagnostics.close;
     await page.reload();
+    await switchToFullMode(page);
     await page.getByRole("link", { name: "Workspace issues", exact: true }).click();
     await page.getByText(fixture.issue.title, { exact: true }).first().click();
     await page.getByTestId("comment-composer-shell").click();

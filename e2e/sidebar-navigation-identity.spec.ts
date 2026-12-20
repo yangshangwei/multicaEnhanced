@@ -132,7 +132,7 @@ for (const platform of ["Web", "Desktop"] as const) {
       }, { token: first.api.getToken()!, marker: first.viewer.id });
       if (native) await native.start();
       else { await page.setViewportSize({ width: 1440, height: 960 }); await page.goto(`/${first.workspace.slug}/issues`); }
-      await expectMode(page, "Full");
+      await expectMode(page, "Simple");
       await customize(page);
       await expectCustomized(page);
       const before = await readPreferences(page);
@@ -141,7 +141,7 @@ for (const platform of ["Web", "Desktop"] as const) {
       await logout(page);
       expect(await readPreferences(page)).toEqual(before);
       await login(page, second);
-      await expectMode(page, "Full");
+      await expectMode(page, "Simple");
       await mode(page, "Simple");
       await expect(navigation(page).getByRole("link", { name: "Projects", exact: true })).toBeVisible();
       await expect(navigation(page).getByRole("link", { name: "MCP", exact: true })).toHaveCount(0);
@@ -167,13 +167,13 @@ for (const platform of ["Web", "Desktop"] as const) {
         native = await openDesktop(profile, { token: first.api.getToken()!, serverUrl: alternate.origin });
         page = native.page;
         await native.start();
-        await expectMode(page, "Full");
+        await expectMode(page, "Simple");
         await mode(page, "Simple");
         await expect(navigation(page).getByRole("link", { name: "Projects", exact: true })).toBeVisible();
         await expect(navigation(page).getByRole("link", { name: "MCP", exact: true })).toHaveCount(0);
         const differentServer = await readPreferences(page);
         const alternateOwner = JSON.stringify([alternate.origin, first.viewer.id]);
-        expect(differentServer[alternateOwner]).toEqual({ mode: "simple", pinnedEntryIds: ["chat", "myIssues", "projects", "agents", "collaboration"] });
+        expect(differentServer[alternateOwner]).toEqual({ mode: "simple", simpleModeHintSeen: false, pinnedEntryIds: ["chat", "myIssues", "projects", "agents", "collaboration"] });
         expect(differentServer[originalOwner]).toEqual(before[originalOwner]);
         await logout(page);
         await native.app.close();

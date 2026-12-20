@@ -15,7 +15,7 @@ test("creates, persists, and clears a custom property icon", async ({ page }) =>
 
   await createDialog.getByRole("button", { name: "Choose icon" }).click();
   await page.getByRole("button", { name: "Flag", exact: true }).click();
-  await createDialog.getByLabel("Name").fill(propertyName);
+  await createDialog.getByLabel("Name", { exact: true }).fill(propertyName);
   await createDialog.getByPlaceholder("Option name").fill("Critical");
   await createDialog.getByRole("button", { name: "Save property" }).click();
 

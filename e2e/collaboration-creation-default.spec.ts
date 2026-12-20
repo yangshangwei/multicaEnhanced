@@ -5,9 +5,7 @@ import { legacyLaneMissing, loginLegacyOwner, openLegacySession, rawRequest, rea
   setCollaborationGate, sql } from "./fixtures/lane-guards";
 
 // Migration 744 makes a fresh installation open collaboration creation while
-// AI execution and host admission stay closed. The entry point is the
-// visible "Start collaboration" action in the sidebar's Start work group
-// (packages/views/collaboration/creation-form.tsx). Both tests change the
+// AI execution and host admission stay closed. Both tests change the
 // deployment-wide gate and restore its original booleans in `finally`.
 // Copy: packages/views/locales/en/collaboration.json creation.*.
 const DISABLED = "Creating collaboration issues is not enabled on this server.";
@@ -16,7 +14,7 @@ async function openCreation(page: Page, slug: string) {
   await page.goto(`/${slug}/issues`, { waitUntil: "domcontentloaded" });
   await openNewCollaborationIssue(page);
   const dialog = page.getByRole("dialog", { name: "New collaboration issue", exact: true });
-  await expect(dialog.getByRole("combobox", { name: "Source workspace", exact: true })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Source workspace", exact: true })).toBeVisible();
   return dialog;
 }
 
@@ -38,7 +36,7 @@ test.describe("collaboration creation default", () => {
       const member = await loginLegacyOwner("e2e-supp-cc", "Collaboration default member");
       await openLegacySession(page, baseURL!, member.token);
       const dialog = await openCreation(page, member.slug);
-      await expect(dialog.getByRole("combobox", { name: "Source workspace", exact: true })).toHaveValue(member.workspace.id);
+      await expect(dialog.getByRole("button", { name: "Source workspace", exact: true })).toHaveAttribute("data-source-workspace-id", member.workspace.id);
       const title = dialog.getByRole("textbox", { name: "Title", exact: true });
       await expect(title).toBeEnabled();
       await expect(dialog.getByText(DISABLED, { exact: true })).toHaveCount(0);

@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { _electron as electron, expect, test, type ElectronApplication } from "@playwright/test";
+import { switchToFullMode } from "./fixtures/sidebar-navigation";
 import { TestApiClient } from "./fixtures";
 
 test("native desktop triage navigation, review and compact history use the shared real backend", async ({}, info) => {
@@ -70,6 +71,7 @@ test("native desktop triage navigation, review and compact history use the share
       localStorage.setItem("multica:chat:isOpen", "false");
     }, api.getToken());
     await page.reload();
+    await switchToFullMode(page);
     await page.getByRole("link", { name: /Triage/ }).click();
     const queue = page.getByRole("region", { name: "Triage queue", exact: true });
     await queue.getByRole("button", { name: new RegExp(title) }).click();

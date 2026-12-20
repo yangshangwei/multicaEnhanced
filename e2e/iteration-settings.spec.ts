@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
+import { switchToFullMode } from "./fixtures/sidebar-navigation";
 import { iterationOptOut, iterationSettingsFeedbackFlow } from "./fixtures/iterations-i1";
 import { p1Authenticate, p1Capture, p1Failure, p1NoOverflow, p1Session } from "./fixtures/project-p1";
 
@@ -71,6 +72,7 @@ test("workspace iteration settings survive lost closure responses and update ano
     expect(capability).toMatchObject({ supported: true, enabled: false });
     await p1Authenticate(peer, api);
     await peer.goto(`/${workspace.slug}/issues`);
+    await switchToFullMode(peer);
     const peerEntry = peer.getByRole("link", { name: "Iterations", exact: true }).and(peer.locator('[data-sidebar="menu-button"]'));
     await expect(peerEntry).toHaveCount(0);
 

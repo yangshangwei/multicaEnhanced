@@ -43,7 +43,7 @@ async function savePlanningTimezone(page: Page, session: Session, timezone: stri
   await expect(page.getByText("Planning timezone saved", { exact: true })).toBeVisible();
 }
 async function openDelete(page: Page) {
-  await page.locator("button").filter({ has: page.locator("svg.lucide-ellipsis") }).click();
+  await page.getByRole("button", { name: "Project actions", exact: true }).click();
   await page.getByRole("menuitem", { name: "Delete project", exact: true }).click();
 }
 async function runningWork(session: Session) {
@@ -113,7 +113,7 @@ test("P1-L04 a member cannot delete a project but retains ordinary read access",
   try {
   await p1Authenticate(page, member.api);
   await openProject(page, p1, project);
-  await page.locator("button").filter({ has: page.locator("svg.lucide-ellipsis") }).click();
+  await page.getByRole("button", { name: "Project actions", exact: true }).click();
   await expect(page.getByRole("menuitem", { name: "Delete project", exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");
   const response = await p1Raw(member.api, p1.workspace.id, `/api/projects/${project.id}`, "DELETE");

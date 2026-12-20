@@ -27,8 +27,12 @@ async function createProject(page: Page, workspace: Workspace, title: string, sc
   await page.goto(`/${workspace.slug}/projects`, { waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: /create.*project/i }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("button", { name: "Choose execution squads" })).toContainText(/feature delivery/i);
-  await dialog.getByRole("textbox", { name: "Project title", exact: true }).fill(title);
+  await expect(dialog.getByRole("button", { name: "Remove Feature Delivery Squad", exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Choose execution squads" }).click();
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await page.getByRole("checkbox", { name: /Feature Delivery/i }).check();
+  await page.keyboard.press("Escape");
+  await dialog.getByRole("textbox", { name: "Project name", exact: true }).fill(title);
   await expect(dialog.getByRole("button", { name: "Choose execution squads" })).toBeInViewport();
   await expect(dialog.getByRole("button", { name: "Create Project", exact: true })).toBeEnabled();
   if (screenshotPath) await page.screenshot({ path: screenshotPath, animations: "disabled" });
@@ -52,10 +56,11 @@ test.describe("workspace built-in defaults", () => {
       await page.goto(`/${workspace.slug}/projects`);
       await page.getByRole("button", { name: /create.*project/i }).click();
       const dialog = page.getByRole("dialog").first();
-      await dialog.getByRole("textbox", { name: "Project title", exact: true }).fill("Website launch");
+      await dialog.getByRole("textbox", { name: "Project name", exact: true }).fill("Website launch");
       await expect(dialog.getByText(/AI agents that plan, carry out, and review/)).toBeVisible();
       await page.screenshot({ path: info.outputPath("create-project-desktop.png"), animations: "disabled" });
       await dialog.getByRole("button", { name: "Choose execution squads" }).click();
+      await page.getByRole("button", { name: "Clear", exact: true }).click();
       await page.getByRole("button", { name: "Select all", exact: true }).click();
       const checked = page.getByRole("checkbox", { checked: true });
       expect(await checked.count()).toBeGreaterThan(1);
@@ -99,7 +104,7 @@ test.describe("workspace built-in defaults", () => {
       await page.goto(`/${workspace.slug}/projects`);
       await page.getByRole("button", { name: "新建项目", exact: true }).click();
       const localizedDialog = page.getByRole("dialog").first();
-      await localizedDialog.getByRole("textbox", { name: "请输入项目标题（必填）", exact: true }).fill("官网改版");
+      await localizedDialog.getByRole("textbox", { name: "项目名称", exact: true }).fill("官网改版");
       await expect(localizedDialog.getByText(/由多个智能体分工协作/)).toBeVisible();
       await page.screenshot({ path: info.outputPath("create-project-zh-desktop.png"), animations: "disabled" });
       await page.setViewportSize({ width: 390, height: 844 });

@@ -1,4 +1,5 @@
 import { openNewCollaborationIssue } from "./sidebar-navigation";
+import { selectCollaborationSource } from "./collaboration-editing";
 import { createHash, randomUUID } from "node:crypto";
 import { expect, type Browser, type Locator, type Page, type Request, type Response, type TestInfo } from "@playwright/test";
 import pg from "pg";
@@ -269,8 +270,7 @@ export async function exercisePayCreation(browser: Browser, platform: RecoveryPl
       const product = await open(fixture.actors.product); sessions.push(product); const productTraffic = new Traffic(product); traffic.push(productTraffic);
       await openNewCollaborationIssue(product.page);
       const dialog = product.page.getByRole("dialog", { name: "New collaboration issue", exact: true });
-      await dialog.getByLabel("Source workspace", { exact: true }).selectOption(fixture.workspace.id);
-      await expect(dialog.getByLabel("Source workspace", { exact: true })).toHaveValue(fixture.workspace.id);
+      await selectCollaborationSource(dialog, fixture.workspace);
       const title = dialog.getByLabel("Title", { exact: true }), submit = dialog.getByRole("button", { name: "Create collaboration issue", exact: true });
       await expect(title).toHaveAttribute("required", ""); await title.fill("   "); await expect(submit).toBeDisabled();
       await expect(dialog.getByText("Add a title to create the issue.", { exact: true })).toBeVisible(); await title.press("Enter");

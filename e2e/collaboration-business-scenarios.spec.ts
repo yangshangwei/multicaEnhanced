@@ -1,4 +1,5 @@
 import { openNewCollaborationIssue } from "./fixtures/sidebar-navigation";
+import { selectCollaborationSource } from "./fixtures/collaboration-editing";
 import { randomUUID } from "node:crypto";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import type { CollaborationCommentReceipt, CollaborationDeliveryHistory, CollaborationIssue, CollaborationMentionTargets } from "@multica/core/collaboration";
@@ -15,12 +16,12 @@ import { bizActor, Evidence, notifications, openActor, rawCall, readIssue, remov
 
 test.use({ actionTimeout: 20_000, viewport: { width: 1440, height: 1100 }, screenshot: "only-on-failure", trace: "off" });
 
-async function createInUI(page: Page, baseURL: string, input: { workspaceId: string; title: string; description: string;
+async function createInUI(page: Page, baseURL: string, input: { workspace: { id: string; slug: string }; title: string; description: string;
   recipient: BizActor; file?: { name: string; body: string } }) {
   await page.goto(new URL("/account", baseURL).href);
   await openNewCollaborationIssue(page);
   const creation = page.getByRole("dialog", { name: "New collaboration issue", exact: true });
-  await creation.getByRole("combobox", { name: "Source workspace", exact: true }).selectOption(input.workspaceId);
+  await selectCollaborationSource(creation, input.workspace);
   await creation.getByLabel("Title", { exact: true }).fill(input.title);
   await creation.getByLabel("Description", { exact: true }).fill(input.description);
   await selectCollaborationRecipient(page, creation, input.recipient);
@@ -93,7 +94,7 @@ test("S2 support ticket: humans exchange information and files, accept delivery,
 
     // Intake with the customer's log.
     const log = { name: "customer-log.txt", body: `Ticket ${suffix}: ERROR export timed out after 30s for account ACME-42 (synthetic)\n` };
-    const issue = await createInUI(s, baseURL, { workspaceId: supportWs.id, title: `Customer export fails ${suffix}`, recipient: D, file: log,
+    const issue = await createInUI(s, baseURL, { workspace: supportWs, title: `Customer export fails ${suffix}`, recipient: D, file: log,
       description: "Synthetic support ticket: a customer's CSV export times out. Reproduce, fix and confirm with support." });
     const root = issueRoot(issue.id);
     let current = await readIssue(S, issue.id);
@@ -191,7 +192,7 @@ test("S3 governance: participant removal revokes access while cancellation and r
     const O2 = await bizActor(env.apiUrl, "partnertwo", "Partner O2", suffix);
     const leadWs = await L.client.ensureWorkspace("Program office", `biz-program-${suffix}`);
     const l = await openActor(browser, L, contexts, errors), o1 = await openActor(browser, O1, contexts, errors), o2 = await openActor(browser, O2, contexts, errors);
-    const issue = await createInUI(l, baseURL, { workspaceId: leadWs.id, title: `Partner integration governance ${suffix}`, recipient: O1,
+    const issue = await createInUI(l, baseURL, { workspace: leadWs, title: `Partner integration governance ${suffix}`, recipient: O1,
       description: "Two partners contribute work; the lead manages participation and accepts the result." });
     const root = issueRoot(issue.id);
     await showIssue(l, baseURL, issue);
@@ -252,7 +253,7 @@ test("S1 outsourcing: client, vendor manager and workspace-less engineer revise 
 
     // 1. The client hands phase one to the vendor manager.
     const spec = { name: "phase-one-requirements.md", body: `# Phase one ${suffix}\nPaginate the order export; keep totals stable. (synthetic)\n` };
-    const issue = await createInUI(a, baseURL, { workspaceId: clientWs.id, title: `Order export pagination phase one ${suffix}`, recipient: B, file: spec,
+    const issue = await createInUI(a, baseURL, { workspace: clientWs, title: `Order export pagination phase one ${suffix}`, recipient: B, file: spec,
       description: "Synthetic outsourcing: the vendor delivers paginated order exports; the client accepts the result." });
     const root = issueRoot(issue.id);
     expect(await workbench(B, "current")).toContain(issue.id);

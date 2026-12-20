@@ -11,7 +11,8 @@ import { deepLink, nativeScreenshot, openDesktop, selectDesktopWorkspace } from 
 import type { DetailJourneySession } from "./collaboration-detail-journey";
 import { iterationDateRange } from "./iterations-i1";
 import { revealCollaborationDisclosure } from "./collaboration-disclosures";
-import { selectHandoffRecipient } from "./collaboration-offline-handoff";
+import { selectCollaborationRecipient, selectHandoffRecipient } from "./collaboration-offline-handoff";
+import { switchToFullMode } from "./sidebar-navigation";
 import { assertDispatchAllocation, dispatchOtherOrigin } from "./collaboration-conversion-allocation";
 import { settleParticipantPaint } from "./collaboration-participants";
 
@@ -112,6 +113,7 @@ export async function openDispatchSession(browser: Browser, f: DispatchFixture, 
     async navigateWorkspace(section, id, title) {
       if (!native) { await page.goto(`${process.env.PLAYWRIGHT_BASE_URL}/${f.workspace.slug}/${section}${id ? `/${id}` : ""}`); return; }
       await selectDesktopWorkspace(page, f.workspace);
+      await switchToFullMode(page);
       const direct = page.locator(`a[data-sidebar="menu-button"][href$="/${f.workspace.slug}/${section}"]`);
       const more = page.getByRole("button", { name: "More navigation", exact: true });
       await expect.poll(async () => await direct.isVisible() || await more.isVisible()).toBe(true);
@@ -296,17 +298,7 @@ export async function downloadDispatchFile(session: DispatchSession, info: TestI
 
 /** The conversion panel announces acceptance responsibility rather than creation feedback. */
 export async function selectDispatchRecipient(page: Page, form: Locator, recipient: { id: string; name: string }) {
-  await form.getByRole("button", { name: "Recipient", exact: true }).click();
-  const list = page.getByRole("listbox", { name: "Recipient", exact: true });
-  const popup = page.locator('[data-slot="popover-content"]').filter({ has: list });
-  await popup.getByRole("textbox", { name: "Filter options", exact: true }).fill(recipient.id);
-  const lookup = "Find by full username, email, or account ID";
-  await popup.getByRole("button", { name: lookup, exact: true }).click();
-  await popup.getByLabel(lookup, { exact: true }).fill(recipient.id);
-  await popup.getByRole("button", { name: "Find account", exact: true }).click();
-  const result = popup.getByRole("button", { name: "Use this account", exact: true });
-  await expect(result.locator("..").getByText(recipient.name, { exact: true })).toBeVisible();
-  await result.click();
+  await selectCollaborationRecipient(page, form, recipient);
   await expect(form.getByRole("button", { name: "Recipient", exact: true })).toContainText(`Account ID: ${recipient.id}`);
   await expect(form.getByRole("status").filter({ hasText: "The recipient submits the result; you accept it or return it for changes." })).toBeVisible();
 }

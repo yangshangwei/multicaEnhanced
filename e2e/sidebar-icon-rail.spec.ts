@@ -8,7 +8,7 @@ import { expect, test, type Locator, type Page, type TestInfo } from "@playwrigh
 import { TestApiClient } from "./fixtures";
 import { nativeScreenshot, openDesktop } from "./fixtures/collaboration-native";
 import { iterationOptOut } from "./fixtures/iterations-i1";
-import { openHelpMenu, openSidebarNavigation } from "./fixtures/sidebar-navigation";
+import { openHelpMenu, openSidebarNavigation, switchToFullMode } from "./fixtures/sidebar-navigation";
 import { collaborationMessagesTab } from "./fixtures/collaboration-notifications";
 
 const apiUrl = process.env.COLLABORATION_E2E_API_URL;
@@ -355,6 +355,7 @@ for (const platform of ["Web", "Desktop"] as const) {
       }
       await expect(page.getByText(fixture.source.title, { exact: true }).last()).toBeVisible();
       await expectWidth(page, 300);
+      await switchToFullMode(page);
       await expect(toggle(page)).toHaveCount(1);
       await toggle(page).click();
       geometry.common = await expectCommonEntries(page, fixture.second);
@@ -445,13 +446,13 @@ for (const platform of ["Web", "Desktop"] as const) {
       await page.getByRole("menuitem", { name: copy.en.collaboration, exact: true }).click();
       const collaboration = page.getByRole("dialog", { name: "New collaboration issue", exact: true });
       await expect(collaboration).toBeVisible();
-      await expect(collaboration.getByRole("combobox", { name: "Source workspace", exact: true })).toHaveValue(fixture.second.id);
+      await expect(collaboration.getByRole("button", { name: "Source workspace", exact: true })).toHaveAttribute("data-source-workspace-id", fixture.second.id);
       const responsiveDraft = `Keep collaboration draft ${fixture.key}`;
       await collaboration.getByRole("textbox", { name: "Title", exact: true }).fill(responsiveDraft);
       await resize(page, native, native ? 900 : 390, native ? 1000 : 844, native ? 2 : 1);
       await expect(collaboration).toBeVisible();
       await expect(collaboration.getByRole("textbox", { name: "Title", exact: true })).toHaveValue(responsiveDraft);
-      await expect(collaboration.getByRole("combobox", { name: "Source workspace", exact: true })).toHaveValue(fixture.second.id);
+      await expect(collaboration.getByRole("button", { name: "Source workspace", exact: true })).toHaveAttribute("data-source-workspace-id", fixture.second.id);
       await resize(page, native, 1440, 960);
       await expect(collaboration.getByRole("textbox", { name: "Title", exact: true })).toHaveValue(responsiveDraft);
       await collaboration.getByRole("button", { name: "Close", exact: true }).click();

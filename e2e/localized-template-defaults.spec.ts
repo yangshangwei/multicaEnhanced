@@ -170,7 +170,8 @@ test("diagnostician API creation preserves workspace skill and agent copies", as
     // Built-in templates start at agentconfig.DefaultMaxConcurrentTasks (5701a7695).
     max_concurrent_tasks: 6,
   });
-  expect(first.skills?.map((skill) => skill.name)).toEqual(["multica-debugging"]);
+  const expectedSkills = ["multica-debugging", "multica-visual-architecture"];
+  expect(first.skills?.map((skill) => skill.name)).toEqual(expectedSkills);
 
   const preservedSkill = await api.requestJSON<{ content: string }>(`/api/skills/${customSkill.id}`);
   expect(preservedSkill.content).toContain("Keep this edited skill body.");
@@ -189,7 +190,7 @@ test("diagnostician API creation preserves workspace skill and agent copies", as
       permission_mode: "private",
     },
   });
-  expect(second.skills?.map((skill) => skill.name)).toEqual(["multica-debugging"]);
+  expect(second.skills?.map((skill) => skill.name)).toEqual(expectedSkills);
   expect(await api.requestJSON<Agent>(`/api/agents/${first.id}`)).toMatchObject({
     name: "诊断工程师 · 工作区定制",
     instructions: "Workspace-specific diagnostician instructions must survive.",

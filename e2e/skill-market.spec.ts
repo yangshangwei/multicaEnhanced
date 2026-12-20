@@ -1,4 +1,5 @@
 import { test, expect, type Locator, type Page, type TestInfo } from "@playwright/test";
+import { switchToFullMode } from "./fixtures/sidebar-navigation";
 import { TestApiClient } from "./fixtures";
 
 // This production-browser flow owns catalog discovery, keyboard access and
@@ -120,6 +121,7 @@ test("discovers deployment templates and creates a workspace copy while keeping 
 
     await page.setViewportSize(WIDE);
     await page.goto(`/${slug}/skills`);
+    await switchToFullMode(page);
     await expect(page.getByRole("region", { name: "Turn your team’s know-how into a skill", exact: true })).toBeVisible();
     await expect(page.getByRole("tab", { name: "Skill templates", exact: true })).toHaveCount(0);
     await page.reload();

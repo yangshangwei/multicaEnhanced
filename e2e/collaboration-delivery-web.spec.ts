@@ -1,4 +1,5 @@
 import { openNewCollaborationIssue } from "./fixtures/sidebar-navigation";
+import { selectCollaborationSource } from "./fixtures/collaboration-editing";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { test, expect, type Page } from "@playwright/test";
@@ -51,7 +52,7 @@ test("Web creates one private issue after lost upload/create responses and revok
   await page.goto("/account");
   await openNewCollaborationIssue(page);
   let dialog = page.getByRole("dialog", { name: "New collaboration issue", exact: true });
-  await dialog.getByLabel("Source workspace", { exact: true }).selectOption(workspace.id);
+  await selectCollaborationSource(dialog, workspace);
   const title = `Created collaboration ${key}`;
   await dialog.getByLabel("Title", { exact: true }).fill(title);
   await dialog.getByLabel("Description", { exact: true }).fill("Creation body stays on the original issue.");
@@ -225,7 +226,7 @@ test("Web explicitly resubmits rejected creation input without losing files or r
     await page.goto("/account");
     await openNewCollaborationIssue(page);
     let dialog = page.getByRole("dialog", { name: "New collaboration issue", exact: true });
-    await dialog.getByLabel("Source workspace", { exact: true }).selectOption(workspace.id);
+    await selectCollaborationSource(dialog, workspace);
     const title = `Corrected creation ${suffix}`;
     await dialog.getByLabel("Title", { exact: true }).fill(title);
     await dialog.getByLabel("Description", { exact: true }).fill("Keep this input and its unconsumed private file.");

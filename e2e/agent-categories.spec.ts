@@ -135,13 +135,13 @@ test("custom categories survive creation, editing and clearing and compose with 
     await categoryInput.blur();
     await expect.poll(async () => (await api.requestJSON<SavedAgent>(`/api/agents/${created.id}`)).category).toBe("");
     await page.reload();
-    await expect(categoryInput).toHaveValue("");
+    await expect(categoryInput).toHaveValue("通用智能体");
     await page.setViewportSize({ width: 390, height: 1000 });
     await categoryInput.scrollIntoViewIfNeeded();
     await page.getByRole("button", { name: "展开分类列表", exact: true }).click();
     await expect(page.getByRole("option", { name: "研发", exact: true })).toBeVisible();
     expect(await page.evaluate(() => Math.max(document.body.scrollWidth, document.documentElement.scrollWidth) <= innerWidth)).toBe(true);
-    await expect(page.getByRole("option", { name: "使用默认分类", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("option", { name: "通用智能体", exact: true })).toHaveAttribute("aria-selected", "true");
     await page.screenshot({ path: info.outputPath("category-dropdown-390-zh.png"), animations: "disabled" });
     await page.keyboard.press("Escape");
     await page.setViewportSize({ width: 1440, height: 1000 });

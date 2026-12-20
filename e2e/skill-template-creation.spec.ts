@@ -143,7 +143,8 @@ test("creates an edited independent skill after previewing and cancelling withou
     const initialSkills = await api.requestJSON<SkillSnapshot[]>("/api/skills");
     expect(initialSkills).toEqual([]);
     const catalog = await api.requestJSON<{ templates: TemplateSnapshot[] }>("/api/skills/templates");
-    expect(catalog.templates).toHaveLength(15);
+    const builtinCount = catalog.templates.length;
+    expect(builtinCount).toBe(16);
     const source = catalog.templates.find((item) => item.name === TEMPLATE_NAME);
     expect(source).toBeDefined();
     expect(source!.files.map((file) => file.path)).toContain("references/evaluation-source-map.md");
@@ -165,12 +166,12 @@ test("creates an edited independent skill after previewing and cancelling withou
     const marketSearch = page.getByRole("textbox", { name: enSkills.market.search, exact: true });
     const previewTemplate = page.getByRole("button", { name: `Preview ${TEMPLATE_NAME}`, exact: true });
     await expect(marketTab).toHaveAttribute("aria-selected", "true");
-    await expect(page.getByRole("tab", { name: enSkills.market.source_all, exact: true })).toContainText("15");
-    await expect(page.getByRole("tab", { name: enSkills.market.source_builtin, exact: true })).toContainText("15");
+    await expect(page.getByRole("tab", { name: enSkills.market.source_all, exact: true })).toContainText(String(builtinCount));
+    await expect(page.getByRole("tab", { name: enSkills.market.source_builtin, exact: true })).toContainText(String(builtinCount));
     await expect(page.getByRole("tab", { name: enSkills.market.source_deployment, exact: true })).toContainText("0");
     await expect(page.getByText(enSkills.market.deployment_empty, { exact: true })).toBeVisible();
     await expect(previewTemplate).toBeVisible();
-    await expect(page.locator("header").getByText("15", { exact: true })).toHaveCount(0);
+    await expect(page.locator("header").getByText(String(builtinCount), { exact: true })).toHaveCount(0);
     await expectNoHorizontalOverflow(page);
     await capture(page, testInfo, "desktop-skill-market");
     await page.goto(`/${slug}/skills`);
@@ -202,7 +203,7 @@ test("creates an edited independent skill after previewing and cancelling withou
     // participate in the same official grouping and purpose search as older skills.
     const builtinTab = dialog.getByRole("tab", { name: /Platform built-in/ });
     const deploymentTab = dialog.getByRole("tab", { name: /Provided by this deployment/ });
-    await expect(builtinTab).toHaveAccessibleName(/Platform built-in\s*15/);
+    await expect(builtinTab).toHaveAccessibleName(new RegExp("Platform built-in\\s*" + builtinCount));
     await expect(deploymentTab).toHaveAccessibleName(/Provided by this deployment\s*0/);
     const templateSearch = dialog.getByRole("textbox", { name: enSkills.create.template.search_placeholder });
     await expect(templateSearch).toBeFocused();
@@ -446,7 +447,7 @@ test("creates an edited independent skill after previewing and cancelling withou
     await fromTemplate.click();
     await expect(page).toHaveURL(`/${slug}/marketplace?type=skills`);
     await expect(marketTab).toHaveAttribute("aria-selected", "true");
-    await expect(page.getByRole("tab", { name: enSkills.market.source_all, exact: true })).toContainText("15");
+    await expect(page.getByRole("tab", { name: enSkills.market.source_all, exact: true })).toContainText(String(builtinCount));
     await previewTemplate.click();
     await expect(dialog.getByRole("link", { name: copyName, exact: true })).toBeVisible();
     await expect(dialog.getByRole("link", { name: related.name, exact: true })).toBeVisible();
@@ -498,7 +499,7 @@ test("creates an edited independent skill after previewing and cancelling withou
       sourceTemplate: source!.name,
       sourceVersion: source!.version,
       preservedWorkspaceSkillId: existing.id,
-      templateCounts: { total: 15, builtin: 15, deployment: 0 },
+      templateCounts: { total: builtinCount, builtin: builtinCount, deployment: 0 },
       marketCreationRetainedBrowsingContext: true,
       createdSkillOpenedThroughCardLink: true,
       previewSkillCount: 0,

@@ -1,4 +1,4 @@
-import { openNewIssue, sidebarNewButton } from "./fixtures/sidebar-navigation";
+import { openNewIssue, sidebarNewButton, switchToFullMode } from "./fixtures/sidebar-navigation";
 import { randomUUID } from "node:crypto";
 import { test as base, expect, type Page } from "@playwright/test";
 import { TestApiClient } from "./fixtures";
@@ -31,6 +31,7 @@ const test = base.extend<{ preferences: PreferencesFixture }>({
       }, token);
       await page.goto(`/${slug}/issues`);
       await expect(sidebarNewButton(page)).toBeVisible();
+      await switchToFullMode(page);
       await runFixture({ api, slug });
     } finally {
       if (testInfo.status !== testInfo.expectedStatus) {

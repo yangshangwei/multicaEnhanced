@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { _electron as electron, expect, test as base, type ElectronApplication, type Page } from "@playwright/test";
+import { switchToFullMode } from "./sidebar-navigation";
 import { p1Authenticate, p1Failure, p1Session } from "./project-p1";
 
 type ApiResponseObserver = (info: { method: string; pathname: string; status: number; body: Buffer }) => Promise<void> | void;
@@ -96,6 +97,7 @@ export const test = base.extend<{ native: NativeSession }>({
       page.on("pageerror", (error) => errors.push(error.message));
       await page.locator("#root > *").first().waitFor({ state: "attached" });
       await p1Authenticate(page, session.api); await page.reload();
+      await switchToFullMode(page);
       await use({ ...session, page, desktop, setApiResponseObserver: (observer) => { apiResponseObserver = observer; } });
       expect(errors).toEqual([]);
       expect(await desktop.evaluate(() => (globalThis as unknown as { changelogAcceptance: { daemonStarts: number } }).changelogAcceptance.daemonStarts)).toBe(0);

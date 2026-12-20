@@ -98,16 +98,25 @@ async function setTextProperty(page: Page, container: Locator, name: string, val
   await expect(input).toBeHidden();
 }
 
+export async function selectCollaborationSource(dialog: Locator, workspace: { id: string; slug: string }) {
+  const trigger = dialog.getByRole("button", { name: "Source workspace", exact: true });
+  await trigger.click();
+  const page = dialog.page();
+  const list = page.getByRole("listbox", { name: "Source workspace", exact: true });
+  await list.getByRole("option").filter({ has: page.getByText(workspace.slug, { exact: true }) }).click();
+  await expect(list).toBeHidden();
+  await expect(trigger).toHaveAttribute("data-source-workspace-id", workspace.id);
+}
+
 export async function createCollaborationWithInitialFields(page: Page, fixture: CollaborationEditingFixture,
   sourceSelection: "preselected" | "explicit" = "preselected") {
   await openNewCollaborationIssue(page);
   const dialog = page.getByRole("dialog", { name: "New collaboration issue", exact: true });
-  if (sourceSelection === "explicit") await dialog.getByLabel("Source workspace", { exact: true }).selectOption(fixture.workspace.id);
-  await expect(dialog.getByLabel("Source workspace", { exact: true })).toHaveValue(fixture.workspace.id);
+  if (sourceSelection === "explicit") await selectCollaborationSource(dialog, fixture.workspace);
+  else await expect(dialog.getByRole("button", { name: "Source workspace", exact: true })).toHaveAttribute("data-source-workspace-id", fixture.workspace.id);
   await dialog.getByLabel("Title", { exact: true }).fill(fixture.title);
   await dialog.getByLabel("Description", { exact: true }).fill("One issue shared with an external handler.");
   await selectCollaborationRecipient(page, dialog, { id: fixture.recipientId, name: fixture.recipientName });
-  // The recipient trigger repeats this text; the status line is the announced outcome.
   await expect(dialog.getByText(`Assigned to ${fixture.recipientName}`, { exact: true }).and(dialog.getByRole("status"))).toBeVisible();
   await dialog.getByText("Advanced settings", { exact: true }).click();
   await dialog.getByLabel("Status", { exact: true }).selectOption("todo");

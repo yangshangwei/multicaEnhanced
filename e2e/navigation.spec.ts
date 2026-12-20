@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { switchToFullMode } from "./fixtures/sidebar-navigation";
 import { loginAsDefault, waitForPageText } from "./helpers";
 import { inboxPath, parseAccountPath } from "../packages/core/paths/account";
 
@@ -7,6 +8,7 @@ const ROUTE_CHANGE_TIMEOUT = 30000;
 test.describe("Navigation", () => {
   test.beforeEach(async ({ page }) => {
     await loginAsDefault(page);
+    await switchToFullMode(page);
     await page.waitForLoadState("networkidle");
   });
 

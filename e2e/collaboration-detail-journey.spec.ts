@@ -7,6 +7,7 @@ import { CollaborationAttachmentsSchema, CollaborationIssueSchema, type Collabor
   type CollaborationIssue, type CollaborationSubmission } from "@multica/core/collaboration";
 import { parseAccountPath } from "@multica/core/paths";
 import { nativeScreenshot } from "./fixtures/collaboration-native";
+import { switchToFullMode } from "./fixtures/sidebar-navigation";
 import {
   assertJourneyScopeRestoration, captureJourney, changeJourneySourceComment, chooseJourneyRecipient, createJourneyReadTransport,
   journeyCopy, nativeJourneyEvidence, openJourneyAction, openJourneyHistorySubmission, openJourneySession, openJourneySubmissionLink, publishJourneyComment,
@@ -113,6 +114,7 @@ for (const platform of ["web", "desktop"] as const) {
       }
       const creator = await openJourneySession(journeyBrowser, fixture, platform, fixture.creator);
       sessions.push(creator);
+      await switchToFullMode(creator.page);
       const handler = await openJourneySession(journeyBrowser, fixture, platform, fixture.handler);
       sessions.push(handler);
       const copy = journeyCopy("en");

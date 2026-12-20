@@ -371,6 +371,7 @@ test("G8 a running task streams its transcript, leaves the issue status alone an
   const claimed = await daemon.claim();
   await daemon.start(claimed!.id);
   const running = log.locator("div.group\\/execution-log-row").filter({ has: page.locator(".sr-only", { hasText: "Working" }) });
+  await page.getByRole("tab", { name: "Properties", exact: true }).click();
   await expect(running).toHaveCount(1);
 
   // Transcript: persisted per task and shown live in the running row's dialog.

@@ -1,4 +1,5 @@
 import { selectDesktopWorkspace } from "./collaboration-native";
+import { switchToFullMode } from "./sidebar-navigation";
 import { randomUUID, createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, statSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -171,6 +172,7 @@ export function observeSharedWrites(page: Page, fixture: SourceSurface) {
  * clicks, as `project-p1-desktop.ts::openNativeProject` does.
  */
 export async function navigateNative(page: Page, fixture: SourceSurface, path: string) {
+  await switchToFullMode(page);
   const sidebar = (name: string) => page.getByRole("link", { name: name === "Issues" ? /^(Issues|Workspace issues)$/ : name, exact: true }).and(page.locator('[data-sidebar="menu-button"]'));
   if (path === fixture.listPath) {
     if (await sidebar("Issues").count() === 0) {

@@ -7,7 +7,8 @@ import pg from "pg";
 import { expect, test, type Locator, type Page, type Request, type Route } from "@playwright/test";
 import { TestApiClient } from "./fixtures";
 import { deepLink, nativeScreenshot, openDesktop } from "./fixtures/collaboration-native";
-import { openHelpMenu, openSidebarNavigation } from "./fixtures/sidebar-navigation";
+import { openHelpMenu, openSidebarNavigation, switchToFullMode } from "./fixtures/sidebar-navigation";
+import { selectCollaborationSource } from "./fixtures/collaboration-editing";
 import { collaborationMessagesTab } from "./fixtures/collaboration-notifications";
 
 const apiUrl = process.env.COLLABORATION_E2E_API_URL;
@@ -273,6 +274,7 @@ for (const platform of ["Web", "Desktop"] as const) {
       await expect(page.getByText(fixture.source.title, { exact: true }).last()).toBeVisible();
       await expect(globalNav(page)).toHaveCount(1);
       await expect(page.locator('[data-slot="global-scope-bar"]')).toHaveCount(0);
+      await switchToFullMode(page);
       const collaborationDirectory = globalNav(page).locator('[data-sidebar-scope="collaboration"]');
       const betaDescription = "For cross-workspace collaboration. This feature is in Beta, and some functionality is still being developed.";
       const collaborationHeading = collaborationDirectory.getByRole("button", { name: "Expand collaboration navigation", exact: true });
@@ -364,11 +366,10 @@ for (const platform of ["Web", "Desktop"] as const) {
       await startWork.collaboration.click();
       const creation = page.getByRole("dialog", { name: "New collaboration issue", exact: true });
       await expect(creation).toBeVisible();
-      const creationWorkspace = creation.getByRole("combobox", { name: "Source workspace", exact: true });
-      await expect(creationWorkspace).toHaveValue(fixture.second.id);
+      const creationWorkspace = creation.getByRole("button", { name: "Source workspace", exact: true });
+      await expect(creationWorkspace).toHaveAttribute("data-source-workspace-id", fixture.second.id);
       await expect(creation.getByRole("textbox", { name: "Title", exact: true })).toBeVisible();
-      await creationWorkspace.selectOption(fixture.first.id);
-      await expect(creationWorkspace).toHaveValue(fixture.first.id);
+      await selectCollaborationSource(creation, fixture.first);
       await expect(creation.getByRole("textbox", { name: "Title", exact: true })).toBeVisible();
       await creation.getByRole("button", { name: "Close", exact: true }).click();
       await expect(creation).toBeHidden();
@@ -418,7 +419,8 @@ for (const platform of ["Web", "Desktop"] as const) {
       const workspaceResponse = await ordinaryRead;
       expect(await workspaceResponse.finished()).toBeNull();
       ordinaryWorkspaceHeaders = await workspaceResponse.request().allHeaders();
-      expect(ordinaryWorkspaceHeaders["x-workspace-slug"]).toBe(fixture.second.slug);
+      expect(ordinaryWorkspaceHeaders["x-workspace-id"]).toBe(fixture.second.id);
+      expect(ordinaryWorkspaceHeaders["x-workspace-slug"]).toBe("");
       await expect(globalNav(page).getByRole("link", { name: "Workspace issues", exact: true })).toHaveAttribute("aria-current", "page");
       await expect(ordinaryCreation).toHaveCount(0);
 

@@ -1,4 +1,5 @@
 import { openNewCollaborationIssue } from "./fixtures/sidebar-navigation";
+import { selectCollaborationSource } from "./fixtures/collaboration-editing";
 import { randomUUID } from "node:crypto";
 import { test, expect, type Page, type Request, type Route } from "@playwright/test";
 import { TestApiClient } from "./fixtures";
@@ -55,7 +56,7 @@ test("Web recipient picker exposes self/recent/search results and preserves the 
   await page.goto("/account");
   await openNewCollaborationIssue(page);
   const dialog = page.getByRole("dialog", { name: "New collaboration issue", exact: true });
-  await dialog.getByLabel("Source workspace", { exact: true }).selectOption(workspace.id);
+  await selectCollaborationSource(dialog, workspace);
   const control = dialog.locator('[data-recipient-picker]');
   await expect(control).toHaveCount(1);
   const trigger = control.getByRole("button", { name: "Recipient", exact: true });
@@ -64,7 +65,7 @@ test("Web recipient picker exposes self/recent/search results and preserves the 
   await dialog.getByRole("textbox", { name: "Title", exact: true }).fill(title);
   await expect(dialog.getByText("Assigned to you", { exact: true }).and(dialog.getByRole("status"))).toBeVisible();
   await expect(trigger).toHaveAttribute("title", `Account ID: ${sourceId}`);
-  await expect(trigger).toContainText("Assigned to you");
+  await expect(trigger.getByText("You", { exact: true })).toBeVisible();
   await expect(trigger).not.toContainText(sourceId);
   const createRequests: Request[] = [];
   page.on("request", (request) => {
@@ -171,7 +172,7 @@ test("Web recipient picker exposes self/recent/search results and preserves the 
     await expect(search).not.toHaveAttribute("aria-activedescendant");
     await expect(list.getByRole("option", { disabled: false })).toHaveCount(0);
     await expect(trigger).toHaveAttribute("title", `Account ID: ${sourceId}`);
-    await expect(trigger).toContainText("Assigned to you");
+    await expect(trigger.getByText("You", { exact: true })).toBeVisible();
     await expect(trigger).not.toContainText(sourceId);
     await expect(dialog.getByText("Assigned to you", { exact: true }).and(dialog.getByRole("status"))).toBeVisible();
     expect(createRequests).toHaveLength(0);
@@ -191,7 +192,7 @@ test("Web recipient picker exposes self/recent/search results and preserves the 
     await expect(list).toBeHidden();
     await expect(trigger).toHaveAttribute("title", `Account ID: ${recentId}`);
     await expect(trigger).not.toHaveAttribute("title", `Account ID: ${sourceId}`);
-    await expect(trigger).toContainText(`Assigned to ${recentName}`);
+    await expect(trigger.getByText(recentName, { exact: true })).toBeVisible();
     await expect(trigger).not.toContainText(recentId);
     await expect(dialog.getByText(`Assigned to ${recentName}`, { exact: true }).and(dialog.getByRole("status"))).toBeVisible();
   } finally {
