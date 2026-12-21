@@ -14,6 +14,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { getCurrentWsId } from "@multica/core/platform";
 import { flattenIssueBuckets, issueKeys } from "@multica/core/issues/queries";
 import { workspaceKeys } from "@multica/core/workspace/queries";
+import { knowledgeKeys } from "@multica/core/knowledge";
 import { useAuthStore } from "@multica/core/auth";
 import { canAssignAgentToIssue } from "@multica/core/permissions";
 import { isAgentRuntimeBound } from "@multica/core/agents";
@@ -21,12 +22,13 @@ import { api } from "@multica/core/api";
 import { isImeComposing } from "@multica/core/utils";
 import type {
   Issue,
+  KnowledgeDocument,
   ListIssuesCache,
   MemberWithUser,
   Agent,
   Squad,
 } from "@multica/core/types";
-import { ListTodo } from "lucide-react";
+import { BookOpen, ListTodo } from "lucide-react";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { StatusIcon } from "../../issues/components/status-icon";
 import { ProjectIcon } from "../../projects/components/project-icon";
@@ -67,7 +69,7 @@ import { blockedReasonLabel } from "../../issues/blocked-trigger-copy";
 export interface MentionItem {
   id: string;
   label: string;
-  type: "member" | "agent" | "squad" | "issue" | "project" | "all";
+  type: "member" | "agent" | "squad" | "issue" | "project" | "knowledge" | "all";
   /** Optional grouping hint for injected context items. */
   group?: "current" | "recent" | "search";
   /** Secondary text shown beside the label (e.g. issue title) */
@@ -116,6 +118,7 @@ function groupItems(items: MentionItem[], query: string): MentionGroup[] {
   const search: MentionItem[] = [];
   const users: MentionItem[] = [];
   const issues: MentionItem[] = [];
+  const knowledge: MentionItem[] = [];
   const cancelled: MentionItem[] = [];
 
   for (const item of items) {
@@ -127,6 +130,8 @@ function groupItems(items: MentionItem[], query: string): MentionGroup[] {
       recent.push(item);
     } else if (item.group === "search") {
       search.push(item);
+    } else if (item.type === "knowledge") {
+      knowledge.push(item);
     } else if (item.type === "issue" || item.type === "project") {
       issues.push(item);
     } else {
@@ -140,6 +145,7 @@ function groupItems(items: MentionItem[], query: string): MentionGroup[] {
   if (search.length > 0) groups.push({ label: "Search", items: search });
   if (users.length > 0) groups.push({ label: "Users", items: users });
   if (issues.length > 0) groups.push({ label: "Issues", items: issues });
+  if (knowledge.length > 0) groups.push({ label: "Knowledge", items: knowledge });
   // Always last: no cancelled row of any type may precede a live one.
   if (cancelled.length > 0) groups.push({ label: "Cancelled", items: cancelled });
   return groups;
@@ -226,7 +232,8 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
       }
 
       const wsId = workspaceId ?? getCurrentWsId();
-      if (!wsId) {
+      const canSearchKnowledge = typeof api.listKnowledgeDocuments === "function";
+      if (!wsId && !canSearchKnowledge) {
         setIsSearching(false);
         setSearchedQuery(q);
         return;
@@ -239,8 +246,23 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
       const timer = setTimeout(() => {
         void (async () => {
           try {
-            if (includeProjectSearch) {
-              const [issues, projects] = await Promise.all([
+            const knowledgePromise = canSearchKnowledge
+              ? api
+                  .listKnowledgeDocuments(
+                    { status: "active", q, limit: SERVER_CONTEXT_SEARCH_LIMIT },
+                    { signal: controller.signal },
+                  )
+                  .then((docs) => docs.map(knowledgeToMention))
+                  .catch(() => [] as MentionItem[])
+              : Promise.resolve([] as MentionItem[]);
+
+            if (!wsId) {
+              const knowledgeItems = await knowledgePromise;
+              if (!cancelled && !controller.signal.aborted) {
+                setServerItems(knowledgeItems);
+              }
+            } else if (includeProjectSearch) {
+              const [issues, projects, knowledgeItems] = await Promise.all([
                 api.searchIssues({
                   q,
                   limit: SERVER_CONTEXT_SEARCH_LIMIT,
@@ -255,23 +277,31 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
                   signal: controller.signal,
                   workspaceId: wsId,
                 }),
+                knowledgePromise,
               ]);
               if (!cancelled && !controller.signal.aborted) {
                 setServerItems([
                   ...issues.issues.map((issue) => ({ ...issueToMention(issue), group: "search" as const })),
                   ...projects.projects.map((project) => ({ ...projectToMention(project), group: "search" as const })),
+                  ...knowledgeItems,
                 ]);
               }
             } else {
-              const res = await api.searchIssues({
-                q,
-                limit: SERVER_ISSUE_SEARCH_LIMIT,
-                include_closed: true,
-                signal: controller.signal,
+              const [res, knowledgeItems] = await Promise.all([
+                api.searchIssues({
+                  q,
+                  limit: SERVER_ISSUE_SEARCH_LIMIT,
+                  include_closed: true,
+                  signal: controller.signal,
                   workspaceId: wsId,
-              });
+                }),
+                knowledgePromise,
+              ]);
               if (!cancelled && !controller.signal.aborted) {
-                setServerItems(res.issues.map(issueToMention));
+                setServerItems([
+                  ...res.issues.map(issueToMention),
+                  ...knowledgeItems,
+                ]);
               }
             }
           } catch {
@@ -397,6 +427,7 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
       if (label === "Search") return t(($) => $.mention.group_search);
       if (label === "Users") return t(($) => $.mention.group_users);
       if (label === "Issues") return t(($) => $.mention.group_issues);
+      if (label === "Knowledge") return t(($) => $.mention.group_knowledge);
       if (label === "Cancelled") return t(($) => $.mention.group_cancelled);
       return label;
     };
@@ -540,6 +571,34 @@ function MentionRow({
     );
   }
 
+  if (item.type === "knowledge") {
+    return (
+      <button
+        type="button"
+        ref={buttonRef}
+        className={`flex w-full items-center gap-2.5 px-3 py-2 text-left text-caption transition-colors ${
+          selected ? "bg-accent" : "hover:bg-accent/50"
+        }`}
+        onClick={onSelect}
+      >
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted text-brand">
+          <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-medium text-foreground">{item.label}</span>
+          {item.description && (
+            <span className="block truncate text-muted-foreground">
+              {item.description}
+            </span>
+          )}
+        </span>
+        <Badge variant="outline" className="ml-auto h-4 px-1.5 text-micro">
+          {t(($) => $.mention.knowledge_badge)}
+        </Badge>
+      </button>
+    );
+  }
+
   const disabledMessage = item.disabledReason
     ? blockedReasonLabel(item.disabledReason, issuesT)
     : null;
@@ -605,6 +664,19 @@ function projectToMention(p: { id: string; title: string; description?: string |
   };
 }
 
+export function knowledgeToMention(
+  doc: Pick<KnowledgeDocument, "id" | "title" | "summary" | "tags">,
+): MentionItem {
+  const tagHint = doc.tags.length > 0 ? doc.tags.slice(0, 3).map((tag) => `#${tag}`).join(" ") : "";
+  const description = doc.summary || tagHint || undefined;
+  return {
+    id: doc.id,
+    label: doc.title,
+    type: "knowledge" as const,
+    description,
+  };
+}
+
 function matchesMentionQuery(item: MentionItem, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
@@ -634,12 +706,41 @@ export function createMentionSuggestion(
   // shared popup controller when it dispatches exitSuggestion(view, pluginKey).
   const pluginKey = new PluginKey("mentionSuggestion");
 
+  function buildSyncKnowledgeItems(query: string): MentionItem[] {
+    const cachedLists = qc.getQueriesData<KnowledgeDocument[]>({
+      queryKey: knowledgeKeys.documents(),
+    });
+    const docsById = new Map<string, KnowledgeDocument>();
+    for (const [, docs] of cachedLists) {
+      if (!Array.isArray(docs)) continue;
+      for (const doc of docs) {
+        if (doc.status === "active" && !docsById.has(doc.id)) {
+          docsById.set(doc.id, doc);
+        }
+      }
+    }
+    const q = query.trim().toLowerCase();
+    return [...docsById.values()]
+      .filter((doc) => {
+        if (!q) return true;
+        return (
+          doc.title.toLowerCase().includes(q) ||
+          doc.summary.toLowerCase().includes(q) ||
+          doc.tags.some((tag) => tag.toLowerCase().includes(q)) ||
+          matchesPinyin(doc.title, q) ||
+          matchesPinyin(doc.summary, q)
+        );
+      })
+      .map(knowledgeToMention);
+  }
+
   function buildSyncItems(query: string): MentionItem[] {
+    const knowledgeItems = buildSyncKnowledgeItems(query);
     // Read workspace id imperatively because this runs in TipTap factory scope
     // (outside React render). getCurrentWsId() is the non-React singleton set
     // by the URL-driven workspace layout.
     const wsId = options.getWorkspaceId?.() ?? getCurrentWsId();
-    if (!wsId) return [];
+    if (!wsId) return knowledgeItems;
 
     const members: MemberWithUser[] = qc.getQueryData(workspaceKeys.members(wsId)) ?? [];
     const agents: Agent[] = qc.getQueryData(workspaceKeys.agents(wsId)) ?? [];
@@ -728,7 +829,7 @@ export function createMentionSuggestion(
       )
       .map(issueToMention);
 
-    return [...allItem, ...userItems, ...issueItems];
+    return [...allItem, ...userItems, ...issueItems, ...knowledgeItems];
   }
 
   return {
@@ -742,7 +843,8 @@ export function createMentionSuggestion(
       if (options.mode === "context") {
         const normalizedQuery = query.trim();
         const contextItems = (options.getContextItems?.() ?? []).filter((item) => matchesMentionQuery(item, query));
-        if (!normalizedQuery) return contextItems;
+        const knowledgeItems = buildSyncKnowledgeItems(query);
+        if (!normalizedQuery) return mergeMentionItems(contextItems, knowledgeItems);
         return mergeMentionItems(contextItems, buildSyncItems(query));
       }
       return buildSyncItems(query);

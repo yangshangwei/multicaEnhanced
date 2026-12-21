@@ -10,6 +10,7 @@ import { copyText } from "@multica/ui/lib/clipboard";
 import { toast } from "sonner";
 import type { ProjectStatus, ProjectPriority, ProjectRiskSignal } from "@multica/core/types";
 import { useAuthStore } from "@multica/core/auth";
+import { useConfigStore } from "@multica/core/config";
 import { ApiError, errorCode } from "@multica/core/api";
 import { projectDetailOptions } from "@multica/core/projects/queries";
 import { useUpdateProject, useDeleteProject } from "@multica/core/projects/mutations";
@@ -128,6 +129,7 @@ export function ProjectDetail({ projectId, initialSection }: { projectId: string
   const wsPaths = useWorkspacePaths();
   const router = useNavigation();
   const userId = useAuthStore((s) => s.user?.id);
+  const legacyKnowledgeAutoEnabled = useConfigStore((s) => s.legacyCollabKnowledgeAutomationEnabled);
   const { data: project, isLoading, error: projectError, refetch: refetchProject, isFetching: projectFetching } = useQuery(projectDetailOptions(wsId, projectId));
   const capabilities = useQuery(projectCapabilitiesOptions(wsId));
   const [accessLost, setAccessLost] = useState(false);
@@ -557,7 +559,7 @@ export function ProjectDetail({ projectId, initialSection }: { projectId: string
 
       {/* Resources */}
       <ManagedKnowledgePanel workspaceId={wsId} projectId={project.id} />
-      <ProjectKnowledgePolicy workspaceId={wsId} projectId={project.id} />
+      {legacyKnowledgeAutoEnabled && <ProjectKnowledgePolicy workspaceId={wsId} projectId={project.id} />}
       {showSidebar && <ProjectResourcesSection projectId={projectId} />}
       <ProjectAutomationsSection projectId={project.id} defaultSquadId={project.execution_squad?.squad_id ?? null} />
     </div>

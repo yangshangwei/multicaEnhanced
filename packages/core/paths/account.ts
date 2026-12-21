@@ -50,7 +50,21 @@ export interface AccountInboxDestination extends AccountTarget {
   administration?: never;
 }
 
-export type AccountDestination = AccountWorkbenchDestination | AccountNotificationsDestination | AccountInboxDestination;
+export type KnowledgeTab = "all" | "drafts" | "archived";
+export interface AccountKnowledgeDestination extends AccountTarget {
+  view: "knowledge";
+  knowledgeTab: KnowledgeTab;
+  knowledgeDocId: string | null;
+  knowledgeFolderId: string | null;
+  knowledgeTag: string | null;
+  administration?: never;
+}
+
+export type AccountDestination =
+  | AccountWorkbenchDestination
+  | AccountNotificationsDestination
+  | AccountInboxDestination
+  | AccountKnowledgeDestination;
 
 /** Position tokens are navigation coordinates, not an authorization grant. */
 export function isNotificationWindowPosition(value: string): boolean {
@@ -87,9 +101,9 @@ export function parseAccountPath(path: string): AccountDestination | null {
   const url = new URL(path, "https://account.invalid");
   if (url.pathname !== "/account" || url.origin !== "https://account.invalid") return null;
   const { searchParams: query } = url;
-  if ([...query.keys()].some((key) => !["view", "issue", "administration", "filter", "notification", "source", "workspace", "item", "window", "help", "page", "q", "version"].includes(key) || query.getAll(key).length !== 1)) return null;
+  if ([...query.keys()].some((key) => !["view", "issue", "administration", "filter", "notification", "source", "workspace", "item", "window", "help", "page", "q", "version", "tab", "doc", "folder", "tag"].includes(key) || query.getAll(key).length !== 1)) return null;
   const view = query.get("view") ?? "current";
-  if (view !== "current" && view !== "participating" && view !== "notifications" && view !== "inbox") return null;
+  if (view !== "current" && view !== "participating" && view !== "notifications" && view !== "inbox" && view !== "knowledge") return null;
   const help = query.get("help");
   if (help !== null) {
     const helpHash = decodeHelpHash(url.hash);
@@ -116,6 +130,27 @@ export function parseAccountPath(path: string): AccountDestination | null {
     };
   }
   if (query.has("page") || query.has("q") || query.has("version")) return null;
+  if (view === "knowledge") {
+    if ([...query.keys()].some((key) => !["view", "tab", "doc", "folder", "tag"].includes(key)) || url.hash) return null;
+    const rawTab = query.get("tab") ?? "all";
+    if (rawTab !== "all" && rawTab !== "drafts" && rawTab !== "archived") return null;
+    const docId = query.get("doc");
+    if (docId !== null && !uuid.test(docId)) return null;
+    const folderId = query.get("folder");
+    if (folderId !== null && folderId !== "unfiled" && !uuid.test(folderId)) return null;
+    const tag = query.get("tag");
+    if (tag !== null && (tag.length === 0 || tag.length > 64 || containsControlCharacters(tag))) return null;
+    return {
+      view: "knowledge",
+      issueId: null,
+      commentId: null,
+      knowledgeTab: rawTab,
+      knowledgeDocId: docId?.toLowerCase() ?? null,
+      knowledgeFolderId: folderId ? (folderId === "unfiled" ? "unfiled" : folderId.toLowerCase()) : null,
+      knowledgeTag: tag,
+    };
+  }
+  if (["tab", "doc", "folder", "tag"].some((key) => query.has(key))) return null;
   if (view !== "inbox" && ["source", "workspace", "item", "window"].some((key) => query.has(key))) return null;
   if (view !== "notifications" && view !== "inbox" && (query.has("filter") || query.has("notification"))) return null;
   const notificationView = query.get("filter") ?? "unread";
@@ -231,6 +266,14 @@ export function accountPath(input: Partial<AccountDestination> = {}): string {
     if (input.notificationId) query.set("notification", input.notificationId.toLowerCase());
     if (input.windowPosition) query.set("window", input.windowPosition);
   }
+  if (input.view === "knowledge") {
+    if (input.knowledgeTab && input.knowledgeTab !== "all") query.set("tab", input.knowledgeTab);
+    if (input.knowledgeDocId) query.set("doc", input.knowledgeDocId.toLowerCase());
+    if (input.knowledgeFolderId) {
+      query.set("folder", input.knowledgeFolderId === "unfiled" ? "unfiled" : input.knowledgeFolderId.toLowerCase());
+    }
+    if (input.knowledgeTag) query.set("tag", input.knowledgeTag);
+  }
   if (input.administration) query.set("administration", "collaboration");
   if (input.issueId) query.set("issue", input.issueId.toLowerCase());
   const hash = input.informationHandoffId ? `#information-${input.informationHandoffId.toLowerCase()}`
@@ -253,6 +296,12 @@ export function accountRouteKey(path: string): string | null {
   if (parsed.view === "inbox") return inboxPath({ source: parsed.source, workspaceId: parsed.workspaceId,
     inboxFilter: parsed.inboxFilter, itemId: parsed.itemId, notificationId: parsed.notificationId,
     windowPosition: parsed.windowPosition, issueId: parsed.issueId });
+  if (parsed.view === "knowledge") return knowledgePath({
+    knowledgeTab: parsed.knowledgeTab,
+    knowledgeDocId: parsed.knowledgeDocId,
+    knowledgeFolderId: parsed.knowledgeFolderId,
+    knowledgeTag: parsed.knowledgeTag,
+  });
   return parsed.view === "notifications"
     ? accountPath({ view: parsed.view, notificationView: parsed.notificationView, notificationId: parsed.notificationId, issueId: parsed.issueId })
     : accountPath({ view: parsed.view, issueId: parsed.issueId, administration: parsed.administration });
@@ -260,6 +309,10 @@ export function accountRouteKey(path: string): string | null {
 
 export function inboxPath(input: Omit<Partial<AccountInboxDestination>, "view"> = {}): string {
   return accountPath({ ...input, view: "inbox" });
+}
+
+export function knowledgePath(input: Omit<Partial<AccountKnowledgeDestination>, "view"> = {}): string {
+  return accountPath({ ...input, view: "knowledge" });
 }
 
 export function legacyNotificationsToInbox(destination: AccountNotificationsDestination): AccountInboxDestination {

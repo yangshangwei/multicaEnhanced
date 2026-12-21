@@ -1,8 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Archive, ArchiveRestore, BellRing, Clock, MoreHorizontal, Pencil, Trash2, UserRound } from "lucide-react";
+import { Archive, ArchiveRestore, BellRing, BookOpen, Clock, MoreHorizontal, Pencil, Trash2, UserRound } from "lucide-react";
 import { Button } from "@multica/ui/components/ui/button";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@multica/ui/components/ui/tooltip";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -32,6 +37,7 @@ import type { Agent, ChatSession } from "@multica/core/types";
 import { isImeComposing } from "@multica/core/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { AppLink } from "../../navigation";
+import { DistillToKnowledgeDialog } from "../../knowledge";
 import { useT } from "../../i18n";
 
 /**
@@ -57,6 +63,7 @@ export function ChatSessionHeader({
   onUnsnooze?: (session: ChatSession) => void;
 }) {
   const { t } = useT("chat");
+  const { t: kbT } = useT("knowledge");
   const wsPaths = useWorkspacePaths();
   const updateSession = useUpdateChatSession();
   const deleteSession = useDeleteChatSession();
@@ -69,6 +76,7 @@ export function ChatSessionHeader({
 
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [distillOpen, setDistillOpen] = useState(false);
   const [draft, setDraft] = useState(session.title ?? "");
   const inputRef = useRef<HTMLInputElement>(null);
   const isComposingRef = useRef(false);
@@ -214,6 +222,26 @@ export function ChatSessionHeader({
         )}
       </div>
 
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              onClick={() => setDistillOpen(true)}
+              aria-label={kbT(($) => $.distill.trigger_label)}
+              className="text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          }
+        >
+          <BookOpen className="h-4 w-4" aria-hidden="true" />
+        </TooltipTrigger>
+        <TooltipContent side="bottom">
+          {kbT(($) => $.distill.trigger_tooltip)}
+        </TooltipContent>
+      </Tooltip>
+
       <DropdownMenu>
         <DropdownMenuTrigger
           render={<Button ref={menuTriggerRef} variant="ghost" size="icon-sm" aria-label={t(($) => $.header.actions)} title={t(($) => $.header.actions)} className="text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring" />}
@@ -288,6 +316,15 @@ export function ChatSessionHeader({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      {distillOpen && (
+        <DistillToKnowledgeDialog
+          open={distillOpen}
+          onOpenChange={setDistillOpen}
+          sourceType="chat"
+          sourceWorkspaceId={session.workspace_id}
+          sourceRefId={session.id}
+        />
+      )}
     </div>
   );
 }

@@ -21,7 +21,8 @@
     "changelog": "Changelog",
     "triage": "Triage",
     "iterations": "Iterations",
-    "collaboration": "Collaboration"
+    "collaboration": "Collaboration",
+    "knowledge": "Knowledge"
   },
   "marketplace": {
     "type_label": "Capability type",
@@ -121,6 +122,8 @@
     "unread_overflow": "99+",
     "chat_unread_one": "{{count}} unread message",
     "chat_unread_other": "{{count}} unread messages",
+    "knowledge_drafts_one": "{{count}} pending draft",
+    "knowledge_drafts_other": "{{count}} pending drafts",
     "start_work": "Start work",
     "start_collaboration": "Start collaboration",
     "open_workspace_to_create": "Open a workspace to create an issue",

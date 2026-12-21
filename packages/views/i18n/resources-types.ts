@@ -31,6 +31,7 @@ import type usage from "../locales/en/usage.json";
 import type squads from "../locales/en/squads.json";
 import type billing from "../locales/en/billing.json";
 import type docs from "../locales/en/docs.json";
+import type knowledge from "../locales/en/knowledge.json";
 import type changelog from "../locales/en/changelog.json";
 import type desktop from "../locales/en/desktop.json";
 import type selectionActions from "../locales/en/selection-actions.json";
@@ -81,6 +82,7 @@ declare global {
     squads: typeof squads;
     billing: typeof billing;
     docs: typeof docs;
+    knowledge: typeof knowledge;
     changelog: typeof changelog;
     desktop: typeof desktop;
     "page-guide": typeof pageGuide;

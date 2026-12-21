@@ -44,12 +44,14 @@ import { recoverFocus } from "./focus";
 import { cn } from "@multica/ui/lib/utils";
 import { useRestoredScrollRef, useRestoredViewState, useViewStateWriter } from "../platform";
 import { AdminCollaborationPage, AdminCollaborationEntry } from "../admin/collaboration/collaboration-page";
+import { KnowledgePage } from "../knowledge";
 import adminStyles from "../admin/admin-visual.module.css";
 
 /** Account identity owns every query; selected detail is independent of list membership. */
 export function AccountWorkbenchPage({ destination, administrationHref, navigationInSidebar = false }: { destination: AccountDestination; administrationHref?: string; navigationInSidebar?: boolean }) {
   return destination.view === "inbox" ? <UnifiedInboxPage destination={destination} />
     : destination.view === "notifications" ? <CollaborationNotificationsPage destination={destination} />
+    : destination.view === "knowledge" ? <KnowledgePage destination={destination} />
     : destination.administration ? <AccountAdministrationPage issueId={destination.issueId} />
     : <CollaborationWorkbenchPage destination={destination} administrationHref={administrationHref} navigationInSidebar={navigationInSidebar} />;
 }

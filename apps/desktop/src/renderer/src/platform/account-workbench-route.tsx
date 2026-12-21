@@ -19,6 +19,7 @@ export function DesktopAccountWorkbenchRoute() {
   const user = useAuthStore((state) => state.user);
   const { t } = useT("collaboration");
   const { t: inboxT } = useT("inbox");
+  const { t: knowledgeT } = useT("knowledge");
   const { t: docsT } = useT("docs");
   const { t: changelogT } = useT("changelog");
   const legacyPath = destination?.view === "notifications" ? inboxPath(legacyNotificationsToInbox(destination)) : null;
@@ -27,9 +28,11 @@ export function DesktopAccountWorkbenchRoute() {
     ? docsT(($) => $.title)
     : destination?.help === "changelog"
       ? changelogT(($) => $.title)
-      : destination?.view === "inbox" || legacyPath
-        ? inboxT(($) => $.page.title)
-        : t(($) => $.page.title);
+      : destination?.view === "knowledge"
+        ? knowledgeT(($) => $.page.title)
+        : destination?.view === "inbox" || legacyPath
+          ? inboxT(($) => $.page.title)
+          : t(($) => $.page.title);
   useEffect(() => { document.title = title; }, [title]);
   useEffect(() => {
     if (user && !user.requires_account_setup && !user.requires_password_change && legacyPath && normalized.current !== path) {

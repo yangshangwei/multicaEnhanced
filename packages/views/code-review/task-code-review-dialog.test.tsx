@@ -53,6 +53,10 @@ vi.mock("@multica/core/workspace/queries", () => ({
       { id: "m-1", workspace_id: wsId, user_id: "user-1", role: "admin" },
     ],
   }),
+  workspaceListOptions: () => ({
+    queryKey: ["workspaces"],
+    queryFn: async () => [{ id: "ws-1", slug: "ws-1", name: "Workspace 1" }],
+  }),
 }));
 
 const baseTask: AgentTask = {

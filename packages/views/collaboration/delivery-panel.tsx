@@ -5,6 +5,7 @@ import { collaborationAttachmentsOptions, collaborationDeliveryHistoryOptions, d
 import { BadgeCheck, ChevronDown, FileCheck2, RotateCcw } from "lucide-react";
 import { cn } from "@multica/ui/lib/utils";
 import { accountPath } from "@multica/core/paths";
+import { useConfigStore } from "@multica/core/config";
 import { Button } from "@multica/ui/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@multica/ui/components/ui/collapsible";
 import { useLocale, useT } from "../i18n";
@@ -24,6 +25,7 @@ export function CollaborationDeliveryPanel({ scope, issue, submissionId, navigat
   const { t } = useT("collaboration");
   const client = useQueryClient();
   const locale = useLocale();
+  const legacyKnowledgeAutoEnabled = useConfigStore((s) => s.legacyCollabKnowledgeAutomationEnabled);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const historyTarget = useRef<HTMLElement>(null);
   const historyTrigger = useRef<HTMLElement | null>(null);
@@ -108,7 +110,7 @@ export function CollaborationDeliveryPanel({ scope, issue, submissionId, navigat
       {issue.status_category === "done" && submission?.decision === null && <p className="text-body text-muted-foreground">{t(($) => $.delivery.noAcceptanceRecorded)}</p>}
     </div>}
     {deliveryActions}
-    <KnowledgeAutomationStatus scope={scope} issue={issue} onOpenKnowledge={onOpenKnowledge} />
+    {legacyKnowledgeAutoEnabled && <KnowledgeAutomationStatus scope={scope} issue={issue} onOpenKnowledge={onOpenKnowledge} />}
   </section>;
   const historyContent = <section ref={historyTarget} tabIndex={-1} id="delivery-history" hidden={issue.delivery?.has_history !== true} aria-label={t(($) => $.delivery.history)} className="min-w-0 space-y-3 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring">
     <h3 className="sr-only">{t(($) => $.delivery.history)}</h3>

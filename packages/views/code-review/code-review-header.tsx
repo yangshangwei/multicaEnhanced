@@ -2,6 +2,7 @@
 
 import {
   AlertTriangle,
+  BookOpen,
   CheckCircle2,
   FileDiff,
   FolderGit2,
@@ -19,7 +20,10 @@ import type {
 } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { cn } from "@multica/ui/lib/utils";
+import { useState } from "react";
+import { useCurrentWorkspace } from "@multica/core/paths";
 import { useT } from "../i18n";
+import { DistillToKnowledgeDialog } from "../knowledge";
 import {
   CodeReviewSubmitPopover,
   type CodeReviewSubmitInput,
@@ -73,6 +77,9 @@ export function CodeReviewHeader({
   onClose,
 }: CodeReviewHeaderProps) {
   const { t } = useT("issues");
+  const { t: kbT } = useT("knowledge");
+  const currentWorkspace = useCurrentWorkspace();
+  const [distillOpen, setDistillOpen] = useState(false);
   const reviewStatus = review?.review_status ?? "pending";
 
   return (
@@ -153,6 +160,22 @@ export function CodeReviewHeader({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
+            {currentWorkspace?.id && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setDistillOpen(true)}
+                className="h-7 gap-1 px-2 text-caption"
+                title={kbT(($) => $.distill.trigger_tooltip)}
+              >
+                <BookOpen className="size-3" aria-hidden="true" />
+                <span className="hidden sm:inline">
+                  {kbT(($) => $.distill.trigger_label)}
+                </span>
+              </Button>
+            )}
+
             {canSubmitReview && (
               <CodeReviewSubmitPopover
                 hasIssue={Boolean(task.issue_id)}
@@ -189,6 +212,15 @@ export function CodeReviewHeader({
             </Button>
           </div>
         </div>
+        {distillOpen && currentWorkspace?.id && (
+          <DistillToKnowledgeDialog
+            open={distillOpen}
+            onOpenChange={setDistillOpen}
+            sourceType="code_review"
+            sourceWorkspaceId={currentWorkspace.id}
+            sourceRefId={task.id}
+          />
+        )}
 
         {/* Context strip: relative dir, branch or multi-repo count, and read-only linked PR */}
         <div className="flex flex-wrap items-center justify-between gap-2 text-micro text-muted-foreground">

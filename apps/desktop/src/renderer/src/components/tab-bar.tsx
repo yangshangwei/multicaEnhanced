@@ -227,10 +227,20 @@ function SortableTabItem({
   const presentation = useTabPresentation(tab.url, tab.title);
   const { t: collaborationT } = useT("collaboration");
   const { t: inboxT } = useT("inbox");
+  const { t: knowledgeT } = useT("knowledge");
   const account = parseAccountPath(tab.url);
   const inbox = account?.view === "notifications" || account?.view === "inbox";
-  const title = account ? inbox ? inboxT(($) => $.page.title) : collaborationT(($) => $.page.title) : presentation.title;
-  const visual = account ? { kind: "icon", icon: inbox ? "Inbox" : "ListTodo" } as const : presentation.visual;
+  const knowledge = account?.view === "knowledge";
+  const title = account
+    ? knowledge
+      ? knowledgeT(($) => $.page.title)
+      : inbox
+        ? inboxT(($) => $.page.title)
+        : collaborationT(($) => $.page.title)
+    : presentation.title;
+  const visual = account
+    ? ({ kind: "icon", icon: knowledge ? "BookOpen" : inbox ? "Inbox" : "ListTodo" } as const)
+    : presentation.visual;
 
   // Persist the active tab's resolved title so it survives as the next
   // session's first-frame fallback. The tab strip itself always renders the

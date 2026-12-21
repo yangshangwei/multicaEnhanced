@@ -4,6 +4,34 @@ import {
   ConfirmedIssueCreateSchema, ConfirmedChatSessionCreateSchema, ConfirmedChatSendSchema,
   IssueWriteIdentitySchema, ChatSessionWriteIdentitySchema, ChatSendIdentitySchema, ConfirmedIssueCandidatesSchema,
 } from "./selection-write-schema";
+import type {
+  KnowledgeFolder,
+  KnowledgeDocument,
+  KnowledgeTagCount,
+  KnowledgeCounts,
+  KnowledgeDistillResult,
+  CreateKnowledgeFolderRequest,
+  UpdateKnowledgeFolderRequest,
+  ListKnowledgeDocumentsParams,
+  CreateKnowledgeDocumentRequest,
+  UpdateKnowledgeDocumentRequest,
+  PublishKnowledgeDraftRequest,
+  MergeKnowledgeDraftRequest,
+  DistillKnowledgeRequest,
+} from "../types/knowledge";
+import {
+  KnowledgeFolderSchema,
+  ListKnowledgeFoldersResponseSchema,
+  KnowledgeDocumentSchema,
+  ListKnowledgeDocumentsResponseSchema,
+  ListKnowledgeTagsResponseSchema,
+  KnowledgeCountsSchema,
+  KnowledgeDistillResultSchema,
+  EMPTY_KNOWLEDGE_COUNTS,
+  EMPTY_KNOWLEDGE_DOCUMENT,
+  EMPTY_KNOWLEDGE_FOLDER,
+  EMPTY_KNOWLEDGE_DISTILL_RESULT,
+} from "./schemas";
 import type { CommentDelegationReceipt } from "../types/comment";
 import { parseInboxEntryResponse, parseUnifiedActionableInboxResponse } from "./inbox-entry-schema";
 import { parseCollaborationNotificationWindow, type CollaborationNotificationWindowRequest } from "../collaboration/notification-window";
@@ -8737,5 +8765,156 @@ export class ApiClient {
       .map(encodeURIComponent)
       .join("/");
     return `${this.baseUrl}/api/docs/assets/${encoded}`;
+  }
+  // --- Personal cross-workspace knowledge base ---
+
+  async listKnowledgeFolders(options?: ApiRequestOptions): Promise<KnowledgeFolder[]> {
+    const raw = await this.fetch<unknown>("/api/me/knowledge/folders", options);
+    const parsed = parseWithFallback(raw, ListKnowledgeFoldersResponseSchema, { folders: [] }, {
+      endpoint: "GET /api/me/knowledge/folders",
+    });
+    return parsed.folders;
+  }
+
+  async createKnowledgeFolder(input: CreateKnowledgeFolderRequest): Promise<KnowledgeFolder> {
+    const raw = await this.fetch<unknown>("/api/me/knowledge/folders", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+    return parseWithFallback(raw, KnowledgeFolderSchema, EMPTY_KNOWLEDGE_FOLDER, {
+      endpoint: "POST /api/me/knowledge/folders",
+    });
+  }
+
+  async updateKnowledgeFolder(id: string, input: UpdateKnowledgeFolderRequest): Promise<KnowledgeFolder> {
+    const raw = await this.fetch<unknown>(`/api/me/knowledge/folders/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    });
+    return parseWithFallback(raw, KnowledgeFolderSchema, EMPTY_KNOWLEDGE_FOLDER, {
+      endpoint: "PATCH /api/me/knowledge/folders/{id}",
+    });
+  }
+
+  async deleteKnowledgeFolder(id: string): Promise<void> {
+    await this.fetch<unknown>(`/api/me/knowledge/folders/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  }
+
+  async listKnowledgeDocuments(
+    params?: ListKnowledgeDocumentsParams,
+    options?: ApiRequestOptions,
+  ): Promise<KnowledgeDocument[]> {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set("status", params.status);
+    if (params?.folder_id) qs.set("folder_id", params.folder_id);
+    if (params?.tag) qs.set("tag", params.tag);
+    if (params?.q) qs.set("q", params.q);
+    if (params?.limit !== undefined) qs.set("limit", String(params.limit));
+    if (params?.offset !== undefined) qs.set("offset", String(params.offset));
+    const query = qs.toString();
+    const raw = await this.fetch<unknown>(
+      `/api/me/knowledge/documents${query ? `?${query}` : ""}`,
+      options,
+    );
+    const parsed = parseWithFallback(raw, ListKnowledgeDocumentsResponseSchema, { documents: [] }, {
+      endpoint: "GET /api/me/knowledge/documents",
+    });
+    return parsed.documents;
+  }
+
+  async getKnowledgeDocument(id: string, options?: ApiRequestOptions): Promise<KnowledgeDocument> {
+    const raw = await this.fetch<unknown>(
+      `/api/me/knowledge/documents/${encodeURIComponent(id)}`,
+      options,
+    );
+    return parseWithFallback(raw, KnowledgeDocumentSchema, EMPTY_KNOWLEDGE_DOCUMENT, {
+      endpoint: "GET /api/me/knowledge/documents/{id}",
+    });
+  }
+
+  async createKnowledgeDocument(input: CreateKnowledgeDocumentRequest): Promise<KnowledgeDocument> {
+    const raw = await this.fetch<unknown>("/api/me/knowledge/documents", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+    return parseWithFallback(raw, KnowledgeDocumentSchema, EMPTY_KNOWLEDGE_DOCUMENT, {
+      endpoint: "POST /api/me/knowledge/documents",
+    });
+  }
+
+  async updateKnowledgeDocument(id: string, input: UpdateKnowledgeDocumentRequest): Promise<KnowledgeDocument> {
+    const raw = await this.fetch<unknown>(`/api/me/knowledge/documents/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    });
+    return parseWithFallback(raw, KnowledgeDocumentSchema, EMPTY_KNOWLEDGE_DOCUMENT, {
+      endpoint: "PATCH /api/me/knowledge/documents/{id}",
+    });
+  }
+
+  async deleteKnowledgeDocument(id: string): Promise<void> {
+    await this.fetch<unknown>(`/api/me/knowledge/documents/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  }
+
+  async publishKnowledgeDraft(
+    id: string,
+    input: PublishKnowledgeDraftRequest = {},
+  ): Promise<KnowledgeDocument> {
+    const raw = await this.fetch<unknown>(
+      `/api/me/knowledge/documents/${encodeURIComponent(id)}/publish`,
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+    );
+    return parseWithFallback(raw, KnowledgeDocumentSchema, EMPTY_KNOWLEDGE_DOCUMENT, {
+      endpoint: "POST /api/me/knowledge/documents/{id}/publish",
+    });
+  }
+
+  async mergeKnowledgeDraft(
+    id: string,
+    input: MergeKnowledgeDraftRequest,
+  ): Promise<KnowledgeDocument> {
+    const raw = await this.fetch<unknown>(
+      `/api/me/knowledge/documents/${encodeURIComponent(id)}/merge`,
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+    );
+    return parseWithFallback(raw, KnowledgeDocumentSchema, EMPTY_KNOWLEDGE_DOCUMENT, {
+      endpoint: "POST /api/me/knowledge/documents/{id}/merge",
+    });
+  }
+
+  async listKnowledgeTags(status?: string, options?: ApiRequestOptions): Promise<KnowledgeTagCount[]> {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+    const raw = await this.fetch<unknown>(`/api/me/knowledge/tags${qs}`, options);
+    const parsed = parseWithFallback(raw, ListKnowledgeTagsResponseSchema, { tags: [] }, {
+      endpoint: "GET /api/me/knowledge/tags",
+    });
+    return parsed.tags;
+  }
+
+  async getKnowledgeCounts(options?: ApiRequestOptions): Promise<KnowledgeCounts> {
+    const raw = await this.fetch<unknown>("/api/me/knowledge/counts", options);
+    return parseWithFallback(raw, KnowledgeCountsSchema, EMPTY_KNOWLEDGE_COUNTS, {
+      endpoint: "GET /api/me/knowledge/counts",
+    });
+  }
+
+  async distillKnowledge(input: DistillKnowledgeRequest): Promise<KnowledgeDistillResult> {
+    const raw = await this.fetch<unknown>("/api/me/knowledge/distill", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+    return parseWithFallback(raw, KnowledgeDistillResultSchema, EMPTY_KNOWLEDGE_DISTILL_RESULT, {
+      endpoint: "POST /api/me/knowledge/distill",
+    });
   }
 }

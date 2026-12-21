@@ -414,13 +414,15 @@
    link color and underline above would be a second, competing one drawn
    through the card. Every chip-shaped mention belongs here. */
 .rich-text-editor a.issue-mention,
-.rich-text-editor a.project-mention {
+.rich-text-editor a.project-mention,
+.rich-text-editor a.knowledge-mention {
   color: inherit;
   text-decoration: none;
 }
 
 .rich-text-editor a.issue-mention:hover,
-.rich-text-editor a.project-mention:hover {
+.rich-text-editor a.project-mention:hover,
+.rich-text-editor a.knowledge-mention:hover {
   text-decoration: none;
 }
 

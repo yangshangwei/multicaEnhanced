@@ -27,6 +27,7 @@ import { Layers,
   MessageSquare,
   UsersRound,
   Inbox,
+  BookOpen,
   RefreshCw,
   MoreHorizontal,
   X,
@@ -71,12 +72,13 @@ import {
   issueViewContainerKey,
   useActiveIssueViewStore,
 } from "@multica/core/issue-views/active-view-store";
-import { useCurrentWorkspace, useWorkspacePaths, paths, accountPath, inboxPath, parseAccountPath } from "@multica/core/paths";
+import { useCurrentWorkspace, useWorkspacePaths, paths, accountPath, inboxPath, knowledgePath, parseAccountPath } from "@multica/core/paths";
 import { workspaceListOptions, myInvitationListOptions, workspaceKeys } from "@multica/core/workspace/queries";
 import { unmarkWorkspaceLeavePending } from "@multica/core/workspace/pending-delete";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { inboxUnreadSummaryOptions, hasOtherWorkspaceUnread } from "@multica/core/inbox/queries";
 import { inboxEntryOptions } from "@multica/core/inbox";
+import { knowledgeCountsOptions } from "@multica/core/knowledge";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { countUnreadChatMessages } from "@multica/core/chat/unread";
 import { useChatStore } from "@multica/core/chat";
@@ -848,8 +850,58 @@ function UnifiedInboxNavigation({ workspace, workspaceActive }: { workspace: Wor
         />
       ) : null}
     </SidebarMenuButton></SidebarMenuItem>
+      <KnowledgeBaseMenuItem collapsed={collapsed} selected={destination?.view === "knowledge"} enabled={scope.userId !== ""} />
     </SidebarMenu>
   </SidebarGroup>;
+}
+
+function KnowledgeBaseMenuItem({ collapsed, selected, enabled }: { collapsed: boolean; selected: boolean; enabled: boolean }) {
+  const { t } = useT("layout");
+  const { data: counts } = useQuery({
+    ...knowledgeCountsOptions(),
+    enabled,
+  });
+  const draftCount = counts?.draft ?? 0;
+  const label = t(($) => $.nav.knowledge);
+  const draftLabel = draftCount > 0
+    ? t(($) => $.sidebar.knowledge_drafts, { count: draftCount })
+    : undefined;
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton
+        render={<AppLink href={knowledgePath()} />}
+        isActive={selected}
+        aria-current={selected ? "page" : undefined}
+        aria-label={label}
+        aria-description={draftLabel}
+        tooltip={collapsed ? (draftLabel ? `${label} · ${draftLabel}` : label) : undefined}
+        className={cn(
+          "relative text-muted-foreground data-active:bg-sidebar-accent data-active:font-medium data-active:text-sidebar-accent-foreground data-active:hover:bg-sidebar-accent",
+          collapsed && "mx-auto",
+        )}
+      >
+        <BookOpen aria-hidden />
+        {!collapsed && <span className="min-w-0 flex-1 truncate">{label}</span>}
+        {draftCount > 0 && (
+          <span
+            data-knowledge-badge="pending-drafts"
+            className={
+              collapsed
+                ? "absolute right-0 top-0 rounded bg-brand/15 px-0.5 font-semibold text-brand text-micro"
+                : "ml-auto shrink-0 rounded bg-brand/15 px-1.5 py-0.5 font-semibold text-brand"
+            }
+          >
+            <CappedNumberFlow
+              value={draftCount}
+              animated={false}
+              aria-label={draftLabel}
+              className={collapsed ? "text-micro" : "text-caption"}
+            />
+          </span>
+        )}
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  );
 }
 
 function WorkspaceNotificationRealtime({ scope }: { scope: CollaborationScope }) {

@@ -1,6 +1,7 @@
 "use client";
 
 import { failureDiagnosticKeys } from "../task-failure/queries";
+import { knowledgeKeys } from "../knowledge/queries";
 import { iterationManagementEvent, refreshIterationSettingsDependents } from "../iterations/realtime";
 import { invalidateSourceIssueViews, isCollaborationInvalidation } from "../collaboration/invalidation";
 import { projectManagementEvent } from "../projects/realtime";
@@ -1949,7 +1950,12 @@ export function useRealtimeSync(
       }
     });
 
+    const unsubPersonalKnowledgeChanged = ws.on("knowledge:changed", () => {
+      qc.invalidateQueries({ queryKey: knowledgeKeys.all() });
+    });
+
     return () => {
+      unsubPersonalKnowledgeChanged();
       unsubAny();
       unsubIterationUpdated();
       unsubTriageUpdated();

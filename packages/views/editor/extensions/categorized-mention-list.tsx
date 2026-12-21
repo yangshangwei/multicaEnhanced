@@ -20,6 +20,8 @@ import {
   memberListOptions,
   squadListOptions,
 } from "@multica/core/workspace/queries";
+import { knowledgeDocumentsOptions } from "@multica/core/knowledge";
+import { BookOpen } from "lucide-react";
 import {
   captureQuickCreateScope,
   isQuickCreateStoreReady,
@@ -40,11 +42,15 @@ import {
 } from "../../common/picker-keys";
 import { useT } from "../../i18n";
 import { blockedReasonLabel } from "../../issues/blocked-trigger-copy";
-import type { MentionItem, MentionListRef } from "./mention-suggestion";
+import {
+  knowledgeToMention,
+  type MentionItem,
+  type MentionListRef,
+} from "./mention-suggestion";
 import { demoteCancelledItems, issueToMention } from "./mention-ranking";
 import { getRecencyMap, recordMentionUsage } from "./mention-recency";
 
-const categories = ["all", "agent", "squad", "member", "issue"] as const;
+const categories = ["all", "agent", "squad", "member", "issue", "knowledge"] as const;
 type Category = (typeof categories)[number];
 const keyOf = (item: MentionItem) => `${item.type}:${item.id}`;
 
@@ -86,6 +92,17 @@ export const CategorizedMentionList = forwardRef<
   );
   const agents = useQuery(agentListOptions(scope.ws), qc);
   const squads = useQuery(squadListOptions(scope.ws), qc);
+  const knowledgeDocs = useQuery(
+    {
+      ...knowledgeDocumentsOptions({
+        status: "active",
+        q: query.trim() || undefined,
+        limit: 20,
+      }),
+      enabled: typeof api.listKnowledgeDocuments === "function",
+    },
+    qc,
+  );
   const preferences = useQuickCreateStore();
   const authStatus = useAuthStore((state) => state.status);
   const [category, setCategory] = useState<Category>("all");
@@ -200,8 +217,9 @@ export const CategorizedMentionList = forwardRef<
       )
     : [];
   const server = search.query === query && query.trim() ? search.items : [];
+  const knowledgeItems = (knowledgeDocs.data ?? []).map(knowledgeToMention);
   const unique = new Map(
-    [...actorItems, ...otherItems, ...server].map((item) => [
+    [...actorItems, ...otherItems, ...server, ...knowledgeItems].map((item) => [
       keyOf(item),
       item,
     ]),
@@ -242,6 +260,7 @@ export const CategorizedMentionList = forwardRef<
     squad: t(($) => $.mention.category_squads),
     member: t(($) => $.mention.category_members),
     issue: t(($) => $.mention.group_issues),
+    knowledge: t(($) => $.mention.category_knowledge),
   };
   const localDirectory = directory.filter(
     (item) => item.type !== "issue" && item.type !== "all",
@@ -387,7 +406,9 @@ export const CategorizedMentionList = forwardRef<
                 if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
                   event.preventDefault();
                   const next =
-                    (index + (event.key === "ArrowRight" ? 1 : 4)) % 5;
+                    (index +
+                      (event.key === "ArrowRight" ? 1 : categories.length - 1)) %
+                    categories.length;
                   const buttons =
                     toolbar.current?.querySelectorAll<HTMLButtonElement>(
                       "button",
@@ -480,13 +501,20 @@ export const CategorizedMentionList = forwardRef<
                   onClick={() => accept(item)}
                   className={`flex w-full items-start gap-2 px-3 py-2 text-left text-caption ${active === item ? "bg-accent" : "hover:bg-accent/50"} ${disabled ? "opacity-50" : ""}`}
                 >
-                  {item.type !== "issue" && item.type !== "project" && (
-                    <ActorAvatar
-                      profileLink={false}
-                      actorType={item.type === "all" ? "member" : item.type}
-                      actorId={item.id}
-                      size="sm"
-                    />
+                  {item.type === "knowledge" ? (
+                    <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-brand">
+                      <BookOpen className="size-3.5" aria-hidden="true" />
+                    </span>
+                  ) : (
+                    item.type !== "issue" &&
+                    item.type !== "project" && (
+                      <ActorAvatar
+                        profileLink={false}
+                        actorType={item.type === "all" ? "member" : item.type}
+                        actorId={item.id}
+                        size="sm"
+                      />
+                    )
                   )}
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium">

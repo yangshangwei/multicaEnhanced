@@ -664,7 +664,7 @@ describe("common icon navigation", () => {
     expect(screen.getByRole("link", { name: "Inbox" })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: "Participating" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Projects" })).not.toBeInTheDocument();
-    expect(queryLog.every((key) => key === "workspaces" || key === "invitations" || key === "inbox-entry")).toBe(true);
+    expect(queryLog.every((key) => key === "workspaces" || key === "invitations" || key === "inbox-entry" || key === "personal-knowledge")).toBe(true);
   });
 
   it("uses the retained collaboration owner when opened from More", () => {
@@ -868,7 +868,7 @@ it("keeps cached pinned items visible in account inbox preview without issuing w
   expect(screen.queryByRole("button", { name: /Actions for/ })).not.toBeInTheDocument();
   expect(queryLog).not.toContain("pins");
   expect(queryLog).not.toContain("issue");
-  expect(enabledQueryLog.every((key) => key === "workspaces" || key === "invitations" || key === "inbox-entry")).toBe(true);
+  expect(enabledQueryLog.every((key) => key === "workspaces" || key === "invitations" || key === "inbox-entry" || key === "personal-knowledge")).toBe(true);
 });
 
 it("reacts immediately when pins are added or removed in the cache while in account inbox preview", () => {
@@ -1085,7 +1085,7 @@ it("keeps account navigation usable without a workspace or workspace providers",
   expect(screen.getByRole("button", { name: "AI Chat" })).toHaveAccessibleDescription("Choose a workspace to start AI Chat");
   expect(screen.queryByRole("link", { name: "AI Chat" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Search..." })).not.toBeInTheDocument();
-  expect(queryLog.every((key) => key === "workspaces" || key === "invitations" || key === "inbox-entry")).toBe(true);
+  expect(queryLog.every((key) => key === "workspaces" || key === "invitations" || key === "inbox-entry" || key === "personal-knowledge")).toBe(true);
   expect(eventCallbacks.size).toBe(0);
   expect(screen.getByRole("button", { name: "Alex" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Log out" }));
@@ -1603,6 +1603,7 @@ describe("nav structure", () => {
     fireEvent.click(screen.getByRole("button", { name: "Expand collaboration navigation" }));
     expect(navHrefs(container)).toEqual([
       "/account?view=inbox&workspace=10000000-0000-4000-8000-000000000001",
+      "/account?view=knowledge",
       // workspace actions
       "/acme/chat",
       // personal
@@ -1889,7 +1890,7 @@ describe("simple navigation presentation", () => {
     const dialog = await screen.findByRole("dialog", { name: "Customize navigation" });
     expect(within(dialog).getByRole("checkbox", { name: /^My Issues/ })).toHaveAttribute("aria-disabled", "true");
     expect(within(dialog).getByRole("checkbox", { name: /^Collaboration$/ })).toBeChecked();
-    expect(enabledQueryLog.every((key) => key === "workspaces" || key === "invitations" || key === "inbox-entry")).toBe(true);
+    expect(enabledQueryLog.every((key) => key === "workspaces" || key === "invitations" || key === "inbox-entry" || key === "personal-knowledge")).toBe(true);
     expect(getCurrentWsId()).toBeNull();
     expect(getCurrentSlug()).toBeNull();
     expect(navigationPush).not.toHaveBeenCalled();
@@ -2038,7 +2039,7 @@ describe("account-menu navigation preferences", () => {
     const dialog = await screen.findByRole("dialog", { name: "Personal settings profile" });
     await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
-    expect(enabledQueryLog.every((key) => key === "workspaces" || key === "invitations" || key === "inbox-entry")).toBe(true);
+    expect(enabledQueryLog.every((key) => key === "workspaces" || key === "invitations" || key === "inbox-entry" || key === "personal-knowledge")).toBe(true);
     expect(getCurrentWsId()).toBeNull();
     expect(navigationPush).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "Close personal settings" }));

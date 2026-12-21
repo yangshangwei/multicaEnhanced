@@ -21,7 +21,8 @@
     "changelog": "变更说明",
     "triage": "分拣台",
     "iterations": "迭代",
-    "collaboration": "协作"
+    "collaboration": "协作",
+    "knowledge": "知识库"
   },
   "marketplace": {
     "type_label": "能力类型",
@@ -120,6 +121,7 @@
     "workspace_issues": "任务",
     "unread_overflow": "99+",
     "chat_unread_other": "{{count}} 条未读消息",
+    "knowledge_drafts_other": "{{count}} 条待确认草稿",
     "start_work": "开始工作",
     "start_collaboration": "发起协作",
     "open_workspace_to_create": "打开工作空间后即可新建任务",

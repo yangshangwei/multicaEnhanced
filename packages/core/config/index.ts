@@ -30,6 +30,9 @@ interface ConfigState {
   // section is hidden. Defaults to false so unknown / older servers and the
   // managed cloud (which omits the field) keep it hidden.
   vcsIntegrationAvailable: boolean;
+  // Legacy collaboration post-acceptance knowledge automation gate. Defaults to
+  // false so retired project-level automation UI stays hidden unless opted in.
+  legacyCollabKnowledgeAutomationEnabled: boolean;
   // Deployment policy for external messaging providers, independent of Git.
   // Hidden until config loads; a successful older-server response enables it.
   messagingIntegrationsEnabled: boolean;
@@ -66,6 +69,7 @@ interface ConfigState {
     googleClientId?: string;
     workspaceCreationDisabled?: boolean;
     vcsIntegrationAvailable?: boolean;
+    legacyCollabKnowledgeAutomationEnabled?: boolean;
     messagingIntegrationsEnabled?: boolean;
     deviceAuthAvailable?: boolean;
     authMode?: string;
@@ -98,6 +102,7 @@ export const configStore = createStore<ConfigState>((set) => ({
   desktopDownloadUrl: "",
   workspaceCreationDisabled: false,
   vcsIntegrationAvailable: false,
+  legacyCollabKnowledgeAutomationEnabled: false,
   messagingIntegrationsEnabled: false,
   deviceAuthAvailable: false,
   authMode: "legacy",
@@ -115,6 +120,7 @@ export const configStore = createStore<ConfigState>((set) => ({
     googleClientId = "",
     workspaceCreationDisabled = false,
     vcsIntegrationAvailable = false,
+    legacyCollabKnowledgeAutomationEnabled = false,
     messagingIntegrationsEnabled = true,
     deviceAuthAvailable = false,
     authMode = "legacy",
@@ -127,6 +133,7 @@ export const configStore = createStore<ConfigState>((set) => ({
       googleClientId,
       workspaceCreationDisabled,
       vcsIntegrationAvailable,
+      legacyCollabKnowledgeAutomationEnabled,
       messagingIntegrationsEnabled,
       deviceAuthAvailable: authMode === "legacy" && !passwordAuthAvailable && !passwordSignupAvailable && !accountBindingAvailable && deviceAuthAvailable,
       authConfigInvalid: (authMode !== "legacy" && authMode !== "password") || (authMode === "password" ? !passwordAuthAvailable || deviceAuthAvailable : passwordAuthAvailable || passwordSignupAvailable || accountBindingAvailable),

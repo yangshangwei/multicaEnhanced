@@ -781,6 +781,9 @@ export interface AppConfigResponse {
    * (self-host only; off on the managed cloud). Absent/false hides the whole
    * Settings → Integrations "Git providers" section. */
   vcs_integration_available?: boolean;
+  /** Whether legacy collaboration post-acceptance project knowledge automation
+   * UI/worker is enabled. Absent/false hides the retired panels. */
+  legacy_collab_knowledge_automation_enabled?: boolean;
   /** Deployment policy for Lark, Slack, DingTalk, WeCom, and Telegram.
    * Older servers omit it and retain their historical messaging behavior. */
   messaging_integrations_enabled?: boolean;
@@ -1028,6 +1031,7 @@ export const AppConfigSchema = z.object({
   desktop_download_url: DesktopDownloadURLSchema,
   workspace_creation_disabled: BooleanWithDefaultSchema(false).optional(),
   vcs_integration_available: BooleanWithDefaultSchema(false).optional(),
+  legacy_collab_knowledge_automation_enabled: BooleanWithDefaultSchema(false).optional(),
   // Omission means an older server; malformed supplied values fail closed.
   messaging_integrations_enabled: BooleanWithDefaultSchema(false).default(true),
   feature_flags: FeatureFlagsSchema,
@@ -1050,6 +1054,7 @@ export const EMPTY_APP_CONFIG: AppConfigResponse = {
   desktop_download_url: "",
   workspace_creation_disabled: false,
   vcs_integration_available: false,
+  legacy_collab_knowledge_automation_enabled: false,
   messaging_integrations_enabled: false,
   // Fail closed: an unreadable config must not look like a server that
   // validates execution_mode.
@@ -4167,3 +4172,128 @@ export const RecommendIssueCreatorsResponseSchema = z.object({
     reason: z.string().refine((reason) => reason.trim().length > 0 && Array.from(reason).length <= 240),
   })).max(3).refine((items) => new Set(items.map((item) => `${item.actor_type}:${item.actor_id}`)).size === items.length),
 });
+
+// --- Personal cross-workspace knowledge base ---
+
+export const KnowledgeDocumentStatusSchema = z.enum(["draft", "active", "archived"]).catch("active");
+export const KnowledgeDocumentOriginSchema = z.enum(["manual", "distill_manual", "distill_auto"]).catch("manual");
+export const KnowledgeSourceTypeSchema = z.enum(["manual", "chat", "issue", "code_review"]).catch("manual");
+export const KnowledgeSuggestedActionSchema = z.enum(["create", "merge"]).catch("create");
+
+export const KnowledgeFolderSchema = z.object({
+  id: z.string(),
+  parent_id: z.string().nullable().default(null),
+  name: z.string().default(""),
+  position: z.number().default(0),
+  created_at: z.string().default(""),
+  updated_at: z.string().default(""),
+}).loose();
+
+export const ListKnowledgeFoldersResponseSchema = z.object({
+  folders: z.array(KnowledgeFolderSchema).default([]),
+}).loose();
+
+export const KnowledgeDocumentSchema = z.object({
+  id: z.string(),
+  folder_id: z.string().nullable().default(null),
+  title: z.string().default(""),
+  summary: z.string().default(""),
+  content: z.string().default(""),
+  tags: z.array(z.string()).catch([]).default([]),
+  status: KnowledgeDocumentStatusSchema.default("active"),
+  origin: KnowledgeDocumentOriginSchema.default("manual"),
+  source_type: KnowledgeSourceTypeSchema.default("manual"),
+  source_workspace_id: z.string().nullable().default(null),
+  source_ref_id: z.string().nullable().default(null),
+  source_title: z.string().default(""),
+  suggested_action: KnowledgeSuggestedActionSchema.default("create"),
+  suggested_target_doc_id: z.string().nullable().default(null),
+  distillation_reason: z.string().default(""),
+  created_at: z.string().default(""),
+  updated_at: z.string().default(""),
+  published_at: z.string().nullable().default(null),
+}).loose();
+
+export const ListKnowledgeDocumentsResponseSchema = z.object({
+  documents: z.array(KnowledgeDocumentSchema).default([]),
+}).loose();
+
+export const KnowledgeTagCountSchema = z.object({
+  tag: z.string(),
+  count: z.number().default(0),
+}).loose();
+
+export const ListKnowledgeTagsResponseSchema = z.object({
+  tags: z.array(KnowledgeTagCountSchema).default([]),
+}).loose();
+
+export const KnowledgeCountsSchema = z.object({
+  active: z.number().default(0),
+  draft: z.number().default(0),
+  archived: z.number().default(0),
+}).loose();
+
+export const KnowledgeDistillResultSchema = z.object({
+  worthy: z.boolean().default(true),
+  reason: z.string().default(""),
+  suggested_action: KnowledgeSuggestedActionSchema.default("create"),
+  suggested_target_doc_id: z.string().optional(),
+  suggested_target_title: z.string().optional(),
+  title: z.string().default(""),
+  summary: z.string().default(""),
+  content: z.string().default(""),
+  tags: z.array(z.string()).catch([]).default([]),
+  source_type: KnowledgeSourceTypeSchema.default("manual"),
+  source_workspace_id: z.string().default(""),
+  source_ref_id: z.string().default(""),
+  source_title: z.string().default(""),
+  llm_fallback: z.boolean().default(false),
+  fallback_reason: z.string().optional(),
+}).loose();
+
+export const EMPTY_KNOWLEDGE_COUNTS = { active: 0, draft: 0, archived: 0 };
+
+export const EMPTY_KNOWLEDGE_DOCUMENT = {
+  id: "",
+  folder_id: null,
+  title: "",
+  summary: "",
+  content: "",
+  tags: [] as string[],
+  status: "active" as const,
+  origin: "manual" as const,
+  source_type: "manual" as const,
+  source_workspace_id: null,
+  source_ref_id: null,
+  source_title: "",
+  suggested_action: "create" as const,
+  suggested_target_doc_id: null,
+  distillation_reason: "",
+  created_at: "",
+  updated_at: "",
+  published_at: null,
+};
+
+export const EMPTY_KNOWLEDGE_FOLDER = {
+  id: "",
+  parent_id: null,
+  name: "",
+  position: 0,
+  created_at: "",
+  updated_at: "",
+};
+
+export const EMPTY_KNOWLEDGE_DISTILL_RESULT = {
+  worthy: false,
+  reason: "",
+  suggested_action: "create" as const,
+  title: "",
+  summary: "",
+  content: "",
+  tags: [] as string[],
+  source_type: "manual" as const,
+  source_workspace_id: "",
+  source_ref_id: "",
+  source_title: "",
+  llm_fallback: true,
+};

@@ -1,5 +1,6 @@
 "use client";
 import { PersonalWorkSource } from "../../collaboration/personal-work-source";
+import { DistillToKnowledgeDialog } from "../../knowledge";
 
 import { IterationParticipation } from "../../iterations/iteration-participation";
 import { IterationAssignment } from "../../iterations/iteration-assignment";
@@ -37,6 +38,7 @@ import {
   MoreHorizontal,
   PanelRight,
   Bookmark,
+  BookOpen,
   Plus,
   SlidersHorizontal,
   Tag,
@@ -1249,6 +1251,8 @@ const IssueSourceDrawer = lazy(() => import("../../source-code/issue-source-draw
 
 function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistoryOpenChange, onDelete, onDone, defaultSidebarOpen = true, layoutId = "multica_issue_detail_layout", presentation = "default", reviewContext, highlightCommentId, highlightRunId, highlightRequestToken, leadingAction, headerActions, inboxFloatingControls, resolutionError }: IssueDetailProps) {
   const { t, i18n } = useT("issues");
+  const { t: kbT } = useT("knowledge");
+  const [distillOpen, setDistillOpen] = useState(false);
   const timeAgo = useTimeAgo();
   const id = issueId;
   const user = useAuthStore((s) => s.user);
@@ -3300,6 +3304,32 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
             {headerActions}
             {((executionAllowed && onDone && (!issueBehavesAsAny(issue, ["done", "cancelled"]) || issueBehavesAs(issue, "done"))) || headerActions) && (
               <div aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-border" />
+            )}
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="text-muted-foreground"
+                    onClick={() => setDistillOpen(true)}
+                    aria-label={kbT(($) => $.distill.trigger_label)}
+                  >
+                    <BookOpen />
+                  </Button>
+                }
+              />
+              <TooltipContent side="bottom">{kbT(($) => $.distill.trigger_tooltip)}</TooltipContent>
+            </Tooltip>
+            {distillOpen && (
+              <DistillToKnowledgeDialog
+                open={distillOpen}
+                onOpenChange={setDistillOpen}
+                sourceType="issue"
+                sourceWorkspaceId={issue.workspace_id}
+                sourceRefId={issue.id}
+              />
             )}
             <Tooltip>
               <TooltipTrigger

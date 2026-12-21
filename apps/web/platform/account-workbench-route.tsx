@@ -13,6 +13,7 @@ import { formatDocumentTitle, SITE_TITLE } from "./document-title";
 export function AccountWorkbenchRoute() {
   const { t } = useT("collaboration");
   const { t: inboxT } = useT("inbox");
+  const { t: knowledgeT } = useT("knowledge");
   const { t: docsT } = useT("docs");
   const { t: changelogT } = useT("changelog");
   const navigation = useNavigation();
@@ -26,9 +27,11 @@ export function AccountWorkbenchRoute() {
     ? docsT(($) => $.title)
     : destination?.help === "changelog"
       ? changelogT(($) => $.title)
-      : destination?.view === "inbox" || legacyPath
-        ? inboxT(($) => $.page.title)
-        : t(($) => $.page.title));
+      : destination?.view === "knowledge"
+        ? knowledgeT(($) => $.page.title)
+        : destination?.view === "inbox" || legacyPath
+          ? inboxT(($) => $.page.title)
+          : t(($) => $.page.title));
   useEffect(() => {
     document.title = title;
     return () => { if (document.title === title) document.title = SITE_TITLE; };

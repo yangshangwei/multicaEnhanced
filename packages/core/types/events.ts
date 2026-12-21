@@ -19,6 +19,7 @@ export type WSEventType =
   | "collaboration:source_access_changed"
   | "collaboration:workbench_changed"
   | "collaboration:knowledge_changed"
+  | "knowledge:changed"
   | "iteration:updated"
   | "triage:updated"
   | "issue:created"
