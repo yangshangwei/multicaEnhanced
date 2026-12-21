@@ -276,10 +276,10 @@ function HighlightedPreview({ preview, start, end }: { preview: string; start?: 
     end <= start ||
     end > preview.length
   ) {
-    return <span className="min-w-0 flex-1 truncate text-foreground/85">{preview}</span>;
+    return <span className="min-w-0 flex-1 truncate text-muted-foreground">{preview}</span>;
   }
   return (
-    <span className="min-w-0 flex-1 truncate text-foreground/85">
+    <span className="min-w-0 flex-1 truncate text-muted-foreground">
       {preview.slice(0, start)}
       <mark className="rounded-xs bg-brand/20 px-0.5 text-foreground">{preview.slice(start, end)}</mark>
       {preview.slice(end)}

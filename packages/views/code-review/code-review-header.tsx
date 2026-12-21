@@ -416,7 +416,7 @@ export function CodeReviewHeader({
                     effectiveScope === "interdiff"
                       ? "bg-card text-foreground shadow-xs"
                       : "text-muted-foreground hover:text-foreground",
-                    !interdiffAvailable && "cursor-not-allowed opacity-45",
+                    "disabled:cursor-not-allowed disabled:opacity-45",
                   )}
                 >
                   {t(($) => $.code_review.scope_interdiff)}
@@ -465,7 +465,7 @@ export function CodeReviewHeader({
                     effectiveScope === "cumulative"
                       ? "bg-card text-foreground shadow-xs"
                       : "text-muted-foreground hover:text-foreground",
-                    !cumulativeAvailable && "cursor-not-allowed opacity-45",
+                    "disabled:cursor-not-allowed disabled:opacity-45",
                   )}
                 >
                   {t(($) => $.code_review.scope_cumulative)}
