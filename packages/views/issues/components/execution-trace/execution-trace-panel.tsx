@@ -31,7 +31,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { api, dispatchReasonCode } from "@multica/core/api";
 import { runtimeDisplayName } from "@multica/core/runtimes";
 import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-store";
-import type { AgentTask } from "@multica/core/types";
+import type { AgentTask, TaskCheckpoint } from "@multica/core/types";
 import { ActorAvatar } from "../../../common/actor-avatar";
 import { TranscriptButton } from "../../../common/task-transcript";
 import { CodeReviewButton } from "../../../code-review";
@@ -63,7 +63,10 @@ import {
 } from "./build-execution-trace";
 import { useStageLabel } from "./issue-execution-banner";
 import { SquadRelayTrack } from "./squad-relay-track";
-import { ForkRetryDrawer } from "./fork-retry-drawer";
+import {
+  ForkRetryDrawer,
+  type ForkCheckpointMeta,
+} from "./fork-retry-drawer";
 import type { LiveExecutionTraceState } from "./use-live-execution-trace";
 
 interface ExecutionTracePanelProps {
@@ -146,16 +149,48 @@ function StepItemRow({
   );
 }
 
+function matchCheckpointForStage(
+  stage: SemanticStage,
+  checkpoints: readonly TaskCheckpoint[],
+): TaskCheckpoint | null {
+  if (checkpoints.length === 0) return null;
+  let matched: TaskCheckpoint | null = null;
+  if (stage.keyItems.length > 0) {
+    let minSeq = stage.keyItems[0]!.seq;
+    let maxSeq = stage.keyItems[0]!.seq;
+    for (const item of stage.keyItems) {
+      if (item.seq < minSeq) minSeq = item.seq;
+      if (item.seq > maxSeq) maxSeq = item.seq;
+    }
+    for (const cp of checkpoints) {
+      if (cp.seq >= minSeq && cp.seq <= maxSeq) {
+        matched = cp;
+      }
+    }
+    if (matched) return matched;
+  }
+  for (const cp of checkpoints) {
+    if (cp.stage_kind === stage.kind) {
+      matched = cp;
+    }
+  }
+  return matched;
+}
+
 function StageCard({
   stage,
   index,
   defaultExpanded,
+  checkpoint,
   onDrillDown,
+  onForkCheckpoint,
 }: {
   stage: SemanticStage;
   index: number;
   defaultExpanded: boolean;
+  checkpoint?: TaskCheckpoint | null;
   onDrillDown: (seq: number) => void;
+  onForkCheckpoint?: (checkpoint: TaskCheckpoint) => void;
 }) {
   const { t } = useT("issues");
   const title = useStageLabel(stage);
@@ -197,64 +232,86 @@ function StageCard({
               : "border-border bg-card",
       )}
     >
-      <button
-        type="button"
-        disabled={!hasDetail}
-        onClick={() => setManualOpen(!expanded)}
-        className={cn(
-          "flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2.5 py-2 text-left",
-          hasDetail ? "cursor-pointer" : "cursor-default",
-        )}
-      >
-        <div className="flex min-w-0 items-center gap-2">
-          {stage.status === "done" ? (
-            <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-success/15 text-success">
-              <Check className="size-2.5 stroke-[3]" />
-            </span>
-          ) : stage.status === "active" ? (
-            <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-info/15">
-              <span className="size-2 rounded-full bg-info animate-pulse" />
-            </span>
-          ) : stage.status === "failed" ? (
-            <XCircle className="size-4 shrink-0 text-destructive" />
-          ) : (
-            <span className="flex size-4 shrink-0 items-center justify-center rounded-full border border-dashed border-muted-foreground/50 text-micro text-muted-foreground">
-              {index + 1}
-            </span>
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2.5 py-2">
+        <button
+          type="button"
+          disabled={!hasDetail}
+          onClick={() => setManualOpen(!expanded)}
+          className={cn(
+            "flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-1 text-left",
+            hasDetail ? "cursor-pointer" : "cursor-default",
           )}
-          <span
-            className={cn(
-              "text-caption font-medium",
-              stage.status === "active"
-                ? "text-info"
-                : stage.status === "pending"
-                  ? "text-muted-foreground"
-                  : "text-foreground",
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            {stage.status === "done" ? (
+              <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-success/15 text-success">
+                <Check className="size-2.5 stroke-[3]" />
+              </span>
+            ) : stage.status === "active" ? (
+              <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-info/15">
+                <span className="size-2 rounded-full bg-info animate-pulse" />
+              </span>
+            ) : stage.status === "failed" ? (
+              <XCircle className="size-4 shrink-0 text-destructive" />
+            ) : (
+              <span className="flex size-4 shrink-0 items-center justify-center rounded-full border border-dashed border-muted-foreground/50 text-micro text-muted-foreground">
+                {index + 1}
+              </span>
             )}
-          >
-            {index + 1}. {title}
-          </span>
-        </div>
-
-        <div className="ml-auto flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground">
-          {metaParts.length > 0 && (
-            <span>{metaParts.join(" · ")}</span>
-          )}
-          {stage.durationMs > 0 && (
-            <span className="shrink-0 font-mono tabular-nums">
-              {formatCompactDuration(stage.durationMs)}
-            </span>
-          )}
-          {hasDetail && (
-            <ChevronRight
+            <span
               className={cn(
-                "size-3 shrink-0 transition-transform",
-                expanded && "rotate-90",
+                "text-caption font-medium",
+                stage.status === "active"
+                  ? "text-info"
+                  : stage.status === "pending"
+                    ? "text-muted-foreground"
+                    : "text-foreground",
               )}
-            />
-          )}
-        </div>
-      </button>
+            >
+              {index + 1}. {title}
+            </span>
+          </div>
+
+          <div className="ml-auto flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground">
+            {metaParts.length > 0 && (
+              <span>{metaParts.join(" · ")}</span>
+            )}
+            {stage.durationMs > 0 && (
+              <span className="shrink-0 font-mono tabular-nums">
+                {formatCompactDuration(stage.durationMs)}
+              </span>
+            )}
+            {hasDetail && (
+              <ChevronRight
+                className={cn(
+                  "size-3 shrink-0 transition-transform",
+                  expanded && "rotate-90",
+                )}
+              />
+            )}
+          </div>
+        </button>
+
+        {checkpoint && onForkCheckpoint && (
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span className="rounded border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-micro text-muted-foreground">
+              {checkpoint.status === "available" && checkpoint.git_snapshot_sha
+                ? checkpoint.git_snapshot_sha.slice(0, 7)
+                : t(($) => $.execution_trace.fork_checkpoint_badge, {
+                    seq: checkpoint.seq,
+                  })}
+            </span>
+            <button
+              type="button"
+              onClick={() => onForkCheckpoint(checkpoint)}
+              className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-1.5 py-0.5 text-micro font-medium text-muted-foreground transition-colors hover:border-info/40 hover:bg-info/10 hover:text-info"
+            >
+              <GitFork className="size-2.5" aria-hidden="true" />
+              <span>{t(($) => $.execution_trace.fork_from_stage)}</span>
+            </button>
+          </div>
+        )}
+      </div>
 
       {expanded && hasDetail && (
         <div className="space-y-1.5 px-2.5 pb-2.5 pl-8">
@@ -716,9 +773,11 @@ export function ExecutionTracePanel({
 
   const {
     tasks,
+    agents,
     focusTask,
     focusAgent,
     focusRuntime,
+    focusCheckpoints = [],
     singleRunTrace,
     squadRelay,
     stall,
@@ -732,6 +791,8 @@ export function ExecutionTracePanel({
   const [stopping, setStopping] = useState(false);
   const [retryingTaskId, setRetryingTaskId] = useState<string | null>(null);
   const [forkSourceTask, setForkSourceTask] = useState<AgentTask | null>(null);
+  const [forkCheckpoint, setForkCheckpoint] =
+    useState<ForkCheckpointMeta | null>(null);
 
   const triggerText = useTriggerText(
     focusTask ??
@@ -861,6 +922,7 @@ export function ExecutionTracePanel({
             onSelectTask={(taskId) => onSelectTask(taskId)}
             onForkTask={(taskId) => {
               const target = tasks.find((item) => item.id === taskId) ?? focusTask;
+              setForkCheckpoint(null);
               setForkSourceTask(target);
             }}
             onInterveneLead={onPrefillComment ? handleIntervene : undefined}
@@ -1044,7 +1106,18 @@ export function ExecutionTracePanel({
                   defaultExpanded={
                     stage.status === "active" || stage.status === "failed"
                   }
+                  checkpoint={matchCheckpointForStage(stage, focusCheckpoints)}
                   onDrillDown={(seq) => handleOpenTranscript(seq)}
+                  onForkCheckpoint={(cp) => {
+                    setForkSourceTask(focusTask);
+                    setForkCheckpoint({
+                      id: cp.id,
+                      seq: cp.seq,
+                      label: cp.label || stage.kind,
+                      gitSnapshotSha: cp.git_snapshot_sha,
+                      status: cp.status,
+                    });
+                  }}
                 />
               ))
             )}
@@ -1117,7 +1190,10 @@ export function ExecutionTracePanel({
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => setForkSourceTask(focusTask)}
+              onClick={() => {
+                setForkCheckpoint(null);
+                setForkSourceTask(focusTask);
+              }}
               className="h-7 gap-1 px-2 text-micro"
             >
               <GitFork className="size-3" />
@@ -1216,7 +1292,10 @@ export function ExecutionTracePanel({
         <ForkRetryDrawer
           open
           onOpenChange={(isOpen) => {
-            if (!isOpen) setForkSourceTask(null);
+            if (!isOpen) {
+              setForkSourceTask(null);
+              setForkCheckpoint(null);
+            }
           }}
           workspaceId={workspaceId}
           issueId={issueId}
@@ -1226,8 +1305,9 @@ export function ExecutionTracePanel({
               ? focusAgent.name
               : undefined
           }
-          agents={[]}
+          agents={agents}
           issueTasks={tasks}
+          checkpoint={forkCheckpoint}
           onForked={(created) => onSelectTask(created.id)}
         />
       )}

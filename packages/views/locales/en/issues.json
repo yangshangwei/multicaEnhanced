@@ -946,7 +946,12 @@
     "compare_no_diff": "No code review diff captured",
     "compare_metric_duration": "Duration",
     "compare_metric_tokens": "Tokens",
-    "compare_metric_cost": "Cost"
+    "compare_metric_cost": "Cost",
+    "fork_from_stage": "Fork from here",
+    "fork_checkpoint_badge": "Step #{{seq}}",
+    "fork_checkpoint_expired_notice": "This checkpoint's local Git snapshot has expired. Forking will slice conversation context at seq #{{seq}} without restoring intermediate files.",
+    "fork_checkpoint_context_only_notice": "Context-only checkpoint: conversation history will be sliced at seq #{{seq}}.",
+    "topology_step_fork_badge": "Step fork"
   },
   "usage_detail": {
     "title": "Usage breakdown",

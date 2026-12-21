@@ -356,10 +356,39 @@ export type BranchAdoptionState = "" | "candidate" | "adopted" | "archived";
 
 export type ForkActiveRunPolicy = "cancel_and_fork" | "queue_behind";
 
+export type TaskCheckpointStageKind =
+  | "plan"
+  | "explore"
+  | "implement"
+  | "verify"
+  | "deliver"
+  | "step";
+
+export type TaskCheckpointStatus = "available" | "expired" | "context_only";
+
+export interface TaskCheckpoint {
+  id: string;
+  workspace_id: string;
+  task_id: string;
+  issue_id?: string;
+  seq: number;
+  stage_kind: TaskCheckpointStageKind | (string & {});
+  label: string;
+  git_snapshot_sha?: string;
+  git_ref?: string;
+  tree_oid?: string;
+  base_tree_oid?: string;
+  changed_files_count: number;
+  summary_json?: Record<string, unknown>;
+  status: TaskCheckpointStatus | (string & {});
+  created_at: string;
+}
+
 export interface ForkTaskRequest {
   steering_prompt: string;
   target_agent_id?: string;
   active_run_policy?: ForkActiveRunPolicy;
+  checkpoint_id?: string;
 }
 
 export interface ForkTaskResponse {

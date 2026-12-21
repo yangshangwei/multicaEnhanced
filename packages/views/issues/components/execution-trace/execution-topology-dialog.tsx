@@ -1058,6 +1058,11 @@ export function ExecutionTopologyDialog({
                                   {node.forkBranchLabel}
                                 </span>
                               )}
+                              {node.task.forked_from_checkpoint_id && (
+                                <span className="rounded-full border border-border bg-muted/60 px-1.5 py-0.5 text-micro font-medium text-muted-foreground">
+                                  {t(($) => $.execution_trace.topology_step_fork_badge)}
+                                </span>
+                              )}
                               {node.branchAdoptionState === "adopted" && (
                                 <span className="rounded-full border border-success/35 bg-success/10 px-1.5 py-0.5 text-micro font-semibold text-success">
                                   {t(($) => $.execution_trace.adopt_badge_adopted)}

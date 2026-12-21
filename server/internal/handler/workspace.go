@@ -1374,6 +1374,10 @@ func (h *Handler) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 			run:  func() error { return qtx.DeleteTaskCodeReviewsByWorkspace(ctx, requester.WorkspaceID) },
 		},
 		{
+			name: "delete task checkpoints",
+			run:  func() error { return qtx.DeleteTaskCheckpointsByWorkspace(ctx, requester.WorkspaceID) },
+		},
+		{
 			// At this point workspaceMember has resolved → workspaceID is a
 			// valid UUID, so reuse the resolved value. The existing final
 			// statement also sweeps any expand-phase compatibility leftovers.

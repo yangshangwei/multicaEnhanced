@@ -2022,6 +2022,27 @@ export const AdoptBranchResponseSchema = z.object({
   archived_task_ids: z.array(z.string()).default([]).catch([]),
 }).loose();
 
+export const TaskCheckpointSchema = z.object({
+  id: z.string(),
+  workspace_id: z.string().default("").catch(""),
+  task_id: z.string().default("").catch(""),
+  issue_id: z.string().optional().catch(undefined),
+  seq: z.number().default(0).catch(0),
+  stage_kind: z.string().default("step").catch("step"),
+  label: z.string().default("").catch(""),
+  git_snapshot_sha: z.string().optional().catch(undefined),
+  git_ref: z.string().optional().catch(undefined),
+  tree_oid: z.string().optional().catch(undefined),
+  base_tree_oid: z.string().optional().catch(undefined),
+  changed_files_count: z.number().default(0).catch(0),
+  summary_json: z.record(z.string(), z.unknown()).optional().catch(undefined),
+  status: z.string().default("context_only").catch("context_only"),
+  created_at: z.string().default("").catch(""),
+}).loose();
+
+export const TaskCheckpointListSchema = z.array(TaskCheckpointSchema);
+export const EMPTY_TASK_CHECKPOINTS: import("../types").TaskCheckpoint[] = [];
+
 // Task cancellation (`POST /api/tasks/:id/cancel`) is consumed directly by
 // chat recovery. Its optional message payload must be well-formed before the
 // UI deletes a message from cache or restores text into the input.

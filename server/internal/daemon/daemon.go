@@ -590,9 +590,12 @@ type Daemon struct {
 	deletingEnvRoots   map[string]bool // env roots reserved by GC; new tasks wait until the mutation finishes
 
 	activeStoresMu   sync.Mutex
-	activeStoresCond *sync.Cond      // signalled when an in-flight store deletion finishes, so a blocked markActive can proceed
-	activeStores     map[string]int  // persistent store path (per-conversation Codex sessions, per-agent Hermes memories) -> live-task refcount; guards the store from GC mid-task (MUL-4424)
-	deletingStores   map[string]bool // store paths a GC delete has reserved; markActive waits these out so a task never mounts a store mid-removal
+	activeStoresCond *sync.Cond     // signalled when an in-flight store deletion finishes, so a blocked markActive can proceed
+	activeStores     map[string]int // persistent store path (per-conversation Codex sessions, per-agent Hermes memories) -> live-task refcount; guards the store from GC mid-task (MUL-4424)
+
+	checkpointTrackers sync.Map        // taskID -> *checkpointTracker
+	checkpointGitRoots sync.Map        // gitRoot -> struct{} (tracked for periodic expired checkpoint ref GC)
+	deletingStores     map[string]bool // store paths a GC delete has reserved; markActive waits these out so a task never mounts a store mid-removal
 
 	// repoCheckoutTasks binds the localhost /repo/checkout endpoint to the
 	// task-scoped bearer token of a currently running agent. The request body is
@@ -7532,6 +7535,16 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if localAssignment != nil && env.RootDir != "" {
 		reviewTracker = startCodeReviewTracker(ctx, d.client, task.ID, env, provider, taskLog)
 	}
+	var cpTracker *checkpointTracker
+	if d.client != nil {
+		cpTracker = startCheckpointTracker(ctx, d.client, task.ID, env, provider, taskLog)
+		if cpTracker != nil {
+			d.checkpointTrackers.Store(task.ID, cpTracker)
+			if env.LocalWorktree != nil && env.LocalWorktree.GitRoot != "" {
+				d.checkpointGitRoots.Store(env.LocalWorktree.GitRoot, struct{}{})
+			}
+		}
+	}
 
 	// Finalize the worktree on EVERY exit path, success or failure: commit
 	// whatever the agent left uncommitted, then unregister the worktree from
@@ -7670,6 +7683,15 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// Join the live watcher before cleanup or worktree removal can
 		// invalidate a snapshot in progress.
 		defer reviewTracker.stopPolling()
+	}
+	if cpTracker != nil {
+		// Stop and join checkpoint snapshots before CleanupRuntimeConfig,
+		// CleanupSidecars, or LocalWorktree.Finalize can mutate or remove
+		// the worktree and sidecar manifest (local-directory-snapshots.md).
+		defer func() {
+			d.checkpointTrackers.Delete(task.ID)
+			cpTracker.Stop()
+		}()
 	}
 	taskTempDir, taskTempLock, err := ensureTaskTempDir(env.RootDir, task.WorkspaceID, task.ID)
 	if err != nil {
@@ -8781,6 +8803,11 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 						knowledgeTextMu.Unlock()
 					}
 					taskLog.Debug("reported task messages", "count", len(toSend), "last_seq", toSend[len(toSend)-1].Seq)
+				}
+				if rawTracker, ok := d.checkpointTrackers.Load(taskID); ok {
+					if tracker, ok := rawTracker.(*checkpointTracker); ok && tracker != nil {
+						tracker.ObserveMessages(toSend)
+					}
 				}
 				cancel()
 			}

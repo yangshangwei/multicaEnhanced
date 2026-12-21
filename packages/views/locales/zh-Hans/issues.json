@@ -922,7 +922,12 @@
     "compare_no_diff": "暂无代码审查快照",
     "compare_metric_duration": "耗时",
     "compare_metric_tokens": "Token 用量",
-    "compare_metric_cost": "费用"
+    "compare_metric_cost": "费用",
+    "fork_from_stage": "从此节点 Fork",
+    "fork_checkpoint_badge": "步骤 #{{seq}}",
+    "fork_checkpoint_expired_notice": "该检查点的本地 Git 快照已过期清理。发起 Fork 仍会按 seq #{{seq}} 截断上下文重建，但不会还原该步中间文件。",
+    "fork_checkpoint_context_only_notice": "仅上下文检查点：将严格按 seq #{{seq}} 截断此前轨迹并注入纠偏指令。",
+    "topology_step_fork_badge": "步骤分叉"
   },
   "usage_detail": {
     "title": "用量明细",

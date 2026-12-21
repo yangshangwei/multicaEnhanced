@@ -2834,11 +2834,29 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		if task.ForkedFromTaskID.Valid {
 			// Forked execution branch: always synthesize the redacted L2 context
 			// pack from the source task's timeline so every provider and cross-agent
-			// fork works reliably. Eligible same-agent/same-runtime completed tasks
-			// also carry PriorSessionID with ForkSessionMode="native_fork" so
-			// providers with non-destructive session fork (e.g. Claude --fork-session)
-			// can fast-path and degrade to L2 on rejection.
-			resp.ForkContextSummary = h.TaskService.BuildForkContextSummary(r.Context(), task.ForkedFromTaskID, pgtype.Int4{})
+			// fork works reliably. When forked from an in-task step checkpoint, slice
+			// timeline strictly at `seq <= checkpoint.Seq` so post-drift turns never
+			// leak into the forked run.
+			var maxSeq pgtype.Int4
+			canBuildSummary := true
+			if task.ForkedFromCheckpointID.Valid {
+				cp, err := h.Queries.GetTaskCheckpoint(r.Context(), task.ForkedFromCheckpointID)
+				if err == nil && cp.TaskID == task.ForkedFromTaskID {
+					maxSeq = pgtype.Int4{Int32: cp.Seq, Valid: true}
+				} else {
+					// Fail closed: never leak unsliced post-drift messages if the
+					// referenced checkpoint row cannot be verified.
+					canBuildSummary = false
+					slog.Warn("fork checkpoint missing or mismatched while building claim context",
+						"task_id", uuidToString(task.ID),
+						"checkpoint_id", uuidToString(task.ForkedFromCheckpointID),
+						"error", err,
+					)
+				}
+			}
+			if canBuildSummary {
+				resp.ForkContextSummary = h.TaskService.BuildForkContextSummary(r.Context(), task.ForkedFromTaskID, maxSeq)
+			}
 			resp.ForkSessionMode = service.ForkSessionModeContextRebuild
 			if src, err := h.Queries.GetAgentTask(r.Context(), task.ForkedFromTaskID); err == nil &&
 				src.IssueID.Valid && src.IssueID == task.IssueID &&

@@ -45,6 +45,21 @@ export const agentRunCountsKeys = {
   last30d: (wsId: string) => [...agentRunCountsKeys.all(wsId), "30d"] as const,
 };
 
+export const taskCheckpointKeys = {
+  all: (wsId: string) => ["workspaces", wsId, "task-checkpoints"] as const,
+  byTask: (wsId: string, taskId: string) =>
+    [...taskCheckpointKeys.all(wsId), taskId] as const,
+};
+
+export function taskCheckpointsOptions(wsId: string, taskId: string) {
+  return queryOptions({
+    queryKey: taskCheckpointKeys.byTask(wsId, taskId),
+    queryFn: ({ signal }) =>
+      api.listTaskCheckpoints(taskId, { workspaceId: wsId, signal }),
+    staleTime: 10_000,
+  });
+}
+
 // Workspace-scoped agent task snapshot — every active task plus each agent's
 // most recent terminal task. This is the single shared source of truth that
 // powers per-agent presence derivation across the app. One fetch per

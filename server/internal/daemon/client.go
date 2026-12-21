@@ -537,6 +537,10 @@ func (c *Client) ReportTaskCodeReview(ctx context.Context, taskID string, report
 	return c.putJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/code-review", taskID), report, nil)
 }
 
+func (c *Client) ReportTaskCheckpoint(ctx context.Context, taskID string, report *protocol.TaskCheckpointReport) error {
+	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/checkpoints", taskID), report, nil)
+}
+
 func (c *Client) CompleteTask(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, fence ...*protocol.TaskKnowledgeFence) error {
 	report := terminalTaskReport{taskID: taskID, output: output, branchName: branchName, sessionID: sessionID, workDir: workDir,
 		sessionRolloutMissing: sessionRolloutMissing, retiredSessionID: retiredSessionID, durableWorkDir: durableWorkDir}

@@ -19,6 +19,7 @@ type ForkTaskRequest struct {
 	SteeringPrompt  string `json:"steering_prompt"`
 	TargetAgentID   string `json:"target_agent_id,omitempty"`
 	ActiveRunPolicy string `json:"active_run_policy,omitempty"`
+	CheckpointID    string `json:"checkpoint_id,omitempty"`
 }
 
 // ForkTaskResponse wraps the newly created fork task and optional cancellation metadata.
@@ -73,6 +74,14 @@ func (h *Handler) ForkTask(w http.ResponseWriter, r *http.Request) {
 		}
 		targetAgentID = parsed
 	}
+	var checkpointID pgtype.UUID
+	if req.CheckpointID != "" {
+		parsed, ok := parseUUIDOrBadRequest(w, req.CheckpointID, "checkpoint_id")
+		if !ok {
+			return
+		}
+		checkpointID = parsed
+	}
 
 	userID, ok := requireUserID(w, r)
 	if !ok {
@@ -88,6 +97,7 @@ func (h *Handler) ForkTask(w http.ResponseWriter, r *http.Request) {
 	result, err := h.TaskService.ForkTask(r.Context(), service.ForkTaskParams{
 		IssueID:         issue.ID,
 		SourceTaskID:    sourceTaskID,
+		CheckpointID:    checkpointID,
 		TargetAgentID:   targetAgentID,
 		SteeringPrompt:  req.SteeringPrompt,
 		ActiveRunPolicy: req.ActiveRunPolicy,
@@ -101,7 +111,7 @@ func (h *Handler) ForkTask(w http.ResponseWriter, r *http.Request) {
 		h.writeDispatchBlocked(w, http.StatusForbidden, ReasonInvocationNotAllowed)
 		return
 	}
-	if errors.Is(err, service.ErrForkSourceNotFound) || errors.Is(err, service.ErrForkIssueNotFound) {
+	if errors.Is(err, service.ErrForkSourceNotFound) || errors.Is(err, service.ErrForkIssueNotFound) || errors.Is(err, service.ErrForkCheckpointNotFound) {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}

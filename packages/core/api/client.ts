@@ -219,6 +219,7 @@ import type {
   ForkTaskRequest,
   ForkTaskResponse,
   AdoptBranchResponse,
+  TaskCheckpoint,
   Project,
   CreateProjectRequest,
   ConfigureProjectSquadRequest,
@@ -449,6 +450,8 @@ import {
   CancelTaskResponseSchema,
   ForkTaskResponseSchema,
   AdoptBranchResponseSchema,
+  TaskCheckpointListSchema,
+  EMPTY_TASK_CHECKPOINTS,
   ChatDraftRestoresResponseSchema,
   ChatMessageListSchema,
   ChatMessagesPageSchema,
@@ -5746,6 +5749,22 @@ export class ApiClient {
     );
     if (!parsed) throw new Error("Invalid adopt branch response");
     return parsed;
+  }
+
+  async listTaskCheckpoints(
+    taskId: string,
+    options?: { workspaceId?: string; signal?: AbortSignal },
+  ): Promise<TaskCheckpoint[]> {
+    const raw = await this.fetch<unknown>(
+      `/api/tasks/${encodeURIComponent(taskId)}/checkpoints`,
+      workspaceRequestInit(options),
+    );
+    return parseWithFallback<TaskCheckpoint[]>(
+      raw,
+      TaskCheckpointListSchema,
+      EMPTY_TASK_CHECKPOINTS,
+      { endpoint: "GET /api/tasks/:taskId/checkpoints" },
+    );
   }
 
   async retrySourceContextQuickCreate(taskId: string, options?: { workspaceId?: string; signal?: AbortSignal }): Promise<AgentTask> {

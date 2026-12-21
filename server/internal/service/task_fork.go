@@ -36,13 +36,14 @@ const (
 )
 
 var (
-	ErrForkInvalidPolicy    = errors.New("active_run_policy must be cancel_and_fork or queue_behind")
-	ErrForkTargetAgentBad   = errors.New("target agent not available in this workspace")
-	ErrForkIssueNotFound    = errors.New("issue not found")
-	ErrForkSourceNotFound   = errors.New("source task does not belong to this issue")
-	ErrForkSteeringTooLong  = errors.New("steering_prompt exceeds maximum length")
-	ErrAdoptTaskNotFound    = errors.New("task does not belong to this issue")
-	ErrAdoptTaskNotEligible = errors.New("cannot adopt a task that has not started or has no branch lineage")
+	ErrForkInvalidPolicy      = errors.New("active_run_policy must be cancel_and_fork or queue_behind")
+	ErrForkTargetAgentBad     = errors.New("target agent not available in this workspace")
+	ErrForkIssueNotFound      = errors.New("issue not found")
+	ErrForkSourceNotFound     = errors.New("source task does not belong to this issue")
+	ErrForkCheckpointNotFound = errors.New("checkpoint does not belong to this source task")
+	ErrForkSteeringTooLong    = errors.New("steering_prompt exceeds maximum length")
+	ErrAdoptTaskNotFound      = errors.New("task does not belong to this issue")
+	ErrAdoptTaskNotEligible   = errors.New("cannot adopt a task that has not started or has no branch lineage")
 )
 
 // ForkTaskParams describes a human-initiated intermediate-node fork retry.
@@ -134,6 +135,30 @@ func (s *TaskService) ForkTask(ctx context.Context, params ForkTaskParams) (*For
 	}
 
 	baseCommit, baseBranch := s.resolveSourceGitBaseline(ctx, sourceTask)
+	if params.CheckpointID.Valid {
+		cp, err := s.Queries.GetTaskCheckpoint(ctx, params.CheckpointID)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, ErrForkCheckpointNotFound
+			}
+			return nil, fmt.Errorf("load checkpoint: %w", err)
+		}
+		if cp.TaskID != sourceTask.ID || cp.WorkspaceID != issue.WorkspaceID {
+			return nil, ErrForkCheckpointNotFound
+		}
+		if cp.Status == protocol.CheckpointStatusAvailable && isValidGitHexOID(strings.TrimSpace(cp.GitSnapshotSha)) {
+			baseCommit = strings.TrimSpace(cp.GitSnapshotSha)
+			// Clear the post-drift task branch so missing local checkpoint refs
+			// fail closed with fork_baseline_missing instead of silently checking
+			// out the drifted terminal branch.
+			baseBranch = ""
+		} else {
+			// Context-only, expired, or snapshot-less checkpoint: do not silently
+			// check out the post-drift terminal task branch/commit.
+			baseCommit = ""
+			baseBranch = ""
+		}
+	}
 	forkRootID := sourceTask.ID
 	if sourceTask.ForkRootTaskID.Valid {
 		forkRootID = sourceTask.ForkRootTaskID

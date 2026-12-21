@@ -350,12 +350,16 @@ func compositeCurrentTreeDigest(repos []protocol.TaskCodeReviewRepoSummary) stri
 // the repository's real index lock or modifies .git/index bytes/mtime, refs,
 // or working files.
 func captureWorkingTreeOID(gitRoot, envRoot, headSHA string, sidecars []string, config string, logger *slog.Logger) (string, error) {
+	return captureWorkingTreeOIDWithIndex(gitRoot, envRoot, codeReviewIndexFileName, headSHA, sidecars, config, logger)
+}
+
+func captureWorkingTreeOIDWithIndex(gitRoot, envRoot, indexFileName, headSHA string, sidecars []string, config string, logger *slog.Logger) (string, error) {
 	if envRoot == "" {
-		return "", errors.New("execenv: code review snapshot requires an env root")
+		return "", errors.New("execenv: snapshot requires an env root")
 	}
-	indexPath := filepath.Join(envRoot, codeReviewIndexFileName)
+	indexPath := filepath.Join(envRoot, indexFileName)
 	if err := os.Remove(indexPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("clear code review index: %w", err)
+		return "", fmt.Errorf("clear private snapshot index: %w", err)
 	}
 	defer os.Remove(indexPath)
 
@@ -383,7 +387,9 @@ func captureWorkingTreeOID(gitRoot, envRoot, headSHA string, sidecars []string, 
 			logger.Debug("execenv: code review seeded index unusable; rebuilding",
 				"git_root", gitRoot, "output", strings.TrimSpace(out), "error", err)
 		}
-		_ = os.Remove(indexPath)
+		if rmErr := os.Remove(indexPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			return "", fmt.Errorf("clear unusable private snapshot index: %w", rmErr)
+		}
 		seedTree := headSHA
 		if seedTree == "" {
 			seedTree = gitEmptyTreeSHA1

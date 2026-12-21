@@ -4,12 +4,15 @@ import type {
   AdoptBranchResponse,
   AgentTask,
   ForkTaskResponse,
+  TaskCheckpoint,
 } from "../types";
 import { parseWithFallback } from "./schema";
 import {
   AdoptBranchResponseSchema,
   AgentTaskSchema,
+  EMPTY_TASK_CHECKPOINTS,
   ForkTaskResponseSchema,
+  TaskCheckpointListSchema,
 } from "./schemas";
 
 describe("Fork & Adopt task response schemas", () => {
@@ -120,5 +123,65 @@ describe("Fork & Adopt task response schemas", () => {
     );
     expect(partialAdopt).not.toBeNull();
     expect(partialAdopt?.archived_task_ids).toEqual([]);
+  });
+
+  it("parses valid task checkpoints and degrades malformed payloads safely", () => {
+    const valid = parseWithFallback<TaskCheckpoint[]>(
+      [
+        {
+          id: "cp-1",
+          workspace_id: "ws-1",
+          task_id: "task-1",
+          issue_id: "issue-1",
+          seq: 14,
+          stage_kind: "explore",
+          label: "Explore complete",
+          git_snapshot_sha: "a".repeat(40),
+          git_ref: "refs/multica/checkpoints/task-1/14",
+          changed_files_count: 2,
+          status: "available",
+          created_at: "2026-12-21T10:00:00Z",
+        },
+      ],
+      TaskCheckpointListSchema,
+      EMPTY_TASK_CHECKPOINTS,
+      { endpoint: "GET /api/tasks/:taskId/checkpoints" },
+    );
+    expect(valid).toHaveLength(1);
+    expect(valid[0]?.seq).toBe(14);
+    expect(valid[0]?.stage_kind).toBe("explore");
+
+    const malformed = parseWithFallback<TaskCheckpoint[]>(
+      { notAnArray: true },
+      TaskCheckpointListSchema,
+      EMPTY_TASK_CHECKPOINTS,
+      { endpoint: "GET /api/tasks/:taskId/checkpoints" },
+    );
+    expect(malformed).toEqual([]);
+
+    const partialDrift = parseWithFallback<TaskCheckpoint[]>(
+      [
+        {
+          id: "cp-drift",
+          workspace_id: null,
+          task_id: null,
+          seq: "bad",
+          status: 123,
+          created_at: null,
+        },
+      ],
+      TaskCheckpointListSchema,
+      EMPTY_TASK_CHECKPOINTS,
+      { endpoint: "GET /api/tasks/:taskId/checkpoints" },
+    );
+    expect(partialDrift).toHaveLength(1);
+    expect(partialDrift[0]).toMatchObject({
+      id: "cp-drift",
+      workspace_id: "",
+      task_id: "",
+      seq: 0,
+      status: "context_only",
+      created_at: "",
+    });
   });
 });

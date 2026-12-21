@@ -133,6 +133,10 @@ func (d *Daemon) runGC(ctx context.Context) {
 	// and are never reclaimed by the task walk above.
 	d.pruneRepoWorktreesContext(ctx, root, stats)
 
+	// Prune expired hidden in-task Git checkpoints (refs/multica/checkpoints/*)
+	// across local repositories seen by this daemon, keeping active runs intact.
+	d.pruneExpiredCheckpointRefs()
+
 	// Reclaim per-issue Codex session stores idle past their TTL. These live
 	// under the shared ~/.codex home (outside WorkspacesRoot) so resume survives
 	// the task GC, which means they need their own bounded lifecycle (MUL-4424).
@@ -1626,4 +1630,31 @@ func isBareRepo(path string) bool {
 		return false
 	}
 	return true
+}
+
+const defaultCheckpointRetentionTTL = 7 * 24 * time.Hour
+
+func (d *Daemon) pruneExpiredCheckpointRefs() {
+	ttl := d.cfg.GCCompletedTaskTTL
+	if ttl < defaultCheckpointRetentionTTL {
+		ttl = defaultCheckpointRetentionTTL
+	}
+	activeTaskIDs := make(map[string]struct{})
+	d.checkpointTrackers.Range(func(key, _ any) bool {
+		if id, ok := key.(string); ok && id != "" {
+			activeTaskIDs[id] = struct{}{}
+		}
+		return true
+	})
+
+	d.checkpointGitRoots.Range(func(key, _ any) bool {
+		gitRoot, ok := key.(string)
+		if !ok || gitRoot == "" {
+			return true
+		}
+		if pruned := execenv.PruneExpiredCheckpointRefs(gitRoot, ttl, activeTaskIDs, d.logger); pruned > 0 {
+			d.logger.Info("gc: pruned expired hidden checkpoint refs", "git_root", gitRoot, "pruned", pruned)
+		}
+		return true
+	})
 }

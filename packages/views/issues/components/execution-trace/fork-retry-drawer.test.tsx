@@ -223,6 +223,56 @@ describe("ForkRetryDrawer", () => {
           steering_prompt: "",
           target_agent_id: "agent-b",
           active_run_policy: undefined,
+          checkpoint_id: undefined,
+        },
+        { workspaceId: "ws-1" },
+      );
+    });
+  });
+
+  it("submits checkpoint_id and surfaces expired snapshot notice for step-level forks", async () => {
+    const createdTask = makeTask({
+      id: "task-fork-step",
+      status: "queued",
+      forked_from_task_id: "task-1",
+      forked_from_checkpoint_id: "cp-14",
+      fork_branch_label: "Fork #2",
+    });
+    forkTaskMock.mockResolvedValue({ task: createdTask });
+
+    const sourceTask = makeTask({ status: "completed" });
+
+    renderWithQuery(
+      <ForkRetryDrawer
+        open
+        onOpenChange={vi.fn()}
+        workspaceId="ws-1"
+        issueId="issue-1"
+        sourceTask={sourceTask}
+        agents={[makeAgent("agent-a", "Backend Coder")]}
+        issueTasks={[sourceTask]}
+        checkpoint={{
+          id: "cp-14",
+          seq: 14,
+          label: "Explore complete",
+          gitSnapshotSha: "a8f3c12a8f3c12a8f3c12a8f3c12a8f3c12a8f3c",
+          status: "expired",
+        }}
+      />,
+    );
+
+    expect(screen.getByRole("status").textContent).toMatch(/seq #14/i);
+    fireEvent.click(screen.getByRole("button", { name: /create fork|创建 fork/i }));
+
+    await waitFor(() => {
+      expect(forkTaskMock).toHaveBeenCalledWith(
+        "issue-1",
+        "task-1",
+        {
+          steering_prompt: "",
+          target_agent_id: undefined,
+          active_run_policy: undefined,
+          checkpoint_id: "cp-14",
         },
         { workspaceId: "ws-1" },
       );

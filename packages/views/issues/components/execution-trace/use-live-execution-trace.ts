@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
+import { taskCheckpointsOptions } from "@multica/core/agents/queries";
 import {
   chatKeys,
   isTaskMessageTaskId,
@@ -21,6 +22,7 @@ import type {
   AgentTask,
   Issue,
   SquadMember,
+  TaskCheckpoint,
   TimelineEntry,
 } from "@multica/core/types";
 import type { TaskMessagePayload } from "@multica/core/types/events";
@@ -56,6 +58,8 @@ export interface LiveExecutionTraceState {
   focusAgent: Agent | null;
   focusRuntime: AgentRuntime | null;
   focusItems: TimelineItem[];
+  /** Ordered stage/step checkpoints captured for the focused task (Phase 2). */
+  focusCheckpoints?: TaskCheckpoint[];
   singleRunTrace: SingleRunTraceModel | null;
   squadRelay: SquadRelayModel | null;
   stall: ExecutionStallState | null;
@@ -172,6 +176,12 @@ export function useLiveExecutionTrace({
     enabled: false,
   });
 
+  const { data: focusCheckpoints = [] } = useQuery({
+    ...taskCheckpointsOptions(workspaceId, focusTaskId),
+    enabled: canFetchMessages && !!workspaceId,
+    retry: false,
+  });
+
   const [loadingFocusMessages, setLoadingFocusMessages] = useState(false);
 
   // One-shot seq-merged backfill when the focused task changes or transitions status.
@@ -245,6 +255,7 @@ export function useLiveExecutionTrace({
     focusAgent,
     focusRuntime,
     focusItems,
+    focusCheckpoints,
     singleRunTrace,
     squadRelay,
     stall,

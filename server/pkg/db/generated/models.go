@@ -3199,6 +3199,24 @@ type SysCronExecution struct {
 	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
 }
 
+type TaskCheckpoint struct {
+	ID                pgtype.UUID        `json:"id"`
+	WorkspaceID       pgtype.UUID        `json:"workspace_id"`
+	TaskID            pgtype.UUID        `json:"task_id"`
+	IssueID           pgtype.UUID        `json:"issue_id"`
+	Seq               int32              `json:"seq"`
+	StageKind         string             `json:"stage_kind"`
+	Label             string             `json:"label"`
+	GitSnapshotSha    string             `json:"git_snapshot_sha"`
+	GitRef            string             `json:"git_ref"`
+	TreeOid           string             `json:"tree_oid"`
+	BaseTreeOid       string             `json:"base_tree_oid"`
+	ChangedFilesCount int32              `json:"changed_files_count"`
+	SummaryJson       []byte             `json:"summary_json"`
+	Status            string             `json:"status"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+}
+
 type TaskCodeReview struct {
 	ID                     pgtype.UUID        `json:"id"`
 	WorkspaceID            pgtype.UUID        `json:"workspace_id"`

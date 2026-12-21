@@ -29,6 +29,7 @@ export interface ForkCheckpointMeta {
   seq: number;
   label: string;
   gitSnapshotSha?: string;
+  status?: string;
 }
 
 export interface ForkRetryDrawerProps {
@@ -83,7 +84,7 @@ export function ForkRetryDrawer({
       setTargetAgentId(sourceTask.agent_id);
       setActivePolicy("cancel_and_fork");
     }
-  }, [open, sourceTask]);
+  }, [open, sourceTask, checkpoint?.id]);
 
   const rawAgentId = targetAgentId || sourceTask?.agent_id || "";
   const effectiveAgentId =
@@ -140,10 +141,11 @@ export function ForkRetryDrawer({
   if (!sourceTask) return null;
 
   const gitBaseline =
-    checkpoint?.gitSnapshotSha?.slice(0, 7) ||
-    sourceTask.branch_name ||
-    sourceTask.fork_base_branch ||
-    "";
+    checkpoint
+      ? checkpoint.status === "available" && checkpoint.gitSnapshotSha
+        ? checkpoint.gitSnapshotSha.slice(0, 7)
+        : ""
+      : sourceTask.branch_name || sourceTask.fork_base_branch || "";
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -156,6 +158,7 @@ export function ForkRetryDrawer({
           steering_prompt: steeringPrompt.trim(),
           target_agent_id: switchingAgent ? effectiveAgentId : undefined,
           active_run_policy: hasSameAgentActiveRun ? activePolicy : undefined,
+          checkpoint_id: checkpoint?.id,
         },
       });
       toast.success(
@@ -227,6 +230,30 @@ export function ForkRetryDrawer({
               </span>
             </div>
           </div>
+
+          {checkpoint?.status === "expired" && (
+            <div
+              role="status"
+              className="rounded-lg border border-warning/45 bg-warning/10 px-3 py-2 text-micro text-warning-foreground"
+            >
+              {t(($) => $.execution_trace.fork_checkpoint_expired_notice, {
+                seq: checkpoint.seq,
+              })}
+            </div>
+          )}
+
+          {checkpoint &&
+            checkpoint.status !== "expired" &&
+            !(checkpoint.status === "available" && checkpoint.gitSnapshotSha) && (
+            <div
+              role="status"
+              className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-micro text-muted-foreground"
+            >
+              {t(($) => $.execution_trace.fork_checkpoint_context_only_notice, {
+                seq: checkpoint.seq,
+              })}
+            </div>
+          )}
 
           {/* Steering instruction */}
           <div className="flex flex-col gap-1.5">
