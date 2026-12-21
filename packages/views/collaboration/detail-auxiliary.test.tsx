@@ -189,3 +189,18 @@ it("does not reopen on scope resume and fences editor lifetime by issue identity
   await user.click(within(resources()).getByRole("button", { name: "Attachments" }));
   expect(screen.getByRole("textbox", { name: "File note" })).toHaveValue("");
 });
+
+it("auto-opens the knowledge drawer for #knowledge and #knowledge-<candidateId> destinations unless resuming scope", async () => {
+  const candidateId = "00000000-0000-4000-8000-000000000077";
+  const view = renderWithI18n(setup({ destination: { ...destination, anchor: "knowledge" }, isScopeResume: true, navigationKey: 1 }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  view.rerender(setup({ destination: { ...destination, anchor: "knowledge" }, isScopeResume: false, navigationKey: 2 }));
+  expect(await screen.findByRole("dialog", { name: "Task learnings" })).toBeVisible();
+  expect(screen.getByText("Visible knowledge")).toBeVisible();
+
+  view.unmount();
+  renderWithI18n(setup({ destination: { ...destination, knowledgeCandidateId: candidateId }, isScopeResume: false, navigationKey: 3 }));
+  expect(await screen.findByRole("dialog", { name: "Task learnings" })).toBeVisible();
+  expect(screen.getByText("Visible knowledge")).toBeVisible();
+});

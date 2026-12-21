@@ -2,11 +2,12 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { CollaborationUnavailableError, isKnowledgeProtocolUnsupported, KnowledgeRecoveryStorageError, KnowledgeUnusedIntentError, KnowledgeReceiptCleanupError, collaborationKnowledgeCandidateOptions, dismissKnowledgeOperation, executeKnowledgeIntent, knowledgeTargetsEqual,
-  readPendingKnowledgeOperations, recoverKnowledgeOperation,
-  useCollaborationKnowledgeCandidates, useCollaborationKnowledgeTarget, useCollaborationScope,
+import { clearProposalDraft, clearReviewDraft, CollaborationUnavailableError, hydrateProposalDraft, hydrateReviewDraft, isKnowledgeProtocolUnsupported, isProposalDraftNonEmpty, KnowledgeRecoveryStorageError, KnowledgeUnusedIntentError, KnowledgeReceiptCleanupError, collaborationKnowledgeCandidateOptions, dismissKnowledgeOperation, executeKnowledgeIntent, knowledgeProposalModeKey, knowledgeTargetsEqual, proposalDraftKey,
+  readPendingKnowledgeOperations, recoverKnowledgeOperation, reviewDraftKey,
+  useCollaborationKnowledgeCandidates, useCollaborationKnowledgeDraftStore, useCollaborationKnowledgeTarget, useCollaborationScope,
   type AuthorizedKnowledgeProjection, type CollaborationIssue, type CollaborationKnowledgeCandidates, type CollaborationKnowledgeTarget, type CollaborationKnowledgeTargetList,
   type CollaborationKnowledgeReceipt, type CollaborationScope, type KnowledgeIntent, type KnowledgeOperationIdentity, type KnowledgePageOptions } from "@multica/core/collaboration";
+import type { AccountDestination } from "@multica/core/paths";
 import { Button } from "@multica/ui/components/ui/button";
 import { useT } from "../i18n";
 import { KnowledgeState } from "./knowledge-controls";
@@ -14,15 +15,21 @@ import { KnowledgeProposalForm, type KnowledgeProposalMode } from "./knowledge-p
 import { KnowledgeReview } from "./knowledge-review";
 import type { CollaborationPanelStatusChange } from "./panel-status";
 
-export function CollaborationKnowledgePanel({ scope, issue, active = true, onStatusChange }: { scope: CollaborationScope; issue: CollaborationIssue; active?: boolean; onStatusChange?: CollaborationPanelStatusChange }) {
-  return <SourceKnowledge key={`${scope.apiScope}:${scope.userId}:${issue.id}`} scope={scope} issue={issue} active={active} onStatusChange={onStatusChange} />;
+export function CollaborationKnowledgePanel({ scope, issue, destination, isScopeResume = false, navigationKey = 0, active = true, onStatusChange }: {
+  scope: CollaborationScope; issue: CollaborationIssue; destination?: AccountDestination; isScopeResume?: boolean; navigationKey?: number;
+  active?: boolean; onStatusChange?: CollaborationPanelStatusChange;
+}) {
+  return <SourceKnowledge key={`${scope.apiScope}:${scope.userId}:${issue.id}`} scope={scope} issue={issue} destination={destination} isScopeResume={isScopeResume} navigationKey={navigationKey} active={active} onStatusChange={onStatusChange} />;
 }
-function SourceKnowledge({ scope, issue, active, onStatusChange }: { scope: CollaborationScope; issue: CollaborationIssue; active: boolean; onStatusChange?: CollaborationPanelStatusChange }) {
+function SourceKnowledge({ scope, issue, destination, isScopeResume, navigationKey, active, onStatusChange }: {
+  scope: CollaborationScope; issue: CollaborationIssue; destination?: AccountDestination; isScopeResume: boolean; navigationKey: number;
+  active: boolean; onStatusChange?: CollaborationPanelStatusChange;
+}) {
   const [page, setPage] = useState<KnowledgePageOptions>({});
   const query = useCollaborationKnowledgeCandidates(scope, issue.id, page);
   // cancelRefetch:false joins an in-flight refresh instead of restarting it.
   const refreshView = async () => (await query.refetch({ cancelRefetch: false })).data?.value;
-  return <KnowledgeCollection scope={scope} issue={issue} active={active} query={query} page={page} setPage={setPage} sourceView={query.data?.value} refreshView={refreshView} onStatusChange={onStatusChange} />;
+  return <KnowledgeCollection scope={scope} issue={issue} destination={destination} isScopeResume={isScopeResume} navigationKey={navigationKey} active={active} query={query} page={page} setPage={setPage} sourceView={query.data?.value} refreshView={refreshView} onStatusChange={onStatusChange} />;
 }
 export function ManagedKnowledgePanel({ workspaceId, projectId }: { workspaceId: string; projectId?: string }) {
   const scope = useCollaborationScope();
@@ -36,8 +43,10 @@ function TargetKnowledge({ scope, workspaceId, projectId }: { scope: Collaborati
 }
 
 type KnowledgePage = CollaborationKnowledgeCandidates | CollaborationKnowledgeTargetList;
-function KnowledgeCollection({ scope, issue, target, active = true, query, page, setPage, sourceView, refreshView, onStatusChange }: {
-  scope: CollaborationScope; issue?: CollaborationIssue; target?: CollaborationKnowledgeTarget; query: UseQueryResult<AuthorizedKnowledgeProjection<KnowledgePage>, Error>;
+function KnowledgeCollection({ scope, issue, target, destination, isScopeResume = false, navigationKey = 0, active = true, query, page, setPage, sourceView, refreshView, onStatusChange }: {
+  scope: CollaborationScope; issue?: CollaborationIssue; target?: CollaborationKnowledgeTarget;
+  destination?: AccountDestination; isScopeResume?: boolean; navigationKey?: number;
+  query: UseQueryResult<AuthorizedKnowledgeProjection<KnowledgePage>, Error>;
   active?: boolean;
   page: KnowledgePageOptions; setPage: (value: KnowledgePageOptions) => void; sourceView?: CollaborationKnowledgeCandidates;
   refreshView?: () => Promise<CollaborationKnowledgeCandidates | undefined>;
@@ -46,6 +55,8 @@ function KnowledgeCollection({ scope, issue, target, active = true, query, page,
   const { t } = useT("collaboration"); const client = useQueryClient(); const id = useId(); const busy = useRef(false);
   const root = useRef<HTMLElement>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null), [proposal, setProposal] = useState<KnowledgeProposalMode | null>(null);
+  const proposalRef = useRef<KnowledgeProposalMode | null>(proposal);
+  proposalRef.current = proposal;
   const [intent, setIntent] = useState<KnowledgeIntent | null>(null), [, setRevision] = useState(0);
   const [feedback, setFeedback] = useState<{ text: string; failed: boolean } | null>(null);
   const [settledRequests, setSettledRequests] = useState<string[]>([]), [cleanupFailed, setCleanupFailed] = useState(false);
@@ -53,6 +64,23 @@ function KnowledgeCollection({ scope, issue, target, active = true, query, page,
   const [filter, setFilter] = useState<"all" | "pending" | "approved">("all");
   // Stored requests whose check in this mount settled nothing; only these may be removed locally.
   const [unconfirmed, setUnconfirmed] = useState<string[]>([]);
+  const proposalDrafts = useCollaborationKnowledgeDraftStore((state) => state.proposalDrafts);
+  const reviewDrafts = useCollaborationKnowledgeDraftStore((state) => state.reviewDrafts);
+  const defaultModeKey = knowledgeProposalModeKey();
+  const hasDefaultProposalDraft = issue ? isProposalDraftNonEmpty(proposalDrafts[proposalDraftKey(scope, issue.id, defaultModeKey)]) : false;
+  const consumedNav = useRef<string | null>(null);
+  useEffect(() => {
+    const targetCandidateId = destination?.knowledgeCandidateId;
+    if (isScopeResume || !targetCandidateId) return;
+    const navToken = `${navigationKey}:${targetCandidateId}`;
+    if (consumedNav.current === navToken) return;
+    consumedNav.current = navToken;
+    setSelectedId(targetCandidateId);
+  }, [destination?.knowledgeCandidateId, navigationKey, isScopeResume]);
+  const issueId = issue?.id;
+  useEffect(() => {
+    if (issueId) hydrateProposalDraft({ apiScope: scope.apiScope, userId: scope.userId }, issueId, defaultModeKey);
+  }, [scope.apiScope, scope.userId, issueId, defaultModeKey]);
   // These are client-generated identities only, never a second server projection.
   let pending: KnowledgeOperationIdentity[] = [], storageError = false;
   try { pending = readPendingKnowledgeOperations(scope); } catch { storageError = true; }
@@ -65,6 +93,12 @@ function KnowledgeCollection({ scope, issue, target, active = true, query, page,
   const locked = mutation.isPending || intent !== null;
   const current = query.data;
   const visibleItems = current?.value.items.filter((candidate) => !issue || filter === "all" || candidate.state === filter) ?? [];
+  useEffect(() => {
+    const draftScope = { apiScope: scope.apiScope, userId: scope.userId };
+    for (const item of current?.value.items ?? []) {
+      hydrateReviewDraft(draftScope, item.candidate_id);
+    }
+  }, [scope.apiScope, scope.userId, current?.value.items]);
   const loadFailed = query.error !== null || !query.isFetching;
   const recoveryAttention = pending.length > 0 || storageError || cleanupFailed || feedback?.failed === true;
   const panelAttention = recoveryAttention || query.isError || !current && loadFailed;
@@ -90,7 +124,15 @@ function KnowledgeCollection({ scope, issue, target, active = true, query, page,
     setIntent((currentIntent) => currentIntent?.requestId === receipt.request_id ? null : currentIntent);
     setSettledRequests((currentRequests) => [...new Set([...currentRequests, receipt.request_id])]);
     // Only the locked form that sent this proposal may close; a recovered or decision receipt never discards a draft.
-    if (success && owner === "intent" && receipt.action === "propose") setProposal(null);
+    if (success && owner === "intent" && receipt.action === "propose") {
+      if (issue && proposalRef.current) {
+        clearProposalDraft(scope, issue.id, knowledgeProposalModeKey(proposalRef.current.supersedesId, proposalRef.current.derivedId));
+      }
+      setProposal(null);
+    }
+    if (success && receipt.action !== "propose") {
+      clearReviewDraft(scope, receipt.candidate_id);
+    }
     if (success && owner !== null) setSelectedId(receipt.candidate_id);
     setOpenedElsewhere(success && owner === null);
     setPage({}); setRevision((value) => value + 1);
@@ -155,7 +197,10 @@ function KnowledgeCollection({ scope, issue, target, active = true, query, page,
   return <section ref={root} id={issue ? "knowledge" : undefined} aria-labelledby={`${id}-title`} className="min-w-0 space-y-5 rounded-md border border-border p-4 sm:p-5 pointer-coarse:[&_button]:min-h-11">
     <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0 space-y-2"><h3 id={`${id}-title`} className="text-body font-semibold">{issue ? t(($) => $.knowledge.title) : t(($) => $.knowledge.managed)}</h3>
       <p className="max-w-prose text-caption text-muted-foreground">{issue ? t(($) => $.knowledge.intro) : t(($) => $.knowledge.managedIntro)}</p></div>
-      {issue && sourceView?.capabilities.can_propose === true && !proposal && <Button type="button" variant="outline" disabled={locked} onClick={() => { setProposal({}); setFeedback(null); }}>{t(($) => $.knowledge.propose)}</Button>}
+      {issue && sourceView?.capabilities.can_propose === true && !proposal && <div className="flex items-center gap-2">
+        {hasDefaultProposalDraft && <span className="rounded bg-muted px-1.5 py-0.5 text-caption font-medium text-muted-foreground">{t(($) => $.knowledge.draftBadge)}</span>}
+        <Button type="button" variant="outline" disabled={locked} onClick={() => { setProposal({}); setFeedback(null); }}>{t(($) => $.knowledge.propose)}</Button>
+      </div>}
     </div>
     {feedback && <p role={feedback.failed ? "alert" : "status"} className={feedback.failed ? "text-body text-destructive" : "text-body"}>{feedback.text}</p>}
     {openedElsewhere && <p role="status" className="text-caption text-muted-foreground">{t(($) => $.knowledge.openedElsewhere)}</p>}
@@ -179,13 +224,21 @@ function KnowledgeCollection({ scope, issue, target, active = true, query, page,
           className={filter === value ? "font-semibold" : undefined} onClick={() => setFilter(value)}>{t(($) => $.knowledge.filters[value])}</Button>)}</div>
         <p className="text-caption text-muted-foreground">{t(($) => $.knowledge.loadedFilterHint)}</p></div>}
       {visibleItems.length === 0 && <p className="text-body text-muted-foreground">{issue ? filter === "all" ? t(($) => $.knowledge.empty) : t(($) => $.knowledge.noFilterMatches) : t(($) => $.knowledge.targetEmpty)}</p>}
-      <ul className="space-y-2">{visibleItems.map((candidate) => <li key={candidate.candidate_id}>
+      <ul className="space-y-2">{visibleItems.map((candidate) => {
+        const candidateDraft = reviewDrafts[reviewDraftKey(scope, candidate.candidate_id)];
+        const hasCandidateDraft = Boolean(candidateDraft && candidateDraft.reason.trim().length > 0);
+        return <li key={candidate.candidate_id}>
         <button type="button" aria-pressed={selectedId === candidate.candidate_id} onClick={() => setSelectedId(candidate.candidate_id)}
           className={`flex w-full min-w-0 flex-wrap items-start justify-between gap-2 rounded-md px-2 py-2 text-left text-body hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11 ${selectedId === candidate.candidate_id ? "bg-accent font-medium" : ""}`}>
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{candidate.availability === "available" ? candidate.summary : candidate.availability === "restricted" ? t(($) => $.knowledge.restricted) : t(($) => $.knowledge.sourceUnavailable)}
             {candidate.availability !== "restricted" && <span className="mt-1 block text-caption text-muted-foreground">{t(($) => $.knowledge.version, { version: candidate.version })} · {t(($) => $.knowledge[candidate.target.kind])}
-              {"proposal_origin" in candidate && candidate.proposal_origin === "automation" ? <> · {t(($) => $.knowledge.automatedProposal)}</> : <> · {t(($) => $.knowledge.humanProposal)}</>}</span>}</span><KnowledgeState candidate={candidate} />
-        </button></li>)}</ul>
+              {"proposal_origin" in candidate && candidate.proposal_origin === "automation" ? <> · {t(($) => $.knowledge.automatedProposal)}</> : <> · {t(($) => $.knowledge.humanProposal)}</>}</span>}</span>
+          <span className="flex shrink-0 items-center gap-1.5">
+            {hasCandidateDraft && <span className="rounded bg-muted px-1.5 py-0.5 text-caption font-medium text-muted-foreground">{t(($) => $.knowledge.draftBadge)}</span>}
+            <KnowledgeState candidate={candidate} />
+          </span>
+        </button></li>;
+      })}</ul>
       <div className="flex flex-wrap gap-2">{page.cursor && <Button type="button" variant="outline" size="sm" onClick={() => setPage({})}>{t(($) => $.knowledge.latest)}</Button>}
         {current.value.next_cursor && <Button type="button" variant="outline" size="sm" disabled={query.isFetching} onClick={() => setPage({ cursor: current.value.next_cursor!, boundary: current.boundary })}>{t(($) => $.knowledge.more)}</Button>}</div>
     </>}

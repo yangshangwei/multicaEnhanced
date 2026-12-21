@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { collaborationTextByteLength, KNOWLEDGE_REASON_MAX_BYTES, isCollaborationDenied, isKnowledgeProtocolUnsupported, prepareKnowledgeDecision, useCollaborationKnowledgeCandidate, type CollaborationIssue, type CollaborationKnowledgeCandidate,
+import { clearReviewDraft, collaborationTextByteLength, hydrateReviewDraft, KNOWLEDGE_REASON_MAX_BYTES, isCollaborationDenied, isKnowledgeProtocolUnsupported, prepareKnowledgeDecision, reviewDraftKey, setReviewDraft, useCollaborationKnowledgeCandidate, useCollaborationKnowledgeDraftStore, type CollaborationIssue, type CollaborationKnowledgeCandidate,
   type CollaborationScope, type KnowledgeIntent } from "@multica/core/collaboration";
 import { accountPath } from "@multica/core/paths";
 import { Button } from "@multica/ui/components/ui/button";
@@ -26,6 +26,10 @@ export function KnowledgeReview({ scope, candidateId, issue, active = true, canP
     if (active) root.current?.focus();
   }, [candidateId, active]);
   const query = useCollaborationKnowledgeCandidate(scope, candidateId, active);
+  const denied = isCollaborationDenied(query.error);
+  useEffect(() => {
+    if (denied) clearReviewDraft({ apiScope: scope.apiScope, userId: scope.userId }, candidateId);
+  }, [denied, scope.apiScope, scope.userId, candidateId]);
   const candidate = query.data?.value.candidate;
   const loadFailed = query.error !== null || !query.isFetching;
   const actorLabel = (userId: string | null) => userId === null ? t(($) => $.knowledge.system) : issue?.creator.user_id === userId && issue.creator.name.trim() ? issue.creator.name
@@ -35,9 +39,9 @@ export function KnowledgeReview({ scope, candidateId, issue, active = true, canP
   const protocolVersion = query.data?.value.protocol_version ?? 1;
   const identity = candidate ? JSON.stringify([protocolVersion, candidate.candidate_id, candidate.state_revision, candidate.availability,
     candidate.availability === "available" ? candidate.content_sha256 : null, candidate.availability !== "restricted" ? candidate.version : null]) : null;
-  // Human input survives lease erasure and an unchanged refetch; a different reviewed tuple starts a fresh decision.
-  const [decisionKey, setDecisionKey] = useState<string | null>(identity);
-  if (identity !== null && identity !== decisionKey) setDecisionKey(identity);
+  // Mount decision controls once this candidate has returned an authorized tuple; tuple changes reset confirmation in place while retaining the human draft.
+  const [lastTuple, setLastTuple] = useState<string | null>(identity);
+  if (identity !== null && identity !== lastTuple) setLastTuple(identity);
   return <section ref={root} tabIndex={-1} aria-label={t(($) => $.knowledge.review)} className="min-w-0 space-y-4 border-t border-border pt-5 outline-none focus-visible:ring-2 focus-visible:ring-ring">
     <div className="flex flex-wrap items-center justify-between gap-3"><h4 className="text-body font-semibold">{t(($) => $.knowledge.review)}</h4><Button type="button" variant="ghost" size="sm" disabled={locked} onClick={onClose}>{t(($) => $.knowledge.close)}</Button></div>
     {!candidate && <div role={loadFailed ? "alert" : "status"} className="space-y-2 text-body"><p>{isKnowledgeProtocolUnsupported(query.error) ? t(($) => $.knowledge.protocolUnsupported) : loadFailed ? t(($) => $.knowledge.loadError) : t(($) => $.knowledge.loading)}</p>
@@ -64,7 +68,7 @@ export function KnowledgeReview({ scope, candidateId, issue, active = true, canP
         {candidate.availability === "available" && candidate.decision?.reason && <dl className="space-y-1 text-caption">
           <dt className="text-muted-foreground">{t(($) => $.knowledge.reason)}</dt><dd className="whitespace-pre-wrap text-body [overflow-wrap:anywhere]">{candidate.decision.reason}</dd>
         </dl>}
-        {!issue && <AppLink className="inline-block text-caption underline underline-offset-4" href={accountPath({ view: "participating", issueId: candidate.source_issue_id })}>{t(($) => $.knowledge.openSource)}</AppLink>}
+        {!issue && <AppLink className="inline-block text-caption underline underline-offset-4" href={accountPath({ view: "participating", issueId: candidate.source_issue_id, knowledgeCandidateId: candidate.candidate_id })}>{t(($) => $.knowledge.openSource)}</AppLink>}
       </>}
       {candidate.availability === "source_unavailable" && <p className="text-body text-muted-foreground">{t(($) => $.knowledge.sourceUnavailable)}</p>}
       {candidate.availability === "available" && <>
@@ -88,7 +92,7 @@ export function KnowledgeReview({ scope, candidateId, issue, active = true, canP
         </div>}
       </>}
     </>}
-    {decisionKey !== null && !isCollaborationDenied(query.error) && <KnowledgeDecision key={decisionKey} scope={scope} protocolVersion={protocolVersion} candidate={identity === decisionKey ? candidate : undefined} active={active} locked={locked} onSubmit={onSubmit} />}
+    {lastTuple !== null && !denied && <KnowledgeDecision scope={scope} candidateId={candidateId} protocolVersion={protocolVersion} candidate={candidate} decisionTuple={identity} isFetching={query.isFetching} active={active} locked={locked} onSubmit={onSubmit} />}
     {candidate && candidate.availability !== "restricted" && <details className="space-y-3"><summary className="cursor-pointer text-body font-medium pointer-coarse:min-h-11 pointer-coarse:py-3">{t(($) => $.knowledge.history)}</summary>
       <ul className="space-y-2">{query.data?.value.history.map((version) => <li key={version.candidate_id}><Button type="button" variant="ghost" size="sm" onClick={() => onSelect(version.candidate_id)}>{version.availability === "restricted" ? t(($) => $.knowledge.restricted) : t(($) => $.knowledge.version, { version: version.version })} · {t(($) => $.knowledge.states[version.state])}</Button></li>)}</ul>
       {query.data?.value.history_truncated === true && <p className="text-caption text-muted-foreground">{t(($) => $.knowledge.historyTruncated)}</p>}
@@ -96,16 +100,48 @@ export function KnowledgeReview({ scope, candidateId, issue, active = true, canP
   </section>;
 }
 
-function KnowledgeDecision({ scope, candidate, protocolVersion, active, locked, onSubmit }: { scope: CollaborationScope; protocolVersion: 1 | 2; candidate: CollaborationKnowledgeCandidate | undefined; active: boolean; locked: boolean; onSubmit: (intent: KnowledgeIntent) => Promise<void> }) {
-  const { t } = useT("collaboration"); const id = useId(); const [reviewed, setReviewed] = useState(false), [reason, setReason] = useState("");
+function KnowledgeDecision({ scope, candidateId, candidate, decisionTuple, isFetching, protocolVersion, active, locked, onSubmit }: {
+  scope: CollaborationScope; candidateId: string; protocolVersion: 1 | 2; candidate: CollaborationKnowledgeCandidate | undefined;
+  decisionTuple: string | null; isFetching: boolean; active: boolean; locked: boolean; onSubmit: (intent: KnowledgeIntent) => Promise<void>;
+}) {
+  const { t } = useT("collaboration"); const id = useId();
+  const draftKey = reviewDraftKey(scope, candidateId);
+  const storedDraft = useCollaborationKnowledgeDraftStore((state) => state.reviewDrafts[draftKey]);
+  const reason = storedDraft?.reason ?? "";
+  const [reviewed, setReviewed] = useState(false);
   const [error, setError] = useState(false);
+  const [trackedTuple, setTrackedTuple] = useState<string | null>(decisionTuple);
+  const [conflictRetained, setConflictRetained] = useState(false);
+  const [restoredNotice, setRestoredNotice] = useState(() => {
+    const initial = useCollaborationKnowledgeDraftStore.getState().reviewDrafts[draftKey];
+    return Boolean(initial && initial.reason.trim().length > 0);
+  });
+  const [copied, setCopied] = useState(false);
   const reasonFocused = useRef(false);
+
+  useEffect(() => {
+    const hydrated = hydrateReviewDraft({ apiScope: scope.apiScope, userId: scope.userId }, candidateId);
+    if (hydrated && hydrated.reason.trim().length > 0) setRestoredNotice(true);
+  }, [scope.apiScope, scope.userId, candidateId]);
+
+  // Reset exact-version confirmation whenever the reviewed tuple changes, while keeping the human-authored reason draft.
+  if (decisionTuple !== null && trackedTuple !== null && decisionTuple !== trackedTuple) {
+    setTrackedTuple(decisionTuple);
+    setReviewed(false);
+    setError(false);
+    if (reason.trim().length > 0) setConflictRetained(true);
+  } else if (decisionTuple !== null && trackedTuple === null) {
+    setTrackedTuple(decisionTuple);
+  }
+
   const canApprove = candidate?.availability === "available" && candidate.state === "pending" && candidate.capabilities.can_approve === true;
   const canReject = candidate !== undefined && candidate.availability !== "restricted" && candidate.state === "pending" && candidate.capabilities.can_reject === true;
   const canWithdraw = candidate !== undefined && ["pending", "approved"].includes(candidate.state) && candidate.capabilities.can_withdraw === true;
+  const hasReasonDraft = reason.trim().length > 0;
   // Only human input or its editing target survives an erased projection; grants always come from the current candidate.
-  const showReason = canReject || canWithdraw || !candidate && (reason.length > 0 || reasonFocused.current);
-  if (!canApprove && !showReason) return null;
+  const showReasonEditor = canReject || canWithdraw || !candidate && (reason.length > 0 || reasonFocused.current);
+  const showReadOnlyDraft = candidate !== undefined && !canReject && !canWithdraw && hasReasonDraft;
+  if (!canApprove && !showReasonEditor && !showReadOnlyDraft) return null;
   // UTF-8 bytes, as the schema and server count them. Approval sends no reason, so only reject/withdraw are blocked.
   const reasonOver = collaborationTextByteLength(reason) > KNOWLEDGE_REASON_MAX_BYTES;
   const submit = (action: "approve" | "reject" | "withdraw") => {
@@ -113,16 +149,45 @@ function KnowledgeDecision({ scope, candidate, protocolVersion, active, locked, 
     try { const intent = prepareKnowledgeDecision(scope, candidate, action, reason, protocolVersion); setError(false); void onSubmit(intent); }
     catch { setError(true); }
   };
+  const handleDiscardDraft = () => {
+    clearReviewDraft(scope, candidateId);
+    setConflictRetained(false);
+    setRestoredNotice(false);
+    setCopied(false);
+  };
+  const handleCopyReason = () => {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(reason).then(() => setCopied(true)).catch(() => {});
+    }
+  };
   return <div className="space-y-3">
     {canApprove && <div key="approval" className="space-y-3"><p className="max-w-prose text-caption text-muted-foreground">{t(($) => $.knowledge.approvalHint)}</p>
       <label className="flex cursor-pointer items-start gap-3 text-body pointer-coarse:min-h-11"><Checkbox checked={reviewed} aria-required="true" onCheckedChange={setReviewed} disabled={locked} />{t(($) => $.knowledge.reviewed)}</label>
       <Button type="button" disabled={!reviewed || locked} onClick={() => submit("approve")}>{t(($) => $.knowledge.approve)}</Button></div>}
-    {showReason && <div key="reason" className="space-y-3"><label htmlFor={id} data-required="true" className="block text-body font-medium">{t(($) => $.knowledge.reason)}</label>
-      <Textarea id={id} required value={reason} onChange={(event) => setReason(event.target.value)} onFocus={() => { reasonFocused.current = true; }} onBlur={() => { reasonFocused.current = false; }} disabled={locked} rows={2}
+    {showReasonEditor && <div key="reason" className="space-y-3">
+      {conflictRetained && hasReasonDraft && <div key="conflict-banner" role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-caption text-foreground">
+        <span>{t(($) => $.knowledge.conflictRetained)}</span>
+        <Button type="button" variant="ghost" size="sm" disabled={locked} onClick={handleDiscardDraft}>{t(($) => $.knowledge.discardDraft)}</Button>
+      </div>}
+      {!conflictRetained && restoredNotice && hasReasonDraft && (canReject || canWithdraw) && <div key="restored-banner" role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-caption text-muted-foreground">
+        <span>{t(($) => $.knowledge.draftRestored)}</span>
+        <Button type="button" variant="ghost" size="sm" disabled={locked} onClick={handleDiscardDraft}>{t(($) => $.knowledge.discardDraft)}</Button>
+      </div>}
+      <label key="reason-label" htmlFor={id} data-required="true" className="block text-body font-medium">{t(($) => $.knowledge.reason)}</label>
+      <Textarea key="reason-input" id={id} required value={reason} onChange={(event) => setReviewDraft(scope, candidateId, event.target.value)} onFocus={() => { reasonFocused.current = true; }} onBlur={() => { reasonFocused.current = false; }} disabled={locked} rows={2}
         aria-invalid={reasonOver || undefined} aria-describedby={reasonOver ? `${id}-limit` : undefined} />
-      <KnowledgeByteLimit id={`${id}-limit`} value={reason} max={KNOWLEDGE_REASON_MAX_BYTES} />
-      {(canReject || canWithdraw) && <div className="flex flex-wrap gap-2">{canReject && <Button type="button" variant="outline" disabled={locked || reasonOver || !reason.trim()} onClick={() => submit("reject")}>{t(($) => $.knowledge.reject)}</Button>}
+      <KnowledgeByteLimit key="reason-limit" id={`${id}-limit`} value={reason} max={KNOWLEDGE_REASON_MAX_BYTES} />
+      {!candidate && isFetching && <p key="re-verifying" role="status" className="text-caption text-muted-foreground">{t(($) => $.knowledge.reVerifying)}</p>}
+      {(canReject || canWithdraw) && <div key="reason-actions" className="flex flex-wrap gap-2">{canReject && <Button type="button" variant="outline" disabled={locked || reasonOver || !reason.trim()} onClick={() => submit("reject")}>{t(($) => $.knowledge.reject)}</Button>}
         {canWithdraw && <Button type="button" variant="outline" disabled={locked || reasonOver || !reason.trim()} onClick={() => submit("withdraw")}>{t(($) => $.knowledge.withdraw)}</Button>}</div>}</div>}
+    {showReadOnlyDraft && <div key="readonly-draft" role="status" className="space-y-2 rounded-md border border-border bg-muted/40 p-3 text-caption">
+      <p className="text-foreground">{t(($) => $.knowledge.conflictReadOnly)}</p>
+      <p className="whitespace-pre-wrap rounded border border-border bg-background p-2 text-body [overflow-wrap:anywhere]">{reason}</p>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="outline" size="sm" onClick={handleCopyReason}>{copied ? t(($) => $.knowledge.copied) : t(($) => $.knowledge.copyReason)}</Button>
+        <Button type="button" variant="ghost" size="sm" onClick={handleDiscardDraft}>{t(($) => $.knowledge.discardDraft)}</Button>
+      </div>
+    </div>}
     {error && <p role="alert" className="text-body text-destructive">{t(($) => $.knowledge.invalid)}</p>}
   </div>;
 }

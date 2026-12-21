@@ -1,6 +1,11 @@
 {
   "taskKnowledge": {
     "title": "本次参考知识",
+    "triggerLabel": "任务知识",
+    "triggerTooltip": "查看本次执行准备的知识",
+    "closeDialog": "关闭",
+    "auditTitle": "执行与认领审计",
+    "auditAttention": "需要关注",
     "description": "这里只记录服务端准备和执行事实，不能证明模型已收到或采用这些资料。",
     "loading": "正在读取准备记录…",
     "unavailable": "暂时无法查看知识准备信息。",

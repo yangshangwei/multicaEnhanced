@@ -1,6 +1,11 @@
 {
   "taskKnowledge": {
     "title": "Knowledge prepared for this run",
+    "triggerLabel": "Task knowledge",
+    "triggerTooltip": "View knowledge prepared for this run",
+    "closeDialog": "Close",
+    "auditTitle": "Execution & claim audit",
+    "auditAttention": "Needs attention",
     "description": "This records server preparation and execution facts. It does not prove that a model received or used the material.",
     "loading": "Loading preparation record…",
     "unavailable": "Preparation information is unavailable.",

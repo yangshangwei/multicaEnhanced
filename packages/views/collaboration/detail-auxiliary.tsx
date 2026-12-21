@@ -61,6 +61,10 @@ export const CollaborationDetailAuxiliary = forwardRef<CollaborationDetailAuxili
     if (isScopeResume || !(destination.anchor === "memory" || destination.memoryVersion)) return;
     show("memory", toolbar.current?.querySelector<HTMLButtonElement>('[data-panel="memory"]') ?? null);
   }, [destination.anchor, destination.memoryVersion, navigationKey, isScopeResume, show]);
+  useEffect(() => {
+    if (isScopeResume || !(destination.anchor === "knowledge" || destination.knowledgeCandidateId)) return;
+    show("knowledge", toolbar.current?.querySelector<HTMLButtonElement>('[data-panel="knowledge"]') ?? null);
+  }, [destination.anchor, destination.knowledgeCandidateId, navigationKey, isScopeResume, show]);
   const attention = panels.filter((panel) => status[panel]?.attention === true);
   const count = (panel: Panel) => panel === "children" ? issue.ordinary_children?.items.length : status[panel]?.count;
   const buttonContent = (panel: Panel) => {
@@ -121,7 +125,7 @@ export const CollaborationDetailAuxiliary = forwardRef<CollaborationDetailAuxili
           </div>
           <div hidden={!open || selected !== "files"} inert={!open || selected !== "files"} className="[&>section>h3]:sr-only"><CollaborationAttachmentPanel scope={scope} issue={issue} onStatusChange={filesStatus} active={open && selected === "files"} /></div>
           <div hidden={!open || selected !== "memory"} inert={!open || selected !== "memory"} className="[&>#memory]:border-0 [&>#memory]:p-0 [&>#memory>div:first-child>h3]:sr-only"><CollaborationMemoryPanel scope={scope} issue={issue} destination={destination} isScopeResume={isScopeResume} navigationKey={navigationKey} active={open && selected === "memory"} onStatusChange={memoryStatus} /></div>
-          <div hidden={!open || selected !== "knowledge"} inert={!open || selected !== "knowledge"} className="[&>section]:border-0 [&>section]:p-0"><CollaborationKnowledgePanel scope={scope} issue={issue} active={open && selected === "knowledge"} onStatusChange={knowledgeStatus} /></div>
+          <div hidden={!open || selected !== "knowledge"} inert={!open || selected !== "knowledge"} className="[&>section]:border-0 [&>section]:p-0"><CollaborationKnowledgePanel scope={scope} issue={issue} destination={destination} isScopeResume={isScopeResume} navigationKey={navigationKey} active={open && selected === "knowledge"} onStatusChange={knowledgeStatus} /></div>
           <div hidden={!open || selected !== "children"} inert={!open || selected !== "children"} className="[&>section>h3]:sr-only"><CollaborationChildren issue={issue} /></div>
           <div hidden={!open || selected !== "activity"} inert={!open || selected !== "activity"} className="[&>section>h3]:sr-only"><CollaborationActivity scope={scope} destination={destination} issue={issue} active={open && selected === "activity"} onStatusChange={activityStatus} /></div>
         </div>

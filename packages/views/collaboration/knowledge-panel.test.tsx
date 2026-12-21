@@ -8,7 +8,7 @@ import { ApiClient, ApiError, setApiInstance } from "@multica/core/api";
 import { projectKeys } from "@multica/core/projects/queries";
 import type { Project, Workspace } from "@multica/core/types";
 import * as collaboration from "@multica/core/collaboration";
-import { collaborationKnowledgeKeys, collaborationScope, parseCollaborationComment, parseCollaborationComments, parseCollaborationIssue,
+import { clearCollaborationKnowledgeDrafts, collaborationKnowledgeKeys, collaborationScope, hasProposalDraft, hasReviewDraft, knowledgeProposalModeKey, parseCollaborationComment, parseCollaborationComments, parseCollaborationIssue,
   parseCollaborationKnowledgeCandidates, parseCollaborationKnowledgeDetail, parseCollaborationKnowledgeTargetList, readPendingKnowledgeOperations, expireKnowledgeProjections,
   type CollaborationKnowledgeCandidate, type CollaborationKnowledgeReceipt, type CollaborationScope } from "@multica/core/collaboration";
 import { collaborationIssueFixture, knowledgeCandidateFixture, knowledgeUnavailableCandidateFixture } from "@multica/core/collaboration/test-fixtures";
@@ -41,7 +41,7 @@ const sourcePage = () => parseCollaborationKnowledgeCandidates({ ...lease(), iss
 const detail = () => parseCollaborationKnowledgeDetail({ ...lease(), candidate, history: [], history_truncated: historyTruncated });
 
 beforeEach(() => {
-  localStorage.clear(); auth.userId = issue.handler.user_id; historyTruncated = false; knowledgeVersion = 1;
+  localStorage.clear(); sessionStorage.clear(); clearCollaborationKnowledgeDrafts(); auth.userId = issue.handler.user_id; historyTruncated = false; knowledgeVersion = 1;
   Object.defineProperty(globalThis.crypto, "subtle", { configurable: true, value: webcrypto.subtle });
   api = new ApiClient("https://knowledge-ui.example"); setApiInstance(api); scope = collaborationScope(auth.userId);
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -59,7 +59,7 @@ beforeEach(() => {
   vi.spyOn(api, "getCollaborationComments").mockResolvedValue(parseCollaborationComments({ issue_id: issue.id, items: [comment], next_cursor: null }));
   vi.spyOn(api, "getCollaborationComment").mockResolvedValue(comment);
 });
-afterEach(() => { cleanup(); client.clear(); localStorage.clear(); focusManager.setFocused(true); onlineManager.setOnline(true); vi.useRealTimers(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); client.clear(); localStorage.clear(); sessionStorage.clear(); clearCollaborationKnowledgeDrafts(); focusManager.setFocused(true); onlineManager.setOnline(true); vi.useRealTimers(); vi.restoreAllMocks(); });
 function mount(target = false, currentIssue = issue, collapsed = false) {
   const content = target
     ? <ManagedKnowledgePanel workspaceId={issue.source_workspace.id} />
@@ -269,7 +269,7 @@ async function refreshDetailHeld(whilePending?: () => void | Promise<void>) {
   await screen.findByText("PRIVATE BODY");
 }
 
-it("keeps typed decision input and review confirmation across an unchanged refresh but resets them for a new revision", async () => {
+it("keeps typed decision input and review confirmation across an unchanged refresh, and resets confirmation while preserving reason for a new revision", async () => {
   mount(); await openReview();
   await userEvent.click(screen.getByRole("checkbox", { name: /I reviewed/ }));
   const reason = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Decision reason" });
@@ -279,6 +279,7 @@ it("keeps typed decision input and review confirmation across an unchanged refre
     expect(screen.getByRole("textbox", { name: "Decision reason" })).toBe(reason);
     expect(reason).toHaveFocus(); expect(reason).toBeEnabled();
     expect([reason.selectionStart, reason.selectionEnd, reason.selectionDirection]).toEqual([8, 14, "backward"]);
+    expect(screen.getByText("Re-verifying latest state...")).toHaveAttribute("role", "status");
     await userEvent.keyboard("delivery");
     expect(reason).toHaveValue("Needs a delivery check");
     reason.setSelectionRange(8, 16, "forward");
@@ -291,7 +292,8 @@ it("keeps typed decision input and review confirmation across an unchanged refre
   candidate = { ...candidate, state_revision: "2" };
   act(() => { void client.invalidateQueries({ queryKey: collaborationKnowledgeKeys.candidate(scope, candidate.candidate_id) }); });
   await waitFor(() => expect(screen.getByRole("checkbox", { name: /I reviewed/ })).not.toBeChecked());
-  expect(screen.getByRole("textbox", { name: "Decision reason" })).toHaveValue("");
+  expect(screen.getByRole("textbox", { name: "Decision reason" })).toHaveValue("Needs a delivery check");
+  expect(screen.getByText(/This candidate was updated while you were editing/)).toBeVisible();
   expect(screen.getByRole("button", { name: "Approve exact version" })).toBeDisabled();
 });
 
@@ -340,7 +342,7 @@ it("retains only the human reason after a transient renewal failure and removes 
   expect(send).not.toHaveBeenCalled();
 });
 
-it("isolates the previous decision draft immediately while a newly selected candidate is pending", async () => {
+it("isolates the previous decision draft immediately while a newly selected candidate is pending and restores it on return", async () => {
   const first = candidate;
   const second = { ...knowledgeCandidateFixture, candidate_id: projectId, lineage_id: projectId, source_issue_id: issue.id,
     source_workspace_id: issue.source_workspace.id, target: { kind: "workspace" as const, workspace_id: issue.source_workspace.id },
@@ -354,6 +356,8 @@ it("isolates the previous decision draft immediately while a newly selected cand
   mount(); await openReview();
   const oldReason = screen.getByRole("textbox", { name: "Decision reason" });
   await userEvent.type(oldReason, "Only for the first candidate");
+  const firstRow = screen.getByRole("button", { name: /PRIVATE SUMMARY/ });
+  expect(within(firstRow).getByText("Draft")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: /Second candidate/ }));
   await waitFor(() => expect(finish).toBeDefined());
   expect(oldReason).not.toBeInTheDocument();
@@ -363,7 +367,8 @@ it("isolates the previous decision draft immediately while a newly selected cand
   expect(screen.getByRole("textbox", { name: "Decision reason" })).toHaveValue("");
   await userEvent.click(screen.getByRole("button", { name: /PRIVATE SUMMARY/ }));
   await screen.findByText("PRIVATE BODY");
-  expect(screen.getByRole("textbox", { name: "Decision reason" })).toHaveValue("");
+  expect(screen.getByRole("textbox", { name: "Decision reason" })).toHaveValue("Only for the first candidate");
+  expect(screen.getByText("Draft restored from this session.")).toBeVisible();
 });
 
 it("does not reuse decision grants when an unchanged tuple returns without capabilities", async () => {
@@ -494,7 +499,7 @@ it("keeps another visible consumer's candidate read running when one review is h
   expect(within(visible).getByRole("checkbox", { name: /I reviewed/ })).toBeInTheDocument();
 });
 
-it("resets typed decision input when a held refresh returns a different version", async () => {
+it("resets review confirmation while retaining typed decision input when a held refresh returns a different version", async () => {
   mount(); await openReview();
   await userEvent.click(screen.getByRole("checkbox", { name: /I reviewed/ }));
   await userEvent.type(screen.getByRole("textbox", { name: "Decision reason" }), "Typed for the old version");
@@ -502,7 +507,8 @@ it("resets typed decision input when a held refresh returns a different version"
   candidate = { ...candidate, version: "9007199254740994", content_sha256: "c".repeat(64) };
   await refreshDetailHeld();
   expect(screen.getByRole("checkbox", { name: /I reviewed/ })).not.toBeChecked();
-  expect(screen.getByRole("textbox", { name: "Decision reason" })).toHaveValue("");
+  expect(screen.getByRole("textbox", { name: "Decision reason" })).toHaveValue("Typed for the old version");
+  expect(screen.getByText(/This candidate was updated while you were editing/)).toBeVisible();
   expect(screen.getByRole("button", { name: "Approve exact version" })).toBeDisabled();
 });
 
@@ -1073,4 +1079,122 @@ it("reports list failures and unresolved writes without inventing candidate tota
   expect(send).toHaveBeenCalledOnce();
   await waitFor(() => expect(status).toHaveBeenLastCalledWith({ attention: true }));
   expect(status.mock.calls.every(([value]) => !("count" in value))).toBe(true);
+});
+
+it("keeps a copyable dismissible reason notice when an updated candidate no longer allows reject or withdraw", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  mount(); await openReview();
+  await userEvent.type(screen.getByRole("textbox", { name: "Decision reason" }), "Detailed rejection rationale");
+  if (candidate.availability !== "available") throw new Error("Expected available fixture");
+  candidate = { ...candidate, state: "rejected", state_revision: "2", capabilities: { can_approve: false, can_reject: false, can_withdraw: false } };
+  await act(async () => { await client.invalidateQueries({ queryKey: collaborationKnowledgeKeys.candidate(scope, candidate.candidate_id) }); });
+  await screen.findByText(/can no longer be rejected or withdrawn/);
+  expect(screen.queryByRole("textbox", { name: "Decision reason" })).not.toBeInTheDocument();
+  expect(screen.getByText("Detailed rejection rationale")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Copy reason" }));
+  expect(writeText).toHaveBeenCalledWith("Detailed rejection rationale");
+  await screen.findByRole("button", { name: "Copied" });
+  await userEvent.click(screen.getByRole("button", { name: "Discard draft" }));
+  expect(screen.queryByText("Detailed rejection rationale")).not.toBeInTheDocument();
+  expect(hasReviewDraft(scope, candidate.candidate_id)).toBe(false);
+});
+
+it("clears the review draft on 403 denial and clears proposal and review drafts on successful submit", async () => {
+  mount(); await openReview();
+  await userEvent.type(screen.getByRole("textbox", { name: "Decision reason" }), "Draft cleared on 403");
+  expect(hasReviewDraft(scope, candidate.candidate_id)).toBe(true);
+  vi.mocked(api.getCollaborationKnowledgeCandidate).mockRejectedValueOnce(new ApiError("Denied", 403, "Forbidden"));
+  await act(async () => { await client.invalidateQueries({ queryKey: collaborationKnowledgeKeys.candidate(scope, candidate.candidate_id) }); });
+  await waitFor(() => expect(hasReviewDraft(scope, candidate.candidate_id)).toBe(false));
+  cleanup();
+
+  const reject = vi.spyOn(api, "rejectCollaborationKnowledge").mockImplementation(async (_id, input) => receipt(input.request_id, "reject"));
+  const propose = vi.spyOn(api, "proposeCollaborationKnowledge").mockImplementation(async (_issue, input) => ({ ...receipt(input.request_id, "propose"), candidate_id: input.candidate_id }));
+  mount(); await openReview();
+  await userEvent.type(screen.getByRole("textbox", { name: "Decision reason" }), "Cleared on reject");
+  expect(hasReviewDraft(scope, candidate.candidate_id)).toBe(true);
+  await userEvent.click(screen.getByRole("button", { name: "Reject candidate" }));
+  await screen.findByText("Decision recorded.");
+  expect(reject).toHaveBeenCalledOnce();
+  expect(hasReviewDraft(scope, candidate.candidate_id)).toBe(false);
+
+  await userEvent.click(screen.getByRole("button", { name: "Capture a learning" }));
+  await fillProposal();
+  expect(hasProposalDraft(scope, issue.id, knowledgeProposalModeKey())).toBe(true);
+  await userEvent.click(screen.getByRole("button", { name: "Submit candidate" }));
+  await screen.findByText("Candidate proposed. It is not active until approved.");
+  expect(propose).toHaveBeenCalledOnce();
+  expect(hasProposalDraft(scope, issue.id, knowledgeProposalModeKey())).toBe(false);
+});
+
+it("prompts before closing a dirty proposal form and lets the user keep or discard the draft", async () => {
+  mount();
+  await userEvent.click(await screen.findByRole("button", { name: "Capture a learning" }));
+  // Clean form closes immediately without confirmation.
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("form", { name: "Capture a learning" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+
+  // Dirty form asks to keep or discard.
+  await userEvent.click(screen.getByRole("button", { name: "Capture a learning" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Summary" }), { target: { value: "Important learning draft" } });
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  const dialog = await screen.findByRole("alertdialog");
+  await userEvent.click(within(dialog).getByRole("button", { name: "Keep draft & close" }));
+  await waitFor(() => expect(screen.queryByRole("form", { name: "Capture a learning" })).not.toBeInTheDocument());
+  expect(screen.getByText("Draft")).toBeVisible();
+  expect(hasProposalDraft(scope, issue.id, knowledgeProposalModeKey())).toBe(true);
+
+  // Reopening restores the draft and shows the restored-draft banner.
+  await userEvent.click(screen.getByRole("button", { name: "Capture a learning" }));
+  expect(screen.getByText("Draft restored from this session.")).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "Summary" })).toHaveValue("Important learning draft");
+
+  // Discarding clears the draft and closes the form.
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  const discardDialog = await screen.findByRole("alertdialog");
+  await userEvent.click(within(discardDialog).getByRole("button", { name: "Discard draft" }));
+  await waitFor(() => expect(screen.queryByRole("form", { name: "Capture a learning" })).not.toBeInTheDocument());
+  expect(hasProposalDraft(scope, issue.id, knowledgeProposalModeKey())).toBe(false);
+  expect(screen.queryByText("Draft")).not.toBeInTheDocument();
+});
+
+it("auto-selects a deep-linked knowledge candidate without overriding manual switches and emits candidate deep-links from managed panels", async () => {
+  const secondId = "00000000-0000-4000-8000-000000000092";
+  const second = { ...candidate, candidate_id: secondId, lineage_id: secondId, summary: "Second candidate", content: "Second conclusion" };
+  vi.mocked(api.getCollaborationKnowledgeCandidates).mockImplementation(async () => parseCollaborationKnowledgeCandidates({
+    ...lease(), issue_id: issue.id,
+    items: [summary(), Object.fromEntries(Object.entries(second).filter(([key]) => key !== "content"))],
+    next_cursor: null, capabilities: { can_propose: true },
+  }));
+  vi.mocked(api.getCollaborationKnowledgeCandidate).mockImplementation(async (id) => parseCollaborationKnowledgeDetail({
+    ...lease(), candidate: id === secondId ? second : candidate, history: [], history_truncated: false,
+  }));
+
+  // Scope resume must not auto-select.
+  const resumed = renderWithI18n(<QueryClientProvider client={client}>
+    <CollaborationKnowledgePanel scope={scope} issue={issue} destination={{ view: "participating", issueId: issue.id, commentId: null, knowledgeCandidateId: secondId }} isScopeResume={true} navigationKey={1} />
+  </QueryClientProvider>);
+  await screen.findByRole("button", { name: /Second candidate/ });
+  expect(screen.queryByRole("region", { name: "Review candidate" })).not.toBeInTheDocument();
+  resumed.unmount();
+
+  // Fresh deep-link auto-selects the candidate and allows later manual switch.
+  renderWithI18n(<QueryClientProvider client={client}>
+    <CollaborationKnowledgePanel scope={scope} issue={issue} destination={{ view: "participating", issueId: issue.id, commentId: null, knowledgeCandidateId: secondId }} isScopeResume={false} navigationKey={2} />
+  </QueryClientProvider>);
+  await screen.findByText("Second conclusion");
+  await userEvent.click(screen.getByRole("button", { name: /PRIVATE SUMMARY/ }));
+  await screen.findByText("PRIVATE BODY");
+  cleanup();
+
+  // Managed target panel "Open source collaboration" link includes #knowledge-<candidateId>.
+  mount(true);
+  await userEvent.click(await screen.findByRole("button", { name: /PRIVATE SUMMARY/ }));
+  await screen.findByText("PRIVATE BODY");
+  expect(screen.getByRole("link", { name: "Open source collaboration" })).toHaveAttribute(
+    "href",
+    `/account?view=participating&issue=${issue.id}#knowledge-${candidate.candidate_id}`,
+  );
 });

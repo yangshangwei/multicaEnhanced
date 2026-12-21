@@ -1081,7 +1081,18 @@
     "loadedFilterHint": "Filters apply to the currently loaded page.",
     "noFilterMatches": "No matching learnings on this page. Load more to check other records.",
     "humanProposal": "Human proposal",
-    "retiredSurfaceHint": "The old collaboration execution surface is retired. Explicitly choose an active surface for this revision."
+    "retiredSurfaceHint": "The old collaboration execution surface is retired. Explicitly choose an active surface for this revision.",
+    "draftBadge": "Draft",
+    "draftRestored": "Draft restored from this session.",
+    "discardDraft": "Discard draft",
+    "discardConfirmTitle": "Unsaved learning draft",
+    "discardConfirmDescription": "You can keep this draft for later in this tab or discard your changes.",
+    "keepDraftAndClose": "Keep draft & close",
+    "conflictRetained": "This candidate was updated while you were editing. Your reason was preserved — please re-review the latest version before submitting.",
+    "conflictReadOnly": "This candidate was updated and can no longer be rejected or withdrawn. Your draft reason is preserved below so you can copy it before dismissing.",
+    "copyReason": "Copy reason",
+    "copied": "Copied",
+    "reVerifying": "Re-verifying latest state..."
   },
   "delivery": {
     "title": "Delivered result",

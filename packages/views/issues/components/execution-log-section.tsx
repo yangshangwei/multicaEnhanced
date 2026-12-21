@@ -3,7 +3,7 @@
 import { useOptionalWorkspaceId } from "@multica/core/hooks";
 
 import { useFailureLabel } from "../../common/task-failure";
-import { TaskKnowledgePanel } from "./task-knowledge-panel";
+import { TaskKnowledgePanel, TaskKnowledgeTrigger } from "./task-knowledge-panel";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, Loader2, RotateCcw, Square } from "lucide-react";
@@ -404,6 +404,14 @@ export function ActiveTaskRow({
         )}
       </RowStatus>
       <RowActions>
+        {workspaceId && (
+          <TaskKnowledgeTrigger
+            workspaceId={workspaceId}
+            issueId={issueId}
+            taskId={task.id}
+            compact
+          />
+        )}
         {showTranscript && (
           <CodeReviewButton task={task} workspaceId={workspaceId} compact />
         )}
@@ -549,6 +557,14 @@ function PastRow({ task, issueId, workspaceId }: { task: AgentTask; issueId: str
         )}
       </RowStatus>
       <RowActions>
+        {workspaceId && (
+          <TaskKnowledgeTrigger
+            workspaceId={workspaceId}
+            issueId={issueId}
+            taskId={task.id}
+            compact
+          />
+        )}
         <CodeReviewButton task={task} workspaceId={workspaceId} compact />
         <TranscriptButton task={task} headerSlot={workspaceId ? <TaskKnowledgePanel workspaceId={workspaceId} issueId={issueId} taskId={task.id} /> : undefined} agentName="" title={t(($) => $.execution_log.transcript_tooltip)} />
         {canRetry && (

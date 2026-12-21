@@ -55,6 +55,7 @@ vi.mock("../../../common/task-transcript", () => ({
 
 vi.mock("../task-knowledge-panel", () => ({
   TaskKnowledgePanel: () => null,
+  TaskKnowledgeTrigger: () => null,
 }));
 
 vi.mock("../terminate-task-confirm-dialog", () => ({

@@ -47,7 +47,7 @@ import {
   summarizeTaskUsageAcross,
 } from "../../../runtimes/utils";
 import { useT } from "../../../i18n";
-import { TaskKnowledgePanel } from "../task-knowledge-panel";
+import { TaskKnowledgePanel, TaskKnowledgeTrigger } from "../task-knowledge-panel";
 import { TerminateTaskConfirmDialog } from "../terminate-task-confirm-dialog";
 import { useTriggerText } from "../task-run-labels";
 import {
@@ -1247,6 +1247,13 @@ export function ExecutionTracePanel({
                   {t(($) => $.execution_trace.retry_turn)}
                 </Button>
               )
+            )}
+            {workspaceId && (
+              <TaskKnowledgeTrigger
+                workspaceId={workspaceId}
+                issueId={issueId}
+                taskId={focusTask.id}
+              />
             )}
             <Button
               type="button"
