@@ -225,6 +225,9 @@ const (
 	EventWecomInstallationCreated = "wecom_installation:created"
 	EventWecomInstallationRevoked = "wecom_installation:revoked"
 
+	// Personal knowledge base events (account-scoped, delivered only to owner).
+	EventPersonalKnowledgeChanged = "knowledge:changed"
+
 	// Telegram installation lifecycle. Same contract as the Slack pair:
 	// front-ends invalidate the Telegram installations query on either.
 	EventTelegramInstallationCreated = "telegram_installation:created"

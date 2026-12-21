@@ -130,6 +130,11 @@ type AppConfig struct {
 	// AIAssist exposes whether server-side LLM is configured along with the
 	// platform data-boundary policy for desktop local/external providers.
 	AIAssist *AIAssistPublicConfig `json:"ai_assist,omitempty"`
+
+	// LegacyCollabKnowledgeAutomationEnabled reports whether the legacy
+	// collaboration post-acceptance project knowledge automation UI/worker is
+	// enabled. Omitted when false so clients hide the retired settings panel.
+	LegacyCollabKnowledgeAutomationEnabled bool `json:"legacy_collab_knowledge_automation_enabled,omitempty"`
 }
 
 // GetConfig is mounted on the public (unauthenticated) route group because
@@ -197,6 +202,7 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	config.AIAssist = h.publicAIAssistConfig()
+	config.LegacyCollabKnowledgeAutomationEnabled = h.cfg.LegacyCollabKnowledgeAutomationEnabled
 	writeJSON(w, http.StatusOK, config)
 }
 

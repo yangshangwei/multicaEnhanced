@@ -375,7 +375,18 @@ type TaskIssueStatusData struct {
 	Description string `json:"description,omitempty"`
 }
 
+type ReferencedKnowledgeItem struct {
+	ID      string   `json:"id"`
+	Title   string   `json:"title"`
+	Summary string   `json:"summary,omitempty"`
+	Content string   `json:"content,omitempty"`
+	Tags    []string `json:"tags,omitempty"`
+}
+
 type AgentTaskResponse struct {
+	// ReferencedKnowledge carries owner-verified personal knowledge notes
+	// explicitly cited via mention://knowledge/<uuid> in the task inputs.
+	ReferencedKnowledge []ReferencedKnowledgeItem `json:"referenced_knowledge,omitempty"`
 	// DeliveryCandidateRequired marks a gated implementer. Its daemon must
 	// deliver onto the task's own branch and report the candidate even on a
 	// task-scoped branch; other worktree tasks skip that proof.

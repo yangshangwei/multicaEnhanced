@@ -2601,6 +2601,55 @@ type IterationSnapshot struct {
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 }
 
+type KnowledgeDistillationJob struct {
+	ID                 pgtype.UUID        `json:"id"`
+	OwnerUserID        pgtype.UUID        `json:"owner_user_id"`
+	SourceType         string             `json:"source_type"`
+	SourceWorkspaceID  pgtype.UUID        `json:"source_workspace_id"`
+	SourceRefID        pgtype.UUID        `json:"source_ref_id"`
+	SourceFingerprint  string             `json:"source_fingerprint"`
+	SourceMessageCount int32              `json:"source_message_count"`
+	TriggerMode        string             `json:"trigger_mode"`
+	Status             string             `json:"status"`
+	ResultDocumentID   pgtype.UUID        `json:"result_document_id"`
+	ErrorCode          string             `json:"error_code"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
+	CompletedAt        pgtype.Timestamptz `json:"completed_at"`
+}
+
+type KnowledgeDocument struct {
+	ID                   pgtype.UUID        `json:"id"`
+	OwnerUserID          pgtype.UUID        `json:"owner_user_id"`
+	FolderID             pgtype.UUID        `json:"folder_id"`
+	Title                string             `json:"title"`
+	Summary              string             `json:"summary"`
+	Content              string             `json:"content"`
+	Tags                 []string           `json:"tags"`
+	Status               string             `json:"status"`
+	Origin               string             `json:"origin"`
+	SourceType           string             `json:"source_type"`
+	SourceWorkspaceID    pgtype.UUID        `json:"source_workspace_id"`
+	SourceRefID          pgtype.UUID        `json:"source_ref_id"`
+	SourceTitle          string             `json:"source_title"`
+	SuggestedAction      string             `json:"suggested_action"`
+	SuggestedTargetDocID pgtype.UUID        `json:"suggested_target_doc_id"`
+	DistillationReason   string             `json:"distillation_reason"`
+	CreatedAt            pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
+	PublishedAt          pgtype.Timestamptz `json:"published_at"`
+}
+
+type KnowledgeFolder struct {
+	ID          pgtype.UUID        `json:"id"`
+	OwnerUserID pgtype.UUID        `json:"owner_user_id"`
+	ParentID    pgtype.UUID        `json:"parent_id"`
+	Name        string             `json:"name"`
+	Position    int32              `json:"position"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+}
+
 type LarkBindingToken struct {
 	TokenHash      string             `json:"token_hash"`
 	WorkspaceID    pgtype.UUID        `json:"workspace_id"`

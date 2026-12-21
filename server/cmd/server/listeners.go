@@ -137,6 +137,7 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster) {
 		protocol.EventInvitationRevoked:      true,
 		protocol.EventChatSessionCreated:     true,
 		protocol.EventChatSessionUpdated:     true,
+		protocol.EventPersonalKnowledgeChanged: true,
 	}
 
 	// Helper: marshal event and send to a specific user.
@@ -229,7 +230,7 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster) {
 	// the creator's first message, so the list-invalidation event must not be
 	// broadcast to every workspace member. ActorID is the creator on every
 	// producer path for this event.
-	for _, eventType := range []string{protocol.EventChatSessionCreated, protocol.EventChatSessionUpdated} {
+	for _, eventType := range []string{protocol.EventChatSessionCreated, protocol.EventChatSessionUpdated, protocol.EventPersonalKnowledgeChanged} {
 		bus.Subscribe(eventType, func(e events.Event) {
 			sendToRecipient(b, e, e.ActorID)
 		})

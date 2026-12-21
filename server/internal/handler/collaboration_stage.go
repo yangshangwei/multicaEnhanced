@@ -161,6 +161,7 @@ func stageCodeField(raw json.RawMessage) (*service.CollaborationStageCodeRef, bo
 func (h *Handler) stageService() *service.CollaborationService {
 	s := service.NewCollaborationService(h.Queries, h.TxStarter, h.IssueService)
 	s.StageExecutionSources = h.StageExecutionSources
+	s.DisableLegacyKnowledgeAutomation = !h.cfg.LegacyCollabKnowledgeAutomationEnabled
 	return s
 }
 

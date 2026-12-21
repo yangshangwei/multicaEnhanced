@@ -1,0 +1,1 @@
+DROP INDEX IF EXISTS idx_knowledge_distillation_job_queue;

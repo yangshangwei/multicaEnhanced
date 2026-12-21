@@ -1,0 +1,222 @@
+-- name: ListKnowledgeFoldersByOwner :many
+SELECT * FROM knowledge_folder
+WHERE owner_user_id = $1
+ORDER BY position ASC, created_at ASC, id ASC;
+
+-- name: GetKnowledgeFolderByIDAndOwner :one
+SELECT * FROM knowledge_folder
+WHERE id = $1 AND owner_user_id = $2;
+
+-- name: CreateKnowledgeFolder :one
+INSERT INTO knowledge_folder (owner_user_id, parent_id, name, position)
+VALUES ($1, $2, $3, $4)
+RETURNING *;
+
+-- name: UpdateKnowledgeFolder :one
+UPDATE knowledge_folder
+SET parent_id = $3,
+    name = $4,
+    position = $5,
+    updated_at = now()
+WHERE id = $1 AND owner_user_id = $2
+RETURNING *;
+
+-- name: ReparentKnowledgeFolderChildren :exec
+UPDATE knowledge_folder
+SET parent_id = $3,
+    updated_at = now()
+WHERE owner_user_id = $1 AND parent_id = $2;
+
+-- name: ReparentKnowledgeDocumentsFolder :exec
+UPDATE knowledge_document
+SET folder_id = $3,
+    updated_at = now()
+WHERE owner_user_id = $1 AND folder_id = $2;
+
+-- name: DeleteKnowledgeFolder :execrows
+DELETE FROM knowledge_folder
+WHERE id = $1 AND owner_user_id = $2;
+
+-- name: GetKnowledgeDocumentByIDAndOwner :one
+SELECT * FROM knowledge_document
+WHERE id = $1 AND owner_user_id = $2;
+
+-- name: ListActiveKnowledgeDocumentsByIDsAndOwner :many
+SELECT * FROM knowledge_document
+WHERE owner_user_id = $1
+  AND status = 'active'
+  AND id = ANY(sqlc.arg(ids)::uuid[])
+ORDER BY updated_at DESC;
+
+-- name: ListKnowledgeDocumentsByOwner :many
+SELECT * FROM knowledge_document
+WHERE owner_user_id = sqlc.arg(owner_user_id)
+  AND (sqlc.arg(status)::text = '' OR status = sqlc.arg(status)::text)
+  AND (
+    (sqlc.arg(unfiled_only)::boolean AND folder_id IS NULL)
+    OR (NOT sqlc.arg(unfiled_only)::boolean AND (sqlc.narg(folder_id)::uuid IS NULL OR folder_id = sqlc.narg(folder_id)::uuid))
+  )
+  AND (sqlc.arg(tag)::text = '' OR tags @> ARRAY[sqlc.arg(tag)::text])
+  AND (
+    sqlc.arg(query)::text = ''
+    OR to_tsvector('simple', coalesce(title, '') || ' ' || coalesce(summary, '') || ' ' || coalesce(content, ''))
+       @@ plainto_tsquery('simple', sqlc.arg(query)::text)
+    OR title ILIKE '%' || sqlc.arg(query)::text || '%'
+    OR summary ILIKE '%' || sqlc.arg(query)::text || '%'
+    OR content ILIKE '%' || sqlc.arg(query)::text || '%'
+    OR EXISTS (
+      SELECT 1 FROM unnest(tags) AS t(tag_val)
+      WHERE t.tag_val ILIKE '%' || sqlc.arg(query)::text || '%'
+    )
+  )
+ORDER BY updated_at DESC, id DESC
+LIMIT sqlc.arg(page_limit)
+OFFSET sqlc.arg(page_offset);
+
+-- name: ListActiveKnowledgeCatalogByOwner :many
+SELECT id, folder_id, title, summary, tags, updated_at
+FROM knowledge_document
+WHERE owner_user_id = $1 AND status = 'active'
+ORDER BY updated_at DESC
+LIMIT $2;
+
+-- name: CountKnowledgeDocumentsByOwnerStatus :many
+SELECT status, count(*)::bigint AS doc_count
+FROM knowledge_document
+WHERE owner_user_id = $1
+GROUP BY status;
+
+-- name: ListKnowledgeTagsByOwner :many
+SELECT tag_val::text AS tag, count(*)::bigint AS doc_count
+FROM knowledge_document,
+     LATERAL unnest(tags) AS tag_val
+WHERE owner_user_id = $1
+  AND ($2::text = '' OR status = $2::text)
+GROUP BY tag_val
+ORDER BY doc_count DESC, tag_val ASC;
+
+-- name: CreateKnowledgeDocument :one
+INSERT INTO knowledge_document (
+    owner_user_id,
+    folder_id,
+    title,
+    summary,
+    content,
+    tags,
+    status,
+    origin,
+    source_type,
+    source_workspace_id,
+    source_ref_id,
+    source_title,
+    suggested_action,
+    suggested_target_doc_id,
+    distillation_reason,
+    published_at
+)
+VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16
+)
+RETURNING *;
+
+-- name: UpdateKnowledgeDocument :one
+UPDATE knowledge_document
+SET folder_id = $3,
+    title = $4,
+    summary = $5,
+    content = $6,
+    tags = $7,
+    updated_at = now()
+WHERE id = $1 AND owner_user_id = $2
+RETURNING *;
+
+-- name: PublishKnowledgeDocument :one
+UPDATE knowledge_document
+SET folder_id = $3,
+    title = $4,
+    summary = $5,
+    content = $6,
+    tags = $7,
+    status = 'active',
+    suggested_action = 'create',
+    suggested_target_doc_id = NULL,
+    published_at = coalesce(published_at, now()),
+    updated_at = now()
+WHERE id = $1 AND owner_user_id = $2
+RETURNING *;
+
+-- name: UpdateKnowledgeDocumentStatus :one
+UPDATE knowledge_document
+SET status = $3,
+    updated_at = now()
+WHERE id = $1 AND owner_user_id = $2
+RETURNING *;
+
+-- name: ClearKnowledgeDocumentSuggestedTarget :exec
+UPDATE knowledge_document
+SET suggested_target_doc_id = NULL,
+    suggested_action = 'create',
+    updated_at = now()
+WHERE owner_user_id = $1 AND suggested_target_doc_id = $2;
+
+-- name: DeleteKnowledgeDocument :execrows
+DELETE FROM knowledge_document
+WHERE id = $1 AND owner_user_id = $2;
+
+-- name: EnqueueKnowledgeDistillationJob :one
+INSERT INTO knowledge_distillation_job (
+    owner_user_id,
+    source_type,
+    source_workspace_id,
+    source_ref_id,
+    source_fingerprint,
+    source_message_count,
+    trigger_mode,
+    status
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued')
+ON CONFLICT (owner_user_id, source_type, source_ref_id, source_fingerprint)
+WHERE trigger_mode = 'auto' AND source_fingerprint <> ''
+DO NOTHING
+RETURNING *;
+
+-- name: GetLatestKnowledgeDistillationJobBySource :one
+SELECT * FROM knowledge_distillation_job
+WHERE owner_user_id = $1
+  AND source_type = $2
+  AND source_ref_id = $3
+ORDER BY created_at DESC
+LIMIT 1;
+
+-- name: ClaimNextKnowledgeDistillationJob :one
+WITH next_job AS (
+    SELECT id
+    FROM knowledge_distillation_job
+    WHERE status = 'queued'
+    ORDER BY created_at ASC
+    FOR UPDATE SKIP LOCKED
+    LIMIT 1
+)
+UPDATE knowledge_distillation_job j
+SET status = 'running',
+    updated_at = now()
+FROM next_job
+WHERE j.id = next_job.id
+RETURNING j.*;
+
+-- name: CompleteKnowledgeDistillationJob :one
+UPDATE knowledge_distillation_job
+SET status = $2,
+    result_document_id = $3,
+    error_code = $4,
+    updated_at = now(),
+    completed_at = now()
+WHERE id = $1
+RETURNING *;
+
+-- name: RequeueStaleKnowledgeDistillationJobs :execrows
+UPDATE knowledge_distillation_job
+SET status = 'queued',
+    updated_at = now()
+WHERE status = 'running'
+  AND updated_at < $1;

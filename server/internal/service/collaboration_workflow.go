@@ -98,6 +98,7 @@ type collaborationWorkflowTx struct {
 	deliveryDecision              *collaborationDeliveryDecisionPayload
 	informationRepairConfirmation *CollaborationInformationRepairConfirmation
 	informationEstimate           *time.Time
+	disableLegacyKnowledgeAuto    bool
 }
 
 func (t *collaborationWorkflowTx) result(code string, status int) CollaborationWorkflowReceipt {
@@ -454,7 +455,7 @@ func (s *CollaborationService) mutateCollaborationWorkflow(ctx context.Context, 
 
 func (s *CollaborationService) workflowInTx(ctx context.Context, tx pgx.Tx, actor, target pgtype.UUID, p CollaborationWorkflowRequest,
 	kind, hash string, mutate func(*collaborationWorkflowTx) (CollaborationWorkflowReceipt, error)) (CollaborationWorkflowReceipt, error) {
-	t := &collaborationWorkflowTx{q: s.Queries.WithTx(tx), actor: actor, tx: tx, users: make(map[pgtype.UUID]db.User)}
+	t := &collaborationWorkflowTx{q: s.Queries.WithTx(tx), actor: actor, tx: tx, users: make(map[pgtype.UUID]db.User), disableLegacyKnowledgeAuto: s.DisableLegacyKnowledgeAutomation}
 	if _, err := tx.Exec(ctx, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED"); err != nil {
 		return CollaborationWorkflowReceipt{}, err
 	}

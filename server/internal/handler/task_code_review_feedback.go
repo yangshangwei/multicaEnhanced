@@ -663,6 +663,7 @@ func (h *Handler) SubmitTaskCodeReview(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.publishCodeReviewUpdated(wsID, "member", uuidToString(member.UserID), updatedReview)
+	h.maybeEnqueuePersonalKnowledgeForCodeReview(member.UserID, wsUUID, task.ID)
 
 	reviewerName, reviewerAvatar := h.lookupUserProfile(ctx, member.UserID)
 	writeJSON(w, http.StatusCreated, submitTaskCodeReviewResponse{

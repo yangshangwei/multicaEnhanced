@@ -743,9 +743,31 @@ func main() {
 	go h.CollaborationConfigReconciler.Run(sweepCtx)
 	go (&service.CollaborationRealtime{Queries: queries, TxStarter: pool, Publisher: broadcaster}).Run(sweepCtx)
 	go (&service.CollaborationKnowledgeInvalidation{Queries: queries, TxStarter: pool, Publisher: broadcaster}).Run(sweepCtx)
-	// Extraction uses the router's configured assist client and durable jobs;
-	// it never dispatches work into a completed collaboration session.
-	go service.NewKnowledgeAutomationWorker(service.NewCollaborationService(h.Queries, h.TxStarter, h.IssueService), h.LLM).Run(sweepCtx)
+	// Legacy collaboration post-acceptance knowledge automation is frozen by
+	// default and superseded by the personal cross-workspace knowledge base.
+	if os.Getenv("MULTICA_LEGACY_COLLAB_KNOWLEDGE_AUTOMATION_ENABLED") == "true" {
+		go service.NewKnowledgeAutomationWorker(service.NewCollaborationService(h.Queries, h.TxStarter, h.IssueService), h.LLM).Run(sweepCtx)
+	}
+	// Personal cross-workspace knowledge base background distillation worker
+	// and chat-completion hook.
+	if h.PersonalKnowledgeService != nil {
+		go service.NewPersonalKnowledgeDistillationWorker(h.PersonalKnowledgeService).Run(sweepCtx)
+		bus.Subscribe(protocol.EventChatDone, func(e events.Event) {
+			if e.ChatSessionID == "" || e.WorkspaceID == "" {
+				return
+			}
+			wsUUID, err1 := util.ParseUUID(e.WorkspaceID)
+			sessionUUID, err2 := util.ParseUUID(e.ChatSessionID)
+			if err1 != nil || err2 != nil {
+				return
+			}
+			go func() {
+				bgCtx, cancel := context.WithTimeout(sweepCtx, 10*time.Second)
+				defer cancel()
+				h.PersonalKnowledgeService.MaybeEnqueueChatDistillation(bgCtx, wsUUID, sessionUUID)
+			}()
+		})
+	}
 	var taskObservation, cancellationObservation adminWorkerObservation
 	go service.NewAdminOperationService(queries, pool, taskSvc).Run(sweepCtx, cancellationObservation.record)
 	registerAutopilotListeners(bus, autopilotSvc)

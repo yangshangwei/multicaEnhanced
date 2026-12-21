@@ -79,6 +79,15 @@
 //     request body. Read-only: returns a repaired chart without mutating
 //     issues, comments, or tasks.
 //
+//   - Personal knowledge distillation —
+//     server/internal/service/personal_knowledge_distill.go. On a human user's
+//     explicit distillation request or background capture (completed issues,
+//     submitted code reviews, and multi-turn AI chats), sends bounded source
+//     excerpts (up to 16 KiB) and the owner's active knowledge catalog titles
+//     and summaries (up to 80 items) to produce structured Markdown note drafts
+//     and deduplication/merge suggestions. Never mutates active notes
+//     automatically without human confirmation.
+//
 // These consumers send private content, which is why an unconfigured
 // deployment making zero upstream requests is a contract rather than a side
 // effect: New with no API key and no base URL returns a disabled client whose

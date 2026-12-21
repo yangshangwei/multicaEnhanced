@@ -1,0 +1,1 @@
+DROP INDEX IF EXISTS uq_knowledge_distillation_job_auto_dedupe;

@@ -433,8 +433,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	knowledgeSetting := os.Getenv("MULTICA_KNOWLEDGE_CONTEXT_ENABLED")
 
 	signupConfig := handler.Config{
-		ArtifactConfig:                artifact.Config{StagingRoot: strings.TrimSpace(os.Getenv("MULTICA_ARTIFACT_STAGING_ROOT")), OutputRoot: strings.TrimSpace(os.Getenv("MULTICA_ARTIFACT_OUTPUT_ROOT")), Identity: strings.TrimSpace(os.Getenv("MULTICA_ARTIFACT_CONFIG_ID"))},
-		KnowledgeContextEnabled:       knowledgeSetting == "" || knowledgeSetting == "true",
+		ArtifactConfig:                         artifact.Config{StagingRoot: strings.TrimSpace(os.Getenv("MULTICA_ARTIFACT_STAGING_ROOT")), OutputRoot: strings.TrimSpace(os.Getenv("MULTICA_ARTIFACT_OUTPUT_ROOT")), Identity: strings.TrimSpace(os.Getenv("MULTICA_ARTIFACT_CONFIG_ID"))},
+		KnowledgeContextEnabled:                knowledgeSetting == "" || knowledgeSetting == "true",
+		LegacyCollabKnowledgeAutomationEnabled: os.Getenv("MULTICA_LEGACY_COLLAB_KNOWLEDGE_AUTOMATION_ENABLED") == "true",
 		ManagedInstallationsEnabled:   os.Getenv("MULTICA_MANAGED_INSTALLATIONS_ENABLED") == "true",
 		DeploymentID:                  auth.ManagedDeploymentID(),
 		PlatformAdminEnabled:          os.Getenv("MULTICA_PLATFORM_ADMIN_ENABLED") == "true",
@@ -1677,6 +1678,24 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/api/changelog", h.GetChangelog)
 
 		r.Get("/api/me", h.GetMe)
+		// Personal cross-workspace knowledge base (account-scoped).
+		// Read routes accept agent task tokens (strictly filtered to the token's
+		// X-User-ID and status='active'); mutations require a human actor.
+		r.Get("/api/me/knowledge/folders", h.ListPersonalKnowledgeFolders)
+		r.With(handler.RequireHumanActor).Post("/api/me/knowledge/folders", h.CreatePersonalKnowledgeFolder)
+		r.With(handler.RequireHumanActor).Patch("/api/me/knowledge/folders/{id}", h.UpdatePersonalKnowledgeFolder)
+		r.With(handler.RequireHumanActor).Delete("/api/me/knowledge/folders/{id}", h.DeletePersonalKnowledgeFolder)
+		r.Get("/api/me/knowledge/documents", h.ListPersonalKnowledgeDocuments)
+		r.With(handler.RequireHumanActor).Post("/api/me/knowledge/documents", h.CreatePersonalKnowledgeDocument)
+		r.Get("/api/me/knowledge/documents/{id}", h.GetPersonalKnowledgeDocument)
+		r.With(handler.RequireHumanActor).Patch("/api/me/knowledge/documents/{id}", h.UpdatePersonalKnowledgeDocument)
+		r.With(handler.RequireHumanActor).Delete("/api/me/knowledge/documents/{id}", h.DeletePersonalKnowledgeDocument)
+		r.With(handler.RequireHumanActor).Post("/api/me/knowledge/documents/{id}/publish", h.PublishPersonalKnowledgeDraft)
+		r.With(handler.RequireHumanActor).Post("/api/me/knowledge/documents/{id}/merge", h.MergePersonalKnowledgeDraft)
+		r.Get("/api/me/knowledge/tags", h.ListPersonalKnowledgeTags)
+		r.With(handler.RequireHumanActor).Get("/api/me/knowledge/counts", h.GetPersonalKnowledgeCounts)
+		r.With(handler.RequireHumanActor).Post("/api/me/knowledge/distill", h.DistillPersonalKnowledge)
+
 		r.Get("/api/me/workbench", h.GetCollaborationWorkbench)
 		r.Put("/api/me/workbench/issues/{issueId}/pin", h.SetCollaborationWorkbenchPin)
 		r.Post("/api/me/workbench/issues/{issueId}/snooze", h.SnoozeCollaborationWorkbenchIssue)

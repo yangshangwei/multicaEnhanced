@@ -4592,6 +4592,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	// fails best-effort.
 	if statusChanged {
 		h.notifyParentOfChildDone(r.Context(), prevIssue, issue)
+		h.maybeEnqueuePersonalKnowledgeForIssueDone(actorType, actorID, resp.StatusCategory, issue)
 	}
 
 	writeJSON(w, http.StatusOK, resp)

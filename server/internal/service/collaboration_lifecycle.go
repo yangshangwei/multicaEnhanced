@@ -626,7 +626,7 @@ func (t *collaborationWorkflowTx) finishStatusChange(ctx context.Context, code, 
 	// R52 does not subscribe users to status or lifecycle edits. The durable
 	// event remains the history/outbox fact, without creating inbox work.
 	_, err = t.q.CreateCollaborationEvent(ctx, db.CreateCollaborationEventParams{IssueID: t.access.Issue.ID, EventSeq: seq, ActorUserID: t.actor, Kind: code, Payload: payload})
-	if err == nil && code == "completed" {
+	if err == nil && code == "completed" && !t.disableLegacyKnowledgeAuto {
 		err = enqueueAcceptedKnowledgeAutomation(ctx, t, seq)
 	}
 	if err == nil && code == "reopened" {

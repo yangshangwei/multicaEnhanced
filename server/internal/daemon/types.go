@@ -98,7 +98,18 @@ type TaskStatus struct {
 	Cancellation *TaskCancellationMetadata `json:"cancellation,omitempty"`
 }
 
+type ReferencedKnowledgeItem struct {
+	ID      string   `json:"id"`
+	Title   string   `json:"title"`
+	Summary string   `json:"summary,omitempty"`
+	Content string   `json:"content,omitempty"`
+	Tags    []string `json:"tags,omitempty"`
+}
+
 type Task struct {
+	// ReferencedKnowledge carries owner-verified personal knowledge notes
+	// explicitly cited via mention://knowledge/<uuid> in the task inputs.
+	ReferencedKnowledge []ReferencedKnowledgeItem `json:"referenced_knowledge,omitempty"`
 	// An explicit target requires a verified detached checkout before launch.
 	DeliveryVerificationTarget *protocol.DeliveryVerificationTarget `json:"delivery_verification_target,omitempty"`
 	// DeliveryCandidateRequired marks a gated implementer, which must deliver

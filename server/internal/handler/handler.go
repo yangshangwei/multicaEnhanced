@@ -72,6 +72,9 @@ type Config struct {
 	// KnowledgeContextEnabled opts in to guarded private knowledge execution.
 	// Human candidate management remains separate; the zero value is closed.
 	KnowledgeContextEnabled bool
+	// LegacyCollabKnowledgeAutomationEnabled gates the retired collaboration
+	// post-acceptance knowledge automation worker and UI surfaces. Default false.
+	LegacyCollabKnowledgeAutomationEnabled bool
 	// PlatformAdminEnabled controls the password-mode administration surface.
 	PlatformAdminEnabled        bool
 	ResourcePublishDir          string
@@ -261,9 +264,10 @@ type Handler struct {
 	TaskService            *service.TaskService
 	McpCatalog             service.McpCatalog
 	ResourcePublisher      *service.ResourcePublisher
-	PluginService          *service.PluginService
-	IssueService           *service.IssueService
-	AutopilotService       *service.AutopilotService
+	PluginService            *service.PluginService
+	IssueService             *service.IssueService
+	AutopilotService         *service.AutopilotService
+	PersonalKnowledgeService *service.PersonalKnowledgeService
 
 	// Collaboration reconcilers drain retained account and resource invalidations even when
 	// collaboration creation and execution are disabled.
@@ -615,6 +619,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 		PluginService:                service.NewPluginService(queries, txStarter),
 		IssueService:                 service.NewIssueService(queries, txStarter, bus, analyticsClient, taskSvc),
 		AutopilotService:             service.NewAutopilotService(queries, txStarter, bus, taskSvc),
+		PersonalKnowledgeService:     service.NewPersonalKnowledgeService(queries, txStarter, bus, llmClient),
 		EmailService:                 emailService,
 		UpdateStore:                  NewInMemoryUpdateStore(),
 		ModelListStore:               NewInMemoryModelListStore(),

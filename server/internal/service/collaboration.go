@@ -45,6 +45,9 @@ type CollaborationService struct {
 	MemoryMaxBytes int
 	// Default closed; handlers copy the ordinary TaskService deployment gate.
 	KnowledgeContextEnabled bool
+	// DisableLegacyKnowledgeAutomation freezes post-acceptance project knowledge
+	// automation enqueuing while keeping existing records intact.
+	DisableLegacyKnowledgeAutomation bool
 	// knowledgeClock is the application clock for knowledge writes. Nil means
 	// time.Now; tests skew it to separate application and database time.
 	knowledgeClock func() time.Time
