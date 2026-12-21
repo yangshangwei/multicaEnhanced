@@ -1479,6 +1479,32 @@ describe("start-work navigation — AI Chat", () => {
     expect(inbox.querySelector('[data-inbox-badge="unread-dot"]')).toBeNull();
   });
 
+  it("renders compact pill geometry without static NumberFlow scroll-mask inflation", () => {
+    actionRequiredCount.current = 7;
+    const view = renderWithI18n(<AppSidebar />);
+    let inbox = screen.getByRole("link", { name: "Inbox" });
+    let badge = inbox.querySelector('[data-inbox-badge="action-required"]');
+    const counter = inbox.querySelector("number-flow-react");
+
+    expect(badge).toHaveAttribute("data-sidebar-count-badge", "expanded");
+    expect(badge?.className).toContain("h-5");
+    expect(badge?.className).toContain("min-w-5");
+    expect(badge?.className).toContain("rounded-full");
+    expect(badge?.className).toContain("group-data-active/menu-button:bg-surface");
+    expect(counter?.className).toContain("[--number-flow-mask-height:0px]");
+    expect(counter?.className).toContain("[--number-flow-mask-width:0px]");
+    expect(counter?.className).toContain("leading-none");
+
+    sidebarState.state = "collapsed";
+    view.rerender(<AppSidebar />);
+    inbox = screen.getByRole("link", { name: "Inbox" });
+    badge = inbox.querySelector('[data-inbox-badge="action-required"]');
+    expect(badge).toHaveAttribute("data-sidebar-count-badge", "collapsed");
+    expect(badge?.className).toContain("h-4");
+    expect(badge?.className).toContain("min-w-4");
+    expect(badge?.className).toContain("rounded-full");
+  });
+
   it("renders a Chat nav link to the workspace chat route", () => {
     const { container } = render(<AppSidebar />);
     expect(chatNav(container)).not.toBeNull();

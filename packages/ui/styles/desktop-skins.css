@@ -677,6 +677,11 @@ html[data-desktop-skin="grove"] [data-sidebar="menu-button"][data-active] :is(sv
 html[data-desktop-skin="grove"] [data-sidebar="menu-sub-button"][data-active] :is(svg, .text-muted-foreground) {
   color: inherit;
 }
+html[data-desktop-skin="grove"] [data-sidebar="menu-button"][data-active] [data-sidebar-count-badge="collapsed"] {
+  background: var(--surface);
+  color: var(--brand);
+  --tw-ring-color: var(--brand);
+}
 html[data-desktop-skin="paper"] [data-sidebar="menu-button"][data-active],
 html[data-desktop-skin="nord"] [data-sidebar="menu-button"][data-active] {
   box-shadow: inset 0 0 0 1px var(--skin-selection-line);

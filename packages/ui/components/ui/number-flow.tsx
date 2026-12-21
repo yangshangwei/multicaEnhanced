@@ -15,7 +15,14 @@ function NumberFlow({
 }: NumberFlowProps) {
   return (
     <NumberFlowPrimitive
-      className={cn("tabular-nums", className)}
+      className={cn(
+        "tabular-nums",
+        // Static counters do not roll digits; zero out the default scroll mask
+        // padding so inline counters and badges keep exact optical height.
+        props.animated === false &&
+          "[--number-flow-mask-height:0px] [--number-flow-mask-width:0px]",
+        className,
+      )}
       isolate={isolate}
       respectMotionPreference={respectMotionPreference}
       {...props}

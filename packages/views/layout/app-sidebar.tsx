@@ -788,6 +788,38 @@ function useWorkspaceChatUnread(workspace: Workspace) {
   return unread;
 }
 
+function SidebarCountBadge({
+  value,
+  collapsed,
+  ariaLabel,
+  className,
+  ...props
+}: {
+  value: number;
+  collapsed: boolean;
+  ariaLabel?: string;
+} & Omit<React.ComponentPropsWithoutRef<"span">, "children">) {
+  return (
+    <span
+      {...props}
+      data-sidebar-count-badge={collapsed ? "collapsed" : "expanded"}
+      className={cn(
+        collapsed
+          ? "absolute top-0.5 right-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-brand px-1 font-semibold text-brand-foreground text-micro leading-none ring-2 ring-sidebar group-data-active/menu-button:ring-sidebar-accent"
+          : "ml-auto inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-brand/10 px-1.5 font-semibold text-brand text-micro leading-none ring-1 ring-inset ring-brand/15 transition-colors dark:bg-brand/15 dark:ring-brand/25 group-data-active/menu-button:bg-surface group-data-active/menu-button:ring-brand/20 group-data-active/menu-button:shadow-2xs dark:group-data-active/menu-button:bg-surface dark:group-data-active/menu-button:ring-brand/35",
+        className,
+      )}
+    >
+      <CappedNumberFlow
+        value={value}
+        animated={false}
+        aria-label={ariaLabel}
+        className="text-micro leading-none"
+      />
+    </span>
+  );
+}
+
 function UnifiedInboxNavigation({ workspace, workspaceActive }: { workspace: Workspace | null; workspaceActive: boolean }) {
   const { t } = useT("inbox");
   const navigation = useNavigation();
@@ -823,21 +855,12 @@ function UnifiedInboxNavigation({ workspace, workspaceActive }: { workspace: Wor
       className={cn("relative text-muted-foreground data-active:bg-sidebar-accent data-active:font-medium data-active:text-sidebar-accent-foreground data-active:hover:bg-sidebar-accent", collapsed && "mx-auto")}>
       <Inbox aria-hidden />{!collapsed && <span className="min-w-0 flex-1 truncate">{t(($) => $.page.title)}</span>}
       {actionRequiredCount > 0 ? (
-        <span
+        <SidebarCountBadge
           data-inbox-badge="action-required"
-          className={
-            collapsed
-              ? "absolute right-0 top-0 rounded bg-brand/15 px-0.5 font-semibold text-brand text-micro"
-              : "ml-auto shrink-0 rounded bg-brand/15 px-1.5 py-0.5 font-semibold text-brand"
-          }
-        >
-          <CappedNumberFlow
-            value={actionRequiredCount}
-            animated={false}
-            aria-label={badgeLabel}
-            className={collapsed ? "text-micro" : "text-caption"}
-          />
-        </span>
+          value={actionRequiredCount}
+          collapsed={collapsed}
+          ariaLabel={badgeLabel}
+        />
       ) : unreadCount > 0 ? (
         <span
           data-inbox-badge="unread-dot"
@@ -883,21 +906,12 @@ function KnowledgeBaseMenuItem({ collapsed, selected, enabled }: { collapsed: bo
         <BookOpen aria-hidden />
         {!collapsed && <span className="min-w-0 flex-1 truncate">{label}</span>}
         {draftCount > 0 && (
-          <span
+          <SidebarCountBadge
             data-knowledge-badge="pending-drafts"
-            className={
-              collapsed
-                ? "absolute right-0 top-0 rounded bg-brand/15 px-0.5 font-semibold text-brand text-micro"
-                : "ml-auto shrink-0 rounded bg-brand/15 px-1.5 py-0.5 font-semibold text-brand"
-            }
-          >
-            <CappedNumberFlow
-              value={draftCount}
-              animated={false}
-              aria-label={draftLabel}
-              className={collapsed ? "text-micro" : "text-caption"}
-            />
-          </span>
+            value={draftCount}
+            collapsed={collapsed}
+            ariaLabel={draftLabel}
+          />
         )}
       </SidebarMenuButton>
     </SidebarMenuItem>
