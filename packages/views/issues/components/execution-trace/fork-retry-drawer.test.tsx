@@ -7,10 +7,30 @@ import { ForkRetryDrawer } from "./fork-retry-drawer";
 
 const forkTaskMock = vi.fn();
 
+vi.mock("@multica/core/auth", () => {
+  const authState = { user: { id: "user-1" }, status: "authenticated" };
+  return {
+    useAuthStore: Object.assign(
+      (selector?: (s: typeof authState) => unknown) =>
+        selector ? selector(authState) : authState,
+      { getState: () => authState },
+    ),
+  };
+});
+
 vi.mock("@multica/core/api", () => ({
   api: {
     forkTask: (...args: unknown[]) => forkTaskMock(...args),
+    listAgents: vi.fn().mockResolvedValue([]),
+    listSquads: vi.fn().mockResolvedValue([]),
+    listMembers: vi.fn().mockResolvedValue([]),
   },
+}));
+
+vi.mock("../../../common/actor-avatar", () => ({
+  ActorAvatar: ({ actorId }: { actorId: string }) => (
+    <span data-testid={`actor-avatar-${actorId}`} />
+  ),
 }));
 
 vi.mock("sonner", () => ({
@@ -163,8 +183,10 @@ describe("ForkRetryDrawer", () => {
       />,
     );
 
-    const select = screen.getByRole("combobox");
-    fireEvent.change(select, { target: { value: "agent-b" } });
+    const pickerTrigger = screen.getByRole("button", { name: /Target agent|目标智能体/i });
+    fireEvent.click(pickerTrigger);
+    const codexOption = await screen.findByRole("button", { name: /^Codex Reviewer/i });
+    fireEvent.click(codexOption);
 
     expect(screen.queryByDisplayValue("cancel_and_fork")).toBeNull();
     expect(screen.getByText(/Parallel A\/B|并行 A\/B/i)).toBeTruthy();
@@ -179,6 +201,7 @@ describe("ForkRetryDrawer", () => {
           steering_prompt: "",
           target_agent_id: "agent-b",
           active_run_policy: undefined,
+          checkpoint_id: undefined,
         },
         { workspaceId: "ws-1" },
       );

@@ -1707,30 +1707,28 @@ export function ExecutionTopologyDialog({
         />
       )}
 
-      <ForkRetryDrawer
-        open={forkSourceTask !== null}
-        onOpenChange={(isOpen) => {
-          if (!isOpen) {
-            setForkSourceTask(null);
-            setForkCheckpoint(null);
-          }
-        }}
-        workspaceId={workspaceId}
-        issueId={forkSourceTask?.issue_id || issue?.id || ""}
-        sourceTask={forkSourceTask}
-        sourceLabel={
-          forkSourceTask
-            ? `${agents.find((a) => a.id === forkSourceTask.agent_id)?.name ?? "Agent"}${forkSourceTask.fork_branch_label ? ` · ${forkSourceTask.fork_branch_label}` : ""}`
-            : undefined
-        }
-        agents={agents}
-        issueTasks={effectiveIssueTasks}
-        checkpoint={forkCheckpoint}
-        onForked={(created) => {
-          setSelection({ kind: "task", id: created.id });
-          setViewMode("graph");
-        }}
-      />
+      {forkSourceTask && (
+        <ForkRetryDrawer
+          open
+          onOpenChange={(isOpen) => {
+            if (!isOpen) {
+              setForkSourceTask(null);
+              setForkCheckpoint(null);
+            }
+          }}
+          workspaceId={workspaceId}
+          issueId={forkSourceTask.issue_id || issue?.id || ""}
+          sourceTask={forkSourceTask}
+          sourceLabel={`${agents.find((a) => a.id === forkSourceTask.agent_id)?.name ?? "Agent"}${forkSourceTask.fork_branch_label ? ` · ${forkSourceTask.fork_branch_label}` : ""}`}
+          agents={agents}
+          issueTasks={effectiveIssueTasks}
+          checkpoint={forkCheckpoint}
+          onForked={(created) => {
+            setSelection({ kind: "task", id: created.id });
+            setViewMode("graph");
+          }}
+        />
+      )}
 
       <TerminateTaskConfirmDialog
         open={stopTask !== null}

@@ -24,6 +24,17 @@ const mockData = vi.hoisted(() => ({
   checkpointsByTaskId: {} as Record<string, TaskCheckpoint[]>,
 }));
 
+vi.mock("@multica/core/auth", () => {
+  const authState = { user: { id: "user-1" }, status: "authenticated" };
+  return {
+    useAuthStore: Object.assign(
+      (selector?: (s: typeof authState) => unknown) =>
+        selector ? selector(authState) : authState,
+      { getState: () => authState },
+    ),
+  };
+});
+
 vi.mock("@multica/core/api", () => ({
   api: {
     listTasksByIssue: vi.fn().mockResolvedValue([]),
@@ -77,6 +88,10 @@ vi.mock("@multica/core/workspace/queries", () => ({
   memberListOptions: (wsId: string) => ({
     queryKey: ["member-list", wsId],
     queryFn: async () => mockData.members,
+  }),
+  squadListOptions: (wsId: string) => ({
+    queryKey: ["squad-list", wsId],
+    queryFn: async () => [],
   }),
 }));
 

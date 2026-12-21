@@ -2,7 +2,13 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { GitBranch, GitFork, Loader2, Sparkles } from "lucide-react";
+import {
+  ChevronDown,
+  GitBranch,
+  GitFork,
+  Loader2,
+  Sparkles,
+} from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@multica/ui/lib/utils";
 import { Button } from "@multica/ui/components/ui/button";
@@ -14,15 +20,34 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@multica/ui/components/ui/dialog";
-import { useForkTaskMutation } from "@multica/core/agents";
-import { agentListOptions } from "@multica/core/workspace/queries";
+import {
+  isAgentRuntimeBound,
+  useForkTaskMutation,
+} from "@multica/core/agents";
+import { useAuthStore } from "@multica/core/auth";
+import {
+  captureQuickCreateScope,
+  isQuickCreateStoreReady,
+  useQuickCreateStore,
+  type QuickCreateActorRef,
+} from "@multica/core/issues/stores/quick-create-store";
+import { canAssignAgentToIssue } from "@multica/core/permissions";
+import {
+  agentListOptions,
+  memberListOptions,
+  squadListOptions,
+} from "@multica/core/workspace/queries";
 import type {
   Agent,
   AgentTask,
   ForkActiveRunPolicy,
 } from "@multica/core/types";
+import { ActorAvatar } from "../../../common/actor-avatar";
 import { useT } from "../../../i18n";
+import { QuickCreateActorPicker } from "../../../modals/quick-create-actor-picker";
 import { isActiveTaskStatus } from "./build-execution-trace";
+
+const EMPTY_ACTORS: QuickCreateActorRef[] = [];
 
 export interface ForkCheckpointMeta {
   id: string;
@@ -67,15 +92,94 @@ export function ForkRetryDrawer({
   const [activePolicy, setActivePolicy] =
     useState<ForkActiveRunPolicy>("cancel_and_fork");
 
-  const { data: fetchedAgents = [] } = useQuery({
+  const userId = useAuthStore((state) => state.user?.id);
+  const authStatus = useAuthStore((state) => state.status);
+
+  const agentsQuery = useQuery({
     ...agentListOptions(workspaceId),
     enabled: open && !!workspaceId && agents.length === 0,
   });
+  const squadsQuery = useQuery({
+    ...squadListOptions(workspaceId),
+    enabled: open && !!workspaceId,
+  });
+  const membersQuery = useQuery({
+    ...memberListOptions(workspaceId),
+    enabled: open && !!workspaceId,
+  });
 
-  const effectiveAgents = agents.length > 0 ? agents : fetchedAgents;
-  const availableAgents = useMemo(
-    () => effectiveAgents.filter((a) => !a.archived_at && Boolean(a.runtime_id)),
+  const preferencesReady = useQuickCreateStore((state) =>
+    isQuickCreateStoreReady(state, workspaceId, userId),
+  );
+  const resetGeneration = useQuickCreateStore((state) => state.resetGeneration);
+  const favoriteActors = useQuickCreateStore((state) =>
+    preferencesReady ? state.favoriteActors : EMPTY_ACTORS,
+  );
+  const recentActors = useQuickCreateStore((state) =>
+    preferencesReady ? state.recentActors : EMPTY_ACTORS,
+  );
+  const toggleFavorite = useQuickCreateStore(
+    (state) => state.toggleFavoriteActor,
+  );
+
+  useEffect(() => {
+    if (
+      open &&
+      authStatus === "authenticated" &&
+      userId &&
+      captureQuickCreateScope(workspaceId, userId) &&
+      !isQuickCreateStoreReady(
+        useQuickCreateStore.getState(),
+        workspaceId,
+        userId,
+      )
+    ) {
+      void useQuickCreateStore.persist.rehydrate();
+    }
+  }, [open, workspaceId, userId, authStatus, resetGeneration]);
+
+  const effectiveAgents = useMemo(
+    () => (agents.length > 0 ? agents : (agentsQuery.data ?? [])),
+    [agents, agentsQuery.data],
+  );
+  const visibleAgents = useMemo(
+    () => effectiveAgents.filter((a) => !a.archived_at),
     [effectiveAgents],
+  );
+  const visibleSquads = useMemo(
+    () => (squadsQuery.data ?? []).filter((s) => !s.archived_at),
+    [squadsQuery.data],
+  );
+  const role = useMemo(
+    () =>
+      (membersQuery.data ?? []).find((m) => m.user_id === userId)?.role ?? null,
+    [membersQuery.data, userId],
+  );
+
+  const disabledReasons = useMemo(() => {
+    const reasons = new Map<string, string>();
+    for (const agent of visibleAgents) {
+      if (userId) {
+        const decision = canAssignAgentToIssue(agent, { userId, role });
+        if (!decision.allowed) {
+          reasons.set(`agent:${agent.id}`, decision.message);
+          continue;
+        }
+      }
+      if (!isAgentRuntimeBound(agent)) {
+        reasons.set(
+          `agent:${agent.id}`,
+          t(($) => $.pickers.assignee.agent_runtime_required),
+        );
+      }
+    }
+    return reasons;
+  }, [visibleAgents, userId, role, t]);
+
+  const availableAgents = useMemo(
+    () =>
+      visibleAgents.filter((a) => !disabledReasons.has(`agent:${a.id}`)),
+    [visibleAgents, disabledReasons],
   );
 
   useEffect(() => {
@@ -91,6 +195,13 @@ export function ForkRetryDrawer({
     availableAgents.length > 0 && !availableAgents.some((a) => a.id === rawAgentId)
       ? availableAgents[0]!.id
       : rawAgentId;
+  const selectedAgent = useMemo(
+    () =>
+      visibleAgents.find((a) => a.id === effectiveAgentId) ??
+      effectiveAgents.find((a) => a.id === effectiveAgentId) ??
+      undefined,
+    [visibleAgents, effectiveAgents, effectiveAgentId],
+  );
   const switchingAgent =
     Boolean(sourceTask) &&
     Boolean(effectiveAgentId) &&
@@ -285,28 +396,107 @@ export function ForkRetryDrawer({
             </div>
           </div>
 
-          {/* Target agent selector */}
-          {availableAgents.length > 0 && (
+          {/* Target agent selector — reuses QuickCreateActorPicker from create-issue */}
+          {visibleAgents.length > 0 && (
             <div className="flex flex-col gap-1.5">
-              <label
-                htmlFor="fork-target-agent"
+              <span
+                id="fork-target-agent-label"
                 className="text-caption font-semibold text-foreground"
               >
                 {t(($) => $.execution_trace.fork_target_agent_label)}
-              </label>
-              <select
-                id="fork-target-agent"
-                value={effectiveAgentId}
-                onChange={(e) => setTargetAgentId(e.target.value)}
-                className="h-9 w-full rounded-lg border border-input bg-background px-3 text-body text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                {availableAgents.map((agent) => (
-                  <option key={agent.id} value={agent.id}>
-                    {agent.name}
-                    {agent.model ? ` (${agent.model})` : ""}
-                  </option>
-                ))}
-              </select>
+              </span>
+              <QuickCreateActorPicker
+                agentsOnly
+                hint={null}
+                actor={
+                  effectiveAgentId
+                    ? { type: "agent", id: effectiveAgentId }
+                    : null
+                }
+                visibleAgents={visibleAgents}
+                visibleSquads={visibleSquads}
+                selectedAgent={selectedAgent}
+                favoriteActors={favoriteActors}
+                recentActors={recentActors}
+                preferencesReady={preferencesReady}
+                disabledReasons={disabledReasons}
+                onToggleFavorite={
+                  userId
+                    ? (ref) => {
+                        const scope = captureQuickCreateScope(
+                          workspaceId,
+                          userId,
+                        );
+                        if (scope) toggleFavorite(ref, scope);
+                      }
+                    : undefined
+                }
+                onPick={(ref) => {
+                  if (
+                    ref.type === "agent" &&
+                    !disabledReasons.has(`agent:${ref.id}`)
+                  ) {
+                    setTargetAgentId(ref.id);
+                  }
+                }}
+                agentState={{
+                  pending: agents.length === 0 && agentsQuery.isPending,
+                  error: agents.length === 0 && agentsQuery.isError,
+                  hasData: agents.length > 0 || agentsQuery.data !== undefined,
+                  onRetry: () => {
+                    void agentsQuery.refetch();
+                  },
+                }}
+                squadState={{
+                  pending: squadsQuery.isPending,
+                  error: squadsQuery.isError,
+                  hasData: true,
+                  onRetry: () => {
+                    void squadsQuery.refetch();
+                  },
+                }}
+                triggerRender={
+                  <button
+                    type="button"
+                    id="fork-target-agent"
+                    aria-labelledby="fork-target-agent-label"
+                    className="flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-input bg-background px-3 text-left text-body text-foreground transition-colors hover:bg-accent/60 data-popup-open:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  />
+                }
+                trigger={
+                  <>
+                    <span className="flex min-w-0 items-center gap-2">
+                      {selectedAgent ? (
+                        <>
+                          <ActorAvatar
+                            actorType="agent"
+                            actorId={selectedAgent.id}
+                            size="sm"
+                            showStatusDot
+                            profileLink={false}
+                          />
+                          <span className="truncate font-medium text-foreground">
+                            {selectedAgent.name}
+                          </span>
+                          {selectedAgent.model && (
+                            <span className="truncate text-caption text-muted-foreground">
+                              {selectedAgent.model}
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <span className="truncate text-muted-foreground">
+                          {t(($) => $.execution_trace.fork_target_agent_label)}
+                        </span>
+                      )}
+                    </span>
+                    <ChevronDown
+                      aria-hidden="true"
+                      className="size-4 shrink-0 text-muted-foreground"
+                    />
+                  </>
+                }
+              />
               {switchingAgent && (
                 <div className="flex items-center gap-1.5 rounded-md border border-info/30 bg-info/10 px-2.5 py-1.5 text-micro font-medium text-info">
                   <Sparkles className="size-3.5 shrink-0" aria-hidden="true" />
