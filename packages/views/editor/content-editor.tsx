@@ -594,9 +594,13 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       // Explicit for clarity — the real perf win is useEditorState in BubbleMenu.
       shouldRerenderOnTransaction: false,
       onCreate: ({ editor: ed }) => {
+        const untouchedBeforeCreate =
+          debounceRef.current === undefined && lastEmittedRef.current === null;
         // For large docs we mount empty (below) and parse in chunks here, so the
-        // O(n²) marked tokenizer never sees the whole document at once.
-        if (mountChunked) {
+        // O(n²) marked tokenizer never sees the whole document at once. Skip if
+        // user input or an external sync/flush already happened before deferred
+        // creation so we never clobber newer content with stale mount markdown.
+        if (mountChunked && untouchedBeforeCreate) {
           const manager = (
             ed.storage as { markdown?: { manager?: MarkdownManagerLike } }
           ).markdown?.manager;
@@ -615,11 +619,17 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         // A markdown draft ending in an empty list item (e.g. `"1. \n\n"` left
         // after typing `1.`) parses into a caretless, schema-invalid item;
         // repair it so the mounted editor has a real cursor in the list.
-        repairEmptyListItems(ed);
+        if (untouchedBeforeCreate) {
+          repairEmptyListItems(ed);
+        }
         // Creation is deferred, so user input may already have queued a save.
-        // Do not acknowledge that unsent text as the autosave/unmount baseline.
-        if (debounceRef.current === undefined) {
-          lastEmittedRef.current = normalizeEditorMarkdown(ed);
+        // Keep the pre-edit document base instead of absorbing unsent text, and
+        // preserve any watermark already established by an earlier flush/sync.
+        if (lastEmittedRef.current === null) {
+          lastEmittedRef.current =
+            debounceRef.current === undefined
+              ? normalizeEditorMarkdown(ed)
+              : documentBaseRef.current;
         }
         if (focusOnReadyRef.current) {
           focusOnReadyRef.current = false;
@@ -666,8 +676,12 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
           pendingFlushRef.current = null;
           const base = pendingBaseRef.current ?? documentBaseRef.current;
           pendingBaseRef.current = null;
+          const baseline = lastEmittedRef.current ?? documentBaseRef.current;
           const md = normalizeEditorMarkdown(ed);
-          if (md === lastEmittedRef.current) return;
+          if (md === baseline) {
+            if (lastEmittedRef.current === null) lastEmittedRef.current = baseline;
+            return;
+          }
           lastEmittedRef.current = md;
           onUpdateRef.current?.(md, base);
         }, debounceMs);
@@ -789,7 +803,11 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         const base = pendingBaseRef.current ?? documentBaseRef.current;
         pendingFlushRef.current = null;
         pendingBaseRef.current = null;
-        if (pending === null || pending === lastEmittedRef.current) return;
+        const baseline = lastEmittedRef.current ?? documentBaseRef.current;
+        if (pending === null || pending === baseline) {
+          if (lastEmittedRef.current === null) lastEmittedRef.current = baseline;
+          return;
+        }
         lastEmittedRef.current = pending;
         onUpdateRef.current?.(pending, base);
       };
@@ -803,6 +821,14 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         window.removeEventListener("pagehide", onPageHide);
         finishPendingUpdate();
       };
+    }, []);
+
+    const isDocumentDirty = useCallback((ed: Editor) => {
+      if (lastEmittedRef.current === null && debounceRef.current === undefined) {
+        return false;
+      }
+      const baseline = lastEmittedRef.current ?? documentBaseRef.current;
+      return normalizeEditorMarkdown(ed) !== baseline;
     }, []);
 
     // Replace the live document with external markdown. Shared by the
@@ -820,7 +846,10 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         // just emitted. Recognize that acknowledgment before preprocessing:
         // preprocessing a half-typed token can change its meaning (for
         // example `dev.de` used to become a link during a debounce pause).
-        if (normalizeMarkdown(markdown) === before) return;
+        if (normalizeMarkdown(markdown) === before) {
+          if (lastEmittedRef.current === null) lastEmittedRef.current = before;
+          return;
+        }
 
         const incoming = markdown
           ? preprocessMarkdown(markdown, {
@@ -830,7 +859,10 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         const incomingNormalized = normalizeMarkdown(incoming);
         // Normalized-equal short-circuit. Avoids a no-op transaction when the
         // preprocessed input serializes to the document already on screen.
-        if (incomingNormalized === before) return;
+        if (incomingNormalized === before) {
+          if (lastEmittedRef.current === null) lastEmittedRef.current = before;
+          return;
+        }
 
         // `emitUpdate: false`. Tiptap v3's setContent defaults to
         // `emitUpdate: true`; without this we would re-trigger onUpdate →
@@ -905,12 +937,10 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       // block clears has to say so explicitly, via `adoptContent`.
       if (hasUploadingNode(editor)) return;
 
-      const current = normalizeEditorMarkdown(editor);
       // "Dirty" = user has local edits not yet flushed through the debounced
       // `onUpdate`. `lastEmittedRef` is advanced only after a debounce fire,
       // so a divergence means the editor holds unsaved bytes.
-      const isDirty =
-        lastEmittedRef.current !== null && current !== lastEmittedRef.current;
+      const isDirty = isDocumentDirty(editor);
 
       // Guard 1: focused AND dirty — protect bytes the user is actively
       // typing. Focused-but-clean falls through: applying setContent is safe
@@ -926,7 +956,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       if (isDirty) return;
 
       applyExternalContent(value);
-    }, [value, editor, applyExternalContent]);
+    }, [value, editor, applyExternalContent, isDocumentDirty]);
 
     // Sync external `placeholder` changes into the mounted editor.
     // The Placeholder extension is configured with a getter over `placeholderRef`
@@ -955,8 +985,8 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       getMarkdown: () => editor?.getMarkdown() ?? "",
       getDocumentBaseMarkdown: () => documentBaseRef.current,
       isReady: () => !!editor?.isInitialized && !editor.isDestroyed,
-      isContentDirty: () => !!editor && !editor.isDestroyed &&
-        lastEmittedRef.current !== null && normalizeEditorMarkdown(editor) !== lastEmittedRef.current,
+      isContentDirty: () =>
+        !!editor && !editor.isDestroyed && isDocumentDirty(editor),
       clearContent: () => {
         editor?.commands.clearContent();
       },
@@ -1028,7 +1058,11 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         // Read the live document: unlike the unmount flush, the instance is
         // still alive here, so this is the freshest possible copy.
         const md = normalizeEditorMarkdown(editor);
-        if (md === lastEmittedRef.current) return null;
+        const baseline = lastEmittedRef.current ?? documentBaseRef.current;
+        if (md === baseline) {
+          if (lastEmittedRef.current === null) lastEmittedRef.current = baseline;
+          return null;
+        }
         // Advance the emit watermark so the editor reads as clean — the host
         // is taking responsibility for these bytes, and the dirty guard must
         // now let the incoming synchronized value through.

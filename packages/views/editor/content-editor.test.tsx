@@ -119,6 +119,7 @@ vi.mock("@tiptap/react", () => ({
           setTextSelection: mockSetTextSelection,
         },
         getMarkdown: () => editorState.markdown,
+        storage: {},
         on: (event: string, cb: () => void) => {
           if (event === "transaction") transactionListeners.current.push(cb);
         },
@@ -159,6 +160,7 @@ vi.mock("@tiptap/react", () => ({
 }));
 
 import { ContentEditor, type ContentEditorRef } from "./content-editor";
+import { MARKDOWN_CHUNK_THRESHOLD } from "./utils/parse-markdown-chunked";
 
 describe("ContentEditor", () => {
   beforeEach(() => {
@@ -276,17 +278,287 @@ describe("ContentEditor", () => {
     },
   );
 
+  it.each(["before-onCreate", "after-onCreate"] as const)(
+    "blocks external value overwrite after a pre-onCreate edit (%s) and still autosaves the draft",
+    (syncTiming) => {
+      vi.useFakeTimers();
+      onCreateFired.value = true;
+      const onUpdate = vi.fn();
+      editorState.markdown = "initial";
+      const { rerender } = render(
+        <ContentEditor value="initial" onUpdate={onUpdate} debounceMs={300} />,
+      );
+      setTimeout(() => {
+        latestEditorOptions.current?.onCreate?.({ editor: editorRef.current });
+      }, 0);
+
+      // User edits before deferred onCreate fires.
+      editorState.markdown = "unsaved early edit";
+      act(() => {
+        latestEditorOptions.current?.onUpdate?.({ editor: editorRef.current });
+      });
+
+      if (syncTiming === "after-onCreate") {
+        act(() => {
+          vi.advanceTimersByTime(0);
+        });
+      }
+
+      // Concurrent external value arrives while debounce is still pending.
+      rerender(
+        <ContentEditor
+          value="concurrent server update"
+          onUpdate={onUpdate}
+          debounceMs={300}
+        />,
+      );
+
+      expect(mockSetContent).not.toHaveBeenCalled();
+
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+
+      expect(mockSetContent).not.toHaveBeenCalled();
+      expect(onUpdate).toHaveBeenCalledExactlyOnceWith(
+        "unsaved early edit",
+        "initial",
+      );
+    },
+  );
+
+  it("reports isContentDirty() accurately across pre-onCreate edit, flush, and revert", () => {
+    vi.useFakeTimers();
+    onCreateFired.value = true;
+    const onUpdate = vi.fn();
+    const ref = createRef<ContentEditorRef>();
+    editorState.markdown = "initial";
+    render(
+      <ContentEditor
+        ref={ref}
+        value="initial"
+        onUpdate={onUpdate}
+        debounceMs={300}
+      />,
+    );
+    setTimeout(() => {
+      latestEditorOptions.current?.onCreate?.({ editor: editorRef.current });
+    }, 0);
+
+    // Untouched before onCreate is clean.
+    expect(ref.current?.isContentDirty()).toBe(false);
+
+    // Early edit before onCreate marks the editor dirty immediately.
+    editorState.markdown = "early edit";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor: editorRef.current });
+    });
+    expect(ref.current?.isContentDirty()).toBe(true);
+
+    // Reverting back to baseline before onCreate restores clean state.
+    editorState.markdown = "initial";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor: editorRef.current });
+    });
+    expect(ref.current?.isContentDirty()).toBe(false);
+
+    // Edit again before onCreate, then let onCreate fire while debounce is pending.
+    editorState.markdown = "kept early edit";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor: editorRef.current });
+      vi.advanceTimersByTime(0);
+    });
+    expect(ref.current?.isContentDirty()).toBe(true);
+
+    // Once autosave flushes, the editor is clean again.
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(onUpdate).toHaveBeenCalledExactlyOnceWith(
+      "kept early edit",
+      "initial",
+    );
+    expect(ref.current?.isContentDirty()).toBe(false);
+  });
+
+  it.each([
+    { initial: "", delivery: "debounce", fireOnCreateBeforeDeliver: true },
+    { initial: "", delivery: "debounce", fireOnCreateBeforeDeliver: false },
+    { initial: "initial body", delivery: "debounce", fireOnCreateBeforeDeliver: true },
+    { initial: "", delivery: "flushPendingUpdate", fireOnCreateBeforeDeliver: true },
+    { initial: "initial body", delivery: "flushPendingUpdate", fireOnCreateBeforeDeliver: false },
+    { initial: "", delivery: "unmount", fireOnCreateBeforeDeliver: true },
+    { initial: "initial body", delivery: "unmount", fireOnCreateBeforeDeliver: false },
+  ] as const)(
+    "does not emit a spurious onUpdate when pre-onCreate edit reverts to $initial before $delivery (onCreate=$fireOnCreateBeforeDeliver)",
+    ({ initial, delivery, fireOnCreateBeforeDeliver }) => {
+      vi.useFakeTimers();
+      onCreateFired.value = true;
+      const onUpdate = vi.fn();
+      const ref = createRef<ContentEditorRef>();
+      editorState.markdown = initial;
+      const { unmount } = render(
+        <ContentEditor
+          ref={ref}
+          defaultValue={initial}
+          onUpdate={onUpdate}
+          debounceMs={300}
+          flushPendingOnUnmount
+        />,
+      );
+      setTimeout(
+        () => {
+          latestEditorOptions.current?.onCreate?.({ editor: editorRef.current });
+        },
+        fireOnCreateBeforeDeliver ? 0 : 500,
+      );
+
+      // Type before onCreate, then delete back to the initial value.
+      act(() => {
+        editorState.markdown = `${initial} temporary`;
+        latestEditorOptions.current?.onUpdate?.({ editor: editorRef.current });
+        editorState.markdown = initial;
+        latestEditorOptions.current?.onUpdate?.({ editor: editorRef.current });
+      });
+
+      if (fireOnCreateBeforeDeliver) {
+        act(() => {
+          vi.advanceTimersByTime(0);
+        });
+      }
+
+      if (delivery === "debounce") {
+        act(() => {
+          vi.advanceTimersByTime(300);
+        });
+      } else if (delivery === "flushPendingUpdate") {
+        expect(ref.current?.flushPendingUpdate()).toBeNull();
+        expect(ref.current?.isContentDirty()).toBe(false);
+        act(() => {
+          vi.advanceTimersByTime(300);
+        });
+      } else {
+        unmount();
+        act(() => {
+          vi.advanceTimersByTime(300);
+        });
+      }
+
+      expect(onUpdate).not.toHaveBeenCalled();
+    },
+  );
+
+  it("preserves a pre-onCreate flushPendingUpdate watermark when deferred onCreate fires", () => {
+    vi.useFakeTimers();
+    onCreateFired.value = true;
+    const onUpdate = vi.fn();
+    const ref = createRef<ContentEditorRef>();
+    editorState.markdown = "initial";
+    const { rerender } = render(
+      <ContentEditor ref={ref} value="initial" onUpdate={onUpdate} debounceMs={300} />,
+    );
+    setTimeout(() => {
+      latestEditorOptions.current?.onCreate?.({ editor: editorRef.current });
+    }, 0);
+
+    editorState.markdown = "flushed before create";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor: editorRef.current });
+    });
+
+    expect(ref.current?.flushPendingUpdate()).toBe("flushed before create");
+    expect(ref.current?.isContentDirty()).toBe(false);
+
+    // Deferred onCreate fires after the host already took ownership.
+    act(() => {
+      vi.advanceTimersByTime(0);
+    });
+    expect(ref.current?.isContentDirty()).toBe(false);
+
+    // A subsequent external value must still sync cleanly.
+    rerender(
+      <ContentEditor
+        ref={ref}
+        value="next destination draft"
+        onUpdate={onUpdate}
+        debounceMs={300}
+      />,
+    );
+    expect(mockSetContent).toHaveBeenCalledTimes(1);
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
+
+  it("does not clobber a pre-onCreate edit or external sync during chunked mount", () => {
+    vi.useFakeTimers();
+    onCreateFired.value = true;
+    const largeInitial = "a".repeat(MARKDOWN_CHUNK_THRESHOLD + 100);
+    const onUpdate = vi.fn();
+    editorState.markdown = "";
+    render(
+      <ContentEditor
+        defaultValue={largeInitial}
+        onUpdate={onUpdate}
+        debounceMs={300}
+      />,
+    );
+    setTimeout(() => {
+      latestEditorOptions.current?.onCreate?.({ editor: editorRef.current });
+    }, 0);
+
+    // User types before deferred onCreate runs chunked loading.
+    editorState.markdown = "early edit on chunked mount";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor: editorRef.current });
+      vi.advanceTimersByTime(0);
+    });
+
+    expect(mockSetContent).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(onUpdate).toHaveBeenCalledExactlyOnceWith(
+      "early edit on chunked mount",
+      largeInitial,
+    );
+  });
+
+  it("does not clobber a pre-onCreate external empty sync during chunked mount", () => {
+    vi.useFakeTimers();
+    onCreateFired.value = true;
+    const largeInitial = "b".repeat(MARKDOWN_CHUNK_THRESHOLD + 100);
+    // Chunked mount starts empty before onCreate.
+    editorState.markdown = "";
+    const { rerender } = render(<ContentEditor value={largeInitial} />);
+    setTimeout(() => {
+      latestEditorOptions.current?.onCreate?.({ editor: editorRef.current });
+    }, 0);
+
+    // External value changes to empty before onCreate fires (short-circuits
+    // in applyExternalContent because editor already holds "").
+    rerender(<ContentEditor value="" />);
+
+    act(() => {
+      vi.advanceTimersByTime(0);
+    });
+
+    // Deferred onCreate must not overwrite the adopted "" with stale largeInitial.
+    expect(mockSetContent).not.toHaveBeenCalled();
+  });
+
   it("does not parse the initial defaultValue twice when markdown round-trip canonicalizes it", () => {
     // useEditor already parsed defaultValue through its `content` option. The
     // editor's canonical Markdown can legitimately differ from the source, so
     // that difference alone must not trigger an immediate second setContent.
+    const ref = createRef<ContentEditorRef>();
     editorState.markdown = "- [ ] canonical task";
 
     render(
-      <ContentEditor defaultValue={"- [ ] source task\n\ncontinuation"} />,
+      <ContentEditor ref={ref} defaultValue={"- [ ] source task\n\ncontinuation"} />,
     );
 
     expect(mockSetContent).not.toHaveBeenCalled();
+    expect(ref.current?.isContentDirty()).toBe(false);
   });
 
   it("does not feed a locally emitted draft back through preprocessing", () => {
