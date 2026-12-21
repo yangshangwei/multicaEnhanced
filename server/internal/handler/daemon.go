@@ -4317,7 +4317,13 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	// input is never silently dropped. Loop-safe: member-authored only, capped
 	// by the existing per-(issue, agent) dedup, and terminating because the
 	// triggering comment always predates the follow-up run's started_at.
-	h.reconcileCommentsOnCompletion(r.Context(), task)
+	//
+	// CompleteTask answers a late /complete for an already-finalized task with
+	// the existing row; only a run that actually completed may trigger follow-up
+	// comment reconciliation, so a cancelled or failed run never resurrects work.
+	if task.Status == "completed" {
+		h.reconcileCommentsOnCompletion(r.Context(), task)
+	}
 	// The terminal transaction and completion reconciliation are committed.
 	// Wake the owning runtime now so queued work that was blocked by this
 	// task's agent capacity or serialization key is re-claimed immediately.
