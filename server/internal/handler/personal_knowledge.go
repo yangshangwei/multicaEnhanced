@@ -10,8 +10,12 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/attribution"
+	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -106,8 +110,306 @@ func writeKnowledgeServiceError(w http.ResponseWriter, err error) {
 	}
 }
 
-func isTaskTokenCaller(r *http.Request) bool {
-	return r.Header.Get("X-Actor-Source") == "task_token"
+// resolveTaskKnowledgeInitiator returns the verified direct human initiator of
+// a task and reports whether the task runs in a shared/group channel audience.
+// It fails closed for agent-triggered, autopilot, owner-fallback, or group runs
+// so personal knowledge never leaks across users or into group chats.
+func (h *Handler) resolveTaskKnowledgeInitiator(ctx context.Context, task *db.AgentTaskQueue, workspaceID pgtype.UUID) (pgtype.UUID, bool, error) {
+	if h == nil || h.Queries == nil || task == nil {
+		return pgtype.UUID{}, false, nil
+	}
+
+	if task.ChatSessionID.Valid {
+		delivery, err := h.Queries.GetChannelTaskDelivery(ctx, task.ID)
+		if err == nil {
+			if execenv.AudienceOf(delivery.ChannelType, delivery.ChatType) != execenv.ChatAudienceDirect {
+				return pgtype.UUID{}, true, nil
+			}
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return pgtype.UUID{}, false, err
+		}
+
+		if task.OriginatorSource.Valid && task.OriginatorSource.String != string(attribution.SourceDirectHuman) {
+			return pgtype.UUID{}, false, nil
+		}
+		if task.InitiatorUserID.Valid {
+			return task.InitiatorUserID, false, nil
+		}
+		if task.OriginatorUserID.Valid && task.OriginatorSource.Valid && task.OriginatorSource.String == string(attribution.SourceDirectHuman) {
+			return task.OriginatorUserID, false, nil
+		}
+		return pgtype.UUID{}, false, nil
+	}
+
+	if task.IssueID.Valid {
+		if task.TriggerCommentID.Valid {
+			comment, err := h.Queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
+				ID:          task.TriggerCommentID,
+				WorkspaceID: workspaceID,
+			})
+			if err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return pgtype.UUID{}, false, nil
+				}
+				return pgtype.UUID{}, false, err
+			}
+			if comment.AuthorType == "member" && comment.AuthorID.Valid {
+				return comment.AuthorID, false, nil
+			}
+			return pgtype.UUID{}, false, nil
+		}
+
+		if task.OriginatorSource.Valid {
+			if task.OriginatorSource.String == string(attribution.SourceDirectHuman) && task.OriginatorUserID.Valid {
+				return task.OriginatorUserID, false, nil
+			}
+			return pgtype.UUID{}, false, nil
+		}
+		if task.InitiatorUserID.Valid {
+			return task.InitiatorUserID, false, nil
+		}
+		return pgtype.UUID{}, false, nil
+	}
+
+	if task.AutopilotRunID.Valid {
+		return pgtype.UUID{}, false, nil
+	}
+
+	if task.Context != nil {
+		var qc service.QuickCreateContext
+		if json.Unmarshal(task.Context, &qc) == nil && qc.Type == service.QuickCreateContextType {
+			if qc.WorkspaceID != "" && workspaceID.Valid && qc.WorkspaceID != uuidToString(workspaceID) {
+				return pgtype.UUID{}, false, nil
+			}
+			if task.OriginatorSource.Valid && task.OriginatorSource.String != string(attribution.SourceDirectHuman) {
+				return pgtype.UUID{}, false, nil
+			}
+			if qc.RequesterID != "" {
+				if parsed, err := util.ParseUUID(qc.RequesterID); err == nil {
+					return parsed, false, nil
+				}
+			}
+			if task.OriginatorUserID.Valid {
+				return task.OriginatorUserID, false, nil
+			}
+		}
+	}
+
+	return pgtype.UUID{}, false, nil
+}
+
+// collectInitiatorReferencedKnowledgeIDs extracts explicit
+// mention://knowledge/<uuid> document IDs authored by initiatorUUID within the
+// triggering inputs of task.
+func (h *Handler) collectInitiatorReferencedKnowledgeIDs(ctx context.Context, task *db.AgentTaskQueue, workspaceID, initiatorUUID pgtype.UUID) []pgtype.UUID {
+	if h == nil || h.Queries == nil || task == nil || !initiatorUUID.Valid {
+		return nil
+	}
+
+	var texts []string
+
+	if task.ChatSessionID.Valid {
+		var msgs []db.ChatMessage
+		var err error
+		if task.ChatInputTaskID.Valid {
+			msgs, err = h.Queries.ListChatInputMessages(ctx, task.ChatInputTaskID)
+		} else if legacy, lerr := h.Queries.ListChatMessagesForLegacyTask(ctx, task.ChatSessionID); lerr == nil {
+			msgs = trailingUserMessages(legacy)
+		} else {
+			err = lerr
+		}
+		if err == nil {
+			for _, msg := range msgs {
+				if msg.Role != "" && msg.Role != "user" {
+					continue
+				}
+				if strings.TrimSpace(msg.Content) != "" {
+					texts = append(texts, msg.Content)
+				}
+			}
+		}
+	}
+
+	if task.IssueID.Valid {
+		seenComment := make(map[[16]byte]struct{})
+		collectComment := func(commentID pgtype.UUID) {
+			if !commentID.Valid {
+				return
+			}
+			if _, dup := seenComment[commentID.Bytes]; dup {
+				return
+			}
+			seenComment[commentID.Bytes] = struct{}{}
+			comment, err := h.Queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
+				ID:          commentID,
+				WorkspaceID: workspaceID,
+			})
+			if err != nil {
+				return
+			}
+			if comment.AuthorType == "member" && comment.AuthorID.Valid && comment.AuthorID.Bytes == initiatorUUID.Bytes && comment.Content != "" {
+				texts = append(texts, comment.Content)
+			}
+		}
+		collectComment(task.TriggerCommentID)
+		for _, cid := range task.CoalescedCommentIds {
+			collectComment(cid)
+		}
+		if issue, err := h.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{
+			ID:          task.IssueID,
+			WorkspaceID: workspaceID,
+		}); err == nil {
+			if issue.CreatorType == "member" && issue.CreatorID.Valid && issue.CreatorID.Bytes == initiatorUUID.Bytes &&
+				issue.Description.Valid && issue.Description.String != "" {
+				texts = append(texts, issue.Description.String)
+			}
+		}
+	}
+
+	if !task.IssueID.Valid && !task.ChatSessionID.Valid && !task.AutopilotRunID.Valid && task.Context != nil {
+		var qc service.QuickCreateContext
+		if json.Unmarshal(task.Context, &qc) == nil && qc.Type == service.QuickCreateContextType && qc.Prompt != "" {
+			texts = append(texts, qc.Prompt)
+		}
+	}
+
+	seen := make(map[string]struct{})
+	var docUUIDs []pgtype.UUID
+	for _, text := range texts {
+		for _, m := range util.ParseMentions(text) {
+			if m.Type != "knowledge" {
+				continue
+			}
+			if _, ok := seen[m.ID]; ok {
+				continue
+			}
+			parsed, err := util.ParseUUID(m.ID)
+			if err != nil {
+				continue
+			}
+			seen[m.ID] = struct{}{}
+			docUUIDs = append(docUUIDs, parsed)
+			if len(docUUIDs) >= 10 {
+				return docUUIDs
+			}
+		}
+	}
+	return docUUIDs
+}
+
+// resolveKnowledgeReadAccess enforces caller isolation for personal knowledge
+// read endpoints across human tokens, cloud_pat, and task_token credentials.
+// For task_token callers:
+//   - Group / shared IM channels and non-human-initiated runs are denied (403).
+//   - When the task initiator matches the runtime owner, active knowledge
+//     documents/folders/tags of that owner are accessible.
+//   - When another workspace member initiated the task on the owner's runtime,
+//     collection/search endpoints return 403, while GET /documents/{id} allows
+//     only active documents explicitly @-referenced by that initiator in this
+//     task's inputs.
+func (h *Handler) resolveKnowledgeReadAccess(w http.ResponseWriter, r *http.Request, requestedDocID pgtype.UUID) (pgtype.UUID, bool, bool) {
+	userIDStr, ok := requireUserID(w, r)
+	if !ok {
+		return pgtype.UUID{}, false, false
+	}
+	tokenOwnerUUID, err := util.ParseUUID(userIDStr)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid user id")
+		return pgtype.UUID{}, false, false
+	}
+
+	if !isMachineCredentialActor(r) {
+		return tokenOwnerUUID, false, true
+	}
+
+	actorSource := r.Header.Get("X-Actor-Source")
+	if actorSource == "cloud_pat" {
+		return tokenOwnerUUID, true, true
+	}
+
+	// task_token path: fail closed unless the bound task proves safe access.
+	var taskID, tokenWSID pgtype.UUID
+	if verified, hasVerified := auth.VerifiedTaskTokenFromContext(r.Context()); hasVerified {
+		taskID = verified.TaskID
+		tokenWSID = verified.WorkspaceID
+	} else {
+		if rawTaskID := strings.TrimSpace(r.Header.Get("X-Task-ID")); rawTaskID != "" {
+			if parsed, perr := util.ParseUUID(rawTaskID); perr == nil {
+				taskID = parsed
+			}
+		}
+		if rawWSID := strings.TrimSpace(r.Header.Get("X-Workspace-ID")); rawWSID != "" {
+			if parsed, perr := util.ParseUUID(rawWSID); perr == nil {
+				tokenWSID = parsed
+			}
+		}
+	}
+	if !taskID.Valid || !tokenWSID.Valid {
+		writeError(w, http.StatusForbidden, "personal knowledge access requires a valid task context")
+		return pgtype.UUID{}, false, false
+	}
+
+	task, err := h.Queries.GetAgentTask(r.Context(), taskID)
+	if err != nil {
+		writeError(w, http.StatusForbidden, "personal knowledge access denied for unknown task")
+		return pgtype.UUID{}, false, false
+	}
+	if task.RuntimeID.Valid {
+		rt, rtErr := h.Queries.GetAgentRuntime(r.Context(), task.RuntimeID)
+		if rtErr != nil || rt.WorkspaceID.Bytes != tokenWSID.Bytes || !rt.OwnerID.Valid || rt.OwnerID.Bytes != tokenOwnerUUID.Bytes {
+			writeError(w, http.StatusForbidden, "personal knowledge access denied for mismatched runtime context")
+			return pgtype.UUID{}, false, false
+		}
+	}
+	if task.IssueID.Valid {
+		if _, ierr := h.Queries.GetIssueInWorkspace(r.Context(), db.GetIssueInWorkspaceParams{
+			ID:          task.IssueID,
+			WorkspaceID: tokenWSID,
+		}); ierr != nil {
+			writeError(w, http.StatusForbidden, "personal knowledge access denied for task scope")
+			return pgtype.UUID{}, false, false
+		}
+	}
+	if task.ChatSessionID.Valid {
+		cs, cerr := h.Queries.GetChatSession(r.Context(), task.ChatSessionID)
+		if cerr != nil || cs.WorkspaceID.Bytes != tokenWSID.Bytes {
+			writeError(w, http.StatusForbidden, "personal knowledge access denied for task scope")
+			return pgtype.UUID{}, false, false
+		}
+	}
+
+	initiatorUUID, sharedAudience, err := h.resolveTaskKnowledgeInitiator(r.Context(), &task, tokenWSID)
+	if err != nil {
+		writeError(w, http.StatusForbidden, "personal knowledge access denied")
+		return pgtype.UUID{}, false, false
+	}
+	if sharedAudience {
+		writeError(w, http.StatusForbidden, "personal knowledge is unavailable in group or shared channel conversations")
+		return pgtype.UUID{}, false, false
+	}
+	if !initiatorUUID.Valid {
+		writeError(w, http.StatusForbidden, "personal knowledge is only accessible for tasks directly initiated by a workspace member")
+		return pgtype.UUID{}, false, false
+	}
+
+	if initiatorUUID.Bytes == tokenOwnerUUID.Bytes {
+		return tokenOwnerUUID, true, true
+	}
+
+	if !requestedDocID.Valid {
+		writeError(w, http.StatusForbidden, "personal knowledge search is unavailable because this task was not initiated by the runtime owner")
+		return pgtype.UUID{}, false, false
+	}
+
+	allowedIDs := h.collectInitiatorReferencedKnowledgeIDs(r.Context(), &task, tokenWSID, initiatorUUID)
+	for _, allowed := range allowedIDs {
+		if allowed.Bytes == requestedDocID.Bytes {
+			return initiatorUUID, true, true
+		}
+	}
+
+	writeError(w, http.StatusForbidden, "personal knowledge document is not accessible for this task")
+	return pgtype.UUID{}, false, false
 }
 
 func parseOptionalNullableUUID(raw *string) (pgtype.UUID, error) {
@@ -120,13 +422,8 @@ func parseOptionalNullableUUID(raw *string) (pgtype.UUID, error) {
 // --- Folders ---
 
 func (h *Handler) ListPersonalKnowledgeFolders(w http.ResponseWriter, r *http.Request) {
-	userIDStr, ok := requireUserID(w, r)
+	ownerUUID, _, ok := h.resolveKnowledgeReadAccess(w, r, pgtype.UUID{})
 	if !ok {
-		return
-	}
-	ownerUUID, err := util.ParseUUID(userIDStr)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid user id")
 		return
 	}
 	folders, err := h.PersonalKnowledgeService.ListFolders(r.Context(), ownerUUID)
@@ -281,20 +578,15 @@ func (h *Handler) DeletePersonalKnowledgeFolder(w http.ResponseWriter, r *http.R
 // --- Documents ---
 
 func (h *Handler) ListPersonalKnowledgeDocuments(w http.ResponseWriter, r *http.Request) {
-	userIDStr, ok := requireUserID(w, r)
+	ownerUUID, activeOnly, ok := h.resolveKnowledgeReadAccess(w, r, pgtype.UUID{})
 	if !ok {
-		return
-	}
-	ownerUUID, err := util.ParseUUID(userIDStr)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid user id")
 		return
 	}
 
 	q := r.URL.Query()
 	status := strings.TrimSpace(q.Get("status"))
-	if isTaskTokenCaller(r) {
-		// Agent runtimes may only query active, confirmed knowledge notes.
+	if activeOnly {
+		// Machine credentials may only query active, confirmed knowledge notes.
 		status = service.KnowledgeStatusActive
 	} else if status != "" && status != service.KnowledgeStatusActive && status != service.KnowledgeStatusDraft && status != service.KnowledgeStatusArchived {
 		writeError(w, http.StatusBadRequest, "invalid status filter")
@@ -351,18 +643,13 @@ func (h *Handler) ListPersonalKnowledgeDocuments(w http.ResponseWriter, r *http.
 }
 
 func (h *Handler) GetPersonalKnowledgeDocument(w http.ResponseWriter, r *http.Request) {
-	userIDStr, ok := requireUserID(w, r)
-	if !ok {
-		return
-	}
-	ownerUUID, err := util.ParseUUID(userIDStr)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid user id")
-		return
-	}
 	docUUID, err := util.ParseUUID(chi.URLParam(r, "id"))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid document id")
+		return
+	}
+	ownerUUID, activeOnly, ok := h.resolveKnowledgeReadAccess(w, r, docUUID)
+	if !ok {
 		return
 	}
 	doc, err := h.PersonalKnowledgeService.GetDocument(r.Context(), ownerUUID, docUUID)
@@ -370,7 +657,7 @@ func (h *Handler) GetPersonalKnowledgeDocument(w http.ResponseWriter, r *http.Re
 		writeKnowledgeServiceError(w, err)
 		return
 	}
-	if isTaskTokenCaller(r) && doc.Status != service.KnowledgeStatusActive {
+	if activeOnly && doc.Status != service.KnowledgeStatusActive {
 		writeError(w, http.StatusNotFound, service.ErrKnowledgeNotFound.Error())
 		return
 	}
@@ -612,13 +899,12 @@ func (h *Handler) MergePersonalKnowledgeDraft(w http.ResponseWriter, r *http.Req
 		return
 	}
 	doc, err := h.PersonalKnowledgeService.MergeDraft(r.Context(), service.MergeDraftInput{
-		OwnerUserID:   ownerUUID,
-		DraftID:       draftUUID,
-		TargetDocID:   targetUUID,
-		MergedTitle:   req.Title,
-		MergedSummary: req.Summary,
-		MergedContent: req.Content,
-		MergedTags:    req.Tags,
+		OwnerUserID:  ownerUUID,
+		DraftID:      draftUUID,
+		TargetDocID:  targetUUID,
+		DraftSummary: req.Summary,
+		DraftContent: req.Content,
+		DraftTags:    req.Tags,
 	})
 	if err != nil {
 		writeKnowledgeServiceError(w, err)
@@ -628,17 +914,12 @@ func (h *Handler) MergePersonalKnowledgeDraft(w http.ResponseWriter, r *http.Req
 }
 
 func (h *Handler) ListPersonalKnowledgeTags(w http.ResponseWriter, r *http.Request) {
-	userIDStr, ok := requireUserID(w, r)
+	ownerUUID, activeOnly, ok := h.resolveKnowledgeReadAccess(w, r, pgtype.UUID{})
 	if !ok {
 		return
 	}
-	ownerUUID, err := util.ParseUUID(userIDStr)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid user id")
-		return
-	}
 	status := strings.TrimSpace(r.URL.Query().Get("status"))
-	if isTaskTokenCaller(r) {
+	if activeOnly {
 		status = service.KnowledgeStatusActive
 	}
 	rows, err := h.PersonalKnowledgeService.ListTags(r.Context(), ownerUUID, status)
@@ -703,12 +984,73 @@ func (h *Handler) DistillPersonalKnowledge(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	result, err := h.PersonalKnowledgeService.DistillPreview(r.Context(), ownerUUID, strings.TrimSpace(req.SourceType), wsUUID, refUUID)
+	sourceType := strings.TrimSpace(req.SourceType)
+	if !h.authorizeDistillSource(w, r, ownerUUID, sourceType, wsUUID, refUUID) {
+		return
+	}
+
+	result, err := h.PersonalKnowledgeService.DistillPreview(r.Context(), ownerUUID, sourceType, wsUUID, refUUID)
 	if err != nil {
 		writeKnowledgeServiceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+// authorizeDistillSource enforces fine-grained source access controls matching
+// the canonical read endpoints (workspace membership, collaboration isolation,
+// private agent visibility, and private chat ownership) before distillation.
+func (h *Handler) authorizeDistillSource(w http.ResponseWriter, r *http.Request, ownerUUID pgtype.UUID, sourceType string, wsUUID, refUUID pgtype.UUID) bool {
+	if _, err := h.Queries.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{
+		UserID:      ownerUUID,
+		WorkspaceID: wsUUID,
+	}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusForbidden, service.ErrKnowledgeForbidden.Error())
+		} else {
+			writeError(w, http.StatusInternalServerError, "failed to verify workspace membership")
+		}
+		return false
+	}
+
+	authReq := r.Clone(r.Context())
+	authReq.Method = http.MethodGet
+	authReq.Header = r.Header.Clone()
+	authReq.Header.Set("X-Workspace-ID", uuidToString(wsUUID))
+
+	switch sourceType {
+	case service.KnowledgeSourceChat:
+		session, err := h.Queries.GetChatSession(r.Context(), refUUID)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				writeError(w, http.StatusNotFound, service.ErrKnowledgeNotFound.Error())
+			} else {
+				writeError(w, http.StatusInternalServerError, "failed to load chat session")
+			}
+			return false
+		}
+		if session.WorkspaceID.Bytes != wsUUID.Bytes {
+			writeError(w, http.StatusNotFound, service.ErrKnowledgeNotFound.Error())
+			return false
+		}
+		if session.CreatorID.Bytes != ownerUUID.Bytes {
+			writeError(w, http.StatusForbidden, service.ErrKnowledgeForbidden.Error())
+			return false
+		}
+		return true
+
+	case service.KnowledgeSourceIssue:
+		_, ok := h.loadIssueForUser(w, authReq, uuidToString(refUUID))
+		return ok
+
+	case service.KnowledgeSourceCodeReview:
+		_, _, ok := h.requireTaskReadAccess(w, authReq, uuidToString(refUUID))
+		return ok
+
+	default:
+		writeError(w, http.StatusBadRequest, "unsupported source_type")
+		return false
+	}
 }
 
 // maybeEnqueuePersonalKnowledgeForIssueDone schedules background personal
@@ -745,77 +1087,34 @@ func (h *Handler) maybeEnqueuePersonalKnowledgeForIssueDone(actorType, actorID, 
 
 // populateReferencedPersonalKnowledge resolves explicit
 // [Title](mention://knowledge/<uuid>) links from the triggering input of a
-// claimed task. Only active notes owned by the human initiator (falling back to
-// the runtime owner) are loaded so private knowledge never leaks across users.
+// claimed task. Only active notes owned by the verified direct human initiator
+// (never falling back to runtime.OwnerID, and never in group/shared channels)
+// are loaded so private knowledge cannot leak across users.
 func (h *Handler) populateReferencedPersonalKnowledge(ctx context.Context, task *db.AgentTaskQueue, runtime db.AgentRuntime, resp *AgentTaskResponse) {
-	if h == nil || h.Queries == nil || resp == nil {
+	if h == nil || h.Queries == nil || task == nil || resp == nil {
+		return
+	}
+	if execenv.AudienceOf(resp.ChatChannelType, resp.ChatType) != execenv.ChatAudienceDirect {
 		return
 	}
 
-	var texts []string
-	if resp.ChatMessage != "" {
-		texts = append(texts, resp.ChatMessage)
-	}
-	if resp.TriggerCommentContent != "" {
-		texts = append(texts, resp.TriggerCommentContent)
-	}
-	for _, c := range resp.CoalescedComments {
-		if c.Content != "" {
-			texts = append(texts, c.Content)
-		}
-	}
-	if resp.QuickCreatePrompt != "" {
-		texts = append(texts, resp.QuickCreatePrompt)
-	}
-	if task != nil && task.IssueID.Valid {
-		if issue, err := h.Queries.GetIssue(ctx, task.IssueID); err == nil && issue.Description.Valid && issue.Description.String != "" {
-			texts = append(texts, issue.Description.String)
-		}
+	wsUUID := runtime.WorkspaceID
+	if parsedWS, err := util.ParseUUID(resp.WorkspaceID); err == nil {
+		wsUUID = parsedWS
 	}
 
-	seen := make(map[string]struct{})
-	var docUUIDs []pgtype.UUID
-	for _, text := range texts {
-		for _, m := range util.ParseMentions(text) {
-			if m.Type != "knowledge" {
-				continue
-			}
-			if _, ok := seen[m.ID]; ok {
-				continue
-			}
-			parsed, err := util.ParseUUID(m.ID)
-			if err != nil {
-				continue
-			}
-			seen[m.ID] = struct{}{}
-			docUUIDs = append(docUUIDs, parsed)
-			if len(docUUIDs) >= 10 {
-				break
-			}
-		}
-		if len(docUUIDs) >= 10 {
-			break
-		}
+	initiatorUUID, sharedAudience, err := h.resolveTaskKnowledgeInitiator(ctx, task, wsUUID)
+	if err != nil || sharedAudience || !initiatorUUID.Valid {
+		return
 	}
+
+	docUUIDs := h.collectInitiatorReferencedKnowledgeIDs(ctx, task, wsUUID, initiatorUUID)
 	if len(docUUIDs) == 0 {
 		return
 	}
 
-	var ownerUUID pgtype.UUID
-	if resp.InitiatorType == "member" && resp.InitiatorID != "" {
-		if parsed, err := util.ParseUUID(resp.InitiatorID); err == nil {
-			ownerUUID = parsed
-		}
-	}
-	if !ownerUUID.Valid && runtime.OwnerID.Valid {
-		ownerUUID = runtime.OwnerID
-	}
-	if !ownerUUID.Valid {
-		return
-	}
-
 	docs, err := h.Queries.ListActiveKnowledgeDocumentsByIDsAndOwner(ctx, db.ListActiveKnowledgeDocumentsByIDsAndOwnerParams{
-		OwnerUserID: ownerUUID,
+		OwnerUserID: initiatorUUID,
 		Ids:         docUUIDs,
 	})
 	if err != nil || len(docs) == 0 {

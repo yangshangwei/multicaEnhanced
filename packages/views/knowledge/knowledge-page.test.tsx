@@ -285,8 +285,14 @@ describe("KnowledgePage", () => {
     await waitFor(() => {
       expect(mockApi.mergeKnowledgeDraft).toHaveBeenCalledWith(
         DRAFT_1_ID,
-        expect.objectContaining({ target_document_id: DOC_1_ID }),
+        expect.objectContaining({
+          target_document_id: DOC_1_ID,
+          content: mergeDraftDoc.content,
+          tags: mergeDraftDoc.tags,
+        }),
       );
+      const sentPayload = mockApi.mergeKnowledgeDraft.mock.calls[0]?.[1];
+      expect(sentPayload).not.toHaveProperty("title");
     });
   });
 });
@@ -348,6 +354,109 @@ describe("DistillToKnowledgeDialog", () => {
       );
     });
     expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("fetches target document when absent from top-200 list before merging and preserves target title/summary/body", async () => {
+    const remoteTarget = makeDoc({
+      id: DOC_2_ID,
+      title: "Original Production Runbook",
+      summary: "Existing summary to preserve",
+      content: "# Original Runbook\n\nStep 1: Verify health checks.",
+      tags: ["ops", "runbook"],
+    });
+    mockApi.listKnowledgeDocuments.mockResolvedValue([]);
+    mockApi.getKnowledgeDocument.mockResolvedValue(remoteTarget);
+    mockApi.updateKnowledgeDocument.mockResolvedValue({
+      ...remoteTarget,
+      content: `${remoteTarget.content}\n\n---\n\n## New Section\n\nStep 2: Check locks.`,
+    });
+    mockApi.distillKnowledge.mockResolvedValue({
+      worthy: true,
+      reason: "Extends production runbook",
+      suggested_action: "merge",
+      suggested_target_doc_id: DOC_2_ID,
+      suggested_target_title: "Original Production Runbook",
+      title: "Draft Proposed Title",
+      summary: "Draft proposed summary",
+      content: "## New Section\n\nStep 2: Check locks.",
+      tags: ["runbook", "locks"],
+      source_type: "issue",
+      source_workspace_id: WS_1_ID,
+      source_ref_id: CHAT_1_ID,
+      source_title: "Lock investigation",
+      llm_fallback: false,
+    });
+
+    const onOpenChange = vi.fn();
+    renderWithProviders(
+      <DistillToKnowledgeDialog
+        open
+        onOpenChange={onOpenChange}
+        sourceType="issue"
+        sourceWorkspaceId={WS_1_ID}
+        sourceRefId={CHAT_1_ID}
+      />,
+    );
+
+    expect(
+      await screen.findByDisplayValue("Draft Proposed Title"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Merge into note" }));
+    await waitFor(() => {
+      expect(mockApi.getKnowledgeDocument).toHaveBeenCalledWith(DOC_2_ID);
+      expect(mockApi.updateKnowledgeDocument).toHaveBeenCalledWith(DOC_2_ID, {
+        title: "Original Production Runbook",
+        summary: "Existing summary to preserve",
+        content:
+          "# Original Runbook\n\nStep 1: Verify health checks.\n\n---\n\n## New Section\n\nStep 2: Check locks.",
+        tags: ["ops", "runbook", "locks"],
+      });
+    });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("refuses to overwrite target document when fetching missing merge target fails", async () => {
+    mockApi.listKnowledgeDocuments.mockResolvedValue([]);
+    mockApi.getKnowledgeDocument.mockRejectedValue(new Error("network error"));
+    mockApi.distillKnowledge.mockResolvedValue({
+      worthy: true,
+      reason: "Extends runbook",
+      suggested_action: "merge",
+      suggested_target_doc_id: DOC_2_ID,
+      suggested_target_title: "Original Production Runbook",
+      title: "Draft Proposed Title",
+      summary: "Draft proposed summary",
+      content: "## New Section",
+      tags: ["ops"],
+      source_type: "issue",
+      source_workspace_id: WS_1_ID,
+      source_ref_id: CHAT_1_ID,
+      source_title: "Lock investigation",
+      llm_fallback: false,
+    });
+
+    const onOpenChange = vi.fn();
+    renderWithProviders(
+      <DistillToKnowledgeDialog
+        open
+        onOpenChange={onOpenChange}
+        sourceType="issue"
+        sourceWorkspaceId={WS_1_ID}
+        sourceRefId={CHAT_1_ID}
+      />,
+    );
+
+    expect(
+      await screen.findByDisplayValue("Draft Proposed Title"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Merge into note" }));
+    await waitFor(() => {
+      expect(mockApi.getKnowledgeDocument).toHaveBeenCalledWith(DOC_2_ID);
+    });
+    expect(mockApi.updateKnowledgeDocument).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
   });
 });
 

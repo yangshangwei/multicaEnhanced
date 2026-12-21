@@ -768,17 +768,18 @@ func (s *PersonalKnowledgeService) PublishDraft(ctx context.Context, in PublishD
 }
 
 type MergeDraftInput struct {
-	OwnerUserID   pgtype.UUID
-	DraftID       pgtype.UUID
-	TargetDocID   pgtype.UUID
-	MergedTitle   *string
-	MergedSummary *string
-	MergedContent *string
-	MergedTags    *[]string
+	OwnerUserID  pgtype.UUID
+	DraftID      pgtype.UUID
+	TargetDocID  pgtype.UUID
+	DraftSummary *string
+	DraftContent *string
+	DraftTags    *[]string
 }
 
 // MergeDraft merges a pending draft into an existing active knowledge document
-// and deletes the consumed draft in a single transaction.
+// and deletes the consumed draft in a single transaction. It always preserves
+// the target document's title and existing content, appending the draft body
+// cleanly instead of overwriting.
 func (s *PersonalKnowledgeService) MergeDraft(ctx context.Context, in MergeDraftInput) (db.KnowledgeDocument, error) {
 	if in.DraftID.Bytes == in.TargetDocID.Bytes {
 		return db.KnowledgeDocument{}, ErrKnowledgeMergeTargetBad
@@ -796,33 +797,37 @@ func (s *PersonalKnowledgeService) MergeDraft(ctx context.Context, in MergeDraft
 	}
 
 	nextTitle := target.Title
-	if in.MergedTitle != nil && strings.TrimSpace(*in.MergedTitle) != "" {
-		nextTitle = *in.MergedTitle
-	}
 	nextSummary := target.Summary
-	if in.MergedSummary != nil {
-		nextSummary = *in.MergedSummary
-	} else if nextSummary == "" && draft.Summary != "" {
-		nextSummary = draft.Summary
+	if strings.TrimSpace(nextSummary) == "" {
+		if in.DraftSummary != nil && strings.TrimSpace(*in.DraftSummary) != "" {
+			nextSummary = *in.DraftSummary
+		} else if strings.TrimSpace(draft.Summary) != "" {
+			nextSummary = draft.Summary
+		}
 	}
-	var nextContent string
-	if in.MergedContent != nil {
-		nextContent = *in.MergedContent
-	} else {
-		nextContent = MergeKnowledgeMarkdown(target.Content, draft.Content)
+
+	additionContent := draft.Content
+	if in.DraftContent != nil {
+		additionContent = *in.DraftContent
 	}
+	baseContent := strings.TrimSpace(util.SanitizeTextForPostgres(target.Content))
+	addContent := strings.TrimSpace(util.SanitizeTextForPostgres(additionContent))
+	if baseContent != "" && addContent != "" && !strings.Contains(baseContent, addContent) &&
+		len(baseContent)+len("\n\n---\n\n")+len(addContent) > MaxKnowledgeContentBytes {
+		return db.KnowledgeDocument{}, fmt.Errorf("%w: merged content exceeds %d bytes", ErrKnowledgeValidation, MaxKnowledgeContentBytes)
+	}
+	nextContent := MergeKnowledgeMarkdown(baseContent, addContent)
 	cleanTitle, cleanSummary, cleanContent, err := validateDocumentFields(nextTitle, nextSummary, nextContent)
 	if err != nil {
 		return db.KnowledgeDocument{}, err
 	}
 
-	var nextTags []string
-	if in.MergedTags != nil {
-		nextTags = NormalizeKnowledgeTags(*in.MergedTags)
-	} else {
-		combined := append(append([]string{}, target.Tags...), draft.Tags...)
-		nextTags = NormalizeKnowledgeTags(combined)
+	additionTags := draft.Tags
+	if in.DraftTags != nil {
+		additionTags = *in.DraftTags
 	}
+	combined := append(append([]string{}, target.Tags...), additionTags...)
+	nextTags := NormalizeKnowledgeTags(combined)
 
 	tx, err := s.TxStarter.Begin(ctx)
 	if err != nil {

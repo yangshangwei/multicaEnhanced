@@ -16,6 +16,7 @@ import type {
   KnowledgeSourceType,
   KnowledgeSuggestedAction,
 } from "@multica/core/types";
+import { api } from "@multica/core/api";
 import {
   knowledgeDocumentsOptions,
   knowledgeFoldersOptions,
@@ -60,6 +61,7 @@ export interface DistillToKnowledgeDialogProps {
 }
 
 const UNFILED_VALUE = "__unfiled__";
+const MAX_KNOWLEDGE_CONTENT_BYTES = 128 * 1024;
 
 export function DistillToKnowledgeDialog({
   open,
@@ -98,17 +100,9 @@ export function DistillToKnowledgeDialog({
     return map;
   }, [folderOptions, t]);
 
-  const activeDocs = useMemo(() => activeDocsData ?? [], [activeDocsData]);
-  const targetDocSelectItems = useMemo(() => {
-    const map: Record<string, string> = {};
-    for (const doc of activeDocs) {
-      map[doc.id] = doc.title || t(($) => $.list.untitled);
-    }
-    return map;
-  }, [activeDocs, t]);
-
   const [action, setAction] = useState<KnowledgeSuggestedAction>("create");
   const [targetDocId, setTargetDocId] = useState<string>("");
+  const [suggestedTargetTitle, setSuggestedTargetTitle] = useState<string>("");
   const [folderId, setFolderId] = useState<string>(UNFILED_VALUE);
   const [title, setTitle] = useState("");
   const [summary, setSummary] = useState("");
@@ -118,6 +112,18 @@ export function DistillToKnowledgeDialog({
   const [rationale, setRationale] = useState("");
   const [sourceTitle, setSourceTitle] = useState("");
   const [llmFallback, setLlmFallback] = useState(false);
+
+  const activeDocs = useMemo(() => activeDocsData ?? [], [activeDocsData]);
+  const targetDocSelectItems = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const doc of activeDocs) {
+      map[doc.id] = doc.title || t(($) => $.list.untitled);
+    }
+    if (targetDocId && !map[targetDocId] && suggestedTargetTitle) {
+      map[targetDocId] = suggestedTargetTitle;
+    }
+    return map;
+  }, [activeDocs, suggestedTargetTitle, t, targetDocId]);
 
   const triggeredKeyRef = useRef<string | null>(null);
 
@@ -143,9 +149,11 @@ export function DistillToKnowledgeDialog({
           ) {
             setAction("merge");
             setTargetDocId(res.suggested_target_doc_id);
+            setSuggestedTargetTitle(res.suggested_target_title ?? "");
           } else {
             setAction("create");
             setTargetDocId("");
+            setSuggestedTargetTitle("");
           }
         },
       },
@@ -197,19 +205,40 @@ export function DistillToKnowledgeDialog({
         toast.error(t(($) => $.distill.target_required));
         return;
       }
-      const targetDoc = activeDocs.find((doc) => doc.id === targetDocId);
-      const mergedContent = targetDoc?.content
-        ? `${targetDoc.content.trimEnd()}\n\n---\n\n${content.trim()}`
-        : content.trim();
-      const mergedTags = Array.from(
-        new Set([...(targetDoc?.tags ?? []), ...tags]),
-      );
       try {
+        // Fetch the full target document when it is outside the cached top-200
+        // list so merging can never overwrite an existing note with draft-only text.
+        const targetDoc =
+          activeDocs.find((doc) => doc.id === targetDocId) ??
+          (await api.getKnowledgeDocument(targetDocId));
+        const baseContent = targetDoc.content.trim();
+        const addContent = content.trim();
+        let mergedContent = baseContent;
+        if (addContent) {
+          if (!baseContent) {
+            mergedContent = addContent;
+          } else if (!baseContent.includes(addContent)) {
+            mergedContent = `${baseContent}\n\n---\n\n${addContent}`;
+          }
+        }
+        if (
+          new TextEncoder().encode(mergedContent).length >
+          MAX_KNOWLEDGE_CONTENT_BYTES
+        ) {
+          toast.error(t(($) => $.errors.merge_failed));
+          return;
+        }
+        const mergedTags = Array.from(
+          new Set([...(targetDoc.tags ?? []), ...tags]),
+        );
+        const mergedSummary = targetDoc.summary.trim()
+          ? targetDoc.summary
+          : summary.trim();
         const updated = await updateDoc.mutateAsync({
           id: targetDocId,
           input: {
-            title: targetDoc?.title || trimmedTitle,
-            summary: summary.trim() || targetDoc?.summary || "",
+            title: targetDoc.title || trimmedTitle,
+            summary: mergedSummary,
             content: mergedContent,
             tags: mergedTags,
           },

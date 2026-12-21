@@ -1000,7 +1000,6 @@ function KnowledgeDocumentEditorPane({
                     size="sm"
                     onClick={() =>
                       onMergeDraft(suggestedTargetId, {
-                        title: title.trim() || undefined,
                         summary: summary.trim() || undefined,
                         content,
                         tags,

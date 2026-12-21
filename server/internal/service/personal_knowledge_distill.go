@@ -312,6 +312,9 @@ func (s *PersonalKnowledgeService) loadChatSourceMaterial(ctx context.Context, o
 	if workspaceID.Valid && session.WorkspaceID.Bytes != workspaceID.Bytes {
 		return KnowledgeSourceMaterial{}, ErrKnowledgeNotFound
 	}
+	if err := s.requireWorkspaceMember(ctx, ownerUserID, session.WorkspaceID); err != nil {
+		return KnowledgeSourceMaterial{}, err
+	}
 	if session.CreatorID.Bytes != ownerUserID.Bytes {
 		return KnowledgeSourceMaterial{}, ErrKnowledgeForbidden
 	}
