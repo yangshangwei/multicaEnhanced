@@ -21,7 +21,7 @@ import {
   squadListOptions,
 } from "@multica/core/workspace/queries";
 import { knowledgeDocumentsOptions } from "@multica/core/knowledge";
-import { BookOpen } from "lucide-react";
+import { BookOpen, Lock } from "lucide-react";
 import {
   captureQuickCreateScope,
   isQuickCreateStoreReady,
@@ -299,10 +299,14 @@ export const CategorizedMentionList = forwardRef<
   }
   const accept = (item: MentionItem) => {
     if (!current() || item.disabledReason) return;
-    const live = buildItems("").find(
-      (candidate) => keyOf(candidate) === keyOf(item),
-    );
-    if (item.type !== "issue" && (!live || live.disabledReason)) return;
+    // Server-backed issue and personal knowledge entries are validated by the
+    // backend rather than the workspace actor directory.
+    if (item.type !== "issue" && item.type !== "knowledge") {
+      const live = buildItems("").find(
+        (candidate) => keyOf(candidate) === keyOf(item),
+      );
+      if (!live || live.disabledReason) return;
+    }
     recordMentionUsage(scope.ws, item);
     command(item);
   };
@@ -351,20 +355,28 @@ export const CategorizedMentionList = forwardRef<
   }));
 
   const issueCategory = category === "all" || category === "issue";
+  const knowledgeCategory = category === "all" || category === "knowledge";
   const loading =
-    members.isPending ||
+    (category !== "knowledge" && members.isPending) ||
     (category !== "member" &&
       category !== "issue" &&
+      category !== "knowledge" &&
       (agents.isPending || squads.isPending)) ||
     (issueCategory &&
       !!query.trim() &&
-      (search.query !== query || search.pending));
+      (search.query !== query || search.pending)) ||
+    (category === "knowledge" && knowledgeDocs.isLoading);
   const failed =
-    members.isError ||
+    (category !== "knowledge" && members.isError) ||
     (category !== "member" &&
       category !== "issue" &&
+      category !== "knowledge" &&
       (agents.isError || squads.isError)) ||
-    (issueCategory && query.trim() && search.query === query && search.failed);
+    (issueCategory && query.trim() && search.query === query && search.failed) ||
+    (knowledgeCategory && knowledgeDocs.isError);
+  const showKnowledgePrivacyHint =
+    category === "knowledge" ||
+    visible.some((item) => item.type === "knowledge");
   const control =
     "rounded px-2 py-1 text-caption hover:bg-accent aria-pressed:bg-accent aria-pressed:font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
   return (
@@ -563,39 +575,50 @@ export const CategorizedMentionList = forwardRef<
           </p>
         )}
       </div>
-      <div className="shrink-0 border-t p-2">
-        {failed && (
-          <button
-            type="button"
-            className={control}
-            onClick={() => {
-              focusEditor();
-              void members.refetch();
-              void agents.refetch();
-              void squads.refetch();
-              if (search.failed) setRetry((value) => value + 1);
-            }}
-          >
-            {t(($) => $.mention.retry_directory)}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t p-2">
+        <div className="flex flex-wrap items-center gap-1">
+          {failed && (
+            <button
+              type="button"
+              className={control}
+              onClick={() => {
+                focusEditor();
+                if (category !== "knowledge") {
+                  void members.refetch();
+                  void agents.refetch();
+                  void squads.refetch();
+                }
+                if (knowledgeDocs.isError) void knowledgeDocs.refetch();
+                if (search.failed) setRetry((value) => value + 1);
+              }}
+            >
+              {t(($) => $.mention.retry_directory)}
+            </button>
+          )}
+          {localDirectory.length > limit && (
+            <button
+              type="button"
+              className={control}
+              onClick={() => {
+                focusEditor();
+                setPage({ query, category, leaders, limit: limit + 50 });
+              }}
+            >
+              {t(($) => $.mention.show_more, {
+                count: localDirectory.length - limit,
+              })}
+            </button>
+          )}
+          <button type="button" className={control} onClick={focusEditor}>
+            {t(($) => $.mention.return_typing)}
           </button>
+        </div>
+        {showKnowledgePrivacyHint && (
+          <p className="flex items-center gap-1 px-1 text-micro text-muted-foreground">
+            <Lock className="size-3 shrink-0" aria-hidden="true" />
+            <span>{t(($) => $.mention.knowledge_privacy_hint)}</span>
+          </p>
         )}
-        {localDirectory.length > limit && (
-          <button
-            type="button"
-            className={control}
-            onClick={() => {
-              focusEditor();
-              setPage({ query, category, leaders, limit: limit + 50 });
-            }}
-          >
-            {t(($) => $.mention.show_more, {
-              count: localDirectory.length - limit,
-            })}
-          </button>
-        )}
-        <button type="button" className={control} onClick={focusEditor}>
-          {t(($) => $.mention.return_typing)}
-        </button>
       </div>
     </div>
   );

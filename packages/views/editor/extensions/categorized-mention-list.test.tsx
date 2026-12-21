@@ -33,6 +33,7 @@ const state = vi.hoisted(() => ({
   user: "user",
   exit: vi.fn(),
   search: vi.fn().mockResolvedValue({ issues: [] }),
+  listKnowledge: undefined as ReturnType<typeof vi.fn> | undefined,
   listeners: new Set<() => void>(),
   favorites: [{ type: "agent", id: "a0" }],
   ready: true,
@@ -61,7 +62,14 @@ vi.mock("@multica/core/issues/stores/quick-create-store", () => ({
     { getState: () => ({}), persist: { rehydrate: vi.fn() } },
   ),
 }));
-vi.mock("@multica/core/api", () => ({ api: { searchIssues: state.search } }));
+vi.mock("@multica/core/api", () => ({
+  api: {
+    searchIssues: state.search,
+    get listKnowledgeDocuments() {
+      return state.listKnowledge;
+    },
+  },
+}));
 vi.mock("@tiptap/suggestion", async (original) => ({
   ...(await original<object>()),
   exitSuggestion: state.exit,
@@ -93,6 +101,7 @@ afterEach(() => {
   state.ws = "ws";
   state.user = "user";
   state.ready = true;
+  state.listKnowledge = undefined;
   state.exit.mockClear();
   configureShortcutPlatform(null);
   localStorage.clear();
@@ -490,4 +499,71 @@ it.each([
       `Type after @ to search names or responsibilities · ${shortcut}: filters`,
     ),
   ).toBeTruthy();
+});
+
+it("loads, filters, and accepts server-backed personal knowledge items with a privacy hint", async () => {
+  state.listKnowledge = vi.fn().mockResolvedValue([
+    {
+      id: "k-1",
+      title: "Release Runbook",
+      summary: "Prod checklist",
+      tags: ["ops"],
+      status: "active",
+    },
+  ]);
+
+  const { container, props } = setup(2);
+
+  await waitFor(() =>
+    expect(
+      container.querySelector('[data-mention-key="knowledge:k-1"]'),
+    ).toBeTruthy(),
+  );
+  expect(
+    screen.getByText("Only you and agents you trigger can read the note body"),
+  ).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Knowledge" }));
+  expect(container.querySelectorAll("[data-mention-key]")).toHaveLength(1);
+  const row = container.querySelector('[data-mention-key="knowledge:k-1"]')!;
+  fireEvent.click(row);
+
+  expect(props.command).toHaveBeenCalledWith(
+    expect.objectContaining({
+      id: "k-1",
+      type: "knowledge",
+      label: "Release Runbook",
+    }),
+  );
+});
+
+it("surfaces a retry control and keeps the privacy hint when knowledge loading fails", async () => {
+  state.listKnowledge = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce([
+      {
+        id: "k-recovered",
+        title: "Recovered Note",
+        summary: "Restored after retry",
+        tags: [],
+        status: "active",
+      },
+    ]);
+
+  const { container } = setup(2);
+  fireEvent.click(screen.getByRole("button", { name: "Knowledge" }));
+
+  const retryButton = await screen.findByRole("button", { name: /Retry/ });
+  expect(
+    screen.getByText("Only you and agents you trigger can read the note body"),
+  ).toBeTruthy();
+
+  fireEvent.click(retryButton);
+  await waitFor(() =>
+    expect(
+      container.querySelector('[data-mention-key="knowledge:k-recovered"]'),
+    ).toBeTruthy(),
+  );
+  expect(state.listKnowledge).toHaveBeenCalledTimes(2);
 });

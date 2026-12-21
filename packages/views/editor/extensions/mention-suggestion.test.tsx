@@ -58,6 +58,7 @@ vi.mock("@multica/core/platform", () => ({
 // Mock the API so we control search responses + observe calls.
 const searchIssuesMock = vi.fn();
 const searchProjectsMock = vi.fn();
+let listKnowledgeDocumentsMock: ReturnType<typeof vi.fn> | undefined;
 vi.mock("@multica/core/api", () => ({
   api: {
     get searchIssues() {
@@ -65,6 +66,9 @@ vi.mock("@multica/core/api", () => ({
     },
     get searchProjects() {
       return searchProjectsMock;
+    },
+    get listKnowledgeDocuments() {
+      return listKnowledgeDocumentsMock;
     },
   },
 }));
@@ -85,6 +89,7 @@ vi.mock("../../common/actor-avatar", () => ({
 import {
   createMentionSuggestion,
   MentionList,
+  selectDisplayMentionItems,
   type MentionListRef,
   type MentionItem,
 } from "./mention-suggestion";
@@ -171,6 +176,7 @@ describe("createMentionSuggestion", () => {
   beforeEach(() => {
     searchIssuesMock.mockReset();
     searchProjectsMock.mockReset();
+    listKnowledgeDocumentsMock = undefined;
     Element.prototype.scrollIntoView = vi.fn();
   });
 
@@ -933,6 +939,7 @@ describe("MentionList cancelled demotion", () => {
   beforeEach(() => {
     searchIssuesMock.mockReset();
     searchProjectsMock.mockReset();
+    listKnowledgeDocumentsMock = undefined;
     searchIssuesMock.mockResolvedValue({ issues: [], total: 0 });
     searchProjectsMock.mockResolvedValue({ projects: [], total: 0 });
   });
@@ -1296,5 +1303,165 @@ describe("MentionList cancelled demotion", () => {
       expect(rowLabels()).toEqual(["MUL-92", "MUL-91"]);
       expect(headings()).toContain("Cancelled");
     });
+  });
+});
+
+describe("selectDisplayMentionItems", () => {
+  it("preserves existing max-item truncation and cancelled demotion when no knowledge items exist", () => {
+    const items: MentionItem[] = [
+      { id: "i-c", label: "MUL-1", type: "issue", status: "cancelled", statusCategory: "cancelled" },
+      ...Array.from({ length: 20 }, (_, n) => ({
+        id: `i-${n}`,
+        label: `MUL-${10 + n}`,
+        type: "issue" as const,
+        status: "todo" as const,
+      })),
+    ];
+
+    const selected = selectDisplayMentionItems(items, "");
+    expect(selected).toHaveLength(20);
+    expect(selected.some((item) => item.id === "i-c")).toBe(false);
+  });
+
+  it("reserves slots for personal knowledge when workspace candidates overflow the window", () => {
+    const otherItems: MentionItem[] = Array.from({ length: 25 }, (_, n) => ({
+      id: `m-${n}`,
+      label: `Member ${n}`,
+      type: "member",
+    }));
+    const knowledgeItems: MentionItem[] = Array.from({ length: 6 }, (_, n) => ({
+      id: `k-${n}`,
+      label: `Note ${n}`,
+      type: "knowledge",
+    }));
+
+    const selected = selectDisplayMentionItems([...otherItems, ...knowledgeItems], "");
+    expect(selected).toHaveLength(20);
+    expect(selected.filter((item) => item.type === "member")).toHaveLength(15);
+    expect(selected.filter((item) => item.type === "knowledge")).toHaveLength(5);
+  });
+
+  it("lets knowledge items fill spare slots when fewer workspace candidates exist", () => {
+    const otherItems: MentionItem[] = [
+      { id: "m-1", label: "Alice", type: "member" },
+      { id: "m-2", label: "Bob", type: "member" },
+    ];
+    const knowledgeItems: MentionItem[] = Array.from({ length: 8 }, (_, n) => ({
+      id: `k-${n}`,
+      label: `Note ${n}`,
+      type: "knowledge",
+    }));
+
+    const selected = selectDisplayMentionItems([...otherItems, ...knowledgeItems], "");
+    expect(selected).toHaveLength(10);
+    expect(selected.filter((item) => item.type === "knowledge")).toHaveLength(8);
+  });
+});
+
+describe("MentionList personal knowledge", () => {
+  beforeEach(() => {
+    searchIssuesMock.mockReset();
+    searchProjectsMock.mockReset();
+    listKnowledgeDocumentsMock = vi.fn().mockResolvedValue([]);
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  it("loads recent active knowledge notes on an empty query without searching issues or projects", async () => {
+    listKnowledgeDocumentsMock!.mockResolvedValue([
+      {
+        id: "k-1",
+        title: "Release Runbook",
+        summary: "Production rollout steps",
+        tags: ["ops"],
+        status: "active",
+      },
+    ]);
+    const command = vi.fn();
+
+    render(
+      <I18nWrapper>
+        <MentionList items={[]} query="" command={command} />
+      </I18nWrapper>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Release Runbook")).toBeInTheDocument();
+    });
+    expect(screen.getByText("Knowledge Base")).toBeInTheDocument();
+    expect(
+      screen.getByText("Only you and agents you trigger can read the note body"),
+    ).toBeInTheDocument();
+    expect(listKnowledgeDocumentsMock).toHaveBeenCalledWith(
+      { status: "active", limit: 6 },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(searchIssuesMock).not.toHaveBeenCalled();
+    expect(searchProjectsMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText("Release Runbook"));
+    expect(command).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "k-1", type: "knowledge", label: "Release Runbook" }),
+    );
+  });
+
+  it("keeps personal knowledge visible even when more than 20 workspace items are passed", async () => {
+    listKnowledgeDocumentsMock!.mockResolvedValue(
+      Array.from({ length: 6 }, (_, n) => ({
+        id: `k-${n}`,
+        title: `Knowledge Note ${n}`,
+        summary: "",
+        tags: [],
+        status: "active",
+      })),
+    );
+    const manyIssues: MentionItem[] = Array.from({ length: 24 }, (_, n) => ({
+      id: `i-${n}`,
+      label: `MUL-${n + 1}`,
+      type: "issue",
+      status: "todo",
+    }));
+
+    render(
+      <I18nWrapper>
+        <MentionList items={manyIssues} query="" command={vi.fn()} />
+      </I18nWrapper>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Knowledge Note 0")).toBeInTheDocument();
+    });
+    expect(screen.getByText("Knowledge Note 4")).toBeInTheDocument();
+    expect(screen.queryByText("Knowledge Note 5")).not.toBeInTheDocument();
+  });
+
+  it("omits the privacy hint when no knowledge items are shown and localizes it in Chinese", () => {
+    listKnowledgeDocumentsMock = undefined;
+    const { rerender } = render(
+      <I18nWrapper>
+        <MentionList
+          items={[{ id: "i-1", label: "MUL-1", type: "issue", status: "todo" }]}
+          query=""
+          command={vi.fn()}
+        />
+      </I18nWrapper>,
+    );
+
+    expect(
+      screen.queryByText("Only you and agents you trigger can read the note body"),
+    ).not.toBeInTheDocument();
+
+    rerender(
+      <ZhI18nWrapper>
+        <MentionList
+          items={[{ id: "k-1", label: "发布手册", type: "knowledge" }]}
+          query=""
+          command={vi.fn()}
+        />
+      </ZhI18nWrapper>,
+    );
+
+    expect(
+      screen.getByText("个人知识正文仅自己与自己触发的智能体可读"),
+    ).toBeInTheDocument();
   });
 });

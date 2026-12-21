@@ -404,7 +404,7 @@ vi.mock("../editor", async () => {
   const composer = await vi.importActual<typeof import("../editor/use-composer-submit")>(
     "../editor/use-composer-submit",
   );
-  const ContentEditor = forwardRef(({ defaultValue, onUpdate, onSubmit, onUploadFile, onUploadingChange, placeholder, debounceMs, flushPendingOnUnmount }: any, ref: any) => {
+  const ContentEditor = forwardRef(({ defaultValue, onUpdate, onSubmit, onUploadFile, onUploadingChange, placeholder, debounceMs, flushPendingOnUnmount, mentionPicker }: any, ref: any) => {
     const valueRef = useRef(defaultValue || "");
     const [value, setValue] = useState(defaultValue || "");
     const lifecycle = useRef(mockDraftLifecycle.enabled).current;
@@ -498,6 +498,7 @@ vi.mock("../editor", async () => {
           aria-label="Issue prompt"
           value={value}
           placeholder={placeholder}
+          data-mention-picker={mentionPicker ?? "default"}
           onChange={(e) => {
             change(e.target.value);
           }}
@@ -2256,6 +2257,11 @@ describe("AgentCreatePanel", () => {
       // no ⌘ key and the least room in the footer row.
       expect(keycaps).not.toBeNull();
       expect(keycaps?.className).toContain("max-sm:hidden");
+    });
+
+    it("enables the categorized mention picker on the agent prompt editor", () => {
+      const prompt = screen.getByRole("textbox", { name: "Issue prompt" });
+      expect(prompt).toHaveAttribute("data-mention-picker", "categorized");
     });
   });
 });

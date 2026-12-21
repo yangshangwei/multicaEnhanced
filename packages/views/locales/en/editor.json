@@ -77,6 +77,7 @@
     "agent_badge": "Agent",
     "squad_badge": "Squad",
     "knowledge_badge": "Knowledge",
+    "knowledge_privacy_hint": "Only you and agents you trigger can read the note body",
     "searching": "Searching...",
     "no_results": "No results",
     "group_current": "Current page",

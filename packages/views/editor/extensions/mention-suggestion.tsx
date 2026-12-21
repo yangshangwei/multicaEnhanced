@@ -28,7 +28,7 @@ import type {
   Agent,
   Squad,
 } from "@multica/core/types";
-import { BookOpen, ListTodo } from "lucide-react";
+import { BookOpen, ListTodo, Lock } from "lucide-react";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { StatusIcon } from "../../issues/components/status-icon";
 import { ProjectIcon } from "../../projects/components/project-icon";
@@ -156,8 +156,10 @@ function groupItems(items: MentionItem[], query: string): MentionGroup[] {
 // ---------------------------------------------------------------------------
 
 const MAX_ITEMS = 20;
+const KNOWLEDGE_RESERVE_SLOTS = 5;
 const SERVER_ISSUE_SEARCH_LIMIT = 20;
 const SERVER_CONTEXT_SEARCH_LIMIT = 8;
+const SERVER_KNOWLEDGE_EMPTY_LIMIT = 6;
 const SERVER_SEARCH_DEBOUNCE_MS = 150;
 
 function mentionItemKey(item: MentionItem): string {
@@ -178,6 +180,39 @@ function mergeMentionItems(
   }
 
   return merged;
+}
+
+/**
+ * Truncate merged mention candidates to `maxItems` while reserving a minimum
+ * slice for personal knowledge items so workspace members/issues cannot crowd
+ * knowledge out of the popup window. When no knowledge items are present, the
+ * result is identical to plain cancelled-demoted truncation.
+ */
+export function selectDisplayMentionItems(
+  items: MentionItem[],
+  query: string,
+  maxItems = MAX_ITEMS,
+  knowledgeReserve = KNOWLEDGE_RESERVE_SLOTS,
+): MentionItem[] {
+  const nonKnowledge: MentionItem[] = [];
+  const knowledge: MentionItem[] = [];
+  for (const item of items) {
+    if (item.type === "knowledge") knowledge.push(item);
+    else nonKnowledge.push(item);
+  }
+  if (knowledge.length === 0) {
+    return demoteCancelledItems(nonKnowledge, query).slice(0, maxItems);
+  }
+  const reservedKnowledge = Math.min(knowledge.length, knowledgeReserve);
+  const pickedOther = demoteCancelledItems(nonKnowledge, query).slice(
+    0,
+    Math.max(0, maxItems - reservedKnowledge),
+  );
+  const pickedKnowledge = knowledge.slice(
+    0,
+    Math.max(0, maxItems - pickedOther.length),
+  );
+  return [...pickedOther, ...pickedKnowledge];
 }
 
 /**
@@ -216,10 +251,43 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
     // → the first rendered row is highlighted by default.
     const [selectedKey, setSelectedKey] = useState<string | null>(null);
     const [serverItems, setServerItems] = useState<MentionItem[]>([]);
+    const [emptyKnowledgeItems, setEmptyKnowledgeItems] = useState<MentionItem[]>([]);
     const [isSearching, setIsSearching] = useState(false);
     const [searchedQuery, setSearchedQuery] = useState("");
     const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
     const normalizedQuery = query.trim();
+
+    // Load recent active personal knowledge notes on an empty `@` trigger so
+    // users do not have to visit the knowledge base page first to warm cache.
+    useEffect(() => {
+      if (normalizedQuery !== "") return;
+      if (typeof api.listKnowledgeDocuments !== "function") {
+        setEmptyKnowledgeItems([]);
+        return;
+      }
+
+      let cancelled = false;
+      const controller = new AbortController();
+
+      void api
+        .listKnowledgeDocuments(
+          { status: "active", limit: SERVER_KNOWLEDGE_EMPTY_LIMIT },
+          { signal: controller.signal },
+        )
+        .then((docs) => {
+          if (!cancelled && !controller.signal.aborted) {
+            setEmptyKnowledgeItems(docs.map(knowledgeToMention));
+          }
+        })
+        .catch(() => {
+          // Aborted or network error: keep synchronous cache results.
+        });
+
+      return () => {
+        cancelled = true;
+        controller.abort();
+      };
+    }, [normalizedQuery]);
 
     useEffect(() => {
       const q = normalizedQuery;
@@ -323,12 +391,17 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
     }, [includeProjectSearch, normalizedQuery, workspaceId]);
 
     const displayItems = useMemo(() => {
-      const currentServerItems = searchedQuery === normalizedQuery ? serverItems : [];
-      return demoteCancelledItems(
+      const currentServerItems =
+        normalizedQuery === ""
+          ? emptyKnowledgeItems
+          : searchedQuery === normalizedQuery
+            ? serverItems
+            : [];
+      return selectDisplayMentionItems(
         mergeMentionItems(items, currentServerItems),
         normalizedQuery,
-      ).slice(0, MAX_ITEMS);
-    }, [items, normalizedQuery, searchedQuery, serverItems]);
+      );
+    }, [emptyKnowledgeItems, items, normalizedQuery, searchedQuery, serverItems]);
 
     // The single index space for selection. groupItems() re-buckets displayItems
     // (current → recent → search → users → issues); orderedItems is exactly what
@@ -449,6 +522,8 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
         );
       });
 
+    const hasKnowledgeItems = orderedItems.some((item) => item.type === "knowledge");
+
     // One scroll container for every group. Previously the context layout made
     // only the "Recent" group scrollable while the rest were `shrink-0`, so a
     // query that mixed context items with search results squeezed Recent toward
@@ -459,7 +534,7 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
     return (
       <div
         className={cn(
-          "flex flex-col overflow-y-auto overscroll-contain border bg-popover py-1",
+          "flex flex-col overflow-hidden border bg-popover",
           // Height budget: clamp to whichever is smaller — the design max or the
           // viewport-aware `--suggestion-available-height` published by the
           // floating-ui `size` middleware (suggestion-popup.tsx). The var falls
@@ -471,14 +546,22 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
             : "max-h-[min(300px,var(--suggestion-available-height,300px))] w-72 rounded-md shadow-md",
         )}
       >
-        {groups.map((group) => (
-          <div key={group.label}>
-            <div className="px-3 py-2 text-micro font-semibold uppercase tracking-wide text-muted-foreground">
-              {groupLabel(group.label)}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1">
+          {groups.map((group) => (
+            <div key={group.label}>
+              <div className="px-3 py-2 text-micro font-semibold uppercase tracking-wide text-muted-foreground">
+                {groupLabel(group.label)}
+              </div>
+              {renderRows(group)}
             </div>
-            {renderRows(group)}
+          ))}
+        </div>
+        {hasKnowledgeItems && (
+          <div className="flex shrink-0 items-center gap-1.5 border-t bg-muted/40 px-3 py-1.5 text-micro text-muted-foreground">
+            <Lock className="size-3 shrink-0" aria-hidden="true" />
+            <span>{t(($) => $.mention.knowledge_privacy_hint)}</span>
           </div>
-        ))}
+        )}
       </div>
     );
   },

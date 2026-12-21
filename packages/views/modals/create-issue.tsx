@@ -1030,6 +1030,7 @@ export function ManualCreatePanel({
               <div ref={descriptionContentRef} className="flex min-h-24 flex-auto shrink-0 flex-col [&>div]:min-h-0">
                 <ContentEditor
                   ref={descEditorRef}
+                  mentionPicker="categorized"
                   aria-labelledby={descriptionLabelId}
                   defaultValue={draft.manual.description}
                   placeholder={t(($) => $.create_issue.description_placeholder)}

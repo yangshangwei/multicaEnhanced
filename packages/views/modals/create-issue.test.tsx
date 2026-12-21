@@ -378,7 +378,7 @@ vi.mock("../editor", async () => {
   const composer = await vi.importActual<typeof import("../editor/use-composer-submit")>(
     "../editor/use-composer-submit",
   );
-  const ContentEditor = forwardRef(({ defaultValue, onUpdate, onSubmit, onUploadFile, onUploadingChange, placeholder, attachments, "aria-labelledby": ariaLabelledBy }: any, ref: any) => {
+  const ContentEditor = forwardRef(({ defaultValue, onUpdate, onSubmit, onUploadFile, onUploadingChange, placeholder, attachments, mentionPicker, "aria-labelledby": ariaLabelledBy }: any, ref: any) => {
     const valueRef = useRef(defaultValue || "");
     const [value, setValue] = useState(defaultValue || "");
     // Mirrors the real editor's `uploading` node attrs: the placeholder is in
@@ -420,6 +420,7 @@ vi.mock("../editor", async () => {
           value={value}
           placeholder={placeholder}
           data-attachments-count={attachments?.length ?? 0}
+          data-mention-picker={mentionPicker ?? "default"}
           aria-labelledby={ariaLabelledBy}
           onChange={(e) => {
             valueRef.current = e.target.value;
@@ -2246,5 +2247,18 @@ describe("CreateIssueModal", () => {
       expect(create.parentElement?.className).toContain("flex-wrap");
       expect(create.className).toContain("justify-self-end");
     });
+  });
+
+  it("enables the categorized mention picker on the description editor", () => {
+    renderModal(
+      <ManualCreatePanel
+        onClose={vi.fn()}
+        onSwitchMode={vi.fn()}
+        isExpanded={false}
+        setIsExpanded={vi.fn()}
+      />,
+    );
+    const description = screen.getByRole("textbox", { name: "Description (optional)" });
+    expect(description).toHaveAttribute("data-mention-picker", "categorized");
   });
 });

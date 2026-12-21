@@ -993,6 +993,7 @@ export function AgentCreatePanel({
               {/* Source-context teardown restores the ordinary draft before editor cleanup. */}
               <ContentEditor
                 ref={editorRef}
+                mentionPicker="categorized"
                 aria-labelledby={promptLabelId}
                 aria-required
                 defaultValue={initialPrompt}

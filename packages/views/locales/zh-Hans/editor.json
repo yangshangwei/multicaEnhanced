@@ -77,6 +77,7 @@
     "agent_badge": "智能体",
     "squad_badge": "AI小队",
     "knowledge_badge": "知识",
+    "knowledge_privacy_hint": "个人知识正文仅自己与自己触发的智能体可读",
     "searching": "搜索中...",
     "no_results": "无结果",
     "group_current": "当前页面",
