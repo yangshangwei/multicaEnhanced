@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -410,4 +412,169 @@ func TestTaskCodeReviewPR_GitLabMRAndDaemonPushRoundtrip(t *testing.T) {
 	_ = uuid.NewString()
 	// Since repo_url is ignored when not in allowlist, it still targets the bound GitLab URL (not 169.254.169.254).
 	testutil.Call(t, testHandler.CreateOrUpdateTaskCodeReviewPR, ssrfReq).Want(http.StatusOK)
+}
+
+func TestDispatchAndAwaitDaemonGitPush_CancelMarksPendingCancelled(t *testing.T) {
+	f := newTaskCodeReviewFixture(t)
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(context.Background(), `DELETE FROM daemon_git_push_request WHERE task_id = $1`, f.taskID)
+	})
+
+	wsUUID := mustTestUUID(t, testWorkspaceID)
+	userUUID := mustTestUUID(t, testUserID)
+	task := db.AgentTaskQueue{
+		ID:        mustTestUUID(t, f.taskID),
+		RuntimeID: mustTestUUID(t, f.runtimeID),
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	type result struct {
+		headSHA string
+		errCode string
+		errMsg  string
+	}
+	resCh := make(chan result, 1)
+	go func() {
+		sha, code, msg := testHandler.dispatchAndAwaitDaemonGitPush(
+			ctx, wsUUID, task, userUUID, f.daemonID, "/tmp/cancel-repo", "", "feat/cancel-me",
+		)
+		resCh <- result{headSHA: sha, errCode: code, errMsg: msg}
+	}()
+
+	// Wait until the pending push request row is persisted, then cancel the caller context.
+	var reqID pgtype.UUID
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		err := testPool.QueryRow(context.Background(),
+			`SELECT id FROM daemon_git_push_request WHERE task_id = $1 AND branch_name = 'feat/cancel-me'`,
+			f.taskID,
+		).Scan(&reqID)
+		if err == nil && reqID.Valid {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !reqID.Valid {
+		t.Fatalf("timed out waiting for pending daemon_git_push_request row")
+	}
+
+	cancel()
+	res := <-resCh
+	if res.errCode != "cancelled" {
+		t.Fatalf("expected cancelled error code, got %+v", res)
+	}
+
+	row, err := testHandler.Queries.GetDaemonGitPushRequestByID(context.Background(), reqID)
+	if err != nil {
+		t.Fatalf("GetDaemonGitPushRequestByID: %v", err)
+	}
+	if row.Status != "failed" || row.ErrorCode != "cancelled" {
+		t.Fatalf("expected pending push row to be marked failed/cancelled, got status=%q error_code=%q", row.Status, row.ErrorCode)
+	}
+
+	// Ensure daemon claiming pending pushes will never pick up the cancelled ghost request.
+	claimed, err := testHandler.Queries.ClaimPendingDaemonGitPushRequests(context.Background(), db.ClaimPendingDaemonGitPushRequestsParams{
+		RuntimeID: task.RuntimeID,
+		Limit:     10,
+	})
+	if err != nil {
+		t.Fatalf("ClaimPendingDaemonGitPushRequests: %v", err)
+	}
+	if len(claimed) != 0 {
+		t.Fatalf("expected 0 claimed requests after cancellation, got %d", len(claimed))
+	}
+}
+
+func TestDispatchAndAwaitDaemonGitPush_ReusesActiveInFlightRequest(t *testing.T) {
+	f := newTaskCodeReviewFixture(t)
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(context.Background(), `DELETE FROM daemon_git_push_request WHERE task_id = $1`, f.taskID)
+	})
+
+	wsUUID := mustTestUUID(t, testWorkspaceID)
+	userUUID := mustTestUUID(t, testUserID)
+	task := db.AgentTaskQueue{
+		ID:        mustTestUUID(t, f.taskID),
+		RuntimeID: mustTestUUID(t, f.runtimeID),
+	}
+
+	existingID := pgtype.UUID{Bytes: uuid.New(), Valid: true}
+	_, err := testHandler.Queries.CreateDaemonGitPushRequest(context.Background(), db.CreateDaemonGitPushRequestParams{
+		ID:          existingID,
+		WorkspaceID: wsUUID,
+		DaemonID:    f.daemonID,
+		RuntimeID:   task.RuntimeID,
+		TaskID:      task.ID,
+		LocalPath:   "/tmp/dedup-repo",
+		RepoPath:    "svc",
+		BranchName:  "feat/dedup",
+		RemoteName:  "origin",
+		RequestedBy: userUUID,
+	})
+	if err != nil {
+		t.Fatalf("CreateDaemonGitPushRequest: %v", err)
+	}
+
+	// A reusing caller cancelling mid-wait must NOT cancel the original pending request.
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	reusedCancelCode := make(chan string, 1)
+	go func() {
+		_, code, _ := testHandler.dispatchAndAwaitDaemonGitPush(
+			cancelCtx, wsUUID, task, userUUID, f.daemonID, "/tmp/dedup-repo", "svc", "feat/dedup",
+		)
+		reusedCancelCode <- code
+	}()
+	time.Sleep(80 * time.Millisecond)
+	cancel()
+	if cancelCode := <-reusedCancelCode; cancelCode != "cancelled" {
+		t.Fatalf("expected cancelled when reused caller cancels, got %q", cancelCode)
+	}
+	stillPending, err := testHandler.Queries.GetDaemonGitPushRequestByID(context.Background(), existingID)
+	if err != nil {
+		t.Fatalf("GetDaemonGitPushRequestByID: %v", err)
+	}
+	if stillPending.Status != "pending" {
+		t.Fatalf("expected reused caller cancel to leave original request pending, got %q", stillPending.Status)
+	}
+
+	// Another caller waiting on the same branch reuses existingID and receives its completion.
+	go func() {
+		time.Sleep(80 * time.Millisecond)
+		_, _ = testHandler.Queries.CompleteDaemonGitPushRequest(context.Background(), db.CompleteDaemonGitPushRequestParams{
+			ID:        existingID,
+			RuntimeID: task.RuntimeID,
+			Status:    "completed",
+			HeadSha:   "cafebabe1234",
+			RemoteUrl: "https://github.com/acme/svc.git",
+		})
+	}()
+
+	headSHA, errCode, errMsg := testHandler.dispatchAndAwaitDaemonGitPush(
+		context.Background(), wsUUID, task, userUUID, f.daemonID, "/tmp/dedup-repo", "svc", "feat/dedup",
+	)
+	if errCode != "" || headSHA != "cafebabe1234" {
+		t.Fatalf("expected reused request completion with cafebabe1234, got sha=%q code=%q msg=%q", headSHA, errCode, errMsg)
+	}
+
+	var count int
+	if err := testPool.QueryRow(context.Background(),
+		`SELECT count(*) FROM daemon_git_push_request WHERE task_id = $1 AND branch_name = 'feat/dedup'`,
+		f.taskID,
+	).Scan(&count); err != nil {
+		t.Fatalf("count daemon_git_push_request: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("expected exactly 1 deduplicated push request row, got %d", count)
+	}
+}
+
+func mustTestUUID(t *testing.T, s string) pgtype.UUID {
+	t.Helper()
+	parsed, err := uuid.Parse(s)
+	if err != nil {
+		t.Fatalf("parse uuid %q: %v", s, err)
+	}
+	return pgtype.UUID{Bytes: parsed, Valid: true}
 }

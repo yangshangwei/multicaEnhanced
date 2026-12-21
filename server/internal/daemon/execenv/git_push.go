@@ -7,11 +7,23 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
-const daemonGitPushTimeout = 60 * time.Second
+const (
+	daemonGitPushTimeout = 40 * time.Second
+	gitPushErrorMaxRunes = 240
+)
+
+var (
+	gitURLUserInfoRe = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^\s/@]+)@`)
+	gitSCPUserPassRe = regexp.MustCompile(`\b([A-Za-z0-9._-]+):([^\s/@:]+)@([A-Za-z0-9.-]+:)`)
+)
 
 // GitPushResult captures the outcome of a controlled local_directory branch push.
 type GitPushResult struct {
@@ -81,6 +93,17 @@ func PushLocalBranch(
 			ErrorMessage: "target directory is not a Git repository",
 		}
 	}
+	realGitRoot, evalErr := filepath.EvalSymlinks(gitRoot)
+	if evalErr != nil {
+		realGitRoot = filepath.Clean(gitRoot)
+	}
+	if rel, relErr := filepath.Rel(realLocal, realGitRoot); relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return GitPushResult{
+			ErrorCode:    "invalid_path",
+			ErrorMessage: "resolved git repository root escapes local_path",
+		}
+	}
+	gitRoot = realGitRoot
 
 	branch := strings.TrimSpace(branchName)
 	if !isSafePushBranchName(branch) {
@@ -101,9 +124,9 @@ func PushLocalBranch(
 		}
 	}
 
-	// Refuse pushing common default branches or the remote's own default branch.
+	// Refuse pushing common default branches or the target remote's own default branch.
 	lowerBranch := strings.ToLower(branch)
-	defaultBranch := readOriginDefaultBranch(gitRoot)
+	defaultBranch := readRemoteDefaultBranch(gitRoot, remote)
 	if lowerBranch == "main" || lowerBranch == "master" ||
 		(defaultBranch != "" && strings.EqualFold(branch, defaultBranch)) {
 		return GitPushResult{
@@ -121,6 +144,18 @@ func PushLocalBranch(
 	}
 	sanitizedRemote := SanitizeGitRemoteURL(remoteURLRaw)
 
+	// Serialize git operations on this repository root so concurrent tasks or
+	// pushes cannot race on refs or index/pack locks.
+	unlock, lockErr := lockGitRoot(gitRoot, nil)
+	if lockErr != nil {
+		return GitPushResult{
+			RemoteURL:    sanitizedRemote,
+			ErrorCode:    "repo_busy",
+			ErrorMessage: "repository is busy with another git operation; please retry",
+		}
+	}
+	defer unlock()
+
 	// Confirm the local branch ref exists and capture its head commit SHA.
 	fullRef := "refs/heads/" + branch
 	headSHA, err := runGitTrimmedTimeout(gitRoot, nil, "rev-parse", "--verify", fullRef+"^{commit}")
@@ -136,7 +171,7 @@ func PushLocalBranch(
 	defer cancel()
 	refspec := fullRef + ":" + fullRef
 	cmd := exec.CommandContext(pushCtx, "git", "-C", gitRoot, "push", "--set-upstream", remote, refspec)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never")
+	cmd.Env = nonInteractiveGitEnv(os.Environ())
 	out, pushErr := cmd.CombinedOutput()
 	if pushErr != nil {
 		if errors.Is(pushCtx.Err(), context.DeadlineExceeded) {
@@ -160,6 +195,57 @@ func PushLocalBranch(
 		HeadSHA:   headSHA,
 		RemoteURL: sanitizedRemote,
 	}
+}
+
+func readRemoteDefaultBranch(gitRoot, remote string) string {
+	if sym, err := runGitTrimmedTimeout(gitRoot, nil, "symbolic-ref", "--short", "refs/remotes/"+remote+"/HEAD"); err == nil && sym != "" {
+		if stripped := strings.TrimPrefix(sym, remote+"/"); stripped != "" && stripped != sym {
+			return stripped
+		}
+	}
+	for _, candidate := range []string{"main", "master"} {
+		if _, err := runGitTrimmedTimeout(gitRoot, nil, "rev-parse", "--verify", "refs/remotes/"+remote+"/"+candidate); err == nil {
+			return candidate
+		}
+	}
+	return ""
+}
+
+func nonInteractiveGitEnv(base []string) []string {
+	out := make([]string, 0, len(base)+4)
+	existingSSH := ""
+	for _, entry := range base {
+		key, val, ok := strings.Cut(entry, "=")
+		if !ok {
+			out = append(out, entry)
+			continue
+		}
+		switch key {
+		case "GIT_TERMINAL_PROMPT", "GCM_INTERACTIVE", "SSH_ASKPASS_REQUIRE":
+			continue
+		case "GIT_SSH_COMMAND":
+			existingSSH = strings.TrimSpace(val)
+			continue
+		default:
+			out = append(out, entry)
+		}
+	}
+
+	sshCmd := "ssh -o BatchMode=yes"
+	if existingSSH != "" {
+		if strings.Contains(strings.ToLower(existingSSH), "batchmode=") {
+			sshCmd = existingSSH
+		} else {
+			sshCmd = existingSSH + " -o BatchMode=yes"
+		}
+	}
+
+	return append(out,
+		"GIT_TERMINAL_PROMPT=0",
+		"GCM_INTERACTIVE=never",
+		"SSH_ASKPASS_REQUIRE=never",
+		"GIT_SSH_COMMAND="+sshCmd,
+	)
 }
 
 func isSafePushBranchName(branch string) bool {
@@ -201,12 +287,27 @@ func classifyGitPushError(output string) (string, string) {
 		return "remote_unreachable", "could not reach git remote from daemon"
 	default:
 		msg := strings.TrimSpace(output)
-		if len(msg) > 240 {
-			msg = msg[:240]
-		}
+		msg = gitURLUserInfoRe.ReplaceAllString(msg, "${1}***@")
+		msg = gitSCPUserPassRe.ReplaceAllString(msg, "${1}:***@${3}")
+		msg = redact.Text(msg)
+		msg = truncateUTF8Runes(msg, gitPushErrorMaxRunes)
 		if msg == "" {
 			msg = "git push failed on daemon"
 		}
 		return "push_failed", msg
 	}
+}
+
+func truncateUTF8Runes(s string, maxRunes int) string {
+	if maxRunes <= 0 || utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	count := 0
+	for i := range s {
+		if count == maxRunes {
+			return s[:i]
+		}
+		count++
+	}
+	return s
 }

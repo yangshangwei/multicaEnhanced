@@ -11,6 +11,27 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const cancelPendingDaemonGitPushRequest = `-- name: CancelPendingDaemonGitPushRequest :exec
+UPDATE daemon_git_push_request
+SET status = 'failed',
+    error_code = 'cancelled',
+    error_message = $2,
+    completed_at = now(),
+    updated_at = now()
+WHERE id = $1
+  AND status = 'pending'
+`
+
+type CancelPendingDaemonGitPushRequestParams struct {
+	ID           pgtype.UUID `json:"id"`
+	ErrorMessage string      `json:"error_message"`
+}
+
+func (q *Queries) CancelPendingDaemonGitPushRequest(ctx context.Context, arg CancelPendingDaemonGitPushRequestParams) error {
+	_, err := q.db.Exec(ctx, cancelPendingDaemonGitPushRequest, arg.ID, arg.ErrorMessage)
+	return err
+}
+
 const claimPendingDaemonGitPushRequests = `-- name: ClaimPendingDaemonGitPushRequests :many
 WITH claimed AS (
     SELECT r.id
@@ -232,6 +253,62 @@ type FailTimedOutDaemonGitPushRequestParams struct {
 func (q *Queries) FailTimedOutDaemonGitPushRequest(ctx context.Context, arg FailTimedOutDaemonGitPushRequestParams) error {
 	_, err := q.db.Exec(ctx, failTimedOutDaemonGitPushRequest, arg.ID, arg.ErrorMessage)
 	return err
+}
+
+const getActiveDaemonGitPushRequest = `-- name: GetActiveDaemonGitPushRequest :one
+SELECT id, workspace_id, daemon_id, runtime_id, task_id, local_path, repo_path, branch_name, remote_name, status, head_sha, remote_url, error_code, error_message, requested_by, created_at, updated_at, completed_at FROM daemon_git_push_request
+WHERE workspace_id = $1
+  AND runtime_id = $2
+  AND local_path = $3
+  AND repo_path = $4
+  AND branch_name = $5
+  AND remote_name = $6
+  AND status IN ('pending', 'running')
+  AND created_at > now() - interval '2 minutes'
+ORDER BY created_at DESC
+LIMIT 1
+`
+
+type GetActiveDaemonGitPushRequestParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	RuntimeID   pgtype.UUID `json:"runtime_id"`
+	LocalPath   string      `json:"local_path"`
+	RepoPath    string      `json:"repo_path"`
+	BranchName  string      `json:"branch_name"`
+	RemoteName  string      `json:"remote_name"`
+}
+
+func (q *Queries) GetActiveDaemonGitPushRequest(ctx context.Context, arg GetActiveDaemonGitPushRequestParams) (DaemonGitPushRequest, error) {
+	row := q.db.QueryRow(ctx, getActiveDaemonGitPushRequest,
+		arg.WorkspaceID,
+		arg.RuntimeID,
+		arg.LocalPath,
+		arg.RepoPath,
+		arg.BranchName,
+		arg.RemoteName,
+	)
+	var i DaemonGitPushRequest
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.DaemonID,
+		&i.RuntimeID,
+		&i.TaskID,
+		&i.LocalPath,
+		&i.RepoPath,
+		&i.BranchName,
+		&i.RemoteName,
+		&i.Status,
+		&i.HeadSha,
+		&i.RemoteUrl,
+		&i.ErrorCode,
+		&i.ErrorMessage,
+		&i.RequestedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CompletedAt,
+	)
+	return i, err
 }
 
 const getDaemonGitPushRequestByID = `-- name: GetDaemonGitPushRequestByID :one

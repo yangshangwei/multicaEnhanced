@@ -25,7 +25,7 @@ import (
 
 const (
 	daemonGitPushPollInterval = 250 * time.Millisecond
-	daemonGitPushWaitTimeout  = 45 * time.Second
+	daemonGitPushWaitTimeout  = 50 * time.Second
 )
 
 // CompleteDaemonGitPush receives the outcome of a controlled git push executed
@@ -613,24 +613,49 @@ func (h *Handler) dispatchAndAwaitDaemonGitPush(
 	repoPath string,
 	branchName string,
 ) (headSHA, errCode, errMsg string) {
-	reqUUID := pgtype.UUID{Bytes: uuid.New(), Valid: true}
-	_, err := h.Queries.CreateDaemonGitPushRequest(ctx, db.CreateDaemonGitPushRequestParams{
-		ID:          reqUUID,
+	const remoteName = "origin"
+
+	var reqUUID pgtype.UUID
+	reused := false
+
+	existing, err := h.Queries.GetActiveDaemonGitPushRequest(ctx, db.GetActiveDaemonGitPushRequestParams{
 		WorkspaceID: wsUUID,
-		DaemonID:    daemonID,
 		RuntimeID:   task.RuntimeID,
-		TaskID:      task.ID,
 		LocalPath:   localPath,
 		RepoPath:    repoPath,
 		BranchName:  branchName,
-		RemoteName:  "origin",
-		RequestedBy: requestedBy,
+		RemoteName:  remoteName,
 	})
-	if err != nil {
-		return "", "push_enqueue_failed", "failed to enqueue git push request"
+	if err == nil {
+		reqUUID = existing.ID
+		reused = true
+		if existing.Status == "pending" {
+			h.requestDaemonPendingWork(uuidToString(task.RuntimeID), protocol.PendingWorkKindGitPush)
+		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		if ctx.Err() != nil {
+			return "", "cancelled", "request cancelled while waiting for daemon git push"
+		}
+		return "", "push_enqueue_failed", "failed to inspect active git push requests"
+	} else {
+		reqUUID = pgtype.UUID{Bytes: uuid.New(), Valid: true}
+		_, err = h.Queries.CreateDaemonGitPushRequest(ctx, db.CreateDaemonGitPushRequestParams{
+			ID:          reqUUID,
+			WorkspaceID: wsUUID,
+			DaemonID:    daemonID,
+			RuntimeID:   task.RuntimeID,
+			TaskID:      task.ID,
+			LocalPath:   localPath,
+			RepoPath:    repoPath,
+			BranchName:  branchName,
+			RemoteName:  remoteName,
+			RequestedBy: requestedBy,
+		})
+		if err != nil {
+			return "", "push_enqueue_failed", "failed to enqueue git push request"
+		}
+		h.requestDaemonPendingWork(uuidToString(task.RuntimeID), protocol.PendingWorkKindGitPush)
 	}
-
-	h.requestDaemonPendingWork(uuidToString(task.RuntimeID), protocol.PendingWorkKindGitPush)
 
 	deadline := time.NewTimer(daemonGitPushWaitTimeout)
 	defer deadline.Stop()
@@ -640,12 +665,22 @@ func (h *Handler) dispatchAndAwaitDaemonGitPush(
 	for {
 		select {
 		case <-ctx.Done():
+			if !reused {
+				cancelCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				_ = h.Queries.CancelPendingDaemonGitPushRequest(cancelCtx, db.CancelPendingDaemonGitPushRequestParams{
+					ID:           reqUUID,
+					ErrorMessage: "request cancelled while waiting for daemon git push",
+				})
+				cancel()
+			}
 			return "", "cancelled", "request cancelled while waiting for daemon git push"
 		case <-deadline.C:
-			_ = h.Queries.FailTimedOutDaemonGitPushRequest(context.Background(), db.FailTimedOutDaemonGitPushRequestParams{
+			timeoutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			_ = h.Queries.FailTimedOutDaemonGitPushRequest(timeoutCtx, db.FailTimedOutDaemonGitPushRequestParams{
 				ID:           reqUUID,
 				ErrorMessage: "timed out waiting for daemon to push branch",
 			})
+			cancel()
 			return "", "push_timeout", "timed out waiting for daemon to push branch"
 		case <-ticker.C:
 			row, err := h.Queries.GetDaemonGitPushRequestByID(ctx, reqUUID)

@@ -4042,7 +4042,11 @@ func (d *Daemon) handleHeartbeatActions(ctx context.Context, runtimeID string, r
 	}
 	if len(resp.PendingGitPushes) > 0 {
 		for _, pushReq := range resp.PendingGitPushes {
-			go d.handleGitPush(ctx, runtimeID, pushReq)
+			d.activeTasks.Add(1)
+			go func(req PendingGitPush) {
+				defer d.activeTasks.Add(-1)
+				d.handleGitPush(ctx, runtimeID, req)
+			}(pushReq)
 		}
 	}
 }
