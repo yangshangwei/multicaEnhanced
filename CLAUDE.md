@@ -178,7 +178,7 @@ More desktop constraints:
 - Account tabs, history, scroll and detail windows are scoped to the Server/viewer identity. Clear the workspace mirror before account children render and prevent outgoing workspace layouts from restoring it. Keep account route wiring in `platform/` and business content in shared views.
 - `setCurrentWorkspace(slug, uuid)` from `@multica/core/platform` mirrors the active route for headers, storage namespaces, and reconnects; workspace route layouts own setting it.
 - Code that leaves workspace context must call `setCurrentWorkspace(null, null)` explicitly.
-- Workspace delete must await the server before navigation/cleanup. Workspace leave currently clears/navigates before mutation only to avoid the `member:removed` realtime race; treat that as known debt, not a reusable pattern.
+- Workspace delete and leave must await the server before navigation and cleanup, using the self-initiated departure registry (`@multica/core/workspace/pending-delete`) so realtime `workspace:deleted` / `member:removed` echoes do not race navigation or let layouts write back the departing slug.
 - Cross-workspace navigation must go through the navigation adapter so it can call `switchWorkspace(slug, targetPath)`.
 - Full-window desktop views outside the dashboard shell must mount `<DragStrip />` from `@multica/views/platform` as the first flex child. Interactive controls in the top 48px need `WebkitAppRegion: "no-drag"`.
 

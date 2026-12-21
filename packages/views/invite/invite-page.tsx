@@ -8,6 +8,7 @@ import {
   workspaceKeys,
   workspaceListOptions,
 } from "@multica/core/workspace/queries";
+import { unmarkWorkspaceLeavePending } from "@multica/core/workspace/pending-delete";
 import {
   paths,
   resolvePostAuthDestination,
@@ -64,14 +65,19 @@ export function InvitePage({ invitationId, onBack }: InvitePageProps) {
     setAccepting(true);
     setError(null);
     try {
-      await api.acceptInvitation(invitationId);
+      const member = await api.acceptInvitation(invitationId);
+      const joinedWsId = member?.workspace_id || invitation?.workspace_id;
+      // Clear any post-leave grace mark immediately so WorkspaceRouteLayout /
+      // WorkspaceLayout adopts the rejoined workspace even if `member:added` WS
+      // has not arrived yet.
+      if (joinedWsId) unmarkWorkspaceLeavePending(joinedWsId);
       // Belt to the backend's braces: AcceptInvitation already sets
       // onboarded_at inside the same transaction, but explicitly calling
       // markOnboardingComplete + refreshMe here keeps local user state in
       // sync immediately so downstream guards don't see stale `null`.
       await api.markOnboardingComplete({
         completion_path: "invite_accept",
-        workspace_id: invitation?.workspace_id,
+        workspace_id: joinedWsId,
       });
       await useAuthStore.getState().refreshMe();
       setDone("accepted");
@@ -80,7 +86,7 @@ export function InvitePage({ invitationId, onBack }: InvitePageProps) {
         ...workspaceListOptions(),
         staleTime: 0,
       });
-      const joined = nextList.find((w) => w.id === invitation?.workspace_id);
+      const joined = nextList.find((w) => w.id === joinedWsId);
       qc.invalidateQueries({ queryKey: workspaceKeys.myInvitations() });
       // Navigate into the joined workspace. The [workspaceSlug]/layout will
       // sync api client, stores, and the last_workspace_slug cookie from the URL.

@@ -59,6 +59,11 @@ vi.mock("@multica/core/api", () => ({
 }));
 
 import { I18nProvider } from "@multica/core/i18n/react";
+import {
+  finishWorkspaceLeavePending,
+  isWorkspaceLeavePending,
+  unmarkWorkspaceLeavePending,
+} from "@multica/core/workspace/pending-delete";
 import enCommon from "../locales/en/common.json";
 import enInvite from "../locales/en/invite.json";
 import { InvitationsPage } from "./invitations-page";
@@ -141,29 +146,36 @@ describe("InvitationsPage", () => {
     expect(markOnboardingComplete).not.toHaveBeenCalled();
   });
 
-  it("accepts selected invitations, marks onboarded, navigates to first ws", async () => {
-    listMyInvitations.mockResolvedValue([
-      mkInvite("inv-1", "ws-1", "Acme"),
-      mkInvite("inv-2", "ws-2", "Beta"),
-    ]);
-    listWorkspaces.mockResolvedValue([mkWs("ws-1", "acme"), mkWs("ws-2", "beta")]);
-    renderWithClient();
+  it("accepts selected invitations, clears any pending-leave mark, marks onboarded, and navigates to first ws", async () => {
+    finishWorkspaceLeavePending("ws-1");
+    expect(isWorkspaceLeavePending("ws-1")).toBe(true);
+    try {
+      listMyInvitations.mockResolvedValue([
+        mkInvite("inv-1", "ws-1", "Acme"),
+        mkInvite("inv-2", "ws-2", "Beta"),
+      ]);
+      listWorkspaces.mockResolvedValue([mkWs("ws-1", "acme"), mkWs("ws-2", "beta")]);
+      renderWithClient();
 
-    await waitFor(() => screen.getByText("Acme"));
-    // Select Acme via its label/checkbox row.
-    fireEvent.click(screen.getByText("Acme"));
+      await waitFor(() => screen.getByText("Acme"));
+      // Select Acme via its label/checkbox row.
+      fireEvent.click(screen.getByText("Acme"));
 
-    fireEvent.click(screen.getByRole("button", { name: /join 1 workspace/i }));
+      fireEvent.click(screen.getByRole("button", { name: /join 1 workspace/i }));
 
-    await waitFor(() => {
-      expect(acceptInvitation).toHaveBeenCalledWith("inv-1");
-      expect(markOnboardingComplete).toHaveBeenCalledWith({
-        completion_path: "invite_accept",
-        workspace_id: "ws-1",
+      await waitFor(() => {
+        expect(acceptInvitation).toHaveBeenCalledWith("inv-1");
+        expect(isWorkspaceLeavePending("ws-1")).toBe(false);
+        expect(markOnboardingComplete).toHaveBeenCalledWith({
+          completion_path: "invite_accept",
+          workspace_id: "ws-1",
+        });
+        expect(refreshMe).toHaveBeenCalled();
+        expect(navigate).toHaveBeenCalledWith("/acme/issues");
       });
-      expect(refreshMe).toHaveBeenCalled();
-      expect(navigate).toHaveBeenCalledWith("/acme/issues");
-    });
+    } finally {
+      unmarkWorkspaceLeavePending("ws-1");
+    }
   });
 
   it("empty list falls through to onboarding via Continue button", async () => {

@@ -12,13 +12,23 @@ import type { Workspace, WorkspaceMcpServer } from "../types";
 import {
   useCreateWorkspace,
   useDeleteWorkspace,
+  useLeaveWorkspace,
   useUpdateWorkspaceMcpServer,
 } from "./mutations";
 import { agentMcpServersOptions, workspaceKeys } from "./queries";
 import {
   isWorkspaceDeletePending,
+  isWorkspaceDeparturePending,
+  isWorkspaceLeavePending,
+  PENDING_LEAVE_GRACE_MS,
   unmarkWorkspaceDeletePending,
+  unmarkWorkspaceLeavePending,
 } from "./pending-delete";
+import {
+  canAccessProject,
+  resetProjectAccessSession,
+} from "../projects/access";
+import { projectKeys } from "../projects/queries";
 
 function createWrapper(qc: QueryClient) {
   return function Wrapper({ children }: { children: ReactNode }) {
@@ -237,6 +247,132 @@ describe("useDeleteWorkspace", () => {
       await expect(result.current.mutateAsync("ws-2")).rejects.toThrow("boom");
     });
     expect(isWorkspaceDeletePending("ws-2")).toBe(false);
+  });
+});
+
+describe("useLeaveWorkspace", () => {
+  let qc: QueryClient;
+  let leaveWorkspace: ReturnType<typeof vi.fn<(id: string) => Promise<void>>>;
+  let listWorkspaces: ReturnType<typeof vi.fn<() => Promise<Workspace[]>>>;
+
+  const serverList = () => [
+    makeWorkspace("ws-1", "keep-me"),
+    makeWorkspace("ws-2", "leave-me"),
+  ];
+
+  const seedList = () => {
+    qc.setQueryData<Workspace[]>(workspaceKeys.list(), serverList());
+  };
+
+  const cachedList = () =>
+    qc.getQueryData<Workspace[]>(workspaceKeys.list()) ?? [];
+
+  beforeEach(() => {
+    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    leaveWorkspace = vi.fn().mockResolvedValue(undefined);
+    listWorkspaces = vi.fn().mockResolvedValue(serverList());
+    setApiInstance({ leaveWorkspace, listWorkspaces } as unknown as ApiClient);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    unmarkWorkspaceLeavePending("ws-2");
+    resetProjectAccessSession(qc);
+    qc.clear();
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  it("leaves cache untouched and keeps the pending-leave mark active while in flight", async () => {
+    vi.useFakeTimers();
+    seedList();
+    let resolveLeave!: () => void;
+    leaveWorkspace.mockReturnValue(
+      new Promise<void>((resolve) => {
+        resolveLeave = resolve;
+      }),
+    );
+
+    const { result } = renderHook(() => useLeaveWorkspace(), {
+      wrapper: createWrapper(qc),
+    });
+
+    let mutationDone: Promise<void>;
+    await act(async () => {
+      mutationDone = result.current.mutateAsync("ws-2");
+      await Promise.resolve();
+    });
+
+    expect(leaveWorkspace).toHaveBeenCalledWith("ws-2");
+    expect(cachedList().map((w) => w.id)).toEqual(["ws-1", "ws-2"]);
+    expect(isWorkspaceLeavePending("ws-2")).toBe(true);
+    expect(isWorkspaceDeparturePending("ws-2")).toBe(true);
+
+    // Must not expire while the HTTP request is still in flight.
+    vi.advanceTimersByTime(PENDING_LEAVE_GRACE_MS * 2);
+    expect(isWorkspaceLeavePending("ws-2")).toBe(true);
+
+    await act(async () => {
+      resolveLeave();
+      await mutationDone;
+    });
+  });
+
+  it("clears workspace storage, clears protected project content, invalidates list, and expires after grace on success", async () => {
+    vi.useFakeTimers();
+    seedList();
+    defaultStorage.setItem("multica_issue_draft:leave-me", "draft");
+    defaultStorage.setItem("multica_issue_draft:keep-me", "draft");
+    qc.setQueryData(projectKeys.list("ws-2"), [{ id: "p-2" }]);
+    qc.setQueryData(projectKeys.list("ws-1"), [{ id: "p-1" }]);
+
+    const { result } = renderHook(() => useLeaveWorkspace(), {
+      wrapper: createWrapper(qc),
+    });
+
+    await act(async () => {
+      await result.current.mutateAsync("ws-2");
+    });
+
+    expect(defaultStorage.getItem("multica_issue_draft:leave-me")).toBeNull();
+    expect(defaultStorage.getItem("multica_issue_draft:keep-me")).toBe("draft");
+    expect(canAccessProject("ws-2")).toBe(false);
+    expect(canAccessProject("ws-1")).toBe(true);
+    expect(qc.getQueryData(projectKeys.list("ws-2"))).toBeUndefined();
+    expect(qc.getQueryData(projectKeys.list("ws-1"))).toEqual([{ id: "p-1" }]);
+    expect(qc.getQueryState(workspaceKeys.list())?.isInvalidated).toBe(true);
+
+    // Kept during grace window to suppress delayed WS echoes and layout writes.
+    expect(isWorkspaceLeavePending("ws-2")).toBe(true);
+    vi.advanceTimersByTime(PENDING_LEAVE_GRACE_MS - 1);
+    expect(isWorkspaceLeavePending("ws-2")).toBe(true);
+
+    // Auto-cleared after the bounded grace window so future rejoins/removals work.
+    vi.advanceTimersByTime(1);
+    expect(isWorkspaceLeavePending("ws-2")).toBe(false);
+    expect(isWorkspaceDeparturePending("ws-2")).toBe(false);
+  });
+
+  it("lifts the pending-leave mark and leaves storage, project access, and cache intact on failure", async () => {
+    seedList();
+    leaveWorkspace.mockRejectedValue(new Error("cannot leave"));
+    defaultStorage.setItem("multica_issue_draft:leave-me", "draft");
+    qc.setQueryData(projectKeys.list("ws-2"), [{ id: "p-2" }]);
+
+    const { result } = renderHook(() => useLeaveWorkspace(), {
+      wrapper: createWrapper(qc),
+    });
+
+    await act(async () => {
+      await expect(result.current.mutateAsync("ws-2")).rejects.toThrow("cannot leave");
+    });
+
+    expect(isWorkspaceLeavePending("ws-2")).toBe(false);
+    expect(defaultStorage.getItem("multica_issue_draft:leave-me")).toBe("draft");
+    expect(canAccessProject("ws-2")).toBe(true);
+    expect(qc.getQueryData(projectKeys.list("ws-2"))).toEqual([{ id: "p-2" }]);
+    expect(cachedList().map((w) => w.id)).toEqual(["ws-1", "ws-2"]);
+    expect(qc.getQueryState(workspaceKeys.list())?.isInvalidated).toBe(true);
   });
 });
 

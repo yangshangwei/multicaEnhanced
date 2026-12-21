@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
   workspaceSeen: true,
   currentSlug: null as string | null,
   pendingDeletes: new Set<string>(),
+  pendingLeaves: new Set<string>(),
   childQuerySlugs: [] as (string | null)[],
 }));
 
@@ -46,6 +47,7 @@ vi.mock("@multica/core/platform", () => ({
 
 vi.mock("@multica/core/workspace/pending-delete", () => ({
   isWorkspaceDeletePending: (id: string) => state.pendingDeletes.has(id),
+  isWorkspaceLeavePending: (id: string) => state.pendingLeaves.has(id),
 }));
 
 vi.mock("@multica/core/workspace", async () => {
@@ -147,6 +149,7 @@ beforeEach(() => {
   state.workspaceSeen = true;
   state.currentSlug = null;
   state.pendingDeletes = new Set<string>();
+  state.pendingLeaves = new Set<string>();
   state.childQuerySlugs = [];
 });
 
@@ -223,6 +226,17 @@ describe("WorkspaceRouteLayout workspace singleton lifecycle", () => {
     // would stamp the dead slug back over the delete flow's own cleanup.
     state.currentSlug = null;
     state.pendingDeletes = new Set(["ws-1"]);
+
+    renderLayout();
+
+    expect(state.currentSlug).toBeNull();
+  });
+
+  it("does not re-adopt a workspace whose leave this client started", () => {
+    // Same post-leave window: useLeaveWorkspace has cleared the singleton and
+    // navigated, while the invalidated workspace list is still refetching.
+    state.currentSlug = null;
+    state.pendingLeaves = new Set(["ws-1"]);
 
     renderLayout();
 

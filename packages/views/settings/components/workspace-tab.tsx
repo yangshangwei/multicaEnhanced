@@ -95,19 +95,11 @@ export function WorkspaceTab({ introduction }: SettingsIntroductionProps = {}) {
    * Send the user to a safe URL, computed from the current cached workspace
    * list minus the workspace that's going away.
    *
-   * Call ordering differs per flow:
-   *   - Delete calls this AFTER the mutation succeeds. The realtime
-   *     `workspace:deleted` handler skips self-initiated deletes (see
-   *     pending-delete.ts), so nothing races this navigation.
-   *   - Leave still calls this BEFORE the mutation fires: `member:removed`
-   *     has no self-initiated marker yet, so if the user were still on the
-   *     workspace's URL when that event arrives, the realtime handler in
-   *     `use-realtime-sync.ts` would trigger a parallel full-page relocate
-   *     that races the mutation's `invalidateQueries` refetch — the loser's
-   *     in-flight fetch gets cancelled, surfacing as an unhandled
-   *     `CancelledError`. Navigating first makes the handler's
-   *     "current === lost workspace" check fail and its relocate no-op.
-   *     Known debt: give leave the same await-then-navigate shape as delete.
+   * Both delete and leave call this AFTER their mutation succeeds. The
+   * realtime `workspace:deleted` and `member:removed` handlers skip
+   * self-initiated departures via `pending-delete.ts`, so nothing races this
+   * navigation and a failed mutation keeps the user on the current workspace
+   * with cache and storage untouched.
    */
   const navigateAwayFromCurrentWorkspace = () => {
     const cachedList =
@@ -116,15 +108,15 @@ export function WorkspaceTab({ introduction }: SettingsIntroductionProps = {}) {
     // Clear the workspace-context singleton BEFORE navigating. Three
     // downstream consumers read it:
     //  1. Realtime relocate handlers' "current === lost workspace" check
-    //     (`member:removed` for leave; also a second line of defense for
-    //     delete) — if the singleton still points at the lost workspace
-    //     when the WS event arrives, they fire a parallel full-page
-    //     relocate that races this navigation.
+    //     (a second line of defense behind the self-initiated departure
+    //     registry) — if the singleton still points at the lost workspace
+    //     when a WS event arrives, they fire a parallel full-page relocate
+    //     that races this navigation.
     //  2. Chrome gating (`{slug && <AppSidebar />}` on desktop) — if the
-    //     singleton lingers, the sidebar stays mounted while the deleted
+    //     singleton lingers, the sidebar stays mounted while the departed
     //     workspace is no longer in the list, and `useWorkspaceId` throws.
     //  3. API client's `X-Workspace-Slug` header — stale header post-
-    //     delete is at best a 404, at worst leaks into the next query.
+    //     departure is at best a 404, at worst leaks into the next query.
     // WorkspaceRouteLayout re-sets the singleton when a new workspace's
     // route mounts; clearing here is safe — either the next workspace
     // takes over immediately, or the new-workspace overlay takes over
@@ -296,9 +288,9 @@ export function WorkspaceTab({ introduction }: SettingsIntroductionProps = {}) {
       onConfirm: async () => {
         actionPendingRef.current = true;
         setActionId("leave");
-        navigateAwayFromCurrentWorkspace();
         try {
           await leaveWorkspace.mutateAsync(workspace.id);
+          navigateAwayFromCurrentWorkspace();
           return true;
         } catch (e) {
           toast.error(e instanceof Error ? e.message : t(($) => $.workspace.toast_leave_failed));

@@ -3,10 +3,14 @@ import type { Workspace } from "../types";
 import { api } from "../api";
 import { defaultStorage } from "../platform/storage";
 import { clearWorkspaceStorage } from "../platform/storage-cleanup";
+import { clearProtectedProjectContent } from "../projects/access";
 import { workspaceKeys } from "./queries";
 import {
+  finishWorkspaceLeavePending,
   markWorkspaceDeletePending,
+  markWorkspaceLeavePending,
   unmarkWorkspaceDeletePending,
+  unmarkWorkspaceLeavePending,
 } from "./pending-delete";
 
 export function useCreateWorkspace() {
@@ -44,6 +48,36 @@ export function useLeaveWorkspace() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (workspaceId: string) => api.leaveWorkspace(workspaceId),
+    // No optimistic removal: the leave flow awaits this mutation with the
+    // confirm dialog in a loading state and only navigates on success, so
+    // the cache staying truthful (server still has the membership until
+    // commit) is correct, and a failed leave needs no rollback.
+    onMutate: (workspaceId) => {
+      // Mark the leave as self-initiated so the realtime `member:removed`
+      // handler no-ops instead of racing this flow's navigation with a
+      // full-page relocate. See pending-delete.ts for lifetime rules.
+      markWorkspaceLeavePending(workspaceId);
+      // Capture the slug for onSuccess's storage cleanup while the row is
+      // guaranteed to still be in the list cache pre-mutation.
+      const slug = qc
+        .getQueryData<Workspace[]>(workspaceKeys.list())
+        ?.find((w) => w.id === workspaceId)?.slug;
+      return { slug };
+    },
+    // Success is the only path that clears the left workspace's persisted
+    // `${key}:${slug}` namespace and protected project content — a failed
+    // leave means the user is still a member and drafts/caches must survive.
+    // The realtime handler skips self-initiated leaves, so cleanup lives here.
+    onSuccess: (_data, workspaceId, ctx) => {
+      finishWorkspaceLeavePending(workspaceId);
+      clearProtectedProjectContent(qc, workspaceId);
+      if (ctx?.slug) clearWorkspaceStorage(defaultStorage, ctx.slug);
+    },
+    // The user is still a member after a failed leave, so lift the marker
+    // immediately and let future external removals handle normally.
+    onError: (_err, workspaceId) => {
+      unmarkWorkspaceLeavePending(workspaceId);
+    },
     onSettled: () => {
       qc.invalidateQueries({ queryKey: workspaceKeys.list() });
     },

@@ -10,6 +10,11 @@ vi.mock("../../collaboration/knowledge-panel", () => ({ ManagedKnowledgePanel: (
 const mockUpdateWorkspace = vi.hoisted(() => vi.fn());
 const mockInvalidateQueries = vi.hoisted(() => vi.fn());
 const mockToastSuccess = vi.hoisted(() => vi.fn());
+const mockToastError = vi.hoisted(() => vi.fn());
+const mockSetCurrentWorkspace = vi.hoisted(() => vi.fn());
+const mockLeaveMutateAsync = vi.hoisted(() => vi.fn());
+const mockDeleteMutateAsync = vi.hoisted(() => vi.fn());
+const mockNavigatePush = vi.hoisted(() => vi.fn());
 const workspaceRef = vi.hoisted(() => ({
   current: {
     id: "workspace-1",
@@ -41,7 +46,7 @@ vi.mock("@multica/core/paths", () => ({
 }));
 
 vi.mock("@multica/core/platform", () => ({
-  setCurrentWorkspace: vi.fn(),
+  setCurrentWorkspace: mockSetCurrentWorkspace,
 }));
 
 vi.mock("@multica/core/workspace/queries", () => ({
@@ -55,8 +60,8 @@ vi.mock("@multica/core/issues/queries", () => ({
 }));
 
 vi.mock("@multica/core/workspace/mutations", () => ({
-  useLeaveWorkspace: () => ({ mutateAsync: vi.fn() }),
-  useDeleteWorkspace: () => ({ mutateAsync: vi.fn() }),
+  useLeaveWorkspace: () => ({ mutateAsync: mockLeaveMutateAsync }),
+  useDeleteWorkspace: () => ({ mutateAsync: mockDeleteMutateAsync }),
 }));
 
 vi.mock("@multica/core/api", () => ({
@@ -76,7 +81,7 @@ vi.mock("@multica/core/auth", () => {
 });
 
 vi.mock("../../navigation", () => ({
-  useNavigation: () => ({ push: vi.fn() }),
+  useNavigation: () => ({ push: mockNavigatePush }),
 }));
 
 vi.mock("./delete-workspace-dialog", () => ({
@@ -84,7 +89,7 @@ vi.mock("./delete-workspace-dialog", () => ({
 }));
 
 vi.mock("sonner", () => ({
-  toast: { success: mockToastSuccess, error: vi.fn() },
+  toast: { success: mockToastSuccess, error: mockToastError },
 }));
 
 import { WorkspaceTab } from "./workspace-tab";
@@ -252,5 +257,55 @@ describe("WorkspaceTab — automatic updates", () => {
 
     expect(screen.getByPlaceholderText("TES")).toBeDisabled();
     expect(screen.getByDisplayValue("Test Workspace")).toBeDisabled();
+  });
+
+  it("awaits leave mutation before clearing workspace singleton and navigating", async () => {
+    membersRef.current = [{ user_id: "user-1", role: "member" }];
+    let resolveLeave!: () => void;
+    mockLeaveMutateAsync.mockReturnValue(
+      new Promise<void>((resolve) => {
+        resolveLeave = resolve;
+      }),
+    );
+
+    const user = setupUser();
+    render(<WorkspaceTab />, { wrapper: I18nWrapper });
+
+    await user.click(screen.getByRole("button", { name: "Leave workspace" }));
+    const confirmBtn = await screen.findByRole("button", { name: "Confirm" });
+    await user.click(confirmBtn);
+
+    expect(mockLeaveMutateAsync).toHaveBeenCalledWith("workspace-1");
+    expect(mockSetCurrentWorkspace).not.toHaveBeenCalled();
+    expect(mockNavigatePush).not.toHaveBeenCalled();
+    expect(confirmBtn).toBeDisabled();
+
+    resolveLeave();
+
+    await waitFor(() => {
+      expect(mockSetCurrentWorkspace).toHaveBeenCalledWith(null, null);
+      expect(mockNavigatePush).toHaveBeenCalledWith("/");
+    });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("stays on the current workspace without clearing singleton when leave fails", async () => {
+    membersRef.current = [{ user_id: "user-1", role: "member" }];
+    mockLeaveMutateAsync.mockRejectedValue(new Error("Leave failed on server"));
+
+    const user = setupUser();
+    render(<WorkspaceTab />, { wrapper: I18nWrapper });
+
+    await user.click(screen.getByRole("button", { name: "Leave workspace" }));
+    const confirmBtn = await screen.findByRole("button", { name: "Confirm" });
+    await user.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(mockToastError).toHaveBeenCalledWith("Leave failed on server");
+    });
+    expect(mockSetCurrentWorkspace).not.toHaveBeenCalled();
+    expect(mockNavigatePush).not.toHaveBeenCalled();
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    expect(confirmBtn).toBeEnabled();
   });
 });

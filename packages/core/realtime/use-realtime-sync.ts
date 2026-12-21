@@ -66,7 +66,12 @@ import {
   notificationPreferenceKeys,
 } from "../notification-preferences/queries";
 import { workspaceKeys, workspaceListOptions } from "../workspace/queries";
-import { isWorkspaceDeletePending } from "../workspace/pending-delete";
+import {
+  isWorkspaceDeletePending,
+  isWorkspaceDeparturePending,
+  isWorkspaceLeavePending,
+  unmarkWorkspaceLeavePending,
+} from "../workspace/pending-delete";
 import {
   showWebNotification,
   type SystemNotificationPayload,
@@ -557,7 +562,7 @@ export function applyMemberAddedToCache(
   payload: MemberAddedPayload,
   myUserId: string | undefined,
 ): boolean {
-  if (payload.member?.user_id === myUserId) {
+  if (myUserId && payload.member?.user_id === myUserId) {
     qc.invalidateQueries({ queryKey: workspaceKeys.list() });
     qc.invalidateQueries({ queryKey: workspaceKeys.myInvitations() });
     return true;
@@ -820,7 +825,9 @@ export function useRealtimeSync(
       },
       member: () => {
         const wsId = getCurrentWsId();
-        if (wsId) qc.invalidateQueries({ queryKey: workspaceKeys.members(wsId) });
+        if (wsId && !isWorkspaceDeparturePending(wsId)) {
+          qc.invalidateQueries({ queryKey: workspaceKeys.members(wsId) });
+        }
       },
       // workspace:updated is handled by the specific handler below
       // (compares prefixes to decide whether to also invalidate issues).
@@ -1391,24 +1398,42 @@ export function useRealtimeSync(
 
     const unsubMemberRemoved = ws.on("member:removed", (p) => {
       qc.resetQueries({ queryKey: failureDiagnosticKeys.all });
-      const { user_id } = p as MemberRemovedPayload;
+      const { user_id, workspace_id } = p as MemberRemovedPayload;
       const myUserId = authStore.getState().user?.id;
-      if (user_id === myUserId) {
-        const slug = getCurrentSlug();
-        const wsId = getCurrentWsId();
-        if (wsId) clearProtectedProjectContent(qc, wsId);
-        if (slug && wsId) {
-          clearWorkspaceStorage(defaultStorage, slug);
-          logger.warn("removed from workspace, switching");
-          onToast?.("You were removed from this workspace", "info");
-          relocateAfterWorkspaceLoss(wsId);
-        }
+      if (!myUserId || user_id !== myUserId) return;
+
+      const targetWsId = workspace_id || getCurrentWsId();
+      if (!targetWsId) return;
+      // Self-initiated leave: useLeaveWorkspace owns storage/project cleanup
+      // and navigation (both run after the leave resolves). Reacting here too
+      // would race that flow's navigation with a full-page relocate and show a
+      // misleading "You were removed" toast.
+      if (isWorkspaceLeavePending(targetWsId)) return;
+
+      clearProtectedProjectContent(qc, targetWsId);
+      const wsList =
+        qc.getQueryData<{ id: string; slug: string }[]>(workspaceKeys.list()) ??
+        [];
+      const removedSlug =
+        wsList.find((w) => w.id === targetWsId)?.slug ??
+        (getCurrentWsId() === targetWsId ? getCurrentSlug() : null);
+      if (removedSlug) clearWorkspaceStorage(defaultStorage, removedSlug);
+
+      if (getCurrentWsId() === targetWsId) {
+        logger.warn("removed from workspace, switching");
+        onToast?.("You were removed from this workspace", "info");
+        relocateAfterWorkspaceLoss(targetWsId);
+      } else {
+        qc.invalidateQueries({ queryKey: workspaceKeys.list() });
       }
     });
 
     const unsubMemberAdded = ws.on("member:added", (p) => {
       const payload = p as MemberAddedPayload;
-      if (applyMemberAddedToCache(qc, payload, authStore.getState().user?.id)) {
+      const myUserId = authStore.getState().user?.id;
+      if (applyMemberAddedToCache(qc, payload, myUserId)) {
+        const joinedWsId = payload.member?.workspace_id || payload.workspace_id;
+        if (joinedWsId) unmarkWorkspaceLeavePending(joinedWsId);
         onToast?.(
           `You joined ${payload.workspace_name ?? "a workspace"}`,
           "info",

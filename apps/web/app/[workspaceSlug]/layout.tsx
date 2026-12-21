@@ -6,6 +6,10 @@ import { useRouter, usePathname } from "next/navigation";
 import { WorkspaceSlugProvider, paths } from "@multica/core/paths";
 import { workspaceBySlugOptions } from "@multica/core/workspace";
 import { setCurrentWorkspace } from "@multica/core/platform";
+import {
+  isWorkspaceDeletePending,
+  isWorkspaceLeavePending,
+} from "@multica/core/workspace/pending-delete";
 import { useAuthStore } from "@multica/core/auth";
 import { NoAccessPage } from "@multica/views/workspace/no-access-page";
 import { WelcomeAfterOnboarding } from "@multica/views/workspace/welcome-after-onboarding";
@@ -76,7 +80,17 @@ export default function WorkspaceLayout({
   // is one value shared by every mounted instance, so exactly one layout — the
   // routed one — can define it. Desktop needs its own protocol instead
   // (workspace-route-layout.tsx) because it has no URL bar to appeal to.
-  if (workspace && workspaceSlug === workspaceSlugFromPathname(pathname)) {
+  //
+  // Also skip workspaces whose delete or leave this client initiated: after
+  // the departure flow clears the singleton and triggers an async App Router
+  // navigation, this layout can still re-render before `pathname` changes and
+  // while the workspace list refetch is still in flight.
+  if (
+    workspace &&
+    workspaceSlug === workspaceSlugFromPathname(pathname) &&
+    !isWorkspaceDeletePending(workspace.id) &&
+    !isWorkspaceLeavePending(workspace.id)
+  ) {
     setCurrentWorkspace(workspaceSlug, workspace.id);
   }
 

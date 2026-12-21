@@ -14,6 +14,8 @@ const state = vi.hoisted(() => ({
   workspaceError: false,
   hasBeenSeen: false,
   pathname: "/acme/issues",
+  pendingDeletes: new Set<string>(),
+  pendingLeaves: new Set<string>(),
   replace: vi.fn(),
 }));
 
@@ -54,6 +56,11 @@ vi.mock("@multica/core/paths", () => ({
 
 vi.mock("@multica/core/platform", () => ({
   setCurrentWorkspace: vi.fn(),
+}));
+
+vi.mock("@multica/core/workspace/pending-delete", () => ({
+  isWorkspaceDeletePending: (id: string) => state.pendingDeletes.has(id),
+  isWorkspaceLeavePending: (id: string) => state.pendingLeaves.has(id),
 }));
 
 vi.mock("@multica/views/workspace/no-access-page", () => ({
@@ -118,6 +125,8 @@ beforeEach(() => {
   state.workspaceError = false;
   state.hasBeenSeen = false;
   state.pathname = "/acme/issues";
+  state.pendingDeletes = new Set<string>();
+  state.pendingLeaves = new Set<string>();
 });
 
 describe("WorkspaceLayout", () => {
@@ -216,5 +225,35 @@ describe("WorkspaceLayout workspace singleton", () => {
     for (const call of vi.mocked(setCurrentWorkspace).mock.calls) {
       expect(call).toEqual(["globex", "ws-globex"]);
     }
+  });
+
+  it("does not re-adopt a workspace whose delete this client started", async () => {
+    state.pathname = "/acme/issues";
+    state.workspacesBySlug = { acme: { id: "ws-acme", slug: "acme" } };
+    state.pendingDeletes = new Set(["ws-acme"]);
+
+    const { queryClient } = renderLayout("acme");
+
+    await waitFor(() => {
+      expect(
+        queryClient.getQueryState(["workspace-by-slug", "acme"])?.status,
+      ).toBe("success");
+    });
+    expect(setCurrentWorkspace).not.toHaveBeenCalled();
+  });
+
+  it("does not re-adopt a workspace whose leave this client started", async () => {
+    state.pathname = "/acme/issues";
+    state.workspacesBySlug = { acme: { id: "ws-acme", slug: "acme" } };
+    state.pendingLeaves = new Set(["ws-acme"]);
+
+    const { queryClient } = renderLayout("acme");
+
+    await waitFor(() => {
+      expect(
+        queryClient.getQueryState(["workspace-by-slug", "acme"])?.status,
+      ).toBe("success");
+    });
+    expect(setCurrentWorkspace).not.toHaveBeenCalled();
   });
 });

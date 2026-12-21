@@ -7,7 +7,10 @@ import {
   workspaceListOptions,
 } from "@multica/core/workspace";
 import { getCurrentSlug, setCurrentWorkspace } from "@multica/core/platform";
-import { isWorkspaceDeletePending } from "@multica/core/workspace/pending-delete";
+import {
+  isWorkspaceDeletePending,
+  isWorkspaceLeavePending,
+} from "@multica/core/workspace/pending-delete";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceSeen } from "@multica/views/workspace/use-workspace-seen";
 import { WelcomeAfterOnboarding } from "@multica/views/workspace/welcome-after-onboarding";
@@ -91,19 +94,25 @@ export function WorkspaceRouteLayout() {
   // one and their queries fire in effects, which run bottom-up — an effect
   // here would set the header AFTER the first child query already used it.
   //
-  // The pending-delete guard exists because this write would otherwise undo
-  // the delete flow's own cleanup (MUL-6231 / #7021). useDeleteWorkspace
-  // clears the singleton and navigates away, but this layout is subscribed to
-  // the overlay store, so opening the new-workspace overlay re-renders it
-  // while the deleted workspace is STILL in the list cache (the invalidation
-  // refetch is a network round-trip). Without the guard we write the dead slug
-  // straight back over the cleanup.
+  // The pending-departure guards (delete + leave) exist because this write
+  // would otherwise undo the departure flow's own cleanup (MUL-6231 / #7021).
+  // useDeleteWorkspace / useLeaveWorkspace clear the singleton and navigate
+  // away, but this layout is subscribed to the overlay store, so opening the
+  // new-workspace overlay re-renders it while the departed workspace is STILL
+  // in the list cache (the invalidation refetch is a network round-trip).
+  // Without the guards we write the dead slug straight back over the cleanup.
   //
   // Claiming ownership here — in the same render pass, before any cleanup can
   // run — is what makes the unmount release below safe. React renders the
   // incoming tree before it runs the outgoing tree's effect cleanups, so by
   // the time the old layout tries to release, the new one already owns.
-  if (workspace && workspaceSlug && useTabStore.getState().activeScope !== "account" && !isWorkspaceDeletePending(workspace.id)) {
+  if (
+    workspace &&
+    workspaceSlug &&
+    useTabStore.getState().activeScope !== "account" &&
+    !isWorkspaceDeletePending(workspace.id) &&
+    !isWorkspaceLeavePending(workspace.id)
+  ) {
     singletonOwner = instanceId;
     setCurrentWorkspace(workspaceSlug, workspace.id);
   }

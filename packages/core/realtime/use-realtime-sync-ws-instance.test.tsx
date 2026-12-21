@@ -19,9 +19,14 @@ import { projectResourceKeys } from "../projects/resource-queries";
 import { sourceCodeKeys } from "../source-code/queries";
 import { issueStatusKeys } from "../issue-statuses/queries";
 import {
+  finishWorkspaceLeavePending,
+  isWorkspaceLeavePending,
   markWorkspaceDeletePending,
+  markWorkspaceLeavePending,
   unmarkWorkspaceDeletePending,
+  unmarkWorkspaceLeavePending,
 } from "../workspace/pending-delete";
+import { canAccessProject, resetProjectAccessSession } from "../projects/access";
 import { useRealtimeSync, type RealtimeSyncStores } from "./use-realtime-sync";
 
 vi.mock("../platform/workspace-storage", () => ({
@@ -598,6 +603,210 @@ describe("useRealtimeSync — workspace:deleted self-initiated suppression", () 
     dispatchWorkspaceDeleted(ws, "ws-2");
 
     expect(defaultStorage.getItem("multica_issue_draft:delete-me")).toBeNull();
+  });
+});
+
+describe("useRealtimeSync — member:removed and member:added leave coordination", () => {
+  let qc: QueryClient;
+  let stores: RealtimeSyncStores;
+  let onToast: ReturnType<typeof vi.fn<(message: string, type?: "info" | "error") => void>>;
+
+  beforeEach(() => {
+    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    stores = createStores();
+    onToast = vi.fn();
+  });
+
+  afterEach(() => {
+    unmarkWorkspaceLeavePending("ws-1");
+    unmarkWorkspaceLeavePending("ws-2");
+    resetProjectAccessSession(qc);
+    qc.clear();
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  const dispatchEvent = (ws: WSClient, eventName: string, payload: unknown) => {
+    const call = vi
+      .mocked(ws.on)
+      .mock.calls.find(([event]) => event === eventName);
+    expect(call).toBeDefined();
+    (call![1] as (p: unknown) => void)(payload);
+  };
+
+  it("suppresses toast, storage wipe, project wipe, and relocate for a self-initiated leave", () => {
+    const ws = createMockWs();
+    const fetchQuerySpy = vi.spyOn(qc, "fetchQuery").mockResolvedValue([]);
+    renderHook(() => useRealtimeSync(ws, stores, onToast), {
+      wrapper: createWrapper(qc),
+    });
+    qc.setQueryData(workspaceKeys.list(), [{ id: "ws-1", slug: "test-ws" }]);
+    defaultStorage.setItem("multica_issue_draft:test-ws", "draft");
+
+    markWorkspaceLeavePending("ws-1");
+    dispatchEvent(ws, "member:removed", {
+      member_id: "m-1",
+      user_id: "u1",
+      workspace_id: "ws-1",
+    });
+
+    expect(defaultStorage.getItem("multica_issue_draft:test-ws")).toBe("draft");
+    expect(canAccessProject("ws-1")).toBe(true);
+    expect(onToast).not.toHaveBeenCalled();
+    expect(fetchQuerySpy).not.toHaveBeenCalled();
+
+    // Still suppressed during the post-success grace window.
+    finishWorkspaceLeavePending("ws-1");
+    dispatchEvent(ws, "member:removed", {
+      member_id: "m-1",
+      user_id: "u1",
+      workspace_id: "ws-1",
+    });
+
+    expect(defaultStorage.getItem("multica_issue_draft:test-ws")).toBe("draft");
+    expect(canAccessProject("ws-1")).toBe(true);
+    expect(onToast).not.toHaveBeenCalled();
+    expect(fetchQuerySpy).not.toHaveBeenCalled();
+  });
+
+  it("does not invalidate members for the departing workspace on member:removed echo", () => {
+    vi.useFakeTimers();
+    try {
+      const ws = createMockWs();
+      const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+      renderHook(() => useRealtimeSync(ws, stores, onToast), {
+        wrapper: createWrapper(qc),
+      });
+
+      const onAnyCall = vi.mocked(ws.onAny).mock.calls[0];
+      expect(onAnyCall).toBeDefined();
+      const emitAny = onAnyCall![0] as (msg: { type: string; payload: unknown }) => void;
+
+      markWorkspaceLeavePending("ws-1");
+      emitAny({
+        type: "member:removed",
+        payload: { member_id: "m-1", user_id: "u1", workspace_id: "ws-1" },
+      });
+      vi.advanceTimersByTime(200);
+
+      expect(invalidateSpy).not.toHaveBeenCalledWith({
+        queryKey: workspaceKeys.members("ws-1"),
+      });
+
+      // Once unmarked (e.g. leave failed or rejoined), normal member invalidation resumes.
+      unmarkWorkspaceLeavePending("ws-1");
+      emitAny({
+        type: "member:removed",
+        payload: { member_id: "m-2", user_id: "u2", workspace_id: "ws-1" },
+      });
+      vi.advanceTimersByTime(200);
+
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: workspaceKeys.members("ws-1"),
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears the pending-leave mark on member:added rejoin so a later external removal is handled", () => {
+    const ws = createMockWs();
+    // Hold fetchQuery pending so jsdom does not invoke window.location.assign
+    // while still proving relocateAfterWorkspaceLoss was invoked.
+    const fetchQuerySpy = vi
+      .spyOn(qc, "fetchQuery")
+      .mockReturnValue(new Promise(() => {}));
+    renderHook(() => useRealtimeSync(ws, stores, onToast), {
+      wrapper: createWrapper(qc),
+    });
+    qc.setQueryData(workspaceKeys.list(), [{ id: "ws-1", slug: "test-ws" }]);
+    defaultStorage.setItem("multica_issue_draft:test-ws", "draft");
+
+    // Simulate a recently succeeded self-initiated leave still within grace.
+    finishWorkspaceLeavePending("ws-1");
+    expect(isWorkspaceLeavePending("ws-1")).toBe(true);
+
+    // User rejoins the same workspace via invite/share link (`workspace_id` on `member`).
+    dispatchEvent(ws, "member:added", {
+      workspace_name: "Test WS",
+      member: { id: "m-2", user_id: "u1", workspace_id: "ws-1" },
+    });
+    expect(isWorkspaceLeavePending("ws-1")).toBe(false);
+    onToast.mockClear();
+
+    // Later an admin removes the user from the rejoined active workspace.
+    dispatchEvent(ws, "member:removed", {
+      member_id: "m-2",
+      user_id: "u1",
+      workspace_id: "ws-1",
+    });
+
+    expect(defaultStorage.getItem("multica_issue_draft:test-ws")).toBeNull();
+    expect(canAccessProject("ws-1")).toBe(false);
+    expect(onToast).toHaveBeenCalledWith(
+      "You were removed from this workspace",
+      "info",
+    );
+    expect(fetchQuerySpy).toHaveBeenCalledWith(
+      expect.objectContaining({ queryKey: workspaceKeys.list(), staleTime: 0 }),
+    );
+  });
+
+  it("cleans up a non-active workspace without toasting or relocating away from the active workspace", () => {
+    const ws = createMockWs();
+    const fetchQuerySpy = vi.spyOn(qc, "fetchQuery").mockResolvedValue([]);
+    const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+    renderHook(() => useRealtimeSync(ws, stores, onToast), {
+      wrapper: createWrapper(qc),
+    });
+    qc.setQueryData(workspaceKeys.list(), [
+      { id: "ws-1", slug: "test-ws" },
+      { id: "ws-2", slug: "other-ws" },
+    ]);
+    defaultStorage.setItem("multica_issue_draft:test-ws", "active-draft");
+    defaultStorage.setItem("multica_issue_draft:other-ws", "other-draft");
+
+    dispatchEvent(ws, "member:removed", {
+      member_id: "m-2",
+      user_id: "u1",
+      workspace_id: "ws-2",
+    });
+
+    expect(defaultStorage.getItem("multica_issue_draft:other-ws")).toBeNull();
+    expect(defaultStorage.getItem("multica_issue_draft:test-ws")).toBe(
+      "active-draft",
+    );
+    expect(canAccessProject("ws-2")).toBe(false);
+    expect(canAccessProject("ws-1")).toBe(true);
+    expect(onToast).not.toHaveBeenCalled();
+    expect(fetchQuerySpy).not.toHaveBeenCalled();
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: workspaceKeys.list(),
+    });
+  });
+
+  it("falls back to the active workspace when workspace_id is omitted on older payloads", () => {
+    const ws = createMockWs();
+    const fetchQuerySpy = vi
+      .spyOn(qc, "fetchQuery")
+      .mockReturnValue(new Promise(() => {}));
+    renderHook(() => useRealtimeSync(ws, stores, onToast), {
+      wrapper: createWrapper(qc),
+    });
+    defaultStorage.setItem("multica_issue_draft:test-ws", "draft");
+
+    dispatchEvent(ws, "member:removed", {
+      member_id: "m-1",
+      user_id: "u1",
+    });
+
+    expect(defaultStorage.getItem("multica_issue_draft:test-ws")).toBeNull();
+    expect(canAccessProject("ws-1")).toBe(false);
+    expect(onToast).toHaveBeenCalledWith(
+      "You were removed from this workspace",
+      "info",
+    );
+    expect(fetchQuerySpy).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -73,6 +73,7 @@ import {
 } from "@multica/core/issue-views/active-view-store";
 import { useCurrentWorkspace, useWorkspacePaths, paths, accountPath, inboxPath, parseAccountPath } from "@multica/core/paths";
 import { workspaceListOptions, myInvitationListOptions, workspaceKeys } from "@multica/core/workspace/queries";
+import { unmarkWorkspaceLeavePending } from "@multica/core/workspace/pending-delete";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { inboxUnreadSummaryOptions, hasOtherWorkspaceUnread } from "@multica/core/inbox/queries";
 import { inboxEntryOptions } from "@multica/core/inbox";
@@ -923,11 +924,16 @@ function WorkspacePicker({ workspace, workspaces, invitations, creationDisabled,
   const client = useQueryClient();
   const { state, isCompact } = useSidebar();
   const iconCollapsed = state === "collapsed" && !isCompact;
-  const accept = useMutation({ mutationFn: (id: string) => api.acceptInvitation(id), onSuccess: async (_, id) => {
+  const accept = useMutation({ mutationFn: (id: string) => api.acceptInvitation(id), onSuccess: async (member, id) => {
     const invitation = invitations.find((entry) => entry.id === id);
+    const joinedWsId = member?.workspace_id || invitation?.workspace_id;
+    // Clear any post-leave grace mark immediately so WorkspaceRouteLayout /
+    // WorkspaceLayout adopts the rejoined workspace even if `member:added` WS
+    // has not arrived yet.
+    if (joinedWsId) unmarkWorkspaceLeavePending(joinedWsId);
     void client.invalidateQueries({ queryKey: workspaceKeys.myInvitations() });
     const loaded = await client.fetchQuery({ ...workspaceListOptions(), staleTime: 0 });
-    const joined = loaded.find((entry) => entry.id === invitation?.workspace_id);
+    const joined = loaded.find((entry) => entry.id === joinedWsId);
     if (joined) selectWorkspace(joined.slug);
   } });
   const decline = useMutation({ mutationFn: (id: string) => api.declineInvitation(id), onSuccess: () => { void client.invalidateQueries({ queryKey: workspaceKeys.myInvitations() }); } });

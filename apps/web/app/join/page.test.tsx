@@ -7,6 +7,11 @@ import enCommon from "@multica/views/locales/en/common.json";
 import enAuth from "@multica/views/locales/en/auth.json";
 import enSettings from "@multica/views/locales/en/settings.json";
 import { ApiError } from "@multica/core/api";
+import {
+  finishWorkspaceLeavePending,
+  isWorkspaceLeavePending,
+  unmarkWorkspaceLeavePending,
+} from "@multica/core/workspace/pending-delete";
 import type { ReactNode } from "react";
 
 const TEST_RESOURCES = {
@@ -163,26 +168,33 @@ describe("JoinPage", () => {
     expect(mockJoinByShareLink).not.toHaveBeenCalled();
   });
 
-  it("joins only when an authenticated user clicks the button", async () => {
+  it("joins only when an authenticated user clicks the button and clears any pending-leave mark", async () => {
     const user = userEvent.setup();
     authStateRef.state.user = { id: "u1", email: "a@b.com" };
+    finishWorkspaceLeavePending("ws1");
+    expect(isWorkspaceLeavePending("ws1")).toBe(true);
     mockJoinByShareLink.mockResolvedValue({
-      member: { id: "m1" },
+      member: { id: "m1", workspace_id: "ws1" },
       workspace_id: "ws1",
       workspace_slug: "acme",
     });
 
-    render(<JoinPage />, { wrapper: createWrapper() });
+    try {
+      render(<JoinPage />, { wrapper: createWrapper() });
 
-    await user.click(
-      await screen.findByRole("button", { name: "Join Workspace" }),
-    );
-    await waitFor(() => expect(mockJoinByShareLink).toHaveBeenCalledTimes(1));
-    // The join succeeded — the page should transition to the Joined state
-    // (navigation happens after a short delay).
-    await waitFor(() =>
-      expect(screen.getByText("Joined!")).toBeInTheDocument(),
-    );
+      await user.click(
+        await screen.findByRole("button", { name: "Join Workspace" }),
+      );
+      await waitFor(() => expect(mockJoinByShareLink).toHaveBeenCalledTimes(1));
+      // The join succeeded — pending-leave mark is cleared before navigating
+      // back to the rejoined workspace, and the page transitions to Joined.
+      await waitFor(() =>
+        expect(screen.getByText("Joined!")).toBeInTheDocument(),
+      );
+      expect(isWorkspaceLeavePending("ws1")).toBe(false);
+    } finally {
+      unmarkWorkspaceLeavePending("ws1");
+    }
   });
 
   it("redirects to the first workspace when already a member", async () => {

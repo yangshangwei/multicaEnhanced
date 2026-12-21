@@ -9,6 +9,7 @@ import { Card, CardContent } from "@multica/ui/components/ui/card";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { useAuthStore } from "@multica/core/auth";
 import { workspaceKeys } from "@multica/core/workspace/queries";
+import { unmarkWorkspaceLeavePending } from "@multica/core/workspace/pending-delete";
 import type { ShareLinkInfo, Workspace } from "@multica/core/types";
 
 function JoinInner() {
@@ -57,6 +58,10 @@ function JoinInner() {
     api
       .joinByShareLink(code)
       .then(async (result) => {
+        const joinedWsId = result.workspace_id || result.member?.workspace_id;
+        // Clear any post-leave grace mark immediately so WorkspaceLayout adopts
+        // the rejoined workspace even if `member:added` WS has not arrived yet.
+        if (joinedWsId) unmarkWorkspaceLeavePending(joinedWsId);
         setJoined(true);
         const list = await api.listWorkspaces().catch(() => [] as Workspace[]);
         queryClient.setQueryData(workspaceKeys.list(), list);
@@ -71,6 +76,9 @@ function JoinInner() {
           // Already joined: go straight to the workspace this invite points at
           // rather than the account's first workspace.
           if (info?.workspace_slug) {
+            const cached = queryClient.getQueryData<Workspace[]>(workspaceKeys.list());
+            const existing = cached?.find((w) => w.slug === info.workspace_slug);
+            if (existing) unmarkWorkspaceLeavePending(existing.id);
             router.push(`/${info.workspace_slug}/issues`);
             return;
           }
@@ -79,6 +87,7 @@ function JoinInner() {
             queryClient.setQueryData(workspaceKeys.list(), workspaces as any);
             const first = workspaces[0];
             if (first) {
+              unmarkWorkspaceLeavePending(first.id);
               router.push(`/${first.slug}/issues`);
               return;
             }
