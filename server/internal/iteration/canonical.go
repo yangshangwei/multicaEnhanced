@@ -1,17 +1,17 @@
 package iteration
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"math"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/jsonvalidate"
 )
 
 // CanonicalDraftJSON validates the wire draft and normalizes intent before
@@ -310,71 +310,5 @@ func normalizeCanonical(value any, key string) (any, error) {
 }
 
 func readCanonicalJSON(raw []byte) (any, error) {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	value, err := readCanonicalValue(decoder, 0)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := decoder.Token(); err != io.EOF {
-		return nil, fmt.Errorf("expected one JSON value")
-	}
-	return value, nil
-}
-
-// Token decoding rejects duplicate object keys instead of silently replacing
-// an earlier intent with a later field before hashing.
-func readCanonicalValue(decoder *json.Decoder, depth int) (any, error) {
-	if depth > 64 {
-		return nil, fmt.Errorf("JSON nesting is too deep")
-	}
-	token, err := decoder.Token()
-	if err != nil {
-		return nil, err
-	}
-	delimiter, ok := token.(json.Delim)
-	if !ok {
-		return token, nil
-	}
-	switch delimiter {
-	case '{':
-		object := make(map[string]any)
-		for decoder.More() {
-			keyToken, err := decoder.Token()
-			if err != nil {
-				return nil, err
-			}
-			key, ok := keyToken.(string)
-			if !ok {
-				return nil, fmt.Errorf("invalid object key")
-			}
-			if _, exists := object[key]; exists {
-				return nil, fmt.Errorf("duplicate field %q", key)
-			}
-			value, err := readCanonicalValue(decoder, depth+1)
-			if err != nil {
-				return nil, err
-			}
-			object[key] = value
-		}
-		if _, err := decoder.Token(); err != nil {
-			return nil, err
-		}
-		return object, nil
-	case '[':
-		array := make([]any, 0)
-		for decoder.More() {
-			value, err := readCanonicalValue(decoder, depth+1)
-			if err != nil {
-				return nil, err
-			}
-			array = append(array, value)
-		}
-		if _, err := decoder.Token(); err != nil {
-			return nil, err
-		}
-		return array, nil
-	default:
-		return nil, fmt.Errorf("unexpected JSON delimiter")
-	}
+	return jsonvalidate.ReadCanonicalJSON(raw)
 }

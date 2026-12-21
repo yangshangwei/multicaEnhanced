@@ -2,13 +2,12 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strconv"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/collaboration"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -26,14 +25,7 @@ type knowledgeDeliverySnapshot struct {
 // Field order and JSON escaping define the complete delivery hash. Quotes are
 // checked against Result or Basis separately, never against this serialization.
 func knowledgeDeliveryCanonical(result, basis string) (string, error) {
-	if !collaborationDeliveryTextValid(result) || (basis != "" && !collaborationDeliveryTextValid(basis)) || strings.ContainsRune(result, 0) || strings.ContainsRune(basis, 0) {
-		return "", errCollaborationDeliveryEvidence
-	}
-	raw, err := json.Marshal(struct {
-		Result string `json:"result"`
-		Basis  string `json:"basis"`
-	}{result, basis})
-	return string(raw), err
+	return collaboration.CanonicalKnowledgeDelivery(result, basis)
 }
 
 // knowledgeAcceptedDelivery borrows a source-authorized read. It grants no

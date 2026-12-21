@@ -21,12 +21,12 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-const collaborationDeliveryTextLimit = 65536
+const collaborationDeliveryTextLimit = collaboration.DeliveryTextLimit
 
 // A missing exact handoff link cannot be reconstructed from a timestamp.
 // Reads may omit the new summary while retaining the ordinary human detail;
 // writes must require explicit replacement instead of accepting this evidence.
-var errCollaborationDeliveryEvidence = errors.New("collaboration delivery evidence is unavailable")
+var errCollaborationDeliveryEvidence = collaboration.ErrDeliveryEvidence
 
 type CollaborationDeliveryConfirmation struct {
 	SubmissionID  pgtype.UUID   `json:"submission_id"`
@@ -114,27 +114,11 @@ type collaborationDeliveryInput struct {
 }
 
 func collaborationDeliveryTextValid(text string) bool {
-	return utf8.ValidString(text) && strings.TrimSpace(text) != "" && len(text) <= collaborationDeliveryTextLimit
+	return collaboration.DeliveryTextValid(text)
 }
 
 func (input collaborationDeliveryInput) proseCode() string {
-	note, basis := input.note, input.basis
-	if strings.TrimSpace(note) == "" {
-		return "result_required"
-	}
-	if !utf8.ValidString(note) || len(note) > collaborationDeliveryTextLimit {
-		return "result_too_large"
-	}
-	if input.selfCompletion && basis == "" {
-		return ""
-	}
-	if strings.TrimSpace(basis) == "" {
-		return "basis_required"
-	}
-	if !utf8.ValidString(basis) || len(basis) > collaborationDeliveryTextLimit {
-		return "basis_too_large"
-	}
-	return ""
+	return collaboration.ValidateDeliveryProse(input.note, input.basis, input.selfCompletion)
 }
 
 func (t *collaborationWorkflowTx) prepareDelivery(ctx context.Context, input collaborationDeliveryInput) (*CollaborationWorkflowReceipt, error) {

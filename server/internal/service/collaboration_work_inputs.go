@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/collaboration"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -17,12 +18,7 @@ import (
 
 const personalWorkInputsKind = "personal_work_inputs_create"
 
-type PersonalWorkSourceRef struct {
-	Kind      string `json:"kind"`
-	Version   string `json:"version"`
-	SHA256    string `json:"sha256"`
-	CommentID string `json:"comment_id,omitempty"`
-}
+type PersonalWorkSourceRef = collaboration.PersonalWorkSourceRef
 
 // Keep extension fields outside CollaborationWorkIssueParams: its JSON is the
 // canonical identity already persisted by v1 clients.
@@ -60,38 +56,8 @@ func validatePersonalWorkInputs(input *PersonalWorkInputs) error {
 	if input == nil {
 		return nil
 	}
-	if input.SourceRefs == nil || len(input.SourceRefs) > 32 {
-		return collaborationError(400, "invalid_personal_work_inputs")
-	}
-	seen := make(map[string]bool)
-	for _, ref := range input.SourceRefs {
-		version, err := strconv.ParseInt(ref.Version, 10, 64)
-		if err != nil || version < 1 || strconv.FormatInt(version, 10) != ref.Version {
-			return collaborationError(400, "invalid_personal_work_inputs")
-		}
-		hash, err := hex.DecodeString(ref.SHA256)
-		if err != nil || len(hash) != sha256.Size || hex.EncodeToString(hash) != ref.SHA256 {
-			return collaborationError(400, "invalid_personal_work_inputs")
-		}
-		key := ref.Kind
-		switch ref.Kind {
-		case "memory":
-			if ref.CommentID != "" {
-				return collaborationError(400, "invalid_personal_work_inputs")
-			}
-		case "comment":
-			id, err := util.ParseUUID(ref.CommentID)
-			if err != nil || util.UUIDToString(id) != ref.CommentID {
-				return collaborationError(400, "invalid_personal_work_inputs")
-			}
-			key += ":" + ref.CommentID + ":" + ref.Version
-		default:
-			return collaborationError(400, "invalid_personal_work_inputs")
-		}
-		if seen[key] {
-			return collaborationError(400, "invalid_personal_work_inputs")
-		}
-		seen[key] = true
+	if code := collaboration.ValidatePersonalWorkSourceRefs(input.SourceRefs); code != "" {
+		return collaborationError(400, code)
 	}
 	return nil
 }

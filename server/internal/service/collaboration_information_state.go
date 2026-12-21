@@ -7,11 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"regexp"
-	"strconv"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -23,87 +19,42 @@ import (
 
 const informationReadTimeout = 5 * time.Second
 
-var informationEstimatePattern = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$`)
-
-type informationBlockValue struct {
-	Condition string
-	Estimate  time.Time
-}
+type informationBlockValue = collaboration.InformationBlockValue
 
 func informationText(value string) bool {
-	return utf8.ValidString(value) && len(value) <= 4096 && strings.TrimSpace(value) != "" && !strings.ContainsRune(value, 0)
+	return collaboration.InformationTextValid(value)
 }
 
 func validInformationEstimate(value time.Time) bool {
-	year := value.UTC().Year()
-	return year >= 1 && year <= 9999 && value.Equal(value.Truncate(time.Microsecond))
+	return collaboration.InformationEstimateValid(value)
 }
 
 func parseInformationEstimate(raw string) (time.Time, bool) {
-	if !informationEstimatePattern.MatchString(raw) {
-		return time.Time{}, false
-	}
-	if !strings.HasSuffix(raw, "Z") {
-		offset := raw[len(raw)-5:]
-		hours, e1 := strconv.Atoi(offset[:2])
-		minutes, e2 := strconv.Atoi(offset[3:])
-		if e1 != nil || e2 != nil || hours > 23 || minutes > 59 {
-			return time.Time{}, false
-		}
-	}
-	value, err := time.Parse(time.RFC3339Nano, raw)
-	if err != nil || value.Year() < 1 || !validInformationEstimate(value) {
-		return time.Time{}, false
-	}
-	return value.UTC(), true
+	return collaboration.ParseInformationEstimate(raw)
 }
 
 // Missing legacy fields retain their old digest. The caller checks the final
 // database clock only for a new write after original-operation recovery.
 func informationMetadata(note string, condition, estimate *string, managed bool) (*informationBlockValue, string) {
-	if condition == nil && estimate == nil {
-		if managed {
-			return nil, "information_metadata_required"
-		}
-		return nil, ""
-	}
-	if condition == nil || estimate == nil || !informationText(note) || !informationText(*condition) {
-		return nil, "information_metadata_invalid"
-	}
-	instant, valid := parseInformationEstimate(*estimate)
-	if !valid {
-		return nil, "information_metadata_invalid"
-	}
-	return &informationBlockValue{Condition: *condition, Estimate: instant}, ""
+	return collaboration.ValidateInformationMetadata(note, condition, estimate, managed)
 }
 
 func informationTime(value time.Time) string {
-	return value.UTC().Format("2006-01-02T15:04:05.000000Z")
+	return collaboration.FormatInformationTime(value)
 }
 
-type CollaborationInformationBlock struct {
-	ProtocolVersion       int     `json:"protocol_version"`
-	State                 string  `json:"state"`
-	UnblockCondition      *string `json:"unblock_condition,omitempty"`
-	EstimatedResolutionAt *string `json:"estimated_resolution_at,omitempty"`
-	ReasonCode            *string `json:"reason_code,omitempty"`
-}
+type CollaborationInformationBlock = collaboration.InformationBlock
 
 func informationBlock(row db.IssueHandoff) CollaborationInformationBlock {
-	out := CollaborationInformationBlock{ProtocolVersion: 1, State: "legacy"}
-	if !row.UnblockCondition.Valid && !row.EstimatedResolutionAt.Valid {
-		return out
-	}
-	if row.UnblockCondition.Valid && row.EstimatedResolutionAt.Valid && informationText(row.Note) && informationText(row.UnblockCondition.String) &&
-		row.ToUserID.Valid && row.ToUserID.Bytes != [16]byte{} && row.EstimatedResolutionAt.InfinityModifier == pgtype.Finite &&
-		validInformationEstimate(row.EstimatedResolutionAt.Time) {
-		estimate := informationTime(row.EstimatedResolutionAt.Time)
-		out.State, out.UnblockCondition, out.EstimatedResolutionAt = "complete", &row.UnblockCondition.String, &estimate
-		return out
-	}
-	code := "information_metadata_invalid"
-	out.State, out.ReasonCode = "unavailable", &code
-	return out
+	return collaboration.EvaluateInformationBlock(collaboration.InformationRowFacts{
+		Note:                     row.Note,
+		HasUnblockCondition:      row.UnblockCondition.Valid,
+		UnblockCondition:         row.UnblockCondition.String,
+		HasEstimatedResolutionAt: row.EstimatedResolutionAt.Valid,
+		EstimatedResolutionAt:    row.EstimatedResolutionAt.Time,
+		EstimateFinite:           row.EstimatedResolutionAt.InfinityModifier == pgtype.Finite,
+		HasValidRecipient:        row.ToUserID.Valid && row.ToUserID.Bytes != [16]byte{},
+	})
 }
 
 type CollaborationInformationAction struct {
