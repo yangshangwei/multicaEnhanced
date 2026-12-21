@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
+  Ban,
   Bot,
   Check,
   Clock,
@@ -124,7 +125,126 @@ function OriginIcon({ kind }: { kind: TopologyOriginNode["kind"] }) {
   }
 }
 
-function MiniStageBars({ node }: { node: TopologyTaskNode }) {
+function normalizeTaskError(error: string | null | undefined): string {
+  return error ? error.replace(/\s+/g, " ").trim() : "";
+}
+
+type IssuesT = ReturnType<typeof useT<"issues">>["t"];
+
+function roleStatusLabel(status: string, t: IssuesT): string {
+  switch (status) {
+    case "done":
+      return t(($) => $.execution_trace.role_done);
+    case "active":
+      return t(($) => $.execution_trace.role_active);
+    case "returned":
+      return t(($) => $.execution_trace.role_returned);
+    case "failed":
+      return t(($) => $.execution_trace.role_failed);
+    case "skipped":
+      return t(($) => $.execution_trace.role_skipped);
+    case "upcoming":
+      return t(($) => $.execution_trace.role_upcoming);
+    default:
+      return status;
+  }
+}
+
+function TaskStatusBadge({
+  node,
+  t,
+}: {
+  node: TopologyTaskNode;
+  t: IssuesT;
+}) {
+  if (node.isStalled) {
+    return (
+      <span
+        title={t(($) => $.execution_trace.stall_badge, {
+          duration: formatTopologyDuration(node.silentMs),
+        })}
+        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-warning/40 bg-warning/15 px-1.5 py-0.5 text-micro font-medium text-warning-foreground"
+      >
+        <Clock className="size-3 shrink-0" aria-hidden="true" />
+        <span>{t(($) => $.execution_trace.topology_status_stalled)}</span>
+      </span>
+    );
+  }
+
+  switch (node.status) {
+    case "failed": {
+      const errText = normalizeTaskError(node.task.error);
+      return (
+        <span
+          title={errText || t(($) => $.execution_trace.micro_failed)}
+          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 text-micro font-medium text-destructive"
+        >
+          <XCircle className="size-3 shrink-0" aria-hidden="true" />
+          <span>{t(($) => $.execution_log.status_failed)}</span>
+        </span>
+      );
+    }
+    case "completed":
+      return (
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-success/30 bg-success/10 px-1.5 py-0.5 text-micro font-medium text-success">
+          <Check className="size-3 shrink-0" aria-hidden="true" />
+          <span>{t(($) => $.execution_log.status_completed)}</span>
+        </span>
+      );
+    case "cancelled":
+      return (
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-muted px-1.5 py-0.5 text-micro font-medium text-muted-foreground">
+          <Ban className="size-3 shrink-0" aria-hidden="true" />
+          <span>{t(($) => $.execution_log.status_cancelled)}</span>
+        </span>
+      );
+    case "waiting_local_directory":
+      return (
+        <span
+          title={t(($) => $.execution_log.status_waiting_local_directory)}
+          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-warning/40 bg-warning/15 px-1.5 py-0.5 text-micro font-medium text-warning-foreground"
+        >
+          <Clock className="size-3 shrink-0" aria-hidden="true" />
+          <span>{t(($) => $.execution_trace.topology_status_waiting_dir)}</span>
+        </span>
+      );
+    case "running":
+      return (
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-info/30 bg-info/10 px-1.5 py-0.5 text-micro font-medium text-info">
+          <span className="size-1.5 rounded-full bg-info animate-pulse" aria-hidden="true" />
+          <span>{t(($) => $.execution_log.status_running)}</span>
+        </span>
+      );
+    case "dispatched":
+      return (
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-info/30 bg-info/10 px-1.5 py-0.5 text-micro font-medium text-info">
+          <span className="size-1.5 rounded-full bg-info animate-pulse" aria-hidden="true" />
+          <span>{t(($) => $.execution_log.status_dispatched)}</span>
+        </span>
+      );
+    case "queued":
+      return (
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-muted/70 px-1.5 py-0.5 text-micro font-medium text-muted-foreground">
+          <span className="size-1.5 rounded-full bg-muted-foreground/60" aria-hidden="true" />
+          <span>{t(($) => $.execution_log.status_queued)}</span>
+        </span>
+      );
+    default:
+      return (
+        <span className="inline-flex shrink-0 items-center rounded-full border border-border bg-muted px-1.5 py-0.5 text-micro font-medium text-muted-foreground">
+          {String(node.status)}
+        </span>
+      );
+  }
+}
+
+function MiniStageBars({
+  node,
+  t,
+}: {
+  node: TopologyTaskNode;
+  t: IssuesT;
+}) {
   const summary = node.summary;
   if (summary?.mode === "squad" && summary.roles && summary.roles.length > 0) {
     return (
@@ -132,7 +252,7 @@ function MiniStageBars({ node }: { node: TopologyTaskNode }) {
         {summary.roles.slice(0, 5).map((r) => (
           <span
             key={r.agent_id}
-            title={r.role_label}
+            title={`${r.role_label} · ${roleStatusLabel(r.status, t)}`}
             className={cn(
               "size-2 rounded-full",
               r.status === "done"
@@ -151,22 +271,26 @@ function MiniStageBars({ node }: { node: TopologyTaskNode }) {
     );
   }
   const stageTotal = summary?.stage_total ?? 4;
+  const barCount = Math.min(stageTotal, 4);
   const stageIndex =
     node.status === "completed" ? stageTotal : (summary?.stage_index ?? 0);
+  const clampedStageIdx = Math.min(stageIndex, Math.max(0, barCount - 1));
   return (
     <span className="inline-flex shrink-0 items-center gap-0.5">
-      {Array.from({ length: Math.min(stageTotal, 4) }, (_, idx) => (
+      {Array.from({ length: barCount }, (_, idx) => (
         <span
           key={idx}
           className={cn(
             "h-1 w-2.5 rounded-full",
             node.status === "completed" || idx < stageIndex
               ? "bg-success"
-              : idx === stageIndex && node.isActive
-                ? node.isStalled
-                  ? "bg-warning"
-                  : "bg-info animate-pulse"
-                : "bg-muted-foreground/25",
+              : node.status === "failed" && idx === clampedStageIdx
+                ? "bg-destructive"
+                : idx === stageIndex && node.isActive
+                  ? node.isStalled
+                    ? "bg-warning"
+                    : "bg-info animate-pulse"
+                  : "bg-muted-foreground/25",
           )}
         />
       ))}
@@ -730,21 +854,45 @@ export function ExecutionTopologyDialog({
                         effectiveSelection?.kind === "task" &&
                         effectiveSelection.id === node.id;
                       const isHighlighted = highlight.taskIds.has(node.id);
-                      const statusLine = node.isStalled
-                        ? t(($) => $.execution_trace.stall_badge, {
-                            duration: formatTopologyDuration(node.silentMs),
-                          })
-                        : node.status === "waiting_local_directory"
-                          ? t(($) => $.execution_log.status_waiting_local_directory)
-                          : node.summary?.mode === "squad" && node.summary.active_role_label
-                            ? node.summary.attention === "rework"
-                              ? t(($) => $.execution_trace.micro_squad_rework, {
-                                  role: node.summary.active_role_label,
-                                  round: node.summary.active_round ?? 2,
+                      const normalizedError = normalizeTaskError(node.task.error);
+                      const statusLine =
+                        node.status === "failed"
+                          ? normalizedError ||
+                            t(($) => $.execution_trace.micro_failed)
+                          : node.status === "cancelled"
+                            ? t(($) => $.execution_log.status_cancelled)
+                            : node.isStalled
+                              ? t(($) => $.execution_trace.stall_badge, {
+                                  duration: formatTopologyDuration(node.silentMs),
                                 })
-                              : node.summary.active_role_label
-                            : node.summary?.current_action ||
-                              stageNames[node.summary?.stage_index ?? 0];
+                              : node.status === "waiting_local_directory"
+                                ? t(
+                                    ($) =>
+                                      $.execution_log
+                                        .status_waiting_local_directory,
+                                  )
+                                : node.summary?.mode === "squad" &&
+                                    node.summary.active_role_label
+                                  ? node.summary.attention === "rework"
+                                    ? t(
+                                        ($) =>
+                                          $.execution_trace.micro_squad_rework,
+                                        {
+                                          role: node.summary.active_role_label,
+                                          round: node.summary.active_round ?? 2,
+                                        },
+                                      )
+                                    : node.summary.active_role_label
+                                  : node.summary?.current_action ||
+                                    stageNames[node.summary?.stage_index ?? 0];
+                      const showReworkLimitAlert =
+                        node.summary?.attention === "rework_limit" &&
+                        node.isLatestForIssue;
+                      const reworkLimitMessage = showReworkLimitAlert
+                        ? t(($) => $.execution_trace.attention_rework_limit, {
+                            count: node.summary?.rework_count ?? 2,
+                          })
+                        : "";
 
                       return (
                         <button
@@ -777,28 +925,26 @@ export function ExecutionTopologyDialog({
                               </span>
                             </div>
                             <div className="flex shrink-0 items-center gap-1">
-                              {node.isCurrent && (
-                                <span className="rounded-full border border-warning/40 bg-warning/15 px-1.5 py-0.5 text-micro font-medium text-warning-foreground">
+                              {node.runNumber !== null && (
+                                <span className="rounded-full border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-micro font-medium tabular-nums text-muted-foreground">
+                                  #{node.runNumber}
+                                </span>
+                              )}
+                              {graph.showCurrentIssueBadge && node.isCurrent && (
+                                <span className="rounded-full border border-info/30 bg-info/10 px-1.5 py-0.5 text-micro font-medium text-info">
                                   {t(($) => $.execution_trace.topology_current_badge)}
                                 </span>
                               )}
-                              {node.status === "failed" ? (
-                                <XCircle className="size-3.5 text-destructive" />
-                              ) : node.status === "completed" ? (
-                                <Check className="size-3.5 text-success" />
-                              ) : node.isStalled ? (
-                                <Clock className="size-3.5 text-warning-foreground" />
-                              ) : node.isActive ? (
-                                <span className="size-2 rounded-full bg-info animate-pulse" />
-                              ) : null}
+                              <TaskStatusBadge node={node} t={t} />
                             </div>
                           </div>
 
                           {/* Built-in stage progress / squad role dots */}
                           <div className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-muted/35 px-2 py-1 text-micro">
                             <div className="flex min-w-0 items-center gap-1.5">
-                              <MiniStageBars node={node} />
+                              <MiniStageBars node={node} t={t} />
                               <span
+                                title={statusLine}
                                 className={cn(
                                   "truncate",
                                   node.isStalled ||
@@ -806,14 +952,30 @@ export function ExecutionTopologyDialog({
                                     ? "font-medium text-warning-foreground"
                                     : node.status === "failed"
                                       ? "font-medium text-destructive"
-                                      : "text-foreground",
+                                      : node.status === "cancelled"
+                                        ? "text-muted-foreground"
+                                        : "text-foreground",
                                 )}
                               >
                                 {statusLine}
                               </span>
                             </div>
-                            {node.summary?.attention === "rework_limit" && (
-                              <AlertTriangle className="size-3 shrink-0 text-destructive" />
+                            {showReworkLimitAlert && (
+                              <span
+                                title={reworkLimitMessage}
+                                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 text-micro font-medium text-destructive"
+                              >
+                                <AlertTriangle
+                                  className="size-3 shrink-0"
+                                  aria-hidden="true"
+                                />
+                                <span>
+                                  {t(
+                                    ($) =>
+                                      $.execution_trace.topology_needs_human,
+                                  )}
+                                </span>
+                              </span>
                             )}
                           </div>
 
@@ -930,6 +1092,7 @@ export function ExecutionTopologyDialog({
                       ? `${selectedTaskNode.issueIdentifier} · ${selectedTaskNode.issueTitle}`
                       : selectedTaskNode.issueTitle}
                   </span>
+                  <TaskStatusBadge node={selectedTaskNode} t={t} />
                   {/* Compact inline stage trail */}
                   <div className="hidden items-center gap-1 rounded-full border border-border bg-muted/40 px-2.5 py-0.5 text-micro lg:inline-flex">
                     {stageNames.map((name, idx) => {
@@ -940,6 +1103,9 @@ export function ExecutionTopologyDialog({
                       const isDone = idx < activeIdx;
                       const isCurrent =
                         idx === activeIdx && selectedTaskNode.isActive;
+                      const isFailedStage =
+                        idx === Math.min(activeIdx, stageNames.length - 1) &&
+                        selectedTaskNode.status === "failed";
                       return (
                         <span
                           key={name}
@@ -952,12 +1118,20 @@ export function ExecutionTopologyDialog({
                             className={cn(
                               isDone
                                 ? "font-medium text-success"
-                                : isCurrent
-                                  ? "font-semibold text-info"
-                                  : "text-muted-foreground",
+                                : isFailedStage
+                                  ? "font-semibold text-destructive"
+                                  : isCurrent
+                                    ? "font-semibold text-info"
+                                    : "text-muted-foreground",
                             )}
                           >
-                            {isDone ? "✓ " : isCurrent ? "● " : ""}
+                            {isDone
+                              ? "✓ "
+                              : isFailedStage
+                                ? "× "
+                                : isCurrent
+                                  ? "● "
+                                  : ""}
                             {name}
                           </span>
                         </span>
@@ -1006,6 +1180,46 @@ export function ExecutionTopologyDialog({
                   </Button>
                 </div>
               </div>
+
+              {/* Failure / rework-limit diagnostic notice for the selected run */}
+              {(selectedTaskNode.status === "failed" ||
+                (selectedTaskNode.summary?.attention === "rework_limit" &&
+                  selectedTaskNode.isLatestForIssue)) && (
+                <div className="mt-2.5 flex flex-col gap-1.5">
+                  {selectedTaskNode.status === "failed" && (
+                    <div
+                      role="status"
+                      className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-micro text-destructive"
+                    >
+                      <XCircle
+                        className="mt-0.5 size-3.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span className="min-w-0 break-words font-medium">
+                        {normalizeTaskError(selectedTaskNode.task.error) ||
+                          t(($) => $.execution_trace.attention_task_failed)}
+                      </span>
+                    </div>
+                  )}
+                  {selectedTaskNode.summary?.attention === "rework_limit" &&
+                    selectedTaskNode.isLatestForIssue && (
+                      <div
+                        role="status"
+                        className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-micro text-destructive"
+                      >
+                        <AlertTriangle
+                          className="mt-0.5 size-3.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span className="min-w-0 break-words font-medium">
+                          {t(($) => $.execution_trace.attention_rework_limit, {
+                            count: selectedTaskNode.summary.rework_count ?? 2,
+                          })}
+                        </span>
+                      </div>
+                    )}
+                </div>
+              )}
 
               {/* 4-column metadata grid (privacy-safe) */}
               <div className="mt-3 grid grid-cols-2 gap-2.5 md:grid-cols-4">

@@ -41,6 +41,10 @@ export interface TopologyTaskNode {
   status: AgentTask["status"];
   isActive: boolean;
   isCurrent: boolean;
+  /** True when this task represents the issue's active or chronologically latest run. */
+  isLatestForIssue: boolean;
+  /** 1-based chronological run index within the same issue when 2+ runs exist, otherwise null. */
+  runNumber: number | null;
   durationMs: number;
   summary: IssueExecutionSummary | null;
   silentMs: number;
@@ -76,6 +80,8 @@ export interface ExecutionTopologyGraph {
   edges: TopologyEdge[];
   activeTaskCount: number;
   totalDurationMs: number;
+  /** True only when the graph mixes current-issue runs with other issues/runs. */
+  showCurrentIssueBadge: boolean;
 }
 
 export interface TopologyIssueMeta {
@@ -221,6 +227,38 @@ export function buildExecutionTopology({
     }
   }
 
+  // Assign 1-based chronological run numbers when an issue has multiple runs.
+  const tasksByIssue = new Map<string, AgentTask[]>();
+  for (const task of uniqueTasks.values()) {
+    if (!task.issue_id) continue;
+    const list = tasksByIssue.get(task.issue_id);
+    if (list) list.push(task);
+    else tasksByIssue.set(task.issue_id, [task]);
+  }
+  const runNumberByTaskId = new Map<string, number>();
+  const latestTaskIdByIssue = new Map<string, string>();
+  for (const [issueId, group] of tasksByIssue.entries()) {
+    group.sort((a, b) => {
+      const timeDiff = Date.parse(a.created_at) - Date.parse(b.created_at);
+      if (Number.isFinite(timeDiff) && timeDiff !== 0) return timeDiff;
+      return a.id.localeCompare(b.id);
+    });
+    if (group.length >= 2) {
+      group.forEach((task, index) => {
+        runNumberByTaskId.set(task.id, index + 1);
+      });
+    }
+    // Issue-level execution summaries represent the active run if any, otherwise the latest run.
+    let focalTask = group[group.length - 1]!;
+    for (let i = group.length - 1; i >= 0; i -= 1) {
+      if (isActiveTaskStatus(group[i]!.status)) {
+        focalTask = group[i]!;
+        break;
+      }
+    }
+    latestTaskIdByIssue.set(issueId, focalTask.id);
+  }
+
   const sortedTasks = [...uniqueTasks.values()].sort((a, b) => {
     const aCurrent = currentIssueId && a.issue_id === currentIssueId && isActiveTaskStatus(a.status) ? 0 : 1;
     const bCurrent = currentIssueId && b.issue_id === currentIssueId && isActiveTaskStatus(b.status) ? 0 : 1;
@@ -326,6 +364,9 @@ export function buildExecutionTopology({
       status: task.status,
       isActive: active,
       isCurrent: !!currentIssueId && task.issue_id === currentIssueId,
+      isLatestForIssue:
+        !task.issue_id || latestTaskIdByIssue.get(task.issue_id) === task.id,
+      runNumber: runNumberByTaskId.get(task.id) ?? null,
       durationMs: durMs,
       summary,
       silentMs,
@@ -363,6 +404,11 @@ export function buildExecutionTopology({
     return b.totalTaskCount - a.totalTaskCount;
   });
 
+  const showCurrentIssueBadge =
+    Boolean(currentIssueId) &&
+    taskNodes.some((node) => node.isCurrent) &&
+    taskNodes.some((node) => !node.isCurrent);
+
   return {
     origins: [...originMap.values()],
     tasks: taskNodes,
@@ -370,6 +416,7 @@ export function buildExecutionTopology({
     edges,
     activeTaskCount,
     totalDurationMs,
+    showCurrentIssueBadge,
   };
 }
 

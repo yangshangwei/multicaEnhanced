@@ -166,6 +166,8 @@ describe("buildExecutionTopology & computeHighlightedTopology", () => {
     ]);
     expect(graph.tasks[0]?.isCurrent).toBe(true);
     expect(graph.tasks[0]?.isStalled).toBe(true);
+    expect(graph.tasks[0]?.runNumber).toBeNull();
+    expect(graph.showCurrentIssueBadge).toBe(true);
 
     // Selecting the local runtime highlights only the task contending on that machine
     const rtHighlight = computeHighlightedTopology(graph, {
@@ -217,5 +219,120 @@ describe("buildExecutionTopology & computeHighlightedTopology", () => {
     expect(hl.taskIds.size).toBe(2);
     expect(hl.runtimeIds.size).toBe(2);
     expect(hl.edgeIds.size).toBe(4);
+    expect(graph.showCurrentIssueBadge).toBe(false);
+  });
+
+  it("hides the current-issue badge and assigns chronological run numbers when all runs belong to the same issue", () => {
+    const issue: TopologyIssueMeta = {
+      id: "issue-solo",
+      identifier: "POLA-37",
+      title: "Disable access code prompt on login",
+    };
+
+    const tasks: AgentTask[] = [
+      makeTask({
+        id: "t-old",
+        issue_id: issue.id,
+        agent_id: "a1",
+        runtime_id: "rt1",
+        status: "completed",
+        created_at: "2026-12-15T08:00:00Z",
+        started_at: "2026-12-15T08:00:02Z",
+        completed_at: "2026-12-15T08:01:04Z",
+      }),
+      makeTask({
+        id: "t-new",
+        issue_id: issue.id,
+        agent_id: "a1",
+        runtime_id: "rt1",
+        status: "running",
+        created_at: "2026-12-15T08:05:00Z",
+        started_at: "2026-12-15T08:05:02Z",
+      }),
+    ];
+
+    const graph = buildExecutionTopology({
+      scope: "issue",
+      tasks,
+      summaries: [],
+      agents: [makeAgent("a1", "Claude")],
+      runtimes: [makeRuntime("rt1", "Raw 1", "MacBook", "local")],
+      issuesById: new Map([[issue.id, issue]]),
+      currentIssueId: issue.id,
+      parentIssue: issue,
+    });
+
+    // Running task sorts first (#2), older completed task sorts second (#1)
+    expect(
+      graph.tasks.map((t) => ({
+        id: t.id,
+        runNumber: t.runNumber,
+        isLatestForIssue: t.isLatestForIssue,
+      })),
+    ).toEqual([
+      { id: "t-new", runNumber: 2, isLatestForIssue: true },
+      { id: "t-old", runNumber: 1, isLatestForIssue: false },
+    ]);
+    expect(graph.tasks.every((t) => t.isCurrent)).toBe(true);
+    expect(graph.showCurrentIssueBadge).toBe(false);
+  });
+
+  it("marks only the chronologically latest run as isLatestForIssue when no run is active", () => {
+    const issue: TopologyIssueMeta = {
+      id: "issue-squad",
+      identifier: "POLA-31",
+      title: "Multi-turn squad delivery",
+    };
+
+    const tasks: AgentTask[] = [
+      makeTask({
+        id: "t-8",
+        issue_id: issue.id,
+        agent_id: "a1",
+        runtime_id: "rt1",
+        status: "failed",
+        created_at: "2026-12-15T08:00:00Z",
+      }),
+      makeTask({
+        id: "t-9",
+        issue_id: issue.id,
+        agent_id: "a1",
+        runtime_id: "rt1",
+        status: "completed",
+        created_at: "2026-12-15T08:05:00Z",
+      }),
+      makeTask({
+        id: "t-10",
+        issue_id: issue.id,
+        agent_id: "a1",
+        runtime_id: "rt1",
+        status: "cancelled",
+        created_at: "2026-12-15T08:10:00Z",
+      }),
+    ];
+
+    const graph = buildExecutionTopology({
+      scope: "issue",
+      tasks,
+      summaries: [],
+      agents: [makeAgent("a1", "Implementer")],
+      runtimes: [makeRuntime("rt1", "Raw 1", "MacBook", "local")],
+      issuesById: new Map([[issue.id, issue]]),
+      currentIssueId: issue.id,
+      parentIssue: issue,
+    });
+
+    // Sorted by status rank (failed -> cancelled -> completed), but only t-10 is the latest run
+    expect(
+      graph.tasks.map((t) => ({
+        id: t.id,
+        runNumber: t.runNumber,
+        isLatestForIssue: t.isLatestForIssue,
+      })),
+    ).toEqual([
+      { id: "t-8", runNumber: 1, isLatestForIssue: false },
+      { id: "t-10", runNumber: 3, isLatestForIssue: true },
+      { id: "t-9", runNumber: 2, isLatestForIssue: false },
+    ]);
   });
 });

@@ -362,6 +362,14 @@ describe("ExecutionTopologyDialog", () => {
     expect(screen.getAllByText(/MUL-11 · Quota banner/).length).toBeGreaterThan(0);
     expect(screen.queryByText(/MUL-99 · Unrelated hotfix/)).toBeNull();
 
+    // Issue scope with parent + child shows the "This issue" badge only on the current issue card
+    const currentBadges = screen
+      .getAllByText("This issue")
+      .filter((el) => el.getAttribute("role") !== "tab");
+    expect(currentBadges).toHaveLength(1);
+    expect(currentBadges[0]?.className).toContain("text-info");
+    expect(currentBadges[0]?.className).not.toContain("warning");
+
     // Privacy checks: never leak raw runtime daemon names or absolute work_dir
     expect(screen.queryByText(/raw-secret-hostname/)).toBeNull();
     expect(screen.queryByText(/secret-local-user/)).toBeNull();
@@ -405,5 +413,163 @@ describe("ExecutionTopologyDialog", () => {
       maximizeBtn.compareDocumentPosition(closeBtn) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+  });
+
+  it("omits the current-issue badge and shows run numbers when all tasks belong to the same issue", async () => {
+    const completedRun = makeTask({
+      id: "t-run-1",
+      issue_id: "issue-solo",
+      agent_id: "a-1",
+      runtime_id: "rt-1",
+      status: "completed",
+      created_at: "2026-12-15T08:00:00Z",
+      started_at: "2026-12-15T08:00:02Z",
+      completed_at: "2026-12-15T08:01:04Z",
+    });
+    const activeRun = makeTask({
+      id: "t-run-2",
+      issue_id: "issue-solo",
+      agent_id: "a-1",
+      runtime_id: "rt-1",
+      status: "running",
+      created_at: "2026-12-15T08:05:00Z",
+      started_at: "2026-12-15T08:05:02Z",
+    });
+
+    mockData.agents = [makeAgent({ id: "a-1", name: "Claude" })];
+    mockData.runtimes = [
+      makeRuntime({ id: "rt-1", name: "raw-host", custom_name: "MacBook" }),
+    ];
+
+    renderWithQuery(
+      <ExecutionTopologyDialog
+        open
+        onOpenChange={vi.fn()}
+        workspaceId="ws-1"
+        defaultScope="issue"
+        issue={{
+          id: "issue-solo",
+          identifier: "POLA-37",
+          title: "Disable access code prompt",
+        }}
+        issueTasks={[completedRun, activeRun]}
+        childIssues={[]}
+      />,
+    );
+
+    expect(await screen.findByText("#2")).toBeTruthy();
+    expect(screen.getByText("#1")).toBeTruthy();
+
+    // Only the scope tab carries "This issue"; task cards do not show a redundant badge
+    const thisIssueMatches = screen.getAllByText("This issue");
+    expect(thisIssueMatches).toHaveLength(1);
+    expect(thisIssueMatches[0]?.getAttribute("role")).toBe("tab");
+  });
+
+  it("explains failed, cancelled, and rework-limit states clearly and scopes rework-limit alerts to the latest run", async () => {
+    const failedRun = makeTask({
+      id: "t-failed",
+      issue_id: "issue-squad",
+      agent_id: "a-1",
+      runtime_id: "rt-1",
+      status: "failed",
+      error: "Runtime heartbeat expired",
+      created_at: "2026-12-15T08:00:00Z",
+      completed_at: "2026-12-15T08:10:00Z",
+    });
+    const completedRun = makeTask({
+      id: "t-completed",
+      issue_id: "issue-squad",
+      agent_id: "a-1",
+      runtime_id: "rt-1",
+      status: "completed",
+      created_at: "2026-12-15T08:15:00Z",
+      completed_at: "2026-12-15T08:20:00Z",
+    });
+    const latestCancelledRun = makeTask({
+      id: "t-latest-cancelled",
+      issue_id: "issue-squad",
+      agent_id: "a-2",
+      runtime_id: "rt-1",
+      status: "cancelled",
+      created_at: "2026-12-15T08:25:00Z",
+      completed_at: "2026-12-15T08:25:11Z",
+    });
+
+    mockData.agents = [
+      makeAgent({ id: "a-1", name: "Implementer" }),
+      makeAgent({ id: "a-2", name: "Delivery Lead" }),
+    ];
+    mockData.runtimes = [
+      makeRuntime({ id: "rt-1", name: "raw-host", custom_name: "MacBook" }),
+    ];
+    mockData.summaries = [
+      {
+        issue_id: "issue-squad",
+        mode: "squad",
+        status: "failed",
+        attention: "rework_limit",
+        rework_count: 3,
+        total_duration_ms: 600_000,
+        active_role_label: "Implementer",
+        stage_index: 1,
+        stage_total: 4,
+        roles: [
+          {
+            agent_id: "a-1",
+            role_label: "Implementer",
+            status: "failed",
+            duration_ms: 100_000,
+          },
+          {
+            agent_id: "a-2",
+            role_label: "Reviewer",
+            status: "returned",
+            duration_ms: 50_000,
+          },
+        ],
+      },
+    ];
+
+    renderWithQuery(
+      <ExecutionTopologyDialog
+        open
+        onOpenChange={vi.fn()}
+        workspaceId="ws-1"
+        defaultScope="issue"
+        issue={{
+          id: "issue-squad",
+          identifier: "POLA-31",
+          title: "Multi-turn squad delivery",
+        }}
+        issueTasks={[failedRun, completedRun, latestCancelledRun]}
+        childIssues={[]}
+      />,
+    );
+
+    // Explicit readable status badges appear for every terminal state (including Cancelled)
+    expect((await screen.findAllByText("Failed")).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Completed").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Cancelled").length).toBeGreaterThan(0);
+
+    // Default selection is the failed run (#1): shows concrete failure error on card and in bottom inspector
+    expect(screen.getAllByText("Runtime heartbeat expired").length).toBeGreaterThanOrEqual(2);
+
+    // Squad role dots carry both role name and role status in their tooltip
+    expect(
+      (await screen.findAllByTitle("Implementer · Failed")).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getAllByTitle("Reviewer · Returned").length).toBeGreaterThan(0);
+
+    // Only the latest run (#3) renders the rework-limit "Needs human" pill with full explanatory tooltip
+    const needsHumanBadges = screen.getAllByText("Needs human");
+    expect(needsHumanBadges).toHaveLength(1);
+    expect(needsHumanBadges[0]?.parentElement?.getAttribute("title")).toContain(
+      "Returned 3 times",
+    );
+
+    // Selecting the latest run reveals the full rework-limit notice in the bottom inspector
+    fireEvent.click(screen.getByRole("button", { name: /#3/ }));
+    expect(screen.getByText(/Returned 3 times/)).toBeTruthy();
   });
 });
