@@ -927,7 +927,16 @@
     "fork_checkpoint_badge": "步骤 #{{seq}}",
     "fork_checkpoint_expired_notice": "该检查点的本地 Git 快照已过期清理。发起 Fork 仍会按 seq #{{seq}} 截断上下文重建，但不会还原该步中间文件。",
     "fork_checkpoint_context_only_notice": "仅上下文检查点：将严格按 seq #{{seq}} 截断此前轨迹并注入纠偏指令。",
-    "topology_step_fork_badge": "步骤分叉"
+    "topology_step_fork_badge": "步骤分叉",
+    "topology_stage_plan": "规划",
+    "topology_stage_explore": "探索",
+    "topology_stage_implement": "实现",
+    "topology_stage_verify": "验证",
+    "topology_stage_deliver": "交付",
+    "topology_stage_step": "步骤",
+    "topology_checkpoint_reused": "复用 #{{seq}}",
+    "topology_checkpoint_fork_tooltip": "从「{{stage}}」检查点 Fork 重试 (seq #{{seq}})",
+    "topology_checkpoint_origin_badge": "分叉起点"
   },
   "usage_detail": {
     "title": "用量明细",

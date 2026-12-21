@@ -37,6 +37,7 @@ export {
 } from "./issue-micro-progress";
 export {
   buildExecutionTopology,
+  buildTopologyStagePills,
   computeHighlightedTopology,
   type BuildExecutionTopologyInput,
   type ExecutionTopologyGraph,
@@ -46,6 +47,7 @@ export {
   type TopologyOriginNode,
   type TopologyRuntimeNode,
   type TopologyScope,
+  type TopologyStagePill,
   type TopologyTaskNode,
 } from "./build-execution-topology";
 export { ExecutionTopologyDialog } from "./execution-topology-dialog";

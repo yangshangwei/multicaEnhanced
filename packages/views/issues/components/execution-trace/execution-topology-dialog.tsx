@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
   Ban,
@@ -9,6 +9,7 @@ import {
   Check,
   Clock,
   Cloud,
+  CornerDownRight,
   ExternalLink,
   FolderGit2,
   GitBranch,
@@ -37,6 +38,7 @@ import { api } from "@multica/core/api";
 import {
   agentTaskSnapshotOptions,
   issueExecutionSummariesOptions,
+  taskCheckpointsOptions,
 } from "@multica/core/agents/queries";
 import { useAdoptBranchMutation } from "@multica/core/agents";
 import {
@@ -50,7 +52,7 @@ import {
   agentListOptions,
   memberListOptions,
 } from "@multica/core/workspace/queries";
-import type { AgentTask, Issue } from "@multica/core/types";
+import type { AgentTask, Issue, TaskCheckpoint } from "@multica/core/types";
 import { ActorAvatar } from "../../../common/actor-avatar";
 import { TranscriptButton } from "../../../common/task-transcript";
 import { AppLink } from "../../../navigation";
@@ -64,16 +66,22 @@ import { TaskKnowledgePanel } from "../task-knowledge-panel";
 import { TerminateTaskConfirmDialog } from "../terminate-task-confirm-dialog";
 import {
   buildExecutionTopology,
+  buildTopologyStagePills,
   computeHighlightedTopology,
   type TopologyIssueMeta,
   type TopologyNodeSelection,
   type TopologyOriginNode,
   type TopologyRuntimeNode,
   type TopologyScope,
+  type TopologyStagePill,
   type TopologyTaskNode,
 } from "./build-execution-topology";
 import { BranchComparePanel } from "./branch-compare-panel";
-import { ForkRetryDrawer, isTaskAdoptable } from "./fork-retry-drawer";
+import {
+  ForkRetryDrawer,
+  isTaskAdoptable,
+  type ForkCheckpointMeta,
+} from "./fork-retry-drawer";
 
 interface ExecutionTopologyDialogProps {
   open: boolean;
@@ -134,6 +142,26 @@ function normalizeTaskError(error: string | null | undefined): string {
 }
 
 type IssuesT = ReturnType<typeof useT<"issues">>["t"];
+
+function topologyStagePillLabel(
+  kind: TopologyStagePill["stageKind"],
+  t: IssuesT,
+): string {
+  switch (kind) {
+    case "plan":
+      return t(($) => $.execution_trace.topology_stage_plan);
+    case "explore":
+      return t(($) => $.execution_trace.topology_stage_explore);
+    case "implement":
+      return t(($) => $.execution_trace.topology_stage_implement);
+    case "verify":
+      return t(($) => $.execution_trace.topology_stage_verify);
+    case "deliver":
+      return t(($) => $.execution_trace.topology_stage_deliver);
+    default:
+      return t(($) => $.execution_trace.topology_stage_step);
+  }
+}
 
 function roleStatusLabel(status: string, t: IssuesT): string {
   switch (status) {
@@ -337,6 +365,8 @@ export function ExecutionTopologyDialog({
   const [stopTask, setStopTask] = useState<AgentTask | null>(null);
   const [stopping, setStopping] = useState(false);
   const [forkSourceTask, setForkSourceTask] = useState<AgentTask | null>(null);
+  const [forkCheckpoint, setForkCheckpoint] =
+    useState<ForkCheckpointMeta | null>(null);
   const adoptMutation = useAdoptBranchMutation(workspaceId);
 
   const { data: snapshotTasks = [] } = useQuery({
@@ -503,17 +533,55 @@ export function ExecutionTopologyDialog({
 
   // Measure real card port positions inside the scrollable canvas for exact bezier curves.
   const canvasRef = useRef<HTMLDivElement | null>(null);
-  const nodeElsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const nodeElsRef = useRef<Map<string, HTMLElement>>(new Map());
   const [curves, setCurves] = useState<ComputedCurve[]>([]);
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
 
   const registerNodeRef = useCallback(
-    (key: string) => (el: HTMLButtonElement | null) => {
+    (key: string) => (el: HTMLElement | null) => {
       if (el) nodeElsRef.current.set(key, el);
       else nodeElsRef.current.delete(key);
     },
     [],
   );
+
+  // Fetch per-task stage/step checkpoints for visible topology tasks (shares cache with ExecutionTracePanel).
+  const checkpointQueries = useQueries({
+    queries: graph.tasks.map((node) => ({
+      ...taskCheckpointsOptions(workspaceId, node.id),
+      enabled: open && viewMode === "graph" && !!workspaceId && !!node.id,
+      retry: false,
+    })),
+  });
+
+  const checkpointsByTaskId = useMemo(() => {
+    const map = new Map<string, TaskCheckpoint[]>();
+    graph.tasks.forEach((node, idx) => {
+      const data = checkpointQueries[idx]?.data;
+      if (data && data.length > 0) {
+        map.set(node.id, data);
+      }
+    });
+    return map;
+  }, [graph.tasks, checkpointQueries]);
+
+  const forkOriginCheckpointIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const node of graph.tasks) {
+      if (node.task.forked_from_checkpoint_id) {
+        set.add(node.task.forked_from_checkpoint_id);
+      }
+    }
+    return set;
+  }, [graph.tasks]);
+
+  const totalCheckpointsLoaded = useMemo(() => {
+    let total = 0;
+    for (const list of checkpointsByTaskId.values()) {
+      total += list.length;
+    }
+    return total;
+  }, [checkpointsByTaskId]);
 
   const recomputeCurves = useCallback(() => {
     const canvas = canvasRef.current;
@@ -598,7 +666,34 @@ export function ExecutionTopologyDialog({
       cancelAnimationFrame(raf);
       observer.disconnect();
     };
-  }, [open, viewMode, showArchived, recomputeCurves, graph]);
+  }, [
+    open,
+    viewMode,
+    showArchived,
+    totalCheckpointsLoaded,
+    recomputeCurves,
+    graph,
+  ]);
+
+  const handleOpenTaskFork = useCallback((task: AgentTask) => {
+    setForkCheckpoint(null);
+    setForkSourceTask(task);
+  }, []);
+
+  const handleOpenCheckpointFork = useCallback(
+    (task: AgentTask, cp: TaskCheckpoint) => {
+      setSelection({ kind: "task", id: task.id });
+      setForkSourceTask(task);
+      setForkCheckpoint({
+        id: cp.id,
+        seq: cp.seq,
+        label: cp.label || cp.stage_kind,
+        gitSnapshotSha: cp.git_snapshot_sha,
+        status: cp.status,
+      });
+    },
+    [],
+  );
 
   const selectedTaskNode: TopologyTaskNode | null = useMemo(() => {
     if (!effectiveSelection) return null;
@@ -821,7 +916,7 @@ export function ExecutionTopologyDialog({
                   tasks={effectiveIssueTasks}
                   agents={agents}
                   nowMs={nowMs}
-                  onForkTask={(task) => setForkSourceTask(task)}
+                  onForkTask={handleOpenTaskFork}
                   onOpenTranscript={(task) => setTranscriptTask(task)}
                 />
               </div>
@@ -1016,16 +1111,21 @@ export function ExecutionTopologyDialog({
                         return null;
                       }
 
+                      const stagePills = buildTopologyStagePills(
+                        node,
+                        checkpointsByTaskId.get(node.id) ?? [],
+                        node.forkedFromTaskId
+                          ? (checkpointsByTaskId.get(node.forkedFromTaskId) ?? [])
+                          : [],
+                        forkOriginCheckpointIds,
+                      );
+
                       return (
-                        <button
+                        <div
                           key={node.id}
                           ref={registerNodeRef(`task:${node.id}`)}
-                          type="button"
-                          onClick={() =>
-                            setSelection({ kind: "task", id: node.id })
-                          }
                           className={cn(
-                            "flex flex-col gap-2 rounded-xl border bg-card p-3 text-left shadow-2xs transition-all",
+                            "flex flex-col overflow-hidden rounded-xl border bg-card shadow-2xs transition-all",
                             isSelected
                               ? "border-info bg-info/5 ring-2 ring-info/25"
                               : node.branchAdoptionState === "adopted"
@@ -1038,118 +1138,209 @@ export function ExecutionTopologyDialog({
                               "opacity-55 hover:opacity-90",
                           )}
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex min-w-0 items-center gap-2">
-                              <ActorAvatar
-                                actorType="agent"
-                                actorId={node.agentId}
-                                size="xs"
-                              />
-                              <span className="truncate text-caption font-semibold text-foreground">
-                                {node.issueIdentifier
-                                  ? `${node.issueIdentifier} · ${node.issueTitle}`
-                                  : node.issueTitle}
-                              </span>
-                            </div>
-                            <div className="flex shrink-0 items-center gap-1">
-                              {node.forkBranchLabel && (
-                                <span className="inline-flex items-center gap-0.5 rounded-full border border-info/35 bg-info/10 px-1.5 py-0.5 font-mono text-micro font-medium text-info">
-                                  <GitFork className="size-2.5" aria-hidden="true" />
-                                  {node.forkBranchLabel}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelection({ kind: "task", id: node.id })
+                            }
+                            className="flex w-full flex-col gap-2 p-3 text-left"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex min-w-0 items-center gap-2">
+                                <ActorAvatar
+                                  actorType="agent"
+                                  actorId={node.agentId}
+                                  size="xs"
+                                />
+                                <span className="truncate text-caption font-semibold text-foreground">
+                                  {node.issueIdentifier
+                                    ? `${node.issueIdentifier} · ${node.issueTitle}`
+                                    : node.issueTitle}
                                 </span>
-                              )}
-                              {node.task.forked_from_checkpoint_id && (
-                                <span className="rounded-full border border-border bg-muted/60 px-1.5 py-0.5 text-micro font-medium text-muted-foreground">
-                                  {t(($) => $.execution_trace.topology_step_fork_badge)}
-                                </span>
-                              )}
-                              {node.branchAdoptionState === "adopted" && (
-                                <span className="rounded-full border border-success/35 bg-success/10 px-1.5 py-0.5 text-micro font-semibold text-success">
-                                  {t(($) => $.execution_trace.adopt_badge_adopted)}
-                                </span>
-                              )}
-                              {node.branchAdoptionState === "archived" && (
-                                <span className="rounded-full border border-border bg-muted px-1.5 py-0.5 text-micro font-medium text-muted-foreground">
-                                  {t(($) => $.execution_trace.adopt_badge_archived)}
-                                </span>
-                              )}
-                              {node.runNumber !== null && !node.forkBranchLabel && (
-                                <span className="rounded-full border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-micro font-medium tabular-nums text-muted-foreground">
-                                  #{node.runNumber}
-                                </span>
-                              )}
-                              {graph.showCurrentIssueBadge && node.isCurrent && (
-                                <span className="rounded-full border border-info/30 bg-info/10 px-1.5 py-0.5 text-micro font-medium text-info">
-                                  {t(($) => $.execution_trace.topology_current_badge)}
-                                </span>
-                              )}
-                              <TaskStatusBadge node={node} t={t} />
-                            </div>
-                          </div>
-
-                          {node.steeringPrompt && (
-                            <div
-                              title={node.steeringPrompt}
-                              className="flex items-center gap-1 truncate rounded-md border border-dashed border-info/35 bg-info/5 px-2 py-1 text-micro text-foreground"
-                            >
-                              <Sparkles
-                                className="size-3 shrink-0 text-info"
-                                aria-hidden="true"
-                              />
-                              <span className="truncate">{node.steeringPrompt}</span>
-                            </div>
-                          )}
-
-                          {/* Built-in stage progress / squad role dots */}
-                          <div className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-muted/35 px-2 py-1 text-micro">
-                            <div className="flex min-w-0 items-center gap-1.5">
-                              <MiniStageBars node={node} t={t} />
-                              <span
-                                title={statusLine}
-                                className={cn(
-                                  "truncate",
-                                  node.isStalled ||
-                                    node.status === "waiting_local_directory"
-                                    ? "font-medium text-warning-foreground"
-                                    : node.status === "failed"
-                                      ? "font-medium text-destructive"
-                                      : node.status === "cancelled"
-                                        ? "text-muted-foreground"
-                                        : "text-foreground",
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1">
+                                {node.forkBranchLabel && (
+                                  <span className="inline-flex items-center gap-0.5 rounded-full border border-info/35 bg-info/10 px-1.5 py-0.5 font-mono text-micro font-medium text-info">
+                                    <GitFork className="size-2.5" aria-hidden="true" />
+                                    {node.forkBranchLabel}
+                                  </span>
                                 )}
-                              >
-                                {statusLine}
-                              </span>
+                                {node.task.forked_from_checkpoint_id && (
+                                  <span className="rounded-full border border-border bg-muted/60 px-1.5 py-0.5 text-micro font-medium text-muted-foreground">
+                                    {t(($) => $.execution_trace.topology_step_fork_badge)}
+                                  </span>
+                                )}
+                                {node.branchAdoptionState === "adopted" && (
+                                  <span className="rounded-full border border-success/35 bg-success/10 px-1.5 py-0.5 text-micro font-semibold text-success">
+                                    {t(($) => $.execution_trace.adopt_badge_adopted)}
+                                  </span>
+                                )}
+                                {node.branchAdoptionState === "archived" && (
+                                  <span className="rounded-full border border-border bg-muted px-1.5 py-0.5 text-micro font-medium text-muted-foreground">
+                                    {t(($) => $.execution_trace.adopt_badge_archived)}
+                                  </span>
+                                )}
+                                {node.runNumber !== null && !node.forkBranchLabel && (
+                                  <span className="rounded-full border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-micro font-medium tabular-nums text-muted-foreground">
+                                    #{node.runNumber}
+                                  </span>
+                                )}
+                                {graph.showCurrentIssueBadge && node.isCurrent && (
+                                  <span className="rounded-full border border-info/30 bg-info/10 px-1.5 py-0.5 text-micro font-medium text-info">
+                                    {t(($) => $.execution_trace.topology_current_badge)}
+                                  </span>
+                                )}
+                                <TaskStatusBadge node={node} t={t} />
+                              </div>
                             </div>
-                            {showReworkLimitAlert && (
-                              <span
-                                title={reworkLimitMessage}
-                                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 text-micro font-medium text-destructive"
+
+                            {node.steeringPrompt && (
+                              <div
+                                title={node.steeringPrompt}
+                                className="flex items-center gap-1 truncate rounded-md border border-dashed border-info/35 bg-info/5 px-2 py-1 text-micro text-foreground"
                               >
-                                <AlertTriangle
-                                  className="size-3 shrink-0"
+                                <Sparkles
+                                  className="size-3 shrink-0 text-info"
                                   aria-hidden="true"
                                 />
-                                <span>
-                                  {t(
-                                    ($) =>
-                                      $.execution_trace.topology_needs_human,
-                                  )}
-                                </span>
-                              </span>
+                                <span className="truncate">{node.steeringPrompt}</span>
+                              </div>
                             )}
-                          </div>
 
-                          <div className="flex items-center justify-between gap-2 text-micro text-muted-foreground">
-                            <span className="truncate">
-                              {node.agentName}
-                              {node.model ? ` · ${node.model}` : ""}
-                            </span>
-                            <span className="shrink-0 font-mono tabular-nums font-medium text-foreground">
-                              {formatTopologyDuration(node.durationMs)}
-                            </span>
-                          </div>
-                        </button>
+                            {/* Built-in stage progress / squad role dots */}
+                            <div className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-muted/35 px-2 py-1 text-micro">
+                              <div className="flex min-w-0 items-center gap-1.5">
+                                <MiniStageBars node={node} t={t} />
+                                <span
+                                  title={statusLine}
+                                  className={cn(
+                                    "truncate",
+                                    node.isStalled ||
+                                      node.status === "waiting_local_directory"
+                                      ? "font-medium text-warning-foreground"
+                                      : node.status === "failed"
+                                        ? "font-medium text-destructive"
+                                        : node.status === "cancelled"
+                                          ? "text-muted-foreground"
+                                          : "text-foreground",
+                                  )}
+                                >
+                                  {statusLine}
+                                </span>
+                              </div>
+                              {showReworkLimitAlert && (
+                                <span
+                                  title={reworkLimitMessage}
+                                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 text-micro font-medium text-destructive"
+                                >
+                                  <AlertTriangle
+                                    className="size-3 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                  <span>
+                                    {t(
+                                      ($) =>
+                                        $.execution_trace.topology_needs_human,
+                                    )}
+                                  </span>
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center justify-between gap-2 text-micro text-muted-foreground">
+                              <span className="truncate">
+                                {node.agentName}
+                                {node.model ? ` · ${node.model}` : ""}
+                              </span>
+                              <span className="shrink-0 font-mono tabular-nums font-medium text-foreground">
+                                {formatTopologyDuration(node.durationMs)}
+                              </span>
+                            </div>
+                          </button>
+
+                          {stagePills.length > 0 && (
+                            <div
+                              className="flex flex-wrap items-center gap-1 border-t border-border/60 bg-muted/20 px-3 py-2"
+                              data-testid={`topology-stage-pills-${node.id}`}
+                            >
+                              {stagePills.map((pill) => {
+                                const stageLabel = topologyStagePillLabel(
+                                  pill.stageKind,
+                                  t,
+                                );
+                                const shaShort =
+                                  pill.checkpoint.status === "available" &&
+                                  pill.checkpoint.git_snapshot_sha
+                                    ? pill.checkpoint.git_snapshot_sha.slice(0, 7)
+                                    : null;
+
+                                if (pill.inherited) {
+                                  const reusedLabel = t(
+                                    ($) =>
+                                      $.execution_trace.topology_checkpoint_reused,
+                                    { seq: pill.checkpoint.seq },
+                                  );
+                                  return (
+                                    <span
+                                      key={pill.id}
+                                      data-inherited="true"
+                                      title={`${stageLabel} · ${reusedLabel}${shaShort ? ` (${shaShort})` : ""}`}
+                                      className="inline-flex items-center gap-1 rounded-full border border-dashed border-border bg-muted/40 px-2 py-0.5 text-micro text-muted-foreground"
+                                    >
+                                      <CornerDownRight
+                                        className="size-2.5 shrink-0"
+                                        aria-hidden="true"
+                                      />
+                                      <span>{stageLabel}</span>
+                                      <span className="font-mono text-micro opacity-80">
+                                        {reusedLabel}
+                                      </span>
+                                    </span>
+                                  );
+                                }
+
+                                const tooltip = t(
+                                  ($) =>
+                                    $.execution_trace
+                                      .topology_checkpoint_fork_tooltip,
+                                  {
+                                    stage: stageLabel,
+                                    seq: pill.checkpoint.seq,
+                                  },
+                                );
+                                return (
+                                  <button
+                                    key={pill.id}
+                                    type="button"
+                                    title={tooltip}
+                                    aria-label={tooltip}
+                                    onClick={() =>
+                                      handleOpenCheckpointFork(
+                                        node.task,
+                                        pill.checkpoint,
+                                      )
+                                    }
+                                    className={cn(
+                                      "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-micro font-medium transition-colors",
+                                      pill.isForkOrigin
+                                        ? "border-info/50 bg-info/10 text-info hover:bg-info/15"
+                                        : "border-border bg-background text-foreground hover:border-info/50 hover:bg-info/10 hover:text-info",
+                                    )}
+                                  >
+                                    <GitFork
+                                      className="size-2.5 shrink-0"
+                                      aria-hidden="true"
+                                    />
+                                    <span>{stageLabel}</span>
+                                    <span className="font-mono text-micro opacity-80">
+                                      {shaShort ?? `#${pill.checkpoint.seq}`}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
                       );
                     })}
                   </div>
@@ -1318,7 +1509,7 @@ export function ExecutionTopologyDialog({
                       type="button"
                       variant="outline"
                       size="sm"
-                      onClick={() => setForkSourceTask(selectedTaskNode.task)}
+                      onClick={() => handleOpenTaskFork(selectedTaskNode.task)}
                       className="h-7 gap-1 px-2.5 text-micro"
                     >
                       <GitFork className="size-3" />
@@ -1519,7 +1710,10 @@ export function ExecutionTopologyDialog({
       <ForkRetryDrawer
         open={forkSourceTask !== null}
         onOpenChange={(isOpen) => {
-          if (!isOpen) setForkSourceTask(null);
+          if (!isOpen) {
+            setForkSourceTask(null);
+            setForkCheckpoint(null);
+          }
         }}
         workspaceId={workspaceId}
         issueId={forkSourceTask?.issue_id || issue?.id || ""}
@@ -1531,6 +1725,7 @@ export function ExecutionTopologyDialog({
         }
         agents={agents}
         issueTasks={effectiveIssueTasks}
+        checkpoint={forkCheckpoint}
         onForked={(created) => {
           setSelection({ kind: "task", id: created.id });
           setViewMode("graph");

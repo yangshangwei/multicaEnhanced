@@ -951,7 +951,16 @@
     "fork_checkpoint_badge": "Step #{{seq}}",
     "fork_checkpoint_expired_notice": "This checkpoint's local Git snapshot has expired. Forking will slice conversation context at seq #{{seq}} without restoring intermediate files.",
     "fork_checkpoint_context_only_notice": "Context-only checkpoint: conversation history will be sliced at seq #{{seq}}.",
-    "topology_step_fork_badge": "Step fork"
+    "topology_step_fork_badge": "Step fork",
+    "topology_stage_plan": "Plan",
+    "topology_stage_explore": "Explore",
+    "topology_stage_implement": "Implement",
+    "topology_stage_verify": "Verify",
+    "topology_stage_deliver": "Deliver",
+    "topology_stage_step": "Step",
+    "topology_checkpoint_reused": "Reused #{{seq}}",
+    "topology_checkpoint_fork_tooltip": "Fork from {{stage}} (seq #{{seq}})",
+    "topology_checkpoint_origin_badge": "Forked here"
   },
   "usage_detail": {
     "title": "Usage breakdown",

@@ -4,9 +4,11 @@ import type {
   AgentRuntime,
   AgentTask,
   IssueExecutionSummary,
+  TaskCheckpoint,
 } from "@multica/core/types";
 import {
   buildExecutionTopology,
+  buildTopologyStagePills,
   computeHighlightedTopology,
   type TopologyIssueMeta,
 } from "./build-execution-topology";
@@ -395,5 +397,127 @@ describe("buildExecutionTopology & computeHighlightedTopology", () => {
     expect(hl.taskIds.has("t-fork-1")).toBe(true);
     expect(hl.taskIds.has("t-root")).toBe(true);
     expect(hl.edgeIds.has("fork:t-root->t-fork-1")).toBe(true);
+  });
+
+  it("builds inherited pre-fork stage pills and clickable own stage pills for step-forked runs", () => {
+    const parentCheckpoints: TaskCheckpoint[] = [
+      {
+        id: "cp-plan",
+        workspace_id: "ws-1",
+        task_id: "t-root",
+        seq: 4,
+        stage_kind: "plan",
+        label: "Plan",
+        git_snapshot_sha: "1111111111111111111111111111111111111111",
+        changed_files_count: 0,
+        status: "available",
+        created_at: "2026-12-21T08:01:00Z",
+      },
+      {
+        id: "cp-explore",
+        workspace_id: "ws-1",
+        task_id: "t-root",
+        seq: 14,
+        stage_kind: "explore",
+        label: "Explore",
+        git_snapshot_sha: "a8f3c12a8f3c12a8f3c12a8f3c12a8f3c12a8f3c",
+        changed_files_count: 0,
+        status: "available",
+        created_at: "2026-12-21T08:02:00Z",
+      },
+      {
+        id: "cp-impl-bad",
+        workspace_id: "ws-1",
+        task_id: "t-root",
+        seq: 28,
+        stage_kind: "implement",
+        label: "Drifted implement",
+        git_snapshot_sha: "2222222222222222222222222222222222222222",
+        changed_files_count: 2,
+        status: "available",
+        created_at: "2026-12-21T08:03:00Z",
+      },
+    ];
+
+    const childCheckpoints: TaskCheckpoint[] = [
+      {
+        id: "cp-fork-impl",
+        workspace_id: "ws-1",
+        task_id: "t-fork-1",
+        seq: 9,
+        stage_kind: "implement",
+        label: "Fixed implement",
+        git_snapshot_sha: "e51b77de51b77de51b77de51b77de51b77de51b7",
+        changed_files_count: 2,
+        status: "available",
+        created_at: "2026-12-21T08:06:00Z",
+      },
+      {
+        id: "cp-fork-verify",
+        workspace_id: "ws-1",
+        task_id: "t-fork-1",
+        seq: 18,
+        stage_kind: "verify",
+        label: "Verify passed",
+        git_snapshot_sha: "c92a01ec92a01ec92a01ec92a01ec92a01ec92a0",
+        changed_files_count: 2,
+        status: "available",
+        created_at: "2026-12-21T08:07:00Z",
+      },
+    ];
+
+    const originIds = new Set(["cp-explore"]);
+    const rootNode = {
+      id: "t-root",
+      task: makeTask({ id: "t-root", agent_id: "a1", runtime_id: "rt1" }),
+      forkedFromTaskId: undefined,
+    };
+    const rootPills = buildTopologyStagePills(
+      rootNode,
+      parentCheckpoints,
+      [],
+      originIds,
+    );
+    expect(
+      rootPills.map((p) => ({
+        stageKind: p.stageKind,
+        inherited: p.inherited,
+        isForkOrigin: p.isForkOrigin,
+      })),
+    ).toEqual([
+      { stageKind: "plan", inherited: false, isForkOrigin: false },
+      { stageKind: "explore", inherited: false, isForkOrigin: true },
+      { stageKind: "implement", inherited: false, isForkOrigin: false },
+    ]);
+
+    const forkNode = {
+      id: "t-fork-1",
+      task: makeTask({
+        id: "t-fork-1",
+        agent_id: "a1",
+        runtime_id: "rt1",
+        forked_from_task_id: "t-root",
+        forked_from_checkpoint_id: "cp-explore",
+      }),
+      forkedFromTaskId: "t-root",
+    };
+    const forkPills = buildTopologyStagePills(
+      forkNode,
+      childCheckpoints,
+      parentCheckpoints,
+      originIds,
+    );
+    expect(
+      forkPills.map((p) => ({
+        stageKind: p.stageKind,
+        inherited: p.inherited,
+        seq: p.checkpoint.seq,
+      })),
+    ).toEqual([
+      { stageKind: "plan", inherited: true, seq: 4 },
+      { stageKind: "explore", inherited: true, seq: 14 },
+      { stageKind: "implement", inherited: false, seq: 9 },
+      { stageKind: "verify", inherited: false, seq: 18 },
+    ]);
   });
 });

@@ -4,6 +4,7 @@ import type {
   AgentRuntime,
   AgentTask,
   IssueExecutionSummary,
+  TaskCheckpoint,
 } from "@multica/core/types";
 import {
   DEFAULT_STALL_THRESHOLD_MS,
@@ -537,4 +538,137 @@ export function computeHighlightedTopology(
   }
 
   return { originIds, taskIds, runtimeIds, edgeIds };
+}
+
+export interface TopologyStagePill {
+  id: string;
+  stageKind: "plan" | "explore" | "implement" | "verify" | "deliver" | "step";
+  checkpoint: TaskCheckpoint;
+  /** True when inherited/reused from the parent task up to the fork checkpoint. */
+  inherited: boolean;
+  /** True when this pill marks the exact checkpoint from which a child branch forked. */
+  isForkOrigin: boolean;
+}
+
+const STAGE_KIND_ORDER: Record<TopologyStagePill["stageKind"], number> = {
+  plan: 0,
+  explore: 1,
+  implement: 2,
+  verify: 3,
+  deliver: 4,
+  step: 5,
+};
+
+function normalizeStageKind(
+  raw: string,
+): TopologyStagePill["stageKind"] {
+  switch (raw) {
+    case "plan":
+    case "explore":
+    case "implement":
+    case "verify":
+    case "deliver":
+      return raw;
+    default:
+      return "step";
+  }
+}
+
+/**
+ * Builds ordered per-stage checkpoint pills for a task node in ExecutionTopologyDialog.
+ *
+ * - Picks the latest checkpoint per semantic stage for `node` (falling back to
+ *   `"step"` checkpoints when no stage-level checkpoints exist).
+ * - For a forked task (`forked_from_checkpoint_id`), prepends dashed inherited
+ *   pills for parent stages with `seq <= forkCheckpoint.seq` that have not been
+ *   superseded by the forked run itself, visually distinguishing reused work
+ *   from newly executed post-fork stages.
+ * - Flags any pill whose checkpoint ID is referenced as a fork origin by a child
+ *   branch in the topology.
+ */
+export function buildTopologyStagePills(
+  node: Pick<TopologyTaskNode, "id" | "task" | "forkedFromTaskId">,
+  ownCheckpoints: readonly TaskCheckpoint[],
+  parentCheckpoints: readonly TaskCheckpoint[],
+  forkOriginCheckpointIds: ReadonlySet<string>,
+): TopologyStagePill[] {
+  const byStageOwn = new Map<TopologyStagePill["stageKind"], TaskCheckpoint>();
+  const stepCheckpoints: TaskCheckpoint[] = [];
+
+  for (const cp of ownCheckpoints) {
+    const kind = normalizeStageKind(cp.stage_kind);
+    if (kind === "step") {
+      stepCheckpoints.push(cp);
+      continue;
+    }
+    const existing = byStageOwn.get(kind);
+    if (!existing || cp.seq >= existing.seq) {
+      byStageOwn.set(kind, cp);
+    }
+  }
+
+  const pills: TopologyStagePill[] = [];
+
+  // Prepend inherited pre-fork stage pills when this task forked from a checkpoint.
+  const forkCpId = node.task.forked_from_checkpoint_id;
+  if (node.forkedFromTaskId && forkCpId && parentCheckpoints.length > 0) {
+    const forkOrigin = parentCheckpoints.find((cp) => cp.id === forkCpId);
+    if (forkOrigin) {
+      const byStageParent = new Map<
+        TopologyStagePill["stageKind"],
+        TaskCheckpoint
+      >();
+      for (const cp of parentCheckpoints) {
+        if (cp.seq > forkOrigin.seq) continue;
+        const kind = normalizeStageKind(cp.stage_kind);
+        if (kind === "step") continue;
+        const existing = byStageParent.get(kind);
+        if (!existing || cp.seq >= existing.seq) {
+          byStageParent.set(kind, cp);
+        }
+      }
+      const inheritedEntries = [...byStageParent.entries()].sort(
+        ([a], [b]) => STAGE_KIND_ORDER[a] - STAGE_KIND_ORDER[b],
+      );
+      for (const [kind, cp] of inheritedEntries) {
+        if (byStageOwn.has(kind)) continue;
+        pills.push({
+          id: `inherited:${cp.id}`,
+          stageKind: kind,
+          checkpoint: cp,
+          inherited: true,
+          isForkOrigin: false,
+        });
+      }
+    }
+  }
+
+  const ownEntries = [...byStageOwn.entries()].sort(
+    ([a], [b]) => STAGE_KIND_ORDER[a] - STAGE_KIND_ORDER[b],
+  );
+  for (const [kind, cp] of ownEntries) {
+    pills.push({
+      id: cp.id,
+      stageKind: kind,
+      checkpoint: cp,
+      inherited: false,
+      isForkOrigin: forkOriginCheckpointIds.has(cp.id),
+    });
+  }
+
+  // Only show generic "step" checkpoints when no semantic stages were recorded.
+  if (ownEntries.length === 0 && stepCheckpoints.length > 0) {
+    const recentSteps = stepCheckpoints.slice(-4);
+    for (const cp of recentSteps) {
+      pills.push({
+        id: cp.id,
+        stageKind: "step",
+        checkpoint: cp,
+        inherited: false,
+        isForkOrigin: forkOriginCheckpointIds.has(cp.id),
+      });
+    }
+  }
+
+  return pills;
 }

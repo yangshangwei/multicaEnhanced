@@ -10,6 +10,7 @@ import type {
   Issue,
   IssueExecutionSummary,
   MemberWithUser,
+  TaskCheckpoint,
 } from "@multica/core/types";
 import { renderWithI18n } from "../../../test/i18n";
 
@@ -20,12 +21,15 @@ const mockData = vi.hoisted(() => ({
   agents: [] as Agent[],
   runtimes: [] as AgentRuntime[],
   members: [] as MemberWithUser[],
+  checkpointsByTaskId: {} as Record<string, TaskCheckpoint[]>,
 }));
 
 vi.mock("@multica/core/api", () => ({
   api: {
     listTasksByIssue: vi.fn().mockResolvedValue([]),
     cancelTask: vi.fn().mockResolvedValue({}),
+    forkTask: vi.fn().mockResolvedValue({}),
+    adoptTaskBranch: vi.fn().mockResolvedValue({}),
   },
 }));
 
@@ -37,6 +41,10 @@ vi.mock("@multica/core/agents/queries", () => ({
   issueExecutionSummariesOptions: (wsId: string) => ({
     queryKey: ["issue-execution-summaries", wsId],
     queryFn: async () => mockData.summaries,
+  }),
+  taskCheckpointsOptions: (wsId: string, taskId: string) => ({
+    queryKey: ["task-checkpoints", wsId, taskId],
+    queryFn: async () => mockData.checkpointsByTaskId[taskId] ?? [],
   }),
 }));
 
@@ -152,6 +160,15 @@ vi.mock("@multica/ui/components/ui/dialog", () => ({
     <button type="button" data-slot="popup-maximize" aria-label="Maximize">
       Maximize
     </button>
+  ),
+  DialogHeader: ({ children }: { children: React.ReactNode }) => (
+    <div>{children}</div>
+  ),
+  DialogDescription: ({ children }: { children: React.ReactNode }) => (
+    <p>{children}</p>
+  ),
+  DialogFooter: ({ children }: { children: React.ReactNode }) => (
+    <div>{children}</div>
   ),
   DialogTitle: ({ children }: { children: React.ReactNode }) => (
     <h2>{children}</h2>
@@ -275,6 +292,7 @@ afterEach(() => {
   mockData.agents = [];
   mockData.runtimes = [];
   mockData.members = [];
+  mockData.checkpointsByTaskId = {};
 });
 
 describe("ExecutionTopologyDialog", () => {
@@ -571,5 +589,102 @@ describe("ExecutionTopologyDialog", () => {
     // Selecting the latest run reveals the full rework-limit notice in the bottom inspector
     fireEvent.click(screen.getByRole("button", { name: /#3/ }));
     expect(screen.getByText(/Returned 3 times/)).toBeTruthy();
+  });
+
+  it("renders clickable stage checkpoint pills and dashed inherited pre-fork pills inside topology task cards", async () => {
+    const rootRun = makeTask({
+      id: "t-root",
+      issue_id: "issue-fork-ui",
+      agent_id: "a-1",
+      runtime_id: "rt-1",
+      status: "failed",
+      fork_root_task_id: "t-root",
+      branch_adoption_state: "candidate",
+      created_at: "2026-12-21T08:00:00Z",
+    });
+    const forkRun = makeTask({
+      id: "t-fork-1",
+      issue_id: "issue-fork-ui",
+      agent_id: "a-1",
+      runtime_id: "rt-1",
+      status: "completed",
+      forked_from_task_id: "t-root",
+      forked_from_checkpoint_id: "cp-explore",
+      fork_root_task_id: "t-root",
+      fork_branch_label: "Fork #1",
+      steering_prompt: "Use internal/redislock.AcquireWithTTL",
+      branch_adoption_state: "candidate",
+      created_at: "2026-12-21T08:05:00Z",
+    });
+
+    mockData.agents = [makeAgent({ id: "a-1", name: "Backend Coder" })];
+    mockData.runtimes = [
+      makeRuntime({ id: "rt-1", name: "local", custom_name: "MacBook" }),
+    ];
+    mockData.checkpointsByTaskId = {
+      "t-root": [
+        {
+          id: "cp-explore",
+          workspace_id: "ws-1",
+          task_id: "t-root",
+          seq: 14,
+          stage_kind: "explore",
+          label: "Explore complete",
+          git_snapshot_sha: "a8f3c12a8f3c12a8f3c12a8f3c12a8f3c12a8f3c",
+          changed_files_count: 0,
+          status: "available",
+          created_at: "2026-12-21T08:01:00Z",
+        },
+      ],
+      "t-fork-1": [
+        {
+          id: "cp-fork-impl",
+          workspace_id: "ws-1",
+          task_id: "t-fork-1",
+          seq: 9,
+          stage_kind: "implement",
+          label: "Redis lock impl",
+          git_snapshot_sha: "e51b77de51b77de51b77de51b77de51b77de51b7",
+          changed_files_count: 2,
+          status: "available",
+          created_at: "2026-12-21T08:06:00Z",
+        },
+      ],
+    };
+
+    renderWithQuery(
+      <ExecutionTopologyDialog
+        open
+        onOpenChange={vi.fn()}
+        workspaceId="ws-1"
+        defaultScope="issue"
+        issue={{
+          id: "issue-fork-ui",
+          identifier: "MUL-412",
+          title: "Payment callback lock",
+        }}
+        issueTasks={[rootRun, forkRun]}
+        childIssues={[]}
+      />,
+    );
+
+    // Root card renders clickable Explore checkpoint pill with short SHA
+    const explorePill = await screen.findByRole("button", {
+      name: /Fork from Explore \(seq #14\)/i,
+    });
+    expect(explorePill.textContent).toContain("a8f3c12");
+
+    // Forked card renders dashed inherited Explore pill + clickable Implement pill
+    const forkStrip = await screen.findByTestId("topology-stage-pills-t-fork-1");
+    expect(forkStrip.querySelector('[data-inherited="true"]')?.textContent).toContain(
+      "Reused #14",
+    );
+    expect(
+      screen.getByRole("button", { name: /Fork from Implement \(seq #9\)/i }),
+    ).toBeTruthy();
+
+    // Clicking a stage checkpoint pill opens ForkRetryDrawer pre-locked to seq #14
+    fireEvent.click(explorePill);
+    expect(await screen.findByText(/seq #14/)).toBeTruthy();
   });
 });
