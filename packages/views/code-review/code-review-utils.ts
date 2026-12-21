@@ -1,5 +1,4 @@
 import type {
-  AgentTask,
   TaskCodeReviewComment,
   TaskCodeReviewFileSummary,
   TaskCodeReviewRepoSummary,
@@ -19,7 +18,9 @@ export interface ChangedRepoSummary {
   fileCount: number;
 }
 
-export function isActiveTaskStatus(status: AgentTask["status"]): boolean {
+export function isActiveTaskStatus(
+  status: string | null | undefined,
+): boolean {
   return (
     status === "queued" ||
     status === "dispatched" ||

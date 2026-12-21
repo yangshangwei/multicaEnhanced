@@ -8,6 +8,7 @@ import { useAuthStore } from "@multica/core/auth";
 import {
   useCreateTaskCodeReviewComment,
   useDeleteTaskCodeReviewComment,
+  useIssueCodeReviewRounds,
   useSubmitTaskCodeReview,
   useTaskCodeReview,
   useTaskCodeReviewFileDiff,
@@ -16,7 +17,12 @@ import {
 import { issuePullRequestsOptions } from "@multica/core/github";
 import { useOptionalWorkspaceId } from "@multica/core/hooks";
 import { memberListOptions } from "@multica/core/workspace/queries";
-import type { AgentTask, TaskCodeReviewFileSummary } from "@multica/core/types";
+import type {
+  AgentTask,
+  CodeReviewDiffScope,
+  TaskCodeReviewComment,
+  TaskCodeReviewFileSummary,
+} from "@multica/core/types";
 import {
   Dialog,
   DialogContent,
@@ -26,6 +32,7 @@ import { useT } from "../i18n";
 import { CodeReviewDiffPane } from "./code-review-diff-pane";
 import { CodeReviewFileSidebar } from "./code-review-file-sidebar";
 import { CodeReviewHeader } from "./code-review-header";
+import { CodeReviewPRDialog } from "./code-review-pr-dialog";
 import type { CodeReviewSubmitInput } from "./code-review-submit-popover";
 import {
   buildChangedRepoSummaries,
@@ -55,29 +62,112 @@ export function TaskCodeReviewDialog({
   const currentUserId = useAuthStore((s) => s.user?.id);
   const { t } = useT("issues");
 
+  const [activeTaskId, setActiveTaskId] = useState<string>(task.id);
+  const [diffScope, setDiffScope] = useState<CodeReviewDiffScope>("round");
+  const [userSelectedScope, setUserSelectedScope] = useState(false);
+  const [resolvingCommentId, setResolvingCommentId] = useState<string | null>(
+    null,
+  );
   const [selectedFileKey, setSelectedFileKey] = useState<string | null>(null);
   const [selectedRepoFilter, setSelectedRepoFilter] = useState<string | null>(
     null,
   );
   const [searchQuery, setSearchQuery] = useState("");
+  const [prDialogOpen, setPrDialogOpen] = useState(false);
 
-  const isRunning = isActiveTaskStatus(task.status);
+  // Reset active round and scope preference whenever the dialog opens for a task.
+  useEffect(() => {
+    if (!open) {
+      setPrDialogOpen(false);
+      return;
+    }
+    setActiveTaskId(task.id);
+    setDiffScope("round");
+    setUserSelectedScope(false);
+    setSelectedRepoFilter(null);
+    setSearchQuery("");
+    setPrDialogOpen(false);
+  }, [open, task.id]);
+
+  const { data: roundsData } = useIssueCodeReviewRounds(wsId, task.issue_id, {
+    enabled: open && Boolean(wsId && task.issue_id),
+  });
+  const rounds = useMemo(() => roundsData?.rounds ?? [], [roundsData?.rounds]);
+
+  const roundNumberByTaskId = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const r of rounds) {
+      map.set(r.task_id, r.round_number);
+    }
+    return map;
+  }, [rounds]);
+
+  const activeRoundMeta = useMemo(
+    () => rounds.find((r) => r.task_id === activeTaskId) ?? null,
+    [rounds, activeTaskId],
+  );
+
+  // Automatically default to interdiff when opening a follow-up round whose
+  // interdiff against the previous reviewed round is available.
+  useEffect(() => {
+    if (!open || userSelectedScope) return;
+    if (activeRoundMeta?.interdiff_available) {
+      setDiffScope("interdiff");
+    } else if (activeRoundMeta && !activeRoundMeta.interdiff_available) {
+      setDiffScope("round");
+    }
+  }, [open, userSelectedScope, activeRoundMeta]);
+
+  const activeTaskStatus =
+    activeTaskId === task.id
+      ? task.status
+      : (activeRoundMeta?.task_status ?? "completed");
+  const isRunning = isActiveTaskStatus(activeTaskStatus);
 
   const {
     data: review,
     isLoading: loadingReview,
     isFetching: refreshingReview,
     refetch,
-  } = useTaskCodeReview(wsId, task.id, {
-    enabled: open && Boolean(wsId),
+  } = useTaskCodeReview(wsId, activeTaskId, {
+    enabled: open && Boolean(wsId && activeTaskId),
+    scope: diffScope,
     // Fallback poll while running in case a WS frame is missed.
     refetchInterval: open && isRunning ? 8_000 : false,
   });
 
-  const createComment = useCreateTaskCodeReviewComment(wsId, task.id);
-  const updateComment = useUpdateTaskCodeReviewComment(wsId, task.id);
-  const deleteComment = useDeleteTaskCodeReviewComment(wsId, task.id);
-  const submitReview = useSubmitTaskCodeReview(wsId, task.id, task.issue_id);
+  const createComment = useCreateTaskCodeReviewComment(
+    wsId,
+    activeTaskId,
+    task.issue_id,
+  );
+  const updateComment = useUpdateTaskCodeReviewComment(
+    wsId,
+    activeTaskId,
+    task.issue_id,
+  );
+  const deleteComment = useDeleteTaskCodeReviewComment(
+    wsId,
+    activeTaskId,
+    task.issue_id,
+  );
+  const submitReview = useSubmitTaskCodeReview(
+    wsId,
+    activeTaskId,
+    task.issue_id,
+  );
+
+  const priorOpenComments = useMemo(() => {
+    const allOpen = roundsData?.open_comments ?? [];
+    if (allOpen.length === 0) return [];
+    const activeRoundNum = roundNumberByTaskId.get(activeTaskId);
+    return allOpen.filter((c) => {
+      if (c.task_id === activeTaskId) return false;
+      if (activeRoundNum === undefined) return true;
+      const commentRoundNum = roundNumberByTaskId.get(c.task_id);
+      return commentRoundNum === undefined || commentRoundNum < activeRoundNum;
+    });
+  }, [roundsData?.open_comments, activeTaskId, roundNumberByTaskId]);
 
   const { data: members = [] } = useQuery({
     ...memberListOptions(wsId),
@@ -174,10 +264,10 @@ export function TaskCodeReviewDialog({
   }, [activeFile, comments]);
 
   const { data: activeFileDiff, isLoading: loadingFileDiff } =
-    useTaskCodeReviewFileDiff(wsId, task.id, activeFile?.id, {
+    useTaskCodeReviewFileDiff(wsId, activeTaskId, activeFile?.id, {
       enabled:
         open &&
-        Boolean(wsId && activeFile?.id) &&
+        Boolean(wsId && activeTaskId && activeFile?.id) &&
         activeFile?.is_binary !== true,
     });
 
@@ -224,6 +314,60 @@ export function TaskCodeReviewDialog({
     } catch {
       toast.error(t(($) => $.code_review.comment_action_failed));
       throw new Error("comment_delete_failed");
+    }
+  };
+
+  const handleSelectRound = (nextTaskId: string) => {
+    if (!nextTaskId || nextTaskId === activeTaskId) return;
+    setActiveTaskId(nextTaskId);
+    setSelectedFileKey(null);
+    setSelectedRepoFilter(null);
+    const nextRound = rounds.find((r) => r.task_id === nextTaskId);
+    if (nextRound?.interdiff_available) {
+      setDiffScope("interdiff");
+    } else {
+      setDiffScope("round");
+    }
+    setUserSelectedScope(false);
+  };
+
+  const handleSelectDiffScope = (nextScope: CodeReviewDiffScope) => {
+    setDiffScope(nextScope);
+    setUserSelectedScope(true);
+    setSelectedFileKey(null);
+  };
+
+  const handleJumpToFileKey = (fileKey: string) => {
+    if (
+      filteredFiles.some(
+        (f) => fileCommentKey(f.repo_path, f.path) === fileKey,
+      )
+    ) {
+      setSelectedFileKey(fileKey);
+      return;
+    }
+    if (
+      files.some((f) => fileCommentKey(f.repo_path, f.path) === fileKey)
+    ) {
+      setSearchQuery("");
+      setSelectedRepoFilter(null);
+      setSelectedFileKey(fileKey);
+    }
+  };
+
+  const handleResolvePriorComment = async (comment: TaskCodeReviewComment) => {
+    setResolvingCommentId(comment.id);
+    try {
+      await updateComment.mutateAsync({
+        commentId: comment.id,
+        targetTaskId: comment.task_id,
+        data: { status: "resolved" },
+      });
+      toast.success(t(($) => $.code_review.prior_open_comments_resolved_toast));
+    } catch {
+      toast.error(t(($) => $.code_review.comment_action_failed));
+    } finally {
+      setResolvingCommentId(null);
     }
   };
 
@@ -278,7 +422,17 @@ export function TaskCodeReviewDialog({
 
         <CodeReviewHeader
           task={task}
+          activeTaskId={activeTaskId}
           review={review}
+          rounds={rounds}
+          diffScope={diffScope}
+          onSelectRound={handleSelectRound}
+          onSelectDiffScope={handleSelectDiffScope}
+          priorOpenComments={priorOpenComments}
+          roundNumberByTaskId={roundNumberByTaskId}
+          onJumpToFileKey={handleJumpToFileKey}
+          onResolvePriorComment={handleResolvePriorComment}
+          resolvingCommentId={resolvingCommentId}
           isLive={isLive}
           isWorktree={isWorktree}
           isInPlace={isInPlace}
@@ -292,10 +446,23 @@ export function TaskCodeReviewDialog({
           submittingReview={submitReview.isPending}
           refreshingReview={refreshingReview}
           primaryPR={primaryPR}
+          onOpenPRDialog={() => setPrDialogOpen(true)}
           onSubmitReview={handleSubmitReview}
           onRefresh={() => void refetch()}
           onClose={() => onOpenChange(false)}
         />
+
+        {prDialogOpen && (
+          <CodeReviewPRDialog
+            open={prDialogOpen}
+            onOpenChange={setPrDialogOpen}
+            workspaceId={wsId}
+            taskId={activeTaskId}
+            issueId={task.issue_id}
+            repos={repos}
+            initialRepoPath={selectedRepoFilter ?? undefined}
+          />
+        )}
 
         {/* Main body */}
         {loadingReview ? (

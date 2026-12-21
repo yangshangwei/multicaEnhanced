@@ -1610,6 +1610,9 @@ export function useRealtimeSync(
       if (wsId && payload?.task_id) {
         qc.invalidateQueries({ queryKey: codeReviewKeys.taskRoot(wsId, payload.task_id) });
       }
+      if (wsId && payload?.issue_id) {
+        qc.invalidateQueries({ queryKey: codeReviewKeys.issueRounds(wsId, payload.issue_id) });
+      }
       invalidateInboxGateProjections(wsId);
     });
 

@@ -1,7 +1,10 @@
 import { z } from "zod";
 import type {
+  CreateOrUpdateTaskCodeReviewPRResponse,
   TaskCodeReviewComment,
   TaskCodeReviewFileDiff,
+  TaskCodeReviewPRContext,
+  TaskCodeReviewRoundsResponse,
   TaskCodeReviewSubmitResult,
   TaskCodeReviewSummary,
 } from "../types/code-review";
@@ -11,6 +14,8 @@ import { CommentTriggerOutcomeSchema } from "./schemas";
 const TaskCodeReviewRepoSummarySchema = z.object({
   repo_path: z.string().catch(""),
   git_branch: z.string().catch(""),
+  remote_url: z.string().optional(),
+  base_branch: z.string().optional(),
   base_tree_oid: z.string().optional(),
   current_tree_oid: z.string().optional(),
   total_files: z.number().int().nonnegative().catch(0),
@@ -78,6 +83,8 @@ const TaskCodeReviewSummarySchema = z.object({
   issue_id: z.string().optional(),
   execution_mode: z.string().optional(),
   git_branch: z.string().optional(),
+  remote_url: z.string().optional(),
+  base_branch: z.string().optional(),
   relative_work_dir: z.string().optional(),
   base_tree_oid: z.string().optional(),
   current_tree_oid: z.string().optional(),
@@ -89,6 +96,24 @@ const TaskCodeReviewSummarySchema = z.object({
   total_additions: z.number().int().nonnegative().catch(0),
   total_deletions: z.number().int().nonnegative().catch(0),
   truncated: z.boolean().catch(false),
+  diff_scope: z.enum(["round", "interdiff", "cumulative"]).optional().catch(undefined),
+  round_total_files: z.number().int().nonnegative().optional().catch(undefined),
+  round_total_additions: z.number().int().nonnegative().optional().catch(undefined),
+  round_total_deletions: z.number().int().nonnegative().optional().catch(undefined),
+  previous_reviewed_task_id: z.string().optional(),
+  previous_reviewed_tree_oid: z.string().optional(),
+  branch_base_tree_oid: z.string().optional(),
+  interdiff_continuity: z.string().optional(),
+  interdiff_available: z.boolean().optional().catch(false),
+  interdiff_total_files: z.number().int().nonnegative().optional().catch(0),
+  interdiff_total_additions: z.number().int().nonnegative().optional().catch(0),
+  interdiff_total_deletions: z.number().int().nonnegative().optional().catch(0),
+  interdiff_truncated: z.boolean().optional().catch(false),
+  cumulative_available: z.boolean().optional().catch(false),
+  cumulative_total_files: z.number().int().nonnegative().optional().catch(0),
+  cumulative_total_additions: z.number().int().nonnegative().optional().catch(0),
+  cumulative_total_deletions: z.number().int().nonnegative().optional().catch(0),
+  cumulative_truncated: z.boolean().optional().catch(false),
   snapshot_seq: z.number().int().nonnegative().catch(0),
   captured_at: z.string().optional(),
   review_status: z.string().optional(),
@@ -134,6 +159,61 @@ const TaskCodeReviewSubmitResultSchema = z.object({
     )
     .optional(),
 });
+
+const TaskCodeReviewRoundSummarySchema = z.object({
+  round_number: z.number().int().positive().catch(1),
+  task_id: z.string().catch(""),
+  task_status: z.string().optional(),
+  available: z.boolean().catch(false),
+  execution_mode: z.string().optional(),
+  git_branch: z.string().optional(),
+  is_final: z.boolean().catch(false),
+  review_status: z.string().catch("pending"),
+  reviewed_at: z.string().optional(),
+  captured_at: z.string().optional(),
+  base_tree_oid: z.string().optional(),
+  current_tree_oid: z.string().optional(),
+  total_files: z.number().int().nonnegative().catch(0),
+  total_additions: z.number().int().nonnegative().catch(0),
+  total_deletions: z.number().int().nonnegative().catch(0),
+  interdiff_available: z.boolean().catch(false),
+  interdiff_continuity: z.string().optional(),
+  interdiff_total_files: z.number().int().nonnegative().catch(0),
+  interdiff_total_additions: z.number().int().nonnegative().catch(0),
+  interdiff_total_deletions: z.number().int().nonnegative().catch(0),
+  cumulative_available: z.boolean().catch(false),
+  cumulative_total_files: z.number().int().nonnegative().catch(0),
+  cumulative_total_additions: z.number().int().nonnegative().catch(0),
+  cumulative_total_deletions: z.number().int().nonnegative().catch(0),
+  previous_reviewed_task_id: z.string().optional(),
+  triggered_by_review_task_id: z.string().optional(),
+  open_comment_count: z.number().int().nonnegative().catch(0),
+  total_comment_count: z.number().int().nonnegative().catch(0),
+  submissions: z.array(TaskCodeReviewSubmissionSchema).catch([]),
+});
+
+const TaskCodeReviewRoundsResponseSchema = z.object({
+  issue_id: z.string().catch(""),
+  rounds: z.array(TaskCodeReviewRoundSummarySchema).catch([]),
+  open_comments: z.array(TaskCodeReviewCommentSchema).catch([]),
+});
+
+export function parseTaskCodeReviewRounds(
+  raw: unknown,
+  issueId: string,
+  endpoint = "GET /api/issues/:id/code-review-rounds",
+): TaskCodeReviewRoundsResponse {
+  return parseWithFallback(
+    raw,
+    TaskCodeReviewRoundsResponseSchema,
+    {
+      issue_id: issueId,
+      rounds: [],
+      open_comments: [],
+    },
+    { endpoint },
+  );
+}
 
 export function emptyTaskCodeReviewSummary(taskId: string): TaskCodeReviewSummary {
   return {
@@ -237,6 +317,86 @@ export function parseTaskCodeReviewSubmitResult(
       },
       review_status: "pending",
       dispatched_comment_ids: [],
+    },
+    { endpoint },
+  );
+}
+
+const TaskCodeReviewExistingPRSchema = z.object({
+  provider: z.string().catch("github"),
+  number: z.number().int().nonnegative().catch(0),
+  title: z.string().catch(""),
+  body: z.string().optional(),
+  state: z.string().catch("open"),
+  draft: z.boolean().catch(false),
+  html_url: z.string().catch(""),
+  base_branch: z.string().optional(),
+  head_branch: z.string().optional(),
+});
+
+const TaskCodeReviewPRContextSchema = z.object({
+  provider: z.string().catch("unsupported"),
+  remote_url: z.string().optional(),
+  repo_label: z.string().optional(),
+  repo_path: z.string().optional(),
+  branch_name: z.string().optional(),
+  base_branch: z.string().optional(),
+  default_branch: z.string().optional(),
+  branches: z.array(z.string()).catch([]),
+  branch_pushed: z.boolean().catch(false),
+  can_push_from_daemon: z.boolean().catch(false),
+  push_unavailable_reason: z.string().optional(),
+  credentials_configured: z.boolean().catch(false),
+  unavailable_reason: z.string().optional(),
+  existing_pr: TaskCodeReviewExistingPRSchema.optional(),
+  suggested_title: z.string().optional(),
+  suggested_body: z.string().optional(),
+  review_summary_snippet: z.string().optional(),
+});
+
+const CreateOrUpdateTaskCodeReviewPRResponseSchema = z.object({
+  action: z.string().catch("created"),
+  pushed: z.boolean().catch(false),
+  head_sha: z.string().optional(),
+  pull_request: TaskCodeReviewExistingPRSchema,
+});
+
+export function parseTaskCodeReviewPRContext(
+  raw: unknown,
+  endpoint = "GET /api/tasks/:id/code-review/pr-context",
+): TaskCodeReviewPRContext {
+  return parseWithFallback(
+    raw,
+    TaskCodeReviewPRContextSchema,
+    {
+      provider: "unsupported",
+      branches: [],
+      branch_pushed: false,
+      can_push_from_daemon: false,
+      credentials_configured: false,
+    },
+    { endpoint },
+  );
+}
+
+export function parseCreateOrUpdateTaskCodeReviewPRResponse(
+  raw: unknown,
+  endpoint = "POST /api/tasks/:id/code-review/pull-request",
+): CreateOrUpdateTaskCodeReviewPRResponse {
+  return parseWithFallback(
+    raw,
+    CreateOrUpdateTaskCodeReviewPRResponseSchema,
+    {
+      action: "created",
+      pushed: false,
+      pull_request: {
+        provider: "github",
+        number: 0,
+        title: "",
+        state: "open",
+        draft: false,
+        html_url: "",
+      },
     },
     { endpoint },
   );

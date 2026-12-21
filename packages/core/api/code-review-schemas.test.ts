@@ -1,8 +1,11 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
+  parseCreateOrUpdateTaskCodeReviewPRResponse,
   parseTaskCodeReviewComment,
   parseTaskCodeReviewFileDiff,
+  parseTaskCodeReviewPRContext,
+  parseTaskCodeReviewRounds,
   parseTaskCodeReviewSubmitResult,
   parseTaskCodeReviewSummary,
 } from "./code-review-schemas";
@@ -179,5 +182,168 @@ describe("code-review-schemas", () => {
     const malformedSubmit = parseTaskCodeReviewSubmitResult("bad", "task-fallback");
     expect(malformedSubmit.review_status).toBe("pending");
     expect(malformedSubmit.dispatched_comment_ids).toEqual([]);
+  });
+
+  it("parses multi-round interdiff fields and code review rounds with safe fallback", () => {
+    const summary = parseTaskCodeReviewSummary(
+      {
+        available: true,
+        task_id: "task-2",
+        diff_scope: "interdiff",
+        round_total_files: 1,
+        round_total_additions: 4,
+        round_total_deletions: 1,
+        previous_reviewed_task_id: "task-1",
+        interdiff_continuity: "exact_multi_round",
+        interdiff_available: true,
+        interdiff_total_files: 2,
+        interdiff_total_additions: 7,
+        interdiff_total_deletions: 1,
+        cumulative_available: true,
+        cumulative_total_files: 3,
+        cumulative_total_additions: 15,
+        cumulative_total_deletions: 2,
+        total_files: 2,
+        total_additions: 7,
+        total_deletions: 1,
+        repos: [],
+        files: [],
+      },
+      "task-2",
+    );
+    expect(summary.diff_scope).toBe("interdiff");
+    expect(summary.interdiff_available).toBe(true);
+    expect(summary.interdiff_continuity).toBe("exact_multi_round");
+    expect(summary.cumulative_available).toBe(true);
+    expect(summary.cumulative_total_files).toBe(3);
+
+    const rounds = parseTaskCodeReviewRounds(
+      {
+        issue_id: "issue-1",
+        rounds: [
+          {
+            round_number: 1,
+            task_id: "task-1",
+            available: true,
+            is_final: true,
+            review_status: "changes_requested",
+            total_files: 1,
+            total_additions: 10,
+            total_deletions: 0,
+            interdiff_available: false,
+            cumulative_available: false,
+            open_comment_count: 1,
+            total_comment_count: 1,
+            submissions: [],
+          },
+          {
+            round_number: 2,
+            task_id: "task-2",
+            available: true,
+            is_final: true,
+            review_status: "pending",
+            total_files: 1,
+            total_additions: 4,
+            total_deletions: 1,
+            interdiff_available: true,
+            interdiff_continuity: "exact_adjacent",
+            interdiff_total_files: 1,
+            interdiff_total_additions: 4,
+            interdiff_total_deletions: 1,
+            cumulative_available: true,
+            cumulative_total_files: 2,
+            cumulative_total_additions: 14,
+            cumulative_total_deletions: 1,
+            previous_reviewed_task_id: "task-1",
+            open_comment_count: 0,
+            total_comment_count: 0,
+            submissions: [],
+          },
+        ],
+        open_comments: [
+          {
+            id: "c-1",
+            review_id: "rev-1",
+            task_id: "task-1",
+            file_path: "a.go",
+            side: "new",
+            line_number: 3,
+            author_id: "u-1",
+            content: "Fix nil",
+            status: "open",
+            created_at: "2026-12-20T00:00:00Z",
+            updated_at: "2026-12-20T00:00:00Z",
+          },
+        ],
+      },
+      "issue-1",
+    );
+    expect(rounds.rounds).toHaveLength(2);
+    expect(rounds.rounds[1]?.interdiff_continuity).toBe("exact_adjacent");
+    expect(rounds.open_comments).toHaveLength(1);
+
+    const malformedRounds = parseTaskCodeReviewRounds(42, "issue-fallback");
+    expect(malformedRounds.issue_id).toBe("issue-fallback");
+    expect(malformedRounds.rounds).toEqual([]);
+    expect(malformedRounds.open_comments).toEqual([]);
+  });
+
+  it("parses PR context and create/update PR response with safe fallback", () => {
+    const ctx = parseTaskCodeReviewPRContext({
+      provider: "github",
+      remote_url: "https://github.com/acme/web.git",
+      repo_label: "acme/web",
+      branch_name: "agent/fix-1",
+      base_branch: "main",
+      default_branch: "main",
+      branches: ["main", "develop"],
+      branch_pushed: false,
+      can_push_from_daemon: true,
+      credentials_configured: true,
+      suggested_title: "MUL-12: Fix login race",
+      suggested_body: "Fixes login race.",
+      review_summary_snippet: "## Code Review Summary\n- Approved",
+      existing_pr: {
+        provider: "github",
+        number: 42,
+        title: "MUL-12: Fix login race",
+        state: "open",
+        draft: true,
+        html_url: "https://github.com/acme/web/pull/42",
+        base_branch: "main",
+        head_branch: "agent/fix-1",
+      },
+    });
+    expect(ctx.provider).toBe("github");
+    expect(ctx.repo_label).toBe("acme/web");
+    expect(ctx.branches).toEqual(["main", "develop"]);
+    expect(ctx.existing_pr?.number).toBe(42);
+    expect(ctx.existing_pr?.draft).toBe(true);
+
+    const malformedCtx = parseTaskCodeReviewPRContext("invalid");
+    expect(malformedCtx.provider).toBe("unsupported");
+    expect(malformedCtx.branches).toEqual([]);
+    expect(malformedCtx.credentials_configured).toBe(false);
+
+    const created = parseCreateOrUpdateTaskCodeReviewPRResponse({
+      action: "created",
+      pushed: true,
+      head_sha: "abc123",
+      pull_request: {
+        provider: "gitlab",
+        number: 7,
+        title: "Fix MR",
+        state: "open",
+        draft: false,
+        html_url: "https://gitlab.example.com/group/app/-/merge_requests/7",
+      },
+    });
+    expect(created.action).toBe("created");
+    expect(created.pushed).toBe(true);
+    expect(created.pull_request.number).toBe(7);
+
+    const malformedResp = parseCreateOrUpdateTaskCodeReviewPRResponse(null);
+    expect(malformedResp.action).toBe("created");
+    expect(malformedResp.pull_request.number).toBe(0);
   });
 });

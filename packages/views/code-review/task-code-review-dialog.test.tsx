@@ -16,11 +16,14 @@ const TEST_RESOURCES = { en: { common: enCommon, issues: enIssues } };
 vi.mock("@multica/core/api", () => ({
   api: {
     getTaskCodeReview: vi.fn(),
+    listIssueCodeReviewRounds: vi.fn(),
     getTaskCodeReviewFileDiff: vi.fn(),
     createTaskCodeReviewComment: vi.fn(),
     updateTaskCodeReviewComment: vi.fn(),
     deleteTaskCodeReviewComment: vi.fn(),
     submitTaskCodeReview: vi.fn(),
+    getTaskCodeReviewPRContext: vi.fn(),
+    createOrUpdateTaskCodeReviewPR: vi.fn(),
     listIssuePullRequests: vi.fn(),
   },
 }));
@@ -89,21 +92,34 @@ function renderWithQuery(ui: React.ReactElement) {
 
 describe("TaskCodeReviewDialog", () => {
   const getTaskCodeReview = vi.mocked(api.getTaskCodeReview);
+  const listIssueCodeReviewRounds = vi.mocked(api.listIssueCodeReviewRounds);
   const getTaskCodeReviewFileDiff = vi.mocked(api.getTaskCodeReviewFileDiff);
   const createTaskCodeReviewComment = vi.mocked(api.createTaskCodeReviewComment);
   const updateTaskCodeReviewComment = vi.mocked(api.updateTaskCodeReviewComment);
   const deleteTaskCodeReviewComment = vi.mocked(api.deleteTaskCodeReviewComment);
   const submitTaskCodeReview = vi.mocked(api.submitTaskCodeReview);
+  const getTaskCodeReviewPRContext = vi.mocked(api.getTaskCodeReviewPRContext);
+  const createOrUpdateTaskCodeReviewPR = vi.mocked(
+    api.createOrUpdateTaskCodeReviewPR,
+  );
   const listIssuePullRequests = vi.mocked(api.listIssuePullRequests);
 
   beforeEach(() => {
     getTaskCodeReview.mockReset();
+    listIssueCodeReviewRounds.mockReset();
     getTaskCodeReviewFileDiff.mockReset();
     createTaskCodeReviewComment.mockReset();
     updateTaskCodeReviewComment.mockReset();
     deleteTaskCodeReviewComment.mockReset();
     submitTaskCodeReview.mockReset();
+    getTaskCodeReviewPRContext.mockReset();
+    createOrUpdateTaskCodeReviewPR.mockReset();
     listIssuePullRequests.mockReset();
+    listIssueCodeReviewRounds.mockResolvedValue({
+      issue_id: "issue-1",
+      rounds: [],
+      open_comments: [],
+    });
     listIssuePullRequests.mockResolvedValue({ pull_requests: [] });
   });
 
@@ -645,6 +661,559 @@ describe("TaskCodeReviewDialog", () => {
           summary: "Please fix error path",
           dispatch_to_agent: true,
         },
+        { workspaceId: "ws-1" },
+      );
+    });
+  });
+
+  it("supports multi-round interdiff/cumulative scope switching and resolving prior-round open comments", async () => {
+    listIssueCodeReviewRounds.mockResolvedValue({
+      issue_id: "issue-1",
+      rounds: [
+        {
+          round_number: 1,
+          task_id: "task-1",
+          task_status: "completed",
+          available: true,
+          execution_mode: "worktree",
+          git_branch: "feat/interdiff",
+          is_final: true,
+          review_status: "changes_requested",
+          total_files: 1,
+          total_additions: 10,
+          total_deletions: 0,
+          interdiff_available: false,
+          interdiff_total_files: 0,
+          interdiff_total_additions: 0,
+          interdiff_total_deletions: 0,
+          cumulative_available: false,
+          cumulative_total_files: 0,
+          cumulative_total_additions: 0,
+          cumulative_total_deletions: 0,
+          open_comment_count: 1,
+          total_comment_count: 1,
+          submissions: [],
+        },
+        {
+          round_number: 2,
+          task_id: "task-2",
+          task_status: "completed",
+          available: true,
+          execution_mode: "worktree",
+          git_branch: "feat/interdiff",
+          is_final: true,
+          review_status: "pending",
+          total_files: 1,
+          total_additions: 4,
+          total_deletions: 1,
+          interdiff_available: true,
+          interdiff_continuity: "exact_adjacent",
+          interdiff_total_files: 1,
+          interdiff_total_additions: 4,
+          interdiff_total_deletions: 1,
+          cumulative_available: true,
+          cumulative_total_files: 2,
+          cumulative_total_additions: 14,
+          cumulative_total_deletions: 1,
+          previous_reviewed_task_id: "task-1",
+          open_comment_count: 0,
+          total_comment_count: 0,
+          submissions: [],
+        },
+      ],
+      open_comments: [
+        {
+          id: "prior-c-1",
+          review_id: "rev-1",
+          task_id: "task-1",
+          issue_id: "issue-1",
+          file_path: "src/fix.ts",
+          side: "new",
+          line_number: 5,
+          author_id: "user-1",
+          author_name: "Alice",
+          content: "Please check edge case",
+          status: "open",
+          created_at: "2026-12-20T00:00:00Z",
+          updated_at: "2026-12-20T00:00:00Z",
+        },
+      ],
+    });
+
+    getTaskCodeReview.mockImplementation(async (taskId, opts) => {
+      const scope = opts?.scope ?? "round";
+      if (taskId === "task-2" && scope === "cumulative") {
+        return {
+          available: true,
+          task_id: "task-2",
+          issue_id: "issue-1",
+          execution_mode: "worktree",
+          git_branch: "feat/interdiff",
+          attribution_mode: "isolated_worktree",
+          concurrent_edit_detected: false,
+          is_final: true,
+          diff_scope: "cumulative",
+          total_files: 2,
+          total_additions: 14,
+          total_deletions: 1,
+          round_total_files: 1,
+          interdiff_available: true,
+          interdiff_continuity: "exact_adjacent",
+          interdiff_total_files: 1,
+          cumulative_available: true,
+          cumulative_total_files: 2,
+          previous_reviewed_task_id: "task-1",
+          truncated: false,
+          snapshot_seq: 1,
+          review_status: "pending",
+          repos: [],
+          files: [
+            {
+              id: "cum-1",
+              path: "src/initial.ts",
+              status: "added",
+              additions: 10,
+              deletions: 0,
+              is_binary: false,
+              truncated: false,
+            },
+            {
+              id: "cum-2",
+              path: "src/fix.ts",
+              status: "modified",
+              additions: 4,
+              deletions: 1,
+              is_binary: false,
+              truncated: false,
+            },
+          ],
+          comments: [],
+          submissions: [],
+        };
+      }
+      return {
+        available: true,
+        task_id: taskId,
+        issue_id: "issue-1",
+        execution_mode: "worktree",
+        git_branch: "feat/interdiff",
+        attribution_mode: "isolated_worktree",
+        concurrent_edit_detected: false,
+        is_final: true,
+        diff_scope: scope === "interdiff" ? "interdiff" : "round",
+        total_files: 1,
+        total_additions: 4,
+        total_deletions: 1,
+        round_total_files: 1,
+        interdiff_available: taskId === "task-2",
+        interdiff_continuity: taskId === "task-2" ? "exact_adjacent" : "unavailable",
+        interdiff_total_files: taskId === "task-2" ? 1 : 0,
+        cumulative_available: taskId === "task-2",
+        cumulative_total_files: taskId === "task-2" ? 2 : 0,
+        previous_reviewed_task_id: taskId === "task-2" ? "task-1" : undefined,
+        truncated: false,
+        snapshot_seq: 1,
+        review_status: "pending",
+        repos: [],
+        files: [
+          {
+            id: "f-fix",
+            path: "src/fix.ts",
+            status: "modified",
+            additions: 4,
+            deletions: 1,
+            is_binary: false,
+            truncated: false,
+          },
+        ],
+        comments: [],
+        submissions: [],
+      };
+    });
+
+    getTaskCodeReviewFileDiff.mockResolvedValue({
+      id: "f-fix",
+      path: "src/fix.ts",
+      status: "modified",
+      additions: 4,
+      deletions: 1,
+      is_binary: false,
+      truncated: false,
+      patch: "@@ -1,1 +1,4 @@\n+export const fixed = true;\n",
+    });
+
+    updateTaskCodeReviewComment.mockResolvedValue({
+      id: "prior-c-1",
+      review_id: "rev-1",
+      task_id: "task-1",
+      file_path: "src/fix.ts",
+      side: "new",
+      line_number: 5,
+      author_id: "user-1",
+      content: "Please check edge case",
+      status: "resolved",
+      created_at: "2026-12-20T00:00:00Z",
+      updated_at: "2026-12-20T00:10:00Z",
+    });
+
+    const user = userEvent.setup();
+    renderWithQuery(
+      <TaskCodeReviewDialog
+        task={{ ...baseTask, id: "task-2", status: "completed", branch_name: "feat/interdiff" }}
+        workspaceId="ws-1"
+        open
+        onOpenChange={() => {}}
+      />,
+    );
+
+    // Automatically defaults to interdiff scope when round 2 has interdiff available.
+    await waitFor(() => {
+      expect(screen.getByTestId("code-review-scope-interdiff")).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+    });
+    expect(screen.getByTestId("code-review-round-select")).toHaveValue("task-2");
+
+    // Switch to cumulative scope and verify both files appear.
+    await user.click(screen.getByTestId("code-review-scope-cumulative"));
+    await waitFor(() => {
+      expect(screen.getByText("initial.ts")).toBeInTheDocument();
+    });
+
+    // Expand prior-round open comments checklist and resolve the comment against task-1.
+    await user.click(screen.getByTestId("code-review-prior-open-comments-toggle"));
+    expect(screen.getByText("Please check edge case")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Mark resolved" }));
+
+    await waitFor(() => {
+      expect(updateTaskCodeReviewComment).toHaveBeenCalledWith(
+        "task-1",
+        "prior-c-1",
+        { status: "resolved" },
+        { workspaceId: "ws-1" },
+      );
+    });
+  });
+
+  it("opens PR/MR dialog, auto-checks daemon push for unpushed branch, inserts review summary, and creates PR", async () => {
+    getTaskCodeReview.mockResolvedValue({
+      available: true,
+      task_id: "task-pr-1",
+      issue_id: "issue-1",
+      execution_mode: "worktree",
+      git_branch: "agent/fix-pr",
+      remote_url: "https://github.com/acme/web.git",
+      base_branch: "main",
+      attribution_mode: "isolated_worktree",
+      concurrent_edit_detected: false,
+      is_final: true,
+      total_files: 1,
+      total_additions: 6,
+      total_deletions: 1,
+      truncated: false,
+      snapshot_seq: 1,
+      repos: [],
+      files: [
+        {
+          id: "f-pr-1",
+          path: "src/pr.ts",
+          status: "modified",
+          additions: 6,
+          deletions: 1,
+          is_binary: false,
+          truncated: false,
+        },
+      ],
+      comments: [],
+      submissions: [],
+    });
+    getTaskCodeReviewFileDiff.mockResolvedValue({
+      id: "f-pr-1",
+      path: "src/pr.ts",
+      status: "modified",
+      additions: 6,
+      deletions: 1,
+      is_binary: false,
+      truncated: false,
+      patch: "@@ -1,1 +1,2 @@\n+export const prReady = true;\n",
+    });
+    getTaskCodeReviewPRContext.mockResolvedValue({
+      provider: "github",
+      remote_url: "https://github.com/acme/web.git",
+      repo_label: "acme/web",
+      branch_name: "agent/fix-pr",
+      base_branch: "main",
+      default_branch: "main",
+      branches: ["main", "develop"],
+      branch_pushed: false,
+      can_push_from_daemon: true,
+      credentials_configured: true,
+      suggested_title: "MUL-99: Fix login race",
+      suggested_body: "Fixes login race condition.",
+      review_summary_snippet: "## Code Review Summary\n- Approved (1 file)",
+    });
+    createOrUpdateTaskCodeReviewPR.mockResolvedValue({
+      action: "created",
+      pushed: true,
+      head_sha: "abc1234",
+      pull_request: {
+        provider: "github",
+        number: 51,
+        title: "MUL-99: Fix login race",
+        state: "open",
+        draft: true,
+        html_url: "https://github.com/acme/web/pull/51",
+        base_branch: "main",
+        head_branch: "agent/fix-pr",
+      },
+    });
+
+    const user = userEvent.setup();
+    renderWithQuery(
+      <TaskCodeReviewDialog
+        task={{
+          ...baseTask,
+          id: "task-pr-1",
+          status: "completed",
+          branch_name: "agent/fix-pr",
+        }}
+        workspaceId="ws-1"
+        open
+        onOpenChange={() => {}}
+      />,
+    );
+
+    const trigger = await screen.findByTestId("code-review-pr-trigger");
+    await user.click(trigger);
+
+    expect(await screen.findByTestId("code-review-pr-dialog")).toBeInTheDocument();
+    expect(screen.getByTestId("code-review-pr-repo-label")).toHaveTextContent(
+      "acme/web",
+    );
+    expect(screen.getByTestId("code-review-pr-unpushed-badge")).toBeInTheDocument();
+    expect(screen.getByTestId("code-review-pr-push-checkbox")).toBeChecked();
+
+    await user.click(screen.getByTestId("code-review-pr-insert-summary"));
+    expect(screen.getByTestId("code-review-pr-body-input")).toHaveValue(
+      "Fixes login race condition.\n\n## Code Review Summary\n- Approved (1 file)",
+    );
+
+    await user.click(screen.getByTestId("code-review-pr-draft-checkbox"));
+    await user.click(screen.getByTestId("code-review-pr-submit"));
+
+    await waitFor(() => {
+      expect(createOrUpdateTaskCodeReviewPR).toHaveBeenCalledWith(
+        "task-pr-1",
+        {
+          repo_path: undefined,
+          repo_url: "https://github.com/acme/web.git",
+          base_branch: "main",
+          title: "MUL-99: Fix login race",
+          body: "Fixes login race condition.\n\n## Code Review Summary\n- Approved (1 file)",
+          draft: true,
+          push_branch: true,
+          update_existing: false,
+        },
+        { workspaceId: "ws-1" },
+      );
+    });
+  });
+
+  it("shows update mode for existing GitLab MR and disables submit when credentials are missing", async () => {
+    getTaskCodeReview.mockResolvedValue({
+      available: true,
+      task_id: "task-pr-2",
+      issue_id: "issue-1",
+      execution_mode: "worktree",
+      git_branch: "agent/mr-2",
+      remote_url: "https://gitlab.example.com/group/app.git",
+      base_branch: "main",
+      attribution_mode: "isolated_worktree",
+      concurrent_edit_detected: false,
+      is_final: true,
+      total_files: 1,
+      total_additions: 2,
+      total_deletions: 0,
+      truncated: false,
+      snapshot_seq: 1,
+      repos: [],
+      files: [
+        {
+          id: "f-pr-2",
+          path: "src/mr.ts",
+          status: "modified",
+          additions: 2,
+          deletions: 0,
+          is_binary: false,
+          truncated: false,
+        },
+      ],
+      comments: [],
+      submissions: [],
+    });
+    getTaskCodeReviewFileDiff.mockResolvedValue({
+      id: "f-pr-2",
+      path: "src/mr.ts",
+      status: "modified",
+      additions: 2,
+      deletions: 0,
+      is_binary: false,
+      truncated: false,
+      patch: "@@ -1,1 +1,2 @@\n+export const mr = 2;\n",
+    });
+    getTaskCodeReviewPRContext.mockResolvedValue({
+      provider: "gitlab",
+      remote_url: "https://gitlab.example.com/group/app.git",
+      repo_label: "group/app",
+      branch_name: "agent/mr-2",
+      base_branch: "main",
+      default_branch: "main",
+      branches: ["main"],
+      branch_pushed: true,
+      can_push_from_daemon: false,
+      credentials_configured: false,
+      unavailable_reason: "gitlab_connection_missing",
+    });
+
+    const user = userEvent.setup();
+    renderWithQuery(
+      <TaskCodeReviewDialog
+        task={{
+          ...baseTask,
+          id: "task-pr-2",
+          status: "completed",
+          branch_name: "agent/mr-2",
+        }}
+        workspaceId="ws-1"
+        open
+        onOpenChange={() => {}}
+      />,
+    );
+
+    await user.click(await screen.findByTestId("code-review-pr-trigger"));
+    expect(
+      await screen.findByTestId("code-review-pr-unavailable-alert"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("code-review-pr-submit")).toBeDisabled();
+  });
+
+  it("updates an existing GitLab MR in place with update_existing=true", async () => {
+    getTaskCodeReview.mockResolvedValue({
+      available: true,
+      task_id: "task-pr-3",
+      issue_id: "issue-1",
+      execution_mode: "worktree",
+      git_branch: "agent/mr-3",
+      remote_url: "https://gitlab.example.com/group/app.git",
+      base_branch: "main",
+      attribution_mode: "isolated_worktree",
+      concurrent_edit_detected: false,
+      is_final: true,
+      total_files: 1,
+      total_additions: 2,
+      total_deletions: 0,
+      truncated: false,
+      snapshot_seq: 1,
+      repos: [],
+      files: [
+        {
+          id: "f-pr-3",
+          path: "src/mr3.ts",
+          status: "modified",
+          additions: 2,
+          deletions: 0,
+          is_binary: false,
+          truncated: false,
+        },
+      ],
+      comments: [],
+      submissions: [],
+    });
+    getTaskCodeReviewFileDiff.mockResolvedValue({
+      id: "f-pr-3",
+      path: "src/mr3.ts",
+      status: "modified",
+      additions: 2,
+      deletions: 0,
+      is_binary: false,
+      truncated: false,
+      patch: "@@ -1,1 +1,2 @@\n+export const mr3 = 3;\n",
+    });
+    getTaskCodeReviewPRContext.mockResolvedValue({
+      provider: "gitlab",
+      remote_url: "https://gitlab.example.com/group/app.git",
+      repo_label: "group/app",
+      branch_name: "agent/mr-3",
+      base_branch: "main",
+      default_branch: "main",
+      branches: ["main"],
+      branch_pushed: true,
+      can_push_from_daemon: true,
+      credentials_configured: true,
+      existing_pr: {
+        provider: "gitlab",
+        number: 19,
+        title: "Existing MR title",
+        body: "Existing body",
+        state: "open",
+        draft: false,
+        html_url: "https://gitlab.example.com/group/app/-/merge_requests/19",
+        base_branch: "main",
+        head_branch: "agent/mr-3",
+      },
+    });
+    createOrUpdateTaskCodeReviewPR.mockResolvedValue({
+      action: "updated",
+      pushed: false,
+      pull_request: {
+        provider: "gitlab",
+        number: 19,
+        title: "Existing MR title",
+        state: "open",
+        draft: false,
+        html_url: "https://gitlab.example.com/group/app/-/merge_requests/19",
+        base_branch: "main",
+        head_branch: "agent/mr-3",
+      },
+    });
+
+    const user = userEvent.setup();
+    renderWithQuery(
+      <TaskCodeReviewDialog
+        task={{
+          ...baseTask,
+          id: "task-pr-3",
+          status: "completed",
+          branch_name: "agent/mr-3",
+        }}
+        workspaceId="ws-1"
+        open
+        onOpenChange={() => {}}
+      />,
+    );
+
+    await user.click(await screen.findByTestId("code-review-pr-trigger"));
+    expect(
+      await screen.findByTestId("code-review-pr-existing-banner"),
+    ).toHaveTextContent("!19");
+    expect(screen.getByTestId("code-review-pr-push-checkbox")).not.toBeChecked();
+    expect(screen.getByTestId("code-review-pr-submit")).toHaveTextContent(
+      "Update MR !19",
+    );
+
+    await user.click(screen.getByTestId("code-review-pr-submit"));
+
+    await waitFor(() => {
+      expect(createOrUpdateTaskCodeReviewPR).toHaveBeenCalledWith(
+        "task-pr-3",
+        expect.objectContaining({
+          base_branch: "main",
+          title: "Existing MR title",
+          body: "Existing body",
+          push_branch: false,
+          update_existing: true,
+        }),
         { workspaceId: "ws-1" },
       );
     });

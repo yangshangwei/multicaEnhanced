@@ -416,8 +416,11 @@ import { getCurrentSlug, getCurrentWsId } from "../platform/workspace-storage";
 import { parseWithFallback } from "./schema";
 import { parseIssueExecutionSummaries } from "./execution-summary-schema";
 import {
+  parseCreateOrUpdateTaskCodeReviewPRResponse,
   parseTaskCodeReviewComment,
   parseTaskCodeReviewFileDiff,
+  parseTaskCodeReviewPRContext,
+  parseTaskCodeReviewRounds,
   parseTaskCodeReviewSubmitResult,
   parseTaskCodeReviewSummary,
 } from "./code-review-schemas";
@@ -441,10 +444,15 @@ import type {
   SourceTreeResponse,
 } from "../types/source-code";
 import type {
+  CodeReviewDiffScope,
+  CreateOrUpdateTaskCodeReviewPRRequest,
+  CreateOrUpdateTaskCodeReviewPRResponse,
   CreateTaskCodeReviewCommentRequest,
   SubmitTaskCodeReviewRequest,
   TaskCodeReviewComment,
   TaskCodeReviewFileDiff,
+  TaskCodeReviewPRContext,
+  TaskCodeReviewRoundsResponse,
   TaskCodeReviewSubmitResult,
   TaskCodeReviewSummary,
   UpdateTaskCodeReviewCommentRequest,
@@ -5508,13 +5516,36 @@ export class ApiClient {
 
   async getTaskCodeReview(
     taskId: string,
-    options?: { workspaceId?: string; signal?: AbortSignal },
+    options?: {
+      workspaceId?: string;
+      signal?: AbortSignal;
+      scope?: CodeReviewDiffScope;
+    },
   ): Promise<TaskCodeReviewSummary> {
+    const query =
+      options?.scope && options.scope !== "round"
+        ? `?scope=${encodeURIComponent(options.scope)}`
+        : "";
     const raw = await this.fetch<unknown>(
-      `/api/tasks/${taskId}/code-review`,
+      `/api/tasks/${taskId}/code-review${query}`,
       workspaceRequestInit(options),
     );
     return parseTaskCodeReviewSummary(raw, taskId, "GET /api/tasks/:id/code-review");
+  }
+
+  async listIssueCodeReviewRounds(
+    issueId: string,
+    options?: { workspaceId?: string; signal?: AbortSignal },
+  ): Promise<TaskCodeReviewRoundsResponse> {
+    const raw = await this.fetch<unknown>(
+      `/api/issues/${issueId}/code-review-rounds`,
+      workspaceRequestInit(options),
+    );
+    return parseTaskCodeReviewRounds(
+      raw,
+      issueId,
+      "GET /api/issues/:id/code-review-rounds",
+    );
   }
 
   async getTaskCodeReviewFileDiff(
@@ -5605,6 +5636,46 @@ export class ApiClient {
       raw,
       taskId,
       "POST /api/tasks/:id/code-review/submit",
+    );
+  }
+
+  async getTaskCodeReviewPRContext(
+    taskId: string,
+    options?: {
+      workspaceId?: string;
+      signal?: AbortSignal;
+      repoPath?: string;
+    },
+  ): Promise<TaskCodeReviewPRContext> {
+    const query = options?.repoPath
+      ? `?repo_path=${encodeURIComponent(options.repoPath)}`
+      : "";
+    const raw = await this.fetch<unknown>(
+      `/api/tasks/${encodeURIComponent(taskId)}/code-review/pr-context${query}`,
+      workspaceRequestInit(options),
+    );
+    return parseTaskCodeReviewPRContext(
+      raw,
+      "GET /api/tasks/:id/code-review/pr-context",
+    );
+  }
+
+  async createOrUpdateTaskCodeReviewPR(
+    taskId: string,
+    data: CreateOrUpdateTaskCodeReviewPRRequest,
+    options?: { workspaceId?: string },
+  ): Promise<CreateOrUpdateTaskCodeReviewPRResponse> {
+    const raw = await this.fetch<unknown>(
+      `/api/tasks/${encodeURIComponent(taskId)}/code-review/pull-request`,
+      {
+        ...workspaceRequestInit(options),
+        method: "POST",
+        body: JSON.stringify(data),
+      },
+    );
+    return parseCreateOrUpdateTaskCodeReviewPRResponse(
+      raw,
+      "POST /api/tasks/:id/code-review/pull-request",
     );
   }
 
@@ -8766,6 +8837,7 @@ export class ApiClient {
       .join("/");
     return `${this.baseUrl}/api/docs/assets/${encoded}`;
   }
+
   // --- Personal cross-workspace knowledge base ---
 
   async listKnowledgeFolders(options?: ApiRequestOptions): Promise<KnowledgeFolder[]> {
