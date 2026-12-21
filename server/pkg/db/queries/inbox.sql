@@ -14,7 +14,29 @@ SELECT i.*,
        COALESCE(CASE WHEN NOT i.archived AND s.snoozed_until<=now() THEN 'due'::text ELSE s.reminder_reason END,'')::text AS reminder_reason,
        s.pinned_at,
        COALESCE(s.pin_revision,0)::bigint AS pin_revision,
-       COALESCE(CASE WHEN i.archived THEN ''::text ELSE s.note END,'')::text AS snooze_note
+       COALESCE(CASE WHEN i.archived THEN ''::text ELSE s.note END,'')::text AS snooze_note,
+       pending_review.task_id AS pending_code_review_task_id,
+       COALESCE(pending_review.total_files, 0)::int4 AS pending_code_review_files,
+       COALESCE(pending_review.total_additions, 0)::int4 AS pending_code_review_additions,
+       COALESCE(pending_review.total_deletions, 0)::int4 AS pending_code_review_deletions,
+       COALESCE(pending_fork.candidate_count, 0)::int4 AS pending_fork_candidate_count,
+       pending_fork.fork_root_task_id AS pending_fork_root_task_id,
+       pending_approval.id AS pending_approval_id,
+       COALESCE(pending_approval.risk_class, '')::text AS pending_approval_risk_class,
+       COALESCE(pending_approval.summary, '')::text AS pending_approval_summary,
+       COALESCE(
+           i.recipient_type = 'member'
+           AND i.issue_id IS NOT NULL
+           AND iss.admission_status = 'pending'
+           AND EXISTS (
+               SELECT 1
+               FROM issue_triage t
+               WHERE t.workspace_id = i.workspace_id
+                 AND t.issue_id = i.issue_id
+                 AND t.reviewer_id = i.recipient_id
+           ),
+           false
+       )::boolean AS triage_pending_for_me
 FROM inbox_item i
 LEFT JOIN issue iss ON iss.id = i.issue_id
 LEFT JOIN LATERAL (
@@ -25,6 +47,54 @@ LEFT JOIN LATERAL (
     ORDER BY atq.created_at DESC, atq.id DESC
     LIMIT 1
 ) latest_task ON TRUE
+LEFT JOIN LATERAL (
+    SELECT tcr.task_id,
+           tcr.total_files,
+           tcr.total_additions,
+           tcr.total_deletions
+    FROM task_code_review tcr
+    WHERE i.issue_id IS NOT NULL
+      AND tcr.workspace_id = i.workspace_id
+      AND tcr.issue_id = i.issue_id
+      AND tcr.is_final = true
+      AND tcr.total_files > 0
+      AND tcr.unavailable_reason = ''
+      AND tcr.review_status = 'pending'
+    ORDER BY tcr.captured_at DESC, tcr.id DESC
+    LIMIT 1
+) pending_review ON TRUE
+LEFT JOIN LATERAL (
+    SELECT COUNT(*)::int4 AS candidate_count,
+           ((ARRAY_AGG(atq.fork_root_task_id ORDER BY atq.created_at DESC, atq.id DESC)
+             FILTER (WHERE atq.fork_root_task_id IS NOT NULL))[1])::uuid AS fork_root_task_id
+    FROM agent_task_queue atq
+    WHERE i.issue_id IS NOT NULL
+      AND atq.issue_id = i.issue_id
+      AND atq.branch_adoption_state = 'candidate'
+      AND atq.status NOT IN ('queued', 'dispatched', 'waiting_local_directory')
+      AND atq.fork_root_task_id IS NOT NULL
+) pending_fork ON TRUE
+LEFT JOIN LATERAL (
+    SELECT aar.id,
+           aar.risk_class,
+           aar.summary
+    FROM agent_approval_request aar
+    WHERE aar.workspace_id = i.workspace_id
+      AND aar.status = 'pending'
+      AND (
+          (i.issue_id IS NOT NULL AND aar.issue_id = i.issue_id)
+          OR (
+              i.type = 'agent_approval_required'
+              AND aar.id = CASE
+                  WHEN COALESCE(i.details->>'approval_id', '') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+                  THEN (i.details->>'approval_id')::uuid
+                  ELSE NULL
+              END
+          )
+      )
+    ORDER BY aar.created_at DESC, aar.id DESC
+    LIMIT 1
+) pending_approval ON TRUE
 LEFT JOIN inbox_snooze s ON s.workspace_id=i.workspace_id
   AND s.recipient_type=i.recipient_type AND s.recipient_id=i.recipient_id
   AND s.group_kind=CASE WHEN i.issue_id IS NULL THEN 'item' ELSE 'issue' END
@@ -115,7 +185,29 @@ SELECT i.*,
        COALESCE(CASE WHEN NOT i.archived AND s.snoozed_until<=now() THEN 'due'::text ELSE s.reminder_reason END,'')::text AS reminder_reason,
        s.pinned_at,
        COALESCE(s.pin_revision,0)::bigint AS pin_revision,
-       COALESCE(CASE WHEN i.archived THEN ''::text ELSE s.note END,'')::text AS snooze_note
+       COALESCE(CASE WHEN i.archived THEN ''::text ELSE s.note END,'')::text AS snooze_note,
+       pending_review.task_id AS pending_code_review_task_id,
+       COALESCE(pending_review.total_files, 0)::int4 AS pending_code_review_files,
+       COALESCE(pending_review.total_additions, 0)::int4 AS pending_code_review_additions,
+       COALESCE(pending_review.total_deletions, 0)::int4 AS pending_code_review_deletions,
+       COALESCE(pending_fork.candidate_count, 0)::int4 AS pending_fork_candidate_count,
+       pending_fork.fork_root_task_id AS pending_fork_root_task_id,
+       pending_approval.id AS pending_approval_id,
+       COALESCE(pending_approval.risk_class, '')::text AS pending_approval_risk_class,
+       COALESCE(pending_approval.summary, '')::text AS pending_approval_summary,
+       COALESCE(
+           i.recipient_type = 'member'
+           AND i.issue_id IS NOT NULL
+           AND iss.admission_status = 'pending'
+           AND EXISTS (
+               SELECT 1
+               FROM issue_triage t
+               WHERE t.workspace_id = i.workspace_id
+                 AND t.issue_id = i.issue_id
+                 AND t.reviewer_id = i.recipient_id
+           ),
+           false
+       )::boolean AS triage_pending_for_me
 FROM inbox_item i
 JOIN selected_ids selected ON selected.id = i.id
 LEFT JOIN issue iss ON iss.id = i.issue_id
@@ -127,6 +219,54 @@ LEFT JOIN LATERAL (
     ORDER BY atq.created_at DESC, atq.id DESC
     LIMIT 1
 ) latest_task ON TRUE
+LEFT JOIN LATERAL (
+    SELECT tcr.task_id,
+           tcr.total_files,
+           tcr.total_additions,
+           tcr.total_deletions
+    FROM task_code_review tcr
+    WHERE i.issue_id IS NOT NULL
+      AND tcr.workspace_id = i.workspace_id
+      AND tcr.issue_id = i.issue_id
+      AND tcr.is_final = true
+      AND tcr.total_files > 0
+      AND tcr.unavailable_reason = ''
+      AND tcr.review_status = 'pending'
+    ORDER BY tcr.captured_at DESC, tcr.id DESC
+    LIMIT 1
+) pending_review ON TRUE
+LEFT JOIN LATERAL (
+    SELECT COUNT(*)::int4 AS candidate_count,
+           ((ARRAY_AGG(atq.fork_root_task_id ORDER BY atq.created_at DESC, atq.id DESC)
+             FILTER (WHERE atq.fork_root_task_id IS NOT NULL))[1])::uuid AS fork_root_task_id
+    FROM agent_task_queue atq
+    WHERE i.issue_id IS NOT NULL
+      AND atq.issue_id = i.issue_id
+      AND atq.branch_adoption_state = 'candidate'
+      AND atq.status NOT IN ('queued', 'dispatched', 'waiting_local_directory')
+      AND atq.fork_root_task_id IS NOT NULL
+) pending_fork ON TRUE
+LEFT JOIN LATERAL (
+    SELECT aar.id,
+           aar.risk_class,
+           aar.summary
+    FROM agent_approval_request aar
+    WHERE aar.workspace_id = i.workspace_id
+      AND aar.status = 'pending'
+      AND (
+          (i.issue_id IS NOT NULL AND aar.issue_id = i.issue_id)
+          OR (
+              i.type = 'agent_approval_required'
+              AND aar.id = CASE
+                  WHEN COALESCE(i.details->>'approval_id', '') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+                  THEN (i.details->>'approval_id')::uuid
+                  ELSE NULL
+              END
+          )
+      )
+    ORDER BY aar.created_at DESC, aar.id DESC
+    LIMIT 1
+) pending_approval ON TRUE
 LEFT JOIN inbox_snooze s ON s.workspace_id=i.workspace_id
   AND s.recipient_type=i.recipient_type AND s.recipient_id=i.recipient_id
   AND s.group_kind=CASE WHEN i.issue_id IS NULL THEN 'item' ELSE 'issue' END
@@ -149,7 +289,29 @@ SELECT i.*,
        COALESCE(CASE WHEN NOT i.archived AND s.snoozed_until<=now() THEN 'due'::text ELSE s.reminder_reason END,'')::text AS reminder_reason,
        s.pinned_at,
        COALESCE(s.pin_revision,0)::bigint AS pin_revision,
-       COALESCE(CASE WHEN i.archived THEN ''::text ELSE s.note END,'')::text AS snooze_note
+       COALESCE(CASE WHEN i.archived THEN ''::text ELSE s.note END,'')::text AS snooze_note,
+       pending_review.task_id AS pending_code_review_task_id,
+       COALESCE(pending_review.total_files, 0)::int4 AS pending_code_review_files,
+       COALESCE(pending_review.total_additions, 0)::int4 AS pending_code_review_additions,
+       COALESCE(pending_review.total_deletions, 0)::int4 AS pending_code_review_deletions,
+       COALESCE(pending_fork.candidate_count, 0)::int4 AS pending_fork_candidate_count,
+       pending_fork.fork_root_task_id AS pending_fork_root_task_id,
+       pending_approval.id AS pending_approval_id,
+       COALESCE(pending_approval.risk_class, '')::text AS pending_approval_risk_class,
+       COALESCE(pending_approval.summary, '')::text AS pending_approval_summary,
+       COALESCE(
+           i.recipient_type = 'member'
+           AND i.issue_id IS NOT NULL
+           AND iss.admission_status = 'pending'
+           AND EXISTS (
+               SELECT 1
+               FROM issue_triage t
+               WHERE t.workspace_id = i.workspace_id
+                 AND t.issue_id = i.issue_id
+                 AND t.reviewer_id = i.recipient_id
+           ),
+           false
+       )::boolean AS triage_pending_for_me
 FROM inbox_item i
 LEFT JOIN issue iss ON iss.id=i.issue_id
 LEFT JOIN LATERAL (
@@ -160,6 +322,54 @@ LEFT JOIN LATERAL (
     ORDER BY atq.created_at DESC, atq.id DESC
     LIMIT 1
 ) latest_task ON TRUE
+LEFT JOIN LATERAL (
+    SELECT tcr.task_id,
+           tcr.total_files,
+           tcr.total_additions,
+           tcr.total_deletions
+    FROM task_code_review tcr
+    WHERE i.issue_id IS NOT NULL
+      AND tcr.workspace_id = i.workspace_id
+      AND tcr.issue_id = i.issue_id
+      AND tcr.is_final = true
+      AND tcr.total_files > 0
+      AND tcr.unavailable_reason = ''
+      AND tcr.review_status = 'pending'
+    ORDER BY tcr.captured_at DESC, tcr.id DESC
+    LIMIT 1
+) pending_review ON TRUE
+LEFT JOIN LATERAL (
+    SELECT COUNT(*)::int4 AS candidate_count,
+           ((ARRAY_AGG(atq.fork_root_task_id ORDER BY atq.created_at DESC, atq.id DESC)
+             FILTER (WHERE atq.fork_root_task_id IS NOT NULL))[1])::uuid AS fork_root_task_id
+    FROM agent_task_queue atq
+    WHERE i.issue_id IS NOT NULL
+      AND atq.issue_id = i.issue_id
+      AND atq.branch_adoption_state = 'candidate'
+      AND atq.status NOT IN ('queued', 'dispatched', 'waiting_local_directory')
+      AND atq.fork_root_task_id IS NOT NULL
+) pending_fork ON TRUE
+LEFT JOIN LATERAL (
+    SELECT aar.id,
+           aar.risk_class,
+           aar.summary
+    FROM agent_approval_request aar
+    WHERE aar.workspace_id = i.workspace_id
+      AND aar.status = 'pending'
+      AND (
+          (i.issue_id IS NOT NULL AND aar.issue_id = i.issue_id)
+          OR (
+              i.type = 'agent_approval_required'
+              AND aar.id = CASE
+                  WHEN COALESCE(i.details->>'approval_id', '') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+                  THEN (i.details->>'approval_id')::uuid
+                  ELSE NULL
+              END
+          )
+      )
+    ORDER BY aar.created_at DESC, aar.id DESC
+    LIMIT 1
+) pending_approval ON TRUE
 LEFT JOIN inbox_snooze s ON s.workspace_id=i.workspace_id
   AND s.recipient_type=i.recipient_type AND s.recipient_id=i.recipient_id
   AND s.group_kind=CASE WHEN i.issue_id IS NULL THEN 'item' ELSE 'issue' END

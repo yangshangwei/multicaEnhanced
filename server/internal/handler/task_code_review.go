@@ -214,6 +214,10 @@ func (h *Handler) ReportTaskCodeReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if saved.IsFinal && saved.TotalFiles > 0 && saved.UnavailableReason == "" && saved.ReviewStatus == "pending" {
+		h.deliverCodeReviewInbox(ctx, wsUUID, task, saved)
+	}
+
 	issueID := uuidToString(task.IssueID)
 	h.publishTask(protocol.EventTaskCodeReviewUpdated, wsID, "system", "", taskID, map[string]any{
 		"task_id":         taskID,

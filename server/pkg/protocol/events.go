@@ -45,6 +45,9 @@ const (
 	EventTaskBranchAdopted         = "task:branch_adopted"
 	EventTaskCancelled             = "task:cancelled" // * → cancelled
 
+	// Approval events
+	EventApprovalUpdated = "approval:updated"
+
 	// Inbox events
 	EventInboxNew             = "inbox:new"
 	EventInboxRead            = "inbox:read"

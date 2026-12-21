@@ -17,6 +17,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // The human approval boundary for high-risk agent actions.
@@ -187,6 +188,7 @@ func (h *Handler) CreateAgentApproval(w http.ResponseWriter, r *http.Request) {
 			params.TaskID = taskUUID
 		}
 	}
+	var issuePtr *db.Issue
 	if issueID := strings.TrimSpace(req.IssueID); issueID != "" {
 		issue, ok := h.loadIssueForUser(w, r, issueID)
 		if !ok {
@@ -197,6 +199,8 @@ func (h *Handler) CreateAgentApproval(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		params.IssueID = issue.ID
+		issueCopy := issue
+		issuePtr = &issueCopy
 	}
 
 	created, err := h.Queries.CreateAgentApprovalRequest(r.Context(), params)
@@ -209,6 +213,14 @@ func (h *Handler) CreateAgentApproval(w http.ResponseWriter, r *http.Request) {
 		"risk_class": created.RiskClass,
 		"summary":    created.Summary,
 	})
+	h.publish(protocol.EventApprovalUpdated, workspaceID, actorType, actorID, map[string]any{
+		"approval_id": uuidToString(created.ID),
+		"agent_id":    uuidToString(created.AgentID),
+		"issue_id":    uuidToPtr(created.IssueID),
+		"status":      created.Status,
+		"risk_class":  created.RiskClass,
+	})
+	h.deliverAgentApprovalInbox(r.Context(), wsUUID, created, issuePtr, actorType, actorID)
 	writeJSON(w, http.StatusCreated, agentApprovalToResponse(created))
 }
 
@@ -421,6 +433,13 @@ func (h *Handler) DecideAgentApproval(w http.ResponseWriter, r *http.Request) {
 		"decision":   status,
 		"note":       decided.DecisionNote,
 	})
+	h.publish(protocol.EventApprovalUpdated, uuidToString(decided.WorkspaceID), "member", requestUserID(r), map[string]any{
+		"approval_id": uuidToString(decided.ID),
+		"agent_id":    uuidToString(decided.AgentID),
+		"issue_id":    uuidToPtr(decided.IssueID),
+		"status":      decided.Status,
+		"risk_class":  decided.RiskClass,
+	})
 	writeJSON(w, http.StatusOK, agentApprovalToResponse(decided))
 }
 
@@ -539,6 +558,13 @@ func (h *Handler) CancelAgentApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to cancel the approval request")
 		return
 	}
+	h.publish(protocol.EventApprovalUpdated, uuidToString(cancelled.WorkspaceID), actorType, actorID, map[string]any{
+		"approval_id": uuidToString(cancelled.ID),
+		"agent_id":    uuidToString(cancelled.AgentID),
+		"issue_id":    uuidToPtr(cancelled.IssueID),
+		"status":      cancelled.Status,
+		"risk_class":  cancelled.RiskClass,
+	})
 	writeJSON(w, http.StatusOK, agentApprovalToResponse(cancelled))
 }
 

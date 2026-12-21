@@ -269,6 +269,18 @@ func baselineVisibleSources(ctx context.Context, tx pgx.Tx, state State) error {
    WHERE task.issue_id=$5 AND task.status='failed' AND task.completed_at IS NOT NULL
   UNION ALL
   SELECT e.id,'task_failed'::text,'delegated_failure_exhaustion'::text FROM exhaustion e
+  UNION ALL
+  SELECT tcr.task_id,'review_requested'::text,'task_code_review'::text
+   FROM task_code_review tcr
+   WHERE tcr.workspace_id=$1 AND tcr.issue_id=$5 AND tcr.is_final=true
+  UNION ALL
+  SELECT task.id,'fork_decision_required'::text,'task_fork_candidate'::text
+   FROM agent_task_queue task JOIN issue i ON i.id=task.issue_id AND i.workspace_id=$1
+   WHERE task.issue_id=$5 AND task.branch_adoption_state='candidate' AND task.status='completed'
+  UNION ALL
+  SELECT aar.id,'agent_approval_required'::text,'agent_approval'::text
+   FROM agent_approval_request aar
+   WHERE aar.workspace_id=$1 AND aar.issue_id=$5 AND aar.status='pending'
  ) INSERT INTO inbox_critical_source(workspace_id,recipient_type,recipient_id,group_kind,group_id,notification_type,source_kind,source_id,source_revision)
  SELECT $1,$2,$3,$4,$5,v.notification_type,v.source_kind,v.id,0 FROM visible_sources v
  ON CONFLICT(workspace_id,recipient_type,recipient_id,group_kind,group_id,notification_type,source_kind,source_id,source_revision) DO NOTHING`, ForState(state).args()...)
@@ -444,6 +456,18 @@ func criticalSource(ctx context.Context, tx pgx.Tx, params db.CreateInboxItemPar
 		} else if id := parse(details["failed_task_id"]); id.Valid {
 			src.kind, src.id = "task_failure", id
 		}
+	case "review_requested":
+		if id := parse(details["task_id"]); id.Valid {
+			src.kind, src.id = "task_code_review", id
+		}
+	case "fork_decision_required":
+		if id := parse(details["task_id"]); id.Valid {
+			src.kind, src.id = "task_fork_candidate", id
+		}
+	case "agent_approval_required":
+		if id := parse(details["approval_id"]); id.Valid {
+			src.kind, src.id = "agent_approval", id
+		}
 	}
 	if !src.id.Valid {
 		return source{}, nil
@@ -457,9 +481,16 @@ func criticalSource(ctx context.Context, tx pgx.Tx, params db.CreateInboxItemPar
 		return src, nil
 	}
 	var err error
-	if src.kind == "task_failure" {
+	switch src.kind {
+	case "task_failure":
 		err = tx.QueryRow(ctx, `SELECT completed_at FROM agent_task_queue WHERE id=$1 AND status='failed'`, src.id).Scan(&src.at)
-	} else {
+	case "task_code_review":
+		err = tx.QueryRow(ctx, `SELECT captured_at FROM task_code_review WHERE task_id=$1 AND workspace_id=$2 AND is_final=true`, src.id, params.WorkspaceID).Scan(&src.at)
+	case "task_fork_candidate":
+		err = tx.QueryRow(ctx, `SELECT COALESCE(completed_at, created_at) FROM agent_task_queue WHERE id=$1 AND branch_adoption_state='candidate'`, src.id).Scan(&src.at)
+	case "agent_approval":
+		err = tx.QueryRow(ctx, `SELECT created_at FROM agent_approval_request WHERE id=$1 AND workspace_id=$2 AND status='pending'`, src.id, params.WorkspaceID).Scan(&src.at)
+	default:
 		err = tx.QueryRow(ctx, `SELECT created_at FROM comment WHERE id=$1 AND workspace_id=$2`, src.id, params.WorkspaceID).Scan(&src.at)
 	}
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !src.at.Valid) {
@@ -501,7 +532,7 @@ func DeliverTx(ctx context.Context, tx pgx.Tx, params db.CreateInboxItemParams) 
 		}
 	}
 	details := map[string]string{}
-	for _, key := range []string{"mention_scope", "comment_id", "source_kind", "source_revision", "task_id", "failed_task_id", "exhaustion_comment_id"} {
+	for _, key := range []string{"mention_scope", "comment_id", "source_kind", "source_revision", "task_id", "failed_task_id", "exhaustion_comment_id", "approval_id"} {
 		var value string
 		if raw, ok := rawDetails[key]; ok && json.Unmarshal(raw, &value) == nil {
 			details[key] = value

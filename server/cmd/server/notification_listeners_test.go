@@ -696,6 +696,82 @@ func TestNotification_TaskCompleted(t *testing.T) {
 	}
 }
 
+func TestNotification_TaskCompletedCandidateFork(t *testing.T) {
+	queries := db.New(testPool)
+	bus := newNotificationBus(t, queries)
+
+	fx := testutil.New(testPool, testWorkspaceID, testUserID)
+	runtimeID := fx.Runtime(t, "Fork notify runtime", testutil.Cols{
+		"runtime_mode": "local",
+		"provider":     "codex",
+	})
+	agentID := fx.Agent(t, "Fork notify agent", runtimeID, testutil.Cols{
+		"runtime_mode": "local",
+	})
+	issueID := fx.Issue(t, "Fork candidate completion target", testutil.Cols{
+		"assignee_type": "agent",
+		"assignee_id":   agentID,
+	})
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(context.Background(), `DELETE FROM inbox_critical_source WHERE workspace_id = $1 AND group_id = $2`, testWorkspaceID, issueID)
+		_, _ = testPool.Exec(context.Background(), `DELETE FROM inbox_snooze WHERE workspace_id = $1 AND group_id = $2`, testWorkspaceID, issueID)
+		cleanupInboxForIssue(t, issueID)
+	})
+
+	rootTaskID := fx.Task(t, agentID, testutil.Cols{
+		"runtime_id":            runtimeID,
+		"issue_id":              issueID,
+		"status":                "completed",
+		"accountable_user_id":   testUserID,
+		"branch_adoption_state": "candidate",
+	})
+	fx.Exec(t, `UPDATE agent_task_queue SET fork_root_task_id = $1 WHERE id = $1`, rootTaskID)
+	forkTaskID := fx.Task(t, agentID, testutil.Cols{
+		"runtime_id":            runtimeID,
+		"issue_id":              issueID,
+		"status":                "completed",
+		"accountable_user_id":   testUserID,
+		"fork_root_task_id":     rootTaskID,
+		"fork_branch_label":     "Try B",
+		"branch_adoption_state": "candidate",
+	})
+
+	bus.Publish(events.Event{
+		Type:        protocol.EventTaskCompleted,
+		WorkspaceID: testWorkspaceID,
+		ActorType:   "system",
+		ActorID:     "",
+		TaskID:      forkTaskID,
+		Payload: map[string]any{
+			"task_id":  forkTaskID,
+			"agent_id": agentID,
+			"issue_id": issueID,
+			"status":   "completed",
+		},
+	})
+
+	items := inboxItemsForRecipient(t, queries, testUserID)
+	var found *db.ListInboxItemsRow
+	for i := range items {
+		if items[i].Type == "fork_decision_required" && util.UUIDToString(items[i].IssueID) == issueID {
+			found = &items[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("expected fork_decision_required inbox item for issue %s, got %d items", issueID, len(items))
+	}
+	if found.Severity != "action_required" {
+		t.Fatalf("severity = %q, want action_required", found.Severity)
+	}
+	if found.PendingForkCandidateCount != 2 {
+		t.Fatalf("pending_fork_candidate_count = %d, want 2", found.PendingForkCandidateCount)
+	}
+	if util.UUIDToString(found.PendingForkRootTaskID) != rootTaskID {
+		t.Fatalf("pending_fork_root_task_id = %s, want %s", util.UUIDToString(found.PendingForkRootTaskID), rootTaskID)
+	}
+}
+
 // TestNotification_TaskFailed verifies that subscribers get a "task_failed"
 // notification when a task fails, excluding the agent.
 func TestNotification_TaskFailed(t *testing.T) {

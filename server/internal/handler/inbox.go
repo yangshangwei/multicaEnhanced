@@ -44,9 +44,19 @@ type InboxItemResponse struct {
 	SnoozeRevision           int64                              `json:"snooze_revision"`
 	RemindedAt               *string                            `json:"reminded_at"`
 	ReminderReason           *string                            `json:"reminder_reason"`
-	SnoozeNote               *string                            `json:"snooze_note,omitempty"`
-	PinnedAt                 *string                            `json:"pinned_at"`
-	PinRevision              int64                              `json:"pin_revision"`
+	SnoozeNote                 *string                            `json:"snooze_note,omitempty"`
+	PinnedAt                   *string                            `json:"pinned_at"`
+	PinRevision                int64                              `json:"pin_revision"`
+	PendingCodeReviewTaskID    *string                            `json:"pending_code_review_task_id"`
+	PendingCodeReviewFiles     int32                              `json:"pending_code_review_files,omitempty"`
+	PendingCodeReviewAdditions int32                              `json:"pending_code_review_additions,omitempty"`
+	PendingCodeReviewDeletions int32                              `json:"pending_code_review_deletions,omitempty"`
+	PendingForkCandidateCount  int32                              `json:"pending_fork_candidate_count,omitempty"`
+	PendingForkRootTaskID      *string                            `json:"pending_fork_root_task_id"`
+	PendingApprovalID          *string                            `json:"pending_approval_id"`
+	PendingApprovalRiskClass   *string                            `json:"pending_approval_risk_class,omitempty"`
+	PendingApprovalSummary     *string                            `json:"pending_approval_summary,omitempty"`
+	TriagePendingForMe         bool                               `json:"triage_pending_for_me,omitempty"`
 }
 
 func inboxToResponse(i db.InboxItem) InboxItemResponse {
@@ -160,9 +170,19 @@ func inboxRowToResponse(r db.ListInboxItemsRow) InboxItemResponse {
 		SnoozeRevision:        r.SnoozeRevision,
 		RemindedAt:            inboxTimePtr(r.RemindedAt),
 		ReminderReason:        inboxReasonPtr(r.ReminderReason),
-		SnoozeNote:            inboxReasonPtr(r.SnoozeNote),
-		PinnedAt:              inboxTimePtr(r.PinnedAt),
-		PinRevision:           r.PinRevision,
+		SnoozeNote:                 inboxReasonPtr(r.SnoozeNote),
+		PinnedAt:                   inboxTimePtr(r.PinnedAt),
+		PinRevision:                r.PinRevision,
+		PendingCodeReviewTaskID:    uuidToPtr(r.PendingCodeReviewTaskID),
+		PendingCodeReviewFiles:     r.PendingCodeReviewFiles,
+		PendingCodeReviewAdditions: r.PendingCodeReviewAdditions,
+		PendingCodeReviewDeletions: r.PendingCodeReviewDeletions,
+		PendingForkCandidateCount:  r.PendingForkCandidateCount,
+		PendingForkRootTaskID:      uuidToPtr(r.PendingForkRootTaskID),
+		PendingApprovalID:          uuidToPtr(r.PendingApprovalID),
+		PendingApprovalRiskClass:   inboxReasonPtr(r.PendingApprovalRiskClass),
+		PendingApprovalSummary:     inboxReasonPtr(r.PendingApprovalSummary),
+		TriagePendingForMe:         r.TriagePendingForMe,
 	}
 }
 

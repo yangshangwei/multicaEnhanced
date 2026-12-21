@@ -1063,7 +1063,82 @@ func registerNotificationListeners(bus *events.Bus, queries *db.Queries, starter
 		)
 	})
 
-	// task:completed — no inbox notification (completion is visible from status change)
+	// task:completed — deliver fork_decision_required when a candidate fork task finishes
+	bus.Subscribe(protocol.EventTaskCompleted, func(e events.Event) {
+		payload, ok := e.Payload.(map[string]any)
+		if !ok {
+			return
+		}
+		agentID, _ := payload["agent_id"].(string)
+		issueID, _ := payload["issue_id"].(string)
+		taskID, _ := payload["task_id"].(string)
+		if taskID == "" {
+			taskID = e.TaskID
+		}
+		if taskID == "" || issueID == "" || e.WorkspaceID == "" {
+			return
+		}
+		taskUUID, err := util.ParseUUID(taskID)
+		if err != nil {
+			return
+		}
+		issueUUID, err := util.ParseUUID(issueID)
+		if err != nil {
+			return
+		}
+		wsUUID, err := util.ParseUUID(e.WorkspaceID)
+		if err != nil {
+			return
+		}
+		task, err := queries.GetAgentTask(ctx, taskUUID)
+		if err != nil || task.BranchAdoptionState != "candidate" || !task.ForkRootTaskID.Valid {
+			return
+		}
+		issue, err := queries.GetIssue(ctx, issueUUID)
+		if err != nil {
+			slog.Error("task:completed fork notification: failed to get issue", "issue_id", issueID, "error", err)
+			return
+		}
+		recipients := handler.ResolveTaskDecisionRecipients(ctx, queries, wsUUID, task, &issue)
+		if len(recipients) == 0 {
+			return
+		}
+		details, err := json.Marshal(map[string]string{
+			"task_id":           taskID,
+			"fork_root_task_id": util.UUIDToString(task.ForkRootTaskID),
+			"fork_branch_label": task.ForkBranchLabel,
+		})
+		if err != nil {
+			return
+		}
+		actorEvent := events.Event{
+			Type:        e.Type,
+			WorkspaceID: e.WorkspaceID,
+			ActorType:   "agent",
+			ActorID:     agentID,
+			TaskID:      taskID,
+		}
+		for _, recipientID := range recipients {
+			delivery, deliverErr := inboxstate.Deliver(ctx, starter, db.CreateInboxItemParams{
+				ID:            dbid.NewV7(),
+				WorkspaceID:   wsUUID,
+				RecipientType: "member",
+				RecipientID:   recipientID,
+				Type:          "fork_decision_required",
+				Severity:      "action_required",
+				IssueID:       issue.ID,
+				Title:         issue.Title,
+				ActorType:     pgtype.Text{String: "agent", Valid: true},
+				ActorID:       task.AgentID,
+				Details:       details,
+			})
+			if deliverErr != nil {
+				slog.Error("task:completed fork notification: inbox deliver failed", "task_id", taskID, "recipient_id", util.UUIDToString(recipientID), "error", deliverErr)
+				continue
+			}
+			publishInboxDelivery(bus, actorEvent, delivery, issue.Status)
+		}
+	})
 
 	// task:failed — notify all subscribers except the agent
 	bus.Subscribe(protocol.EventTaskFailed, func(e events.Event) {
