@@ -45,6 +45,7 @@ export function bindCollaborationRealtime(client: QueryClient, scope: Collaborat
   const refreshAccount = () => {
     if (!current()) return;
     void client.invalidateQueries({ queryKey: ["inbox-entry", scope.apiScope, scope.userId] });
+    void client.invalidateQueries({ queryKey: ["inbox-actionable", scope.apiScope, scope.userId] });
     invalidatePersonalWorkQueries(client, scope);
     invalidateCollaborationSourceViews(client, scope);
     void client.invalidateQueries({ predicate: (query) => {

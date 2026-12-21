@@ -14,7 +14,7 @@ import { openCreateIssueWithPreference } from "@multica/core/issues/stores/creat
 import { AppSidebar } from "./app-sidebar";
 import { renderWithI18n } from "../test/i18n";
 
-const { authState, cachedQueries, cacheListeners, eventCallbacks, invalidateQueries, logout, queryLog, enabledQueryLog, iterationCapability, triageSettings, appForeground, chatSessions, chatStore, detail, deletePin, inboxItems, menuState, navigation, navigationPush, notificationUnread, pins, sidebarState, summary, workspaces } = vi.hoisted(() => ({
+const { authState, cachedQueries, cacheListeners, eventCallbacks, invalidateQueries, logout, queryLog, enabledQueryLog, iterationCapability, triageSettings, appForeground, chatSessions, chatStore, detail, deletePin, inboxItems, actionRequiredCount, menuState, navigation, navigationPush, notificationUnread, pins, sidebarState, summary, workspaces } = vi.hoisted(() => ({
   authState: { user: { id: "user-1", name: "Alex", email: "alex@example.test" }, status: "authenticated" },
   cachedQueries: new Map<string, unknown>(),
   cacheListeners: new Set<(event: { type: string; query: { queryKey: readonly unknown[] } }) => void>(),
@@ -33,6 +33,7 @@ const { authState, cachedQueries, cacheListeners, eventCallbacks, invalidateQuer
   detail: { current: { isPending: false, isError: false, data: null as unknown, error: null as unknown } },
   deletePin: vi.fn(),
   inboxItems: { current: [] as { id: string; read: boolean }[] },
+  actionRequiredCount: { current: 0 },
   navigation: { current: { pathname: "/acme/issues", search: "" } as { pathname: string; search?: string } },
   navigationPush: vi.fn(),
   notificationUnread: { current: undefined as number | undefined },
@@ -299,10 +300,22 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({
   useQuery: ({ queryKey, enabled }: { queryKey: readonly unknown[]; enabled?: boolean }) => {
     if (enabled !== false) enabledQueryLog.push(String(queryKey[0]));
     queryLog.push(String(queryKey[0]));
-    if (queryKey[0] === "inbox-entry") return { data: {
-      workspace: { unread_count: inboxItems.current.filter((item) => !item.read).length },
-      collaboration: { unread_count: notificationUnread.current ?? 0 },
-    } };
+    if (queryKey[0] === "inbox-entry") {
+      const wsUnread = inboxItems.current.filter((item) => !item.read).length;
+      const collabUnread = notificationUnread.current ?? 0;
+      return {
+        data: {
+          account: {
+            action_required_count: actionRequiredCount.current,
+            unread_count: wsUnread + collabUnread,
+            all_workspaces_unread_count: wsUnread,
+            all_workspaces_action_required_count: actionRequiredCount.current,
+          },
+          workspace: { unread_count: wsUnread },
+          collaboration: { unread_count: collabUnread },
+        },
+      };
+    }
     if (queryKey[0] === "iterations") return { data: iterationCapability.current };
     if (queryKey[0] === "triage" && queryKey[2] === "settings") return { data: triageSettings.current };
     if (queryKey[0] === "pins") return { data: pins.current };
@@ -341,6 +354,7 @@ beforeEach(() => {
   navigationPush.mockClear();
   useScopeHistoryStore.setState({ inboxOwner: null, inboxWorkspaceId: null, inboxPaths: {}, recentInboxPath: null });
   inboxItems.current = [];
+  actionRequiredCount.current = 0;
   notificationUnread.current = undefined;
   sidebarState.real = false;
   sidebarState.state = "expanded";
@@ -606,11 +620,13 @@ describe("common icon navigation", () => {
     const view = renderWithI18n(<AppSidebar />);
     const notification = screen.getByRole("link", { name: "Inbox" });
     expect(notification).toHaveAttribute("href", "/account?view=inbox&workspace=10000000-0000-4000-8000-000000000001");
-    expect(within(notification).getByLabelText("3 unread messages")).toBeInTheDocument();
+    expect(notification).toHaveAccessibleDescription("3 unread messages");
+    expect(notification.querySelector('[data-inbox-badge="unread-dot"]')).not.toBeNull();
+    expect(notification.querySelector("number-flow-react")).toBeNull();
     expect(screen.getByRole("link", { name: "AI Chat" })).toHaveAccessibleDescription("Acme · 2 unread messages");
     notificationUnread.current = undefined;
     view.rerender(<AppSidebar />);
-    expect(within(notification).queryByLabelText(/unread message/)).not.toBeInTheDocument();
+    expect(notification.querySelector('[data-inbox-badge="unread-dot"]')).toBeNull();
   });
 
   it("marks More when a secondary destination is current", () => {
@@ -932,11 +948,12 @@ it("toggles collaboration from its title, Beta marker and arrow without navigati
 });
 
 it("keeps unread feedback on one inbox link outside collaboration disclosure", () => {
+  actionRequiredCount.current = 3;
   notificationUnread.current = 3;
   renderWithI18n(<AppSidebar />);
   const inbox = screen.getByRole("link", { name: "Inbox" });
   const badge = inbox.querySelector("number-flow-react");
-  expect(within(inbox).getByLabelText("3 unread messages")).toBeInTheDocument();
+  expect(within(inbox).getByLabelText("3 items need your action")).toBeInTheDocument();
   expect(badge?.querySelector("span")?.textContent).toBe("3");
   expect(screen.queryByRole("link", { name: "Collaboration notifications" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Expand collaboration navigation" })).toHaveAttribute("aria-expanded", "false");
@@ -988,13 +1005,16 @@ it("reveals collaboration on account routes and resets manual collapse on a new 
 
 it("keeps unread feedback live without displaying unknown or zero as unread", () => {
   const view = renderWithI18n(<AppSidebar />);
-  expect(screen.queryByLabelText(/unread message/)).not.toBeInTheDocument();
+  const inbox = screen.getByRole("link", { name: "Inbox" });
+  expect(inbox.querySelector('[data-inbox-badge="unread-dot"]')).toBeNull();
+  expect(inbox.querySelector('[data-inbox-badge="action-required"]')).toBeNull();
   notificationUnread.current = 3;
   view.rerender(<AppSidebar />);
-  expect(screen.getByLabelText("3 unread messages")).toBeInTheDocument();
+  expect(inbox).toHaveAccessibleDescription("3 unread messages");
+  expect(inbox.querySelector('[data-inbox-badge="unread-dot"]')).not.toBeNull();
   notificationUnread.current = 0;
   view.rerender(<AppSidebar />);
-  expect(screen.queryByLabelText(/unread message/)).not.toBeInTheDocument();
+  expect(inbox.querySelector('[data-inbox-badge="unread-dot"]')).toBeNull();
 });
 
 it("offers one fresh inbox link independently of collaboration disclosure", async () => {
@@ -1007,7 +1027,8 @@ it("offers one fresh inbox link independently of collaboration disclosure", asyn
   expect(screen.queryByRole("link", { name: "Collaboration notifications" })).not.toBeInTheDocument();
   notificationUnread.current = 3;
   view.rerender(<AppSidebar />);
-  expect(within(link).getByLabelText("3 unread messages")).toBeInTheDocument();
+  expect(link).toHaveAccessibleDescription("3 unread messages");
+  expect(link.querySelector('[data-inbox-badge="unread-dot"]')).not.toBeNull();
 });
 
 it("selects Inbox for an archived collaboration message without selecting workbench lists", () => {
@@ -1022,7 +1043,8 @@ it("selects Inbox for an archived collaboration message without selecting workbe
   if (expand) fireEvent.click(expand);
   expect(container.querySelector('[data-href="/account?view=current"]')).not.toHaveAttribute("data-active");
   expect(container.querySelector('[data-href="/account?view=participating"]')).not.toHaveAttribute("data-active");
-  expect(within(link).getByLabelText("3 unread messages")).toBeInTheDocument();
+  expect(link).toHaveAccessibleDescription("3 unread messages");
+  expect(link.querySelector('[data-inbox-badge="unread-dot"]')).not.toBeNull();
 });
 
 it.each(["workspace", "account"])("places collaboration between AI Team and Resources & connections in %s scope", (scope) => {
@@ -1080,7 +1102,8 @@ it("refreshes only collaboration notifications from the workspace sidebar withou
   eventCallbacks.get("collaboration:workbench_changed")!();
   expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["collaboration", "notifications"] }, { cancelRefetch: false });
   expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["inbox-entry", "test", "user-1"] }, { cancelRefetch: false });
-  expect(invalidateQueries).toHaveBeenCalledTimes(2);
+  expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["inbox-actionable", "test", "user-1"] }, { cancelRefetch: false });
+  expect(invalidateQueries).toHaveBeenCalledTimes(3);
 });
 
 describe("collaboration creation workspace", () => {
@@ -1407,6 +1430,7 @@ describe("start-work navigation — AI Chat", () => {
     chatNav(container)?.querySelector("number-flow-react") ?? null;
 
   it("keeps persistent Inbox and Chat counters static", () => {
+    actionRequiredCount.current = 3;
     inboxItems.current = [{ id: "inbox-1", read: false }];
     notificationUnread.current = 2;
     chatSessions.current = [{ id: "chat-1", unread_count: 2 }];
@@ -1419,6 +1443,40 @@ describe("start-work navigation — AI Chat", () => {
     expect(inboxBadge?.querySelector("span")?.textContent).toBe("3");
     expect(inboxBadge?.animated).toBe(false);
     expect(currentChatBadge?.animated).toBe(false);
+  });
+
+  it("renders Option A Inbox badge states across expanded and collapsed sidebar modes", () => {
+    // 1. action_required_count > 0 -> emphasized numeric badge
+    actionRequiredCount.current = 2;
+    notificationUnread.current = 5;
+    const view = renderWithI18n(<AppSidebar />);
+    let inbox = screen.getByRole("link", { name: "Inbox" });
+    expect(inbox.querySelector('[data-inbox-badge="action-required"]')).not.toBeNull();
+    expect(inbox.querySelector('[data-inbox-badge="unread-dot"]')).toBeNull();
+    expect(inbox.querySelector("number-flow-react")?.querySelector("span")?.textContent).toBe("2");
+
+    // 2. action_required_count === 0 && unread_count > 0 -> subtle dot only (expanded & collapsed)
+    actionRequiredCount.current = 0;
+    notificationUnread.current = 4;
+    view.rerender(<AppSidebar />);
+    inbox = screen.getByRole("link", { name: "Inbox" });
+    expect(inbox.querySelector('[data-inbox-badge="action-required"]')).toBeNull();
+    expect(inbox.querySelector('[data-inbox-badge="unread-dot"]')).not.toBeNull();
+    expect(inbox.querySelector("number-flow-react")).toBeNull();
+    expect(inbox).toHaveAccessibleDescription("4 unread messages");
+
+    sidebarState.state = "collapsed";
+    view.rerender(<AppSidebar />);
+    inbox = screen.getByRole("link", { name: "Inbox" });
+    expect(inbox.querySelector('[data-inbox-badge="unread-dot"]')).not.toBeNull();
+    expect(inbox.querySelector("number-flow-react")).toBeNull();
+
+    // 3. both 0 -> neither number nor dot
+    notificationUnread.current = 0;
+    view.rerender(<AppSidebar />);
+    inbox = screen.getByRole("link", { name: "Inbox" });
+    expect(inbox.querySelector('[data-inbox-badge="action-required"]')).toBeNull();
+    expect(inbox.querySelector('[data-inbox-badge="unread-dot"]')).toBeNull();
   });
 
   it("renders a Chat nav link to the workspace chat route", () => {

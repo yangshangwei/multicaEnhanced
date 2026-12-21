@@ -221,7 +221,7 @@
     "returnLatest": "Return to latest messages",
     "emptyWindow": "No messages near this position. Return to the latest messages to continue.",
     "attention": {
-      "blockedHeading": "Blocked & failed",
+      "actionRequiredHeading": "Action required",
       "waitingHeading": "Needs response & review",
       "otherHeading": "Other updates",
       "badges": {

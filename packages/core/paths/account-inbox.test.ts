@@ -57,4 +57,31 @@ describe("unified inbox routes", () => {
     if (legacy?.view !== "notifications") throw new Error("Fixture route");
     expect(legacyNotificationsToInbox(legacy)).toMatchObject({ view: "inbox", source: "collaboration", inboxFilter: "archived", notificationId: other, informationHandoffId: other });
   });
+
+  it("supports the cross-source actionable inbox view and rejects invalid parameters", () => {
+    const base = inboxPath({ source: "actionable" });
+    expect(base).toBe("/account?view=inbox&source=actionable");
+    expect(parseAccountPath(base)).toMatchObject({
+      view: "inbox",
+      source: "actionable",
+      workspaceId: null,
+      inboxFilter: null,
+      itemId: null,
+      notificationId: null,
+    });
+
+    const withWorkspaceItem = inboxPath({ source: "actionable", workspaceId: id, itemId: other, issueId: id });
+    expect(parseAccountPath(withWorkspaceItem)).toMatchObject({
+      view: "inbox",
+      source: "actionable",
+      workspaceId: id,
+      itemId: other,
+      issueId: id,
+      inboxFilter: null,
+    });
+
+    expect(parseAccountPath("/account?view=inbox&source=actionable&filter=all")).toBeNull();
+    expect(parseAccountPath(`/account?view=inbox&source=actionable&window=${position}`)).toBeNull();
+    expect(parseAccountPath(`/account?view=inbox&source=actionable&item=${id}&notification=${other}`)).toBeNull();
+  });
 });

@@ -68,8 +68,8 @@ export function InboxList({
   emptyAction,
   pinsCollapsed: controlledPinsCollapsed,
   onPinsCollapsedChange,
-  blockedCollapsed: controlledBlockedCollapsed,
-  onBlockedCollapsedChange,
+  actionRequiredCollapsed: controlledActionRequiredCollapsed,
+  onActionRequiredCollapsedChange,
   waitingCollapsed: controlledWaitingCollapsed,
   onWaitingCollapsedChange,
   otherCollapsed: controlledOtherCollapsed,
@@ -92,8 +92,8 @@ export function InboxList({
   emptyAction?: ReactNode;
   pinsCollapsed?: boolean;
   onPinsCollapsedChange?: (collapsed: boolean) => void;
-  blockedCollapsed?: boolean;
-  onBlockedCollapsedChange?: (collapsed: boolean) => void;
+  actionRequiredCollapsed?: boolean;
+  onActionRequiredCollapsedChange?: (collapsed: boolean) => void;
   waitingCollapsed?: boolean;
   onWaitingCollapsedChange?: (collapsed: boolean) => void;
   otherCollapsed?: boolean;
@@ -114,13 +114,13 @@ export function InboxList({
   const [, scheduleFocusRestore] = useState(0);
   const pinnedHeading = useRef<HTMLButtonElement | null>(null);
   const [localPinsCollapsed, setLocalPinsCollapsed] = useState(false);
-  const [localBlockedCollapsed, setLocalBlockedCollapsed] = useState(false);
+  const [localActionRequiredCollapsed, setLocalActionRequiredCollapsed] = useState(false);
   const [localWaitingCollapsed, setLocalWaitingCollapsed] = useState(false);
   const [localOtherCollapsed, setLocalOtherCollapsed] = useState(false);
   const pinsCollapsed = controlledPinsCollapsed ?? localPinsCollapsed;
   const setPinsCollapsed = onPinsCollapsedChange ?? setLocalPinsCollapsed;
-  const blockedCollapsed = controlledBlockedCollapsed ?? localBlockedCollapsed;
-  const setBlockedCollapsed = onBlockedCollapsedChange ?? setLocalBlockedCollapsed;
+  const actionRequiredCollapsed = controlledActionRequiredCollapsed ?? localActionRequiredCollapsed;
+  const setActionRequiredCollapsed = onActionRequiredCollapsedChange ?? setLocalActionRequiredCollapsed;
   const waitingCollapsed = controlledWaitingCollapsed ?? localWaitingCollapsed;
   const setWaitingCollapsed = onWaitingCollapsedChange ?? setLocalWaitingCollapsed;
   const otherCollapsed = controlledOtherCollapsed ?? localOtherCollapsed;
@@ -146,26 +146,26 @@ export function InboxList({
   const attention = useCallback((item: InboxItem) =>
     attentionByKey?.get(inboxGroupKey(item)) ?? null, [attentionByKey]);
   const sections = useMemo(() => {
-    if (!isInboxView) return { pinned: [], blocked: [], waiting: [], other: items };
+    if (!isInboxView) return { pinned: [], action_required: [], waiting: [], other: items };
     const pinned = sortPinnedInboxItems(items.filter(isInboxItemPinned));
     const unpinned = items.filter((item) => !isInboxItemPinned(item));
     const split = splitInboxAttention(unpinned.map((item) => ({ item, attention: attention(item) })));
     return {
       pinned,
-      blocked: sortInboxItemsByActivity(split.blocked.map((row) => row.item)),
+      action_required: sortInboxItemsByActivity(split.actionRequired.map((row) => row.item)),
       waiting: sortInboxItemsByActivity(split.waiting.map((row) => row.item)),
       other: split.other.map((row) => row.item),
     };
   }, [items, isInboxView, attention]);
   const collapsed = useMemo(() => ({
-    pinned: pinsCollapsed, blocked: blockedCollapsed, waiting: waitingCollapsed, other: otherCollapsed,
-  }), [pinsCollapsed, blockedCollapsed, waitingCollapsed, otherCollapsed]);
+    pinned: pinsCollapsed, action_required: actionRequiredCollapsed, waiting: waitingCollapsed, other: otherCollapsed,
+  }), [pinsCollapsed, actionRequiredCollapsed, waitingCollapsed, otherCollapsed]);
   const setCollapsed = useMemo(() => ({
-    pinned: setPinsCollapsed, blocked: setBlockedCollapsed, waiting: setWaitingCollapsed, other: setOtherCollapsed,
-  }), [setPinsCollapsed, setBlockedCollapsed, setWaitingCollapsed, setOtherCollapsed]);
+    pinned: setPinsCollapsed, action_required: setActionRequiredCollapsed, waiting: setWaitingCollapsed, other: setOtherCollapsed,
+  }), [setPinsCollapsed, setActionRequiredCollapsed, setWaitingCollapsed, setOtherCollapsed]);
   const labels = {
     pinned: t(($) => $.pin.pinned),
-    blocked: t(($) => $.list.attention.blocked_heading),
+    action_required: t(($) => $.list.attention.action_required_heading),
     waiting: t(($) => $.list.attention.waiting_heading),
     other: t(($) => $.list.attention.other),
   };

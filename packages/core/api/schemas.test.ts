@@ -1339,6 +1339,66 @@ describe("InboxItemListSchema", () => {
     expect(InboxItemListSchema.parse([row()])[0]).not.toHaveProperty("issue_latest_task_status");
   });
 
+  it("parses optional live HITL gate projections and degrades malformed gate fields without dropping the row", () => {
+    const full = parseWithFallback(
+      [row({
+        type: "review_requested",
+        pending_code_review_task_id: "task-1",
+        pending_code_review_files: 4,
+        pending_code_review_additions: 120,
+        pending_code_review_deletions: 18,
+        pending_fork_candidate_count: 2,
+        pending_fork_root_task_id: "root-1",
+        pending_approval_id: "approval-1",
+        pending_approval_risk_class: "production_release",
+        pending_approval_summary: "Deploy v1.2",
+        triage_pending_for_me: true,
+      })],
+      InboxItemListSchema,
+      EMPTY_INBOX_ITEMS,
+      ENDPOINT,
+    );
+    expect(full).toHaveLength(1);
+    expect(full[0]).toMatchObject({
+      pending_code_review_task_id: "task-1",
+      pending_code_review_files: 4,
+      pending_code_review_additions: 120,
+      pending_code_review_deletions: 18,
+      pending_fork_candidate_count: 2,
+      pending_fork_root_task_id: "root-1",
+      pending_approval_id: "approval-1",
+      pending_approval_risk_class: "production_release",
+      pending_approval_summary: "Deploy v1.2",
+      triage_pending_for_me: true,
+    });
+
+    // Legacy backend omitting all gate fields parses cleanly.
+    const legacy = parseWithFallback([row()], InboxItemListSchema, EMPTY_INBOX_ITEMS, ENDPOINT);
+    expect(legacy).toHaveLength(1);
+    expect(legacy[0]?.pending_code_review_task_id).toBeUndefined();
+    expect(legacy[0]?.pending_approval_id).toBeUndefined();
+
+    // Malformed gate projection values degrade per-field instead of blanking the inbox.
+    const malformed = parseWithFallback(
+      [row({
+        pending_code_review_task_id: 123,
+        pending_code_review_files: -5,
+        pending_fork_candidate_count: "two",
+        pending_approval_id: { bad: true },
+        triage_pending_for_me: "yes",
+      })],
+      InboxItemListSchema,
+      EMPTY_INBOX_ITEMS,
+      ENDPOINT,
+    );
+    expect(malformed).toHaveLength(1);
+    expect(malformed[0]?.pending_code_review_task_id).toBeUndefined();
+    expect(malformed[0]?.pending_code_review_files).toBeUndefined();
+    expect(malformed[0]?.pending_fork_candidate_count).toBeUndefined();
+    expect(malformed[0]?.pending_approval_id).toBeUndefined();
+    expect(malformed[0]?.triage_pending_for_me).toBeUndefined();
+  });
+
   it("keeps a notification type this client doesn't know yet", () => {
     // Enums stay lenient on purpose: a backend that ships a new inbox type
     // must not blank the whole archived list on older clients.

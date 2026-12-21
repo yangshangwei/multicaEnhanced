@@ -490,7 +490,7 @@ describe("InboxListItem status glyph", () => {
   });
 
   it("keeps actionable work visually prominent after it has been read", () => {
-    const attention = { priority: "blocked", reason: "blocked" } as const;
+    const attention = { priority: "action_required", kind: "blocking", reason: "blocked" } as const;
     const unread = renderRow({
       item: item({ read: false, issue_status: "blocked" }),
       view: "inbox",
@@ -504,8 +504,8 @@ describe("InboxListItem status glyph", () => {
 
     const label = (container: HTMLElement) =>
       container.querySelector('[id$="-attention"] > span')?.textContent;
-    expect(unread.container.querySelector('[data-inbox-attention="blocked"]')).not.toBeNull();
-    expect(read.container.querySelector('[data-inbox-attention="blocked"]')).not.toBeNull();
+    expect(unread.container.querySelector('[data-inbox-attention="action_required"][data-inbox-attention-kind="blocking"]')).not.toBeNull();
+    expect(read.container.querySelector('[data-inbox-attention="action_required"][data-inbox-attention-kind="blocking"]')).not.toBeNull();
     expect(title(read.container)?.className).toContain("font-medium");
     expect(title(read.container)?.className).toContain("text-foreground");
     expect(label(unread.container)).toBe("Blocked");
@@ -513,6 +513,24 @@ describe("InboxListItem status glyph", () => {
     const status = read.container.querySelector('[role="listitem"] [data-testid="status-icon"]')?.parentElement;
     expect(status?.getAttribute("title")).toBe("label");
     expect(status?.textContent).toBe("label");
+  });
+
+  it("distinguishes blocking vs decision badges inside the action_required tier", () => {
+    const blocking = renderRow({
+      item: item({ type: "task_failed" }),
+      view: "inbox",
+      attention: { priority: "action_required", kind: "blocking", reason: "failed" },
+    });
+    const decision = renderRow({
+      item: item({ type: "review_requested" }),
+      view: "inbox",
+      attention: { priority: "action_required", kind: "decision", reason: "code_review" },
+    });
+    const blockingBadge = blocking.container.querySelector('[id$="-attention"] > span');
+    const decisionBadge = decision.container.querySelector('[id$="-attention"] > span');
+    expect(blockingBadge?.className).toContain("text-destructive");
+    expect(decisionBadge?.className).toContain("text-brand");
+    expect(decision.container.querySelector('[data-inbox-attention="action_required"][data-inbox-attention-kind="decision"]')).not.toBeNull();
   });
 
   it("leaves ordinary read notifications quiet", () => {

@@ -383,7 +383,7 @@ function NotificationsList({ scope, query, anchorRead, items, destination, root,
   const prepend = useRef<{ data: NotificationsQuery["data"]; top: number; height: number } | null>(null);
   const visibleRow = useRef<{ id: string; offset: number; data: NotificationsQuery["data"] } | null>(null);
   const [collapsed, setCollapsed] = useState<Record<InboxSection, boolean>>({
-    pinned: false, blocked: false, waiting: false, other: false,
+    pinned: false, action_required: false, waiting: false, other: false,
   });
   const [snoozeTarget, setSnoozeTarget] = useState<CollaborationSnoozeTarget | null>(null);
   const snoozeTargetRef = useRef(snoozeTarget);
@@ -397,15 +397,15 @@ function NotificationsList({ scope, query, anchorRead, items, destination, root,
   const isActiveView = destination.inboxFilter !== "archived" && destination.inboxFilter !== "snoozed";
   const groups = useMemo(() => groupCollaborationNotificationsByIssue(items), [items]);
   const sections = useMemo(() => {
-    if (!isActiveView) return { pinned: [], blocked: [], waiting: [], other: groups };
+    if (!isActiveView) return { pinned: [], action_required: [], waiting: [], other: groups };
     const pinned = groups.filter((group) => group.pinnedAt !== null).sort((left, right) =>
       compareInboxInstants(right.pinnedAt, left.pinnedAt) || (left.issueId ?? "").localeCompare(right.issueId ?? ""));
-    const { blocked, waiting, other } = splitCollaborationAttention(groups.filter((group) => group.pinnedAt === null));
-    return { pinned, blocked, waiting, other };
+    const { actionRequired, waiting, other } = splitCollaborationAttention(groups.filter((group) => group.pinnedAt === null));
+    return { pinned, action_required: actionRequired, waiting, other };
   }, [groups, isActiveView]);
   const labels = {
     pinned: inboxT(($) => $.pin.pinned),
-    blocked: t(($) => $.notifications.attention.blockedHeading),
+    action_required: t(($) => $.notifications.attention.actionRequiredHeading),
     waiting: t(($) => $.notifications.attention.waitingHeading),
     other: t(($) => $.notifications.attention.otherHeading),
   };
@@ -730,8 +730,8 @@ function NotificationRow({ scope, group, query, destination, onActionSettled, on
   const title = canOpen ? item.issue_title : t(($) => $.page.notificationUnavailable);
   const summary = item.is_mention ? t(($) => $.notifications.mention) : notificationLabel(item.kind);
   const attentionReason = attention ? t(($) => $.notifications.attention.reasons[attention.reason]) : "";
-  const isBlockedAttention = attention?.priority === "blocked";
-  const isWaitingAttention = attention?.priority === "waiting";
+  const isBlockingAttention = attention?.kind === "blocking";
+  const isBrandAttention = attention !== null && attention.kind !== "blocking";
   const actionable = attention !== null;
   const date = new Date(item.created_at);
   const pinLabel = group.pinnedAt ? inboxT(($) => $.pin.unpin) : inboxT(($) => $.pin.pin);
@@ -786,15 +786,16 @@ function NotificationRow({ scope, group, query, destination, onActionSettled, on
       data-notification-id={activeNotificationId}
       data-notification-ids={group.notificationIds.join(" ")}
       data-collaboration-attention={attention?.priority ?? undefined}
+      data-collaboration-attention-kind={attention?.kind ?? undefined}
       data-unread={unread || undefined}
       data-selected={selected || undefined}
       className={cn(
         "group/notification min-w-0 cursor-pointer rounded-md px-2.5 py-2.5 transition-colors [overflow-wrap:anywhere]",
         selected ? "bg-accent" : "hover:bg-accent/50",
-        isBlockedAttention && "bg-destructive/5",
-        isBlockedAttention && selected && "bg-destructive/10",
-        isWaitingAttention && "bg-brand/5",
-        isWaitingAttention && selected && "bg-brand/10",
+        isBlockingAttention && "bg-destructive/5",
+        isBlockingAttention && selected && "bg-destructive/10",
+        isBrandAttention && "bg-brand/5",
+        isBrandAttention && selected && "bg-brand/10",
       )}
     >
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-2 @[280px]/inbox:flex-nowrap">
@@ -827,7 +828,7 @@ function NotificationRow({ scope, group, query, destination, onActionSettled, on
               <span
                 className={cn(
                   "inline-flex shrink-0 items-center rounded px-1.5 text-micro font-medium",
-                  isBlockedAttention ? "bg-destructive/15 text-destructive" : "bg-brand/15 text-brand",
+                  isBlockingAttention ? "bg-destructive/15 text-destructive" : "bg-brand/15 text-brand",
                 )}
               >
                 {t(($) => $.notifications.attention.badges[attention.reason])}

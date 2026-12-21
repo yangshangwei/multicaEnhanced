@@ -38,6 +38,16 @@ vi.mock("../chat/floating-chat", () => ({ FloatingChat: () => <div data-testid="
 vi.mock("../collaboration/notifications-page", () => ({ CollaborationNotificationsPage: ({ headerSlot, renderHeader, isAnchorCommitAllowed }: { headerSlot?: ReactNode; renderHeader?: (actions: ReactNode) => ReactNode; isAnchorCommitAllowed?: () => boolean }) =>
   <div>{renderHeader ? renderHeader(<button type="button">Collaboration actions</button>) : headerSlot}Collaboration panel<button onClick={() => { if (isAnchorCommitAllowed?.() !== false) f.panelCommit(); }}>Commit pending anchor</button></div> }));
 vi.mock("./components/inbox-page", () => ({ InboxPage: ({ headerSlot, renderHeader }: { headerSlot?: ReactNode; renderHeader?: (actions: ReactNode) => ReactNode }) => <div>{renderHeader ? renderHeader(<button type="button">Inbox actions</button>) : headerSlot}Workspace panel</div> }));
+vi.mock("./components/unified-actionable-view", () => ({
+  UnifiedActionableView: ({ renderHeader, onBrowseAll, onFallbackToAll }: { renderHeader?: () => ReactNode; onBrowseAll?: () => void; onFallbackToAll?: () => void }) => (
+    <div>
+      {renderHeader?.()}
+      Actionable panel
+      <button type="button" onClick={onBrowseAll}>Browse all action</button>
+      <button type="button" onClick={onFallbackToAll}>Simulate 404 fallback</button>
+    </div>
+  ),
+}));
 
 const clients: QueryClient[] = [];
 beforeEach(() => {
@@ -357,4 +367,27 @@ it("reuses a fresh matching ordinary list and avoids eager summary or collaborat
   expect(f.list).not.toHaveBeenCalled();
   expect(f.summary).not.toHaveBeenCalled();
   expect(f.collab).not.toHaveBeenCalled();
+});
+it("lands on actionable when account.action_required_count > 0 and supports switching to All or 404 fallback", async () => {
+  f.entry.mockResolvedValue({
+    ...snapshot(),
+    account: {
+      action_required_count: 3,
+      unread_count: 5,
+      all_workspaces_unread_count: 4,
+      all_workspaces_action_required_count: 2,
+    },
+  });
+  const view = mount();
+  const actionableTarget = inboxPath({ source: "actionable" });
+  await waitFor(() => expect(view.replace).toHaveBeenCalledExactlyOnceWith(actionableTarget));
+  view.navigate(actionableTarget);
+  expect(await screen.findByText("Actionable panel")).toBeVisible();
+  expect(screen.getByRole("tab", { name: /Actionable/ })).toHaveAttribute("aria-selected", "true");
+
+  await userEvent.click(screen.getByRole("tab", { name: /^All/ }));
+  expect(view.push).toHaveBeenCalledWith(inboxPath({ source: "workspace", workspaceId: ws.id, inboxFilter: "all" }));
+
+  await userEvent.click(screen.getByRole("button", { name: "Simulate 404 fallback" }));
+  expect(view.replace).toHaveBeenLastCalledWith(inboxPath({ source: "workspace", workspaceId: ws.id, inboxFilter: "all" }));
 });

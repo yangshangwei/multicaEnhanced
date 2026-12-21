@@ -3,13 +3,31 @@ import { getApi } from "../api";
 import { protectCollaborationRead, type CollaborationScope } from "../collaboration/access";
 import { withQueryAccessBoundary } from "../query-access";
 import { accountPath, parseAccountPath, type AccountInboxDestination, type InboxSource } from "../paths/account";
-import type { InboxEntry, WorkspaceInboxCandidate, CollaborationInboxCandidate } from "../api/inbox-entry-schema";
+import type {
+  InboxEntry,
+  WorkspaceInboxCandidate,
+  CollaborationInboxCandidate,
+} from "../api/inbox-entry-schema";
 import type { CollaborationNotificationView } from "../collaboration/notification-view";
-export type { InboxEntry, WorkspaceInboxCandidate, CollaborationInboxCandidate } from "../api/inbox-entry-schema";
-export { parseInboxEntryResponse as parseInboxEntry } from "../api/inbox-entry-schema";
+export type {
+  InboxEntry,
+  WorkspaceInboxCandidate,
+  CollaborationInboxCandidate,
+  UnifiedActionableInbox,
+  UnifiedActionableItem,
+  UnifiedActionableWorkspaceItem,
+  UnifiedActionableCollaborationItem,
+} from "../api/inbox-entry-schema";
+export {
+  parseInboxEntryResponse as parseInboxEntry,
+  parseUnifiedActionableInboxResponse as parseUnifiedActionableInbox,
+} from "../api/inbox-entry-schema";
 
 export const inboxEntryKey = (scope: CollaborationScope, workspaceId: string | null) =>
   ["inbox-entry", scope.apiScope, scope.userId, workspaceId?.toLowerCase() ?? null] as const;
+
+export const accountActionableInboxKey = (scope: CollaborationScope) =>
+  ["inbox-actionable", scope.apiScope, scope.userId] as const;
 
 export const INBOX_ENTRY_STALE_TIME_MS = 15_000;
 
@@ -22,7 +40,22 @@ export function inboxEntryOptions(client: QueryClient, scope: CollaborationScope
   });
 }
 
-export type InboxEntryResolutionReason = "oldest-unread" | "workspace-unread" | "collaboration-unread" | "resume" | "workspace-active" | "collaboration-active" | "empty";
+export function accountActionableInboxOptions(client: QueryClient, scope: CollaborationScope) {
+  return queryOptions({
+    queryKey: accountActionableInboxKey(scope),
+    staleTime: INBOX_ENTRY_STALE_TIME_MS,
+    retry: false,
+    refetchOnWindowFocus: "always",
+    refetchOnReconnect: "always",
+    queryFn: withQueryAccessBoundary(({ signal }) =>
+      protectCollaborationRead(client, scope, null, () =>
+        getApi().getAccountActionableInbox({ signal }),
+      ),
+    ),
+  });
+}
+
+export type InboxEntryResolutionReason = "action-required" | "oldest-unread" | "workspace-unread" | "collaboration-unread" | "resume" | "workspace-active" | "collaboration-active" | "empty";
 export interface InboxEntryResolution { destination: AccountInboxDestination; reason: InboxEntryResolutionReason; bypassFilters: boolean }
 export interface InboxEntryContext {
   workspaceId: string | null;
@@ -35,7 +68,7 @@ export class InboxEntryUnavailableError extends Error {
 }
 
 function emptyDestination(source: InboxSource, workspaceId: string | null): AccountInboxDestination {
-  return { view: "inbox", source, workspaceId: source === "workspace" ? workspaceId : null, inboxFilter: "all",
+  return { view: "inbox", source, workspaceId: source === "workspace" ? workspaceId : null, inboxFilter: source === "actionable" ? null : "all",
     itemId: null, notificationId: null, windowPosition: null, issueId: null, commentId: null };
 }
 function workspaceDestination(candidate: WorkspaceInboxCandidate): AccountInboxDestination {
@@ -58,6 +91,9 @@ export function resolveInboxEntry(snapshot: InboxEntry, context: InboxEntryConte
   const workspaceId = context.workspaceId?.toLowerCase() ?? null;
   if (!snapshot || snapshot.entry_version !== 1 || snapshot.collaboration.status !== "ready" ||
     snapshot.workspace.status !== (workspaceId ? "ready" : "not_applicable") || snapshot.workspace.workspace_id !== workspaceId) throw new InboxEntryUnavailableError();
+  if ((snapshot.account?.action_required_count ?? 0) > 0) {
+    return { destination: emptyDestination("actionable", workspaceId), reason: "action-required", bypassFilters: false };
+  }
   const ws = snapshot.workspace.oldest_unread, co = snapshot.collaboration.oldest_unread;
   if (ws || co) {
     // The workspace wins an exact microsecond tie; IDs already decide within each source.
@@ -128,4 +164,5 @@ export function recomputeInboxEntryIntent(intent: InboxEntryIntent, current: Inb
 }
 export function invalidateInboxEntry(client: QueryClient, scope: CollaborationScope): void {
   void client.invalidateQueries({ queryKey: ["inbox-entry", scope.apiScope, scope.userId] });
+  void client.invalidateQueries({ queryKey: ["inbox-actionable", scope.apiScope, scope.userId] });
 }

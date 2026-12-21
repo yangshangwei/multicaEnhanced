@@ -115,35 +115,42 @@ beforeEach(() => {
 });
 
 describe("InboxList attention hierarchy", () => {
-  it("renders blocked, waiting, and other groups in three tiers and supports collapsing", () => {
+  it("renders action_required, waiting, and other groups in three tiers and supports collapsing", () => {
     const blocked = item("blocked", { issue_status: "blocked", read: false });
+    const codeReview = item("code-review", { type: "review_requested", issue_status: "in_progress", read: false });
     const waiting = item("review", { issue_status: "in_review", read: false });
-    renderList("", vi.fn(), [items[0]!, items[1]!, waiting, blocked], new Map([
-      ["workspace-1:issue:issue-blocked", { priority: "blocked", reason: "blocked" }],
-      ["workspace-1:issue:issue-review", { priority: "waiting", reason: "review" }],
+    renderList("", vi.fn(), [items[0]!, items[1]!, waiting, blocked, codeReview], new Map([
+      ["workspace-1:issue:issue-blocked", { priority: "action_required", kind: "blocking", reason: "blocked" }],
+      ["workspace-1:issue:issue-code-review", { priority: "action_required", kind: "decision", reason: "code_review" }],
+      ["workspace-1:issue:issue-review", { priority: "waiting", kind: "follow_up", reason: "review" }],
     ]));
     const scroll = screen.getByRole("list", { name: "Inbox" });
-    const blockedGroup = scroll.querySelector('[data-inbox-group="blocked"]');
+    const actionRequiredGroup = scroll.querySelector('[data-inbox-group="action_required"]');
     const waitingGroup = scroll.querySelector('[data-inbox-group="waiting"]');
     const blockedRow = screen.getByRole("button", { name: "Issue blocked" }).closest('[role="listitem"]');
+    const codeReviewRow = screen.getByRole("button", { name: "Issue code-review" }).closest('[role="listitem"]');
     const waitingRow = screen.getByRole("button", { name: "Issue review" }).closest('[role="listitem"]');
     const other = screen.getByRole("button", { name: "Other notifications 2" });
-    expect(blockedGroup).not.toBeNull();
+    expect(actionRequiredGroup).not.toBeNull();
+    expect(actionRequiredGroup).toHaveAttribute("aria-label", "Action required 2");
     expect(waitingGroup).not.toBeNull();
     expect(blockedRow).not.toBeNull();
+    expect(codeReviewRow).not.toBeNull();
     expect(waitingRow).not.toBeNull();
-    if (!blockedGroup || !waitingGroup || !blockedRow || !waitingRow) {
+    if (!actionRequiredGroup || !waitingGroup || !blockedRow || !codeReviewRow || !waitingRow) {
       throw new Error("Expected tiered attention rows and group headings to render");
     }
-    expect(blockedGroup.compareDocumentPosition(blockedRow) & 4).toBe(4);
+    expect(actionRequiredGroup.compareDocumentPosition(blockedRow) & 4).toBe(4);
     expect(blockedRow.compareDocumentPosition(waitingGroup) & 4).toBe(4);
+    expect(codeReviewRow.compareDocumentPosition(waitingGroup) & 4).toBe(4);
     expect(waitingGroup.compareDocumentPosition(waitingRow) & 4).toBe(4);
     expect(waitingRow.compareDocumentPosition(other) & 4).toBe(4);
     expect(other).toHaveAttribute("aria-expanded", "true");
 
-    fireEvent.click(blockedGroup);
+    fireEvent.click(actionRequiredGroup);
     expect(screen.queryByRole("button", { name: "Issue blocked" })).toBeNull();
-    fireEvent.click(blockedGroup);
+    expect(screen.queryByRole("button", { name: "Issue code-review" })).toBeNull();
+    fireEvent.click(actionRequiredGroup);
     expect(primary("blocked")).toBeVisible();
     fireEvent.click(waitingGroup);
     expect(screen.queryByRole("button", { name: "Issue review" })).toBeNull();
@@ -176,8 +183,8 @@ describe("InboxList attention hierarchy", () => {
     });
     const blocked = item("blocked", { issue_status: "blocked" });
     const attentionByKey = new Map([
-      ["workspace-1:issue:issue-pinned-blocked", { priority: "blocked" as const, reason: "blocked" as const }],
-      ["workspace-1:issue:issue-blocked", { priority: "blocked" as const, reason: "blocked" as const }],
+      ["workspace-1:issue:issue-pinned-blocked", { priority: "action_required" as const, kind: "blocking" as const, reason: "blocked" as const }],
+      ["workspace-1:issue:issue-blocked", { priority: "action_required" as const, kind: "blocking" as const, reason: "blocked" as const }],
     ]);
     const renderContents = (data: InboxItem[]) => (
       <NavigationProvider value={adapter}>
@@ -196,22 +203,22 @@ describe("InboxList attention hierarchy", () => {
     const view = renderWithI18n(renderContents([pinnedBlocked, blocked]));
     const scroll = screen.getByRole("list", { name: "Inbox" });
     const pinnedHeading = screen.getByRole("button", { name: "Pinned 1" });
-    const blockedHeading = scroll.querySelector('[data-inbox-group="blocked"]');
+    const actionRequiredHeading = scroll.querySelector('[data-inbox-group="action_required"]');
     const pinnedRow = screen.getByRole("button", { name: "Issue pinned-blocked" }).closest('[role="listitem"]');
     const blockedRow = screen.getByRole("button", { name: "Issue blocked" }).closest('[role="listitem"]');
 
-    expect(blockedHeading).toHaveAttribute("aria-label", "Blocked & failed 1");
+    expect(actionRequiredHeading).toHaveAttribute("aria-label", "Action required 1");
     expect(pinnedHeading.compareDocumentPosition(pinnedRow!) & 4).toBe(4);
-    expect(pinnedRow!.compareDocumentPosition(blockedHeading!) & 4).toBe(4);
-    expect(blockedHeading!.compareDocumentPosition(blockedRow!) & 4).toBe(4);
+    expect(pinnedRow!.compareDocumentPosition(actionRequiredHeading!) & 4).toBe(4);
+    expect(actionRequiredHeading!.compareDocumentPosition(blockedRow!) & 4).toBe(4);
 
     view.rerender(renderContents([{ ...pinnedBlocked, pinned_at: null }, blocked]));
 
     expect(screen.queryByRole("button", { name: "Pinned 1" })).toBeNull();
-    const restoredBlockedHeading = scroll.querySelector('[data-inbox-group="blocked"]');
+    const restoredActionHeading = scroll.querySelector('[data-inbox-group="action_required"]');
     const restoredPinnedRow = screen.getByRole("button", { name: "Issue pinned-blocked" }).closest('[role="listitem"]');
-    expect(restoredBlockedHeading).toHaveAttribute("aria-label", "Blocked & failed 2");
-    expect(restoredBlockedHeading!.compareDocumentPosition(restoredPinnedRow!) & 4).toBe(4);
+    expect(restoredActionHeading).toHaveAttribute("aria-label", "Action required 2");
+    expect(restoredActionHeading!.compareDocumentPosition(restoredPinnedRow!) & 4).toBe(4);
   });
 
   it("keeps pinned actionable rows in pin-time order", () => {
@@ -231,9 +238,9 @@ describe("InboxList attention hierarchy", () => {
       pinned_at: "2026-12-10T09:00:00Z",
     });
     renderList("", vi.fn(), [older, middle, newest], new Map([
-      ["workspace-1:issue:issue-older", { priority: "blocked", reason: "blocked" }],
-      ["workspace-1:issue:issue-middle", { priority: "blocked", reason: "blocked" }],
-      ["workspace-1:issue:issue-newest", { priority: "blocked", reason: "blocked" }],
+      ["workspace-1:issue:issue-older", { priority: "action_required", kind: "blocking", reason: "blocked" }],
+      ["workspace-1:issue:issue-middle", { priority: "action_required", kind: "blocking", reason: "blocked" }],
+      ["workspace-1:issue:issue-newest", { priority: "action_required", kind: "blocking", reason: "blocked" }],
     ]));
 
     const scroll = screen.getByRole("list", { name: "Inbox" });
@@ -640,8 +647,8 @@ describe("account target visibility", () => {
   it("expands only the pinned section for a pinned waiting target", () => {
     const pinned = item("pin", { pinned_at: "2026-12-09T00:00:00Z" });
     const attentionByKey = new Map([
-      ["workspace-1:issue:issue-pin", { priority: "waiting" as const, reason: "review" as const }],
-      ["workspace-1:issue:issue-a", { priority: "waiting" as const, reason: "review" as const }],
+      ["workspace-1:issue:issue-pin", { priority: "waiting" as const, kind: "follow_up" as const, reason: "review" as const }],
+      ["workspace-1:issue:issue-a", { priority: "waiting" as const, kind: "follow_up" as const, reason: "review" as const }],
     ]);
     function Harness() {
       const [collapsed, setCollapsed] = useState(true);

@@ -18,6 +18,7 @@ const mockToastError = vi.hoisted(() => vi.fn());
 
 vi.mock("@multica/core/hooks", () => ({
   useWorkspaceId: () => "ws-1",
+  useOptionalWorkspaceId: () => "ws-1",
 }));
 
 vi.mock("@multica/core/api", async (importOriginal) => ({

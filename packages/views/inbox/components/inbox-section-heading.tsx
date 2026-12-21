@@ -4,7 +4,7 @@ import type { Ref } from "react";
 import { ChevronDown, ChevronRight, Pin } from "lucide-react";
 import { cn } from "@multica/ui/lib/utils";
 
-export const INBOX_SECTION_ORDER = ["pinned", "blocked", "waiting", "other"] as const;
+export const INBOX_SECTION_ORDER = ["pinned", "action_required", "waiting", "other"] as const;
 export type InboxSection = (typeof INBOX_SECTION_ORDER)[number];
 
 export function InboxSectionHeading({ ref, source, section, label, count, collapsed, onCollapsedChange }: {
@@ -16,7 +16,7 @@ export function InboxSectionHeading({ ref, source, section, label, count, collap
   collapsed: boolean;
   onCollapsedChange: (collapsed: boolean) => void;
 }) {
-  const actionable = section === "blocked" || section === "waiting";
+  const actionable = section === "action_required" || section === "waiting";
   const Chevron = collapsed ? ChevronRight : ChevronDown;
   return (
     <button
@@ -33,9 +33,9 @@ export function InboxSectionHeading({ ref, source, section, label, count, collap
       )}
     >
       {section === "pinned" && <Pin aria-hidden="true" className="size-3 shrink-0 -rotate-45 fill-current" />}
-      {actionable && <span className={cn("size-1.5 rounded-full", section === "blocked" ? "bg-destructive" : "bg-brand")} />}
+      {actionable && <span className={cn("size-1.5 rounded-full", section === "action_required" ? "bg-destructive" : "bg-brand")} />}
       <span className={cn("truncate", actionable && "font-medium")}>{label}</span>
-      <span className={cn("tabular-nums", section === "blocked" && "text-destructive", section === "waiting" && "text-brand")}>{count}</span>
+      <span className={cn("tabular-nums", section === "action_required" && "text-destructive", section === "waiting" && "text-brand")}>{count}</span>
       <Chevron aria-hidden="true" className="ml-auto size-3.5 shrink-0 text-muted-foreground" />
     </button>
   );

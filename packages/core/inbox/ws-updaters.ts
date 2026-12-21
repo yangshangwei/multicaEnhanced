@@ -93,6 +93,7 @@ export function onInboxInvalidate(qc: QueryClient, wsId: string) {
 export function onInboxSummaryInvalidate(qc: QueryClient) {
   qc.invalidateQueries({ queryKey: inboxKeys.unreadSummary() });
   qc.invalidateQueries({ queryKey: ["inbox-entry"] });
+  qc.invalidateQueries({ queryKey: ["inbox-actionable"] });
 }
 
 export function inboxEventWorkspaceId(payload: unknown): string | undefined {

@@ -32,6 +32,8 @@ export function useTypeLabels(): Record<InboxItemType, string> {
     new_comment: t(($) => $.types.new_comment),
     mentioned: t(($) => $.types.mentioned),
     review_requested: t(($) => $.types.review_requested),
+    fork_decision_required: t(($) => $.types.fork_decision_required),
+    agent_approval_required: t(($) => $.types.agent_approval_required),
     task_completed: t(($) => $.types.task_completed),
     task_failed: t(($) => $.types.task_failed),
     agent_blocked: t(($) => $.types.agent_blocked),
@@ -142,6 +144,11 @@ export function InboxDetailLabel({ item }: { item: InboxItem }) {
       // so the detail is shown as-is with no "Failed:" framing.
       const detail = getQuickCreateOutcomeDetail(item);
       if (detail) return <span>{detail}</span>;
+      return <span>{typeLabels[item.type]}</span>;
+    }
+    case "agent_approval_required": {
+      const summary = item.pending_approval_summary || item.body;
+      if (summary) return <span>{summary}</span>;
       return <span>{typeLabels[item.type]}</span>;
     }
     default:

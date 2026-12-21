@@ -18,6 +18,8 @@ export type InboxItemType =
   | "new_comment"
   | "mentioned"
   | "review_requested"
+  | "fork_decision_required"
+  | "agent_approval_required"
   | "task_completed"
   | "task_failed"
   | "agent_blocked"
@@ -81,6 +83,17 @@ export interface InboxItem {
   /** Personal group pin; optional for older backend projections. */
   pinned_at?: string | null;
   pin_revision?: number;
+  /** Live HITL gate projections; optional for older backend responses. */
+  pending_code_review_task_id?: string | null;
+  pending_code_review_files?: number | null;
+  pending_code_review_additions?: number | null;
+  pending_code_review_deletions?: number | null;
+  pending_fork_candidate_count?: number | null;
+  pending_fork_root_task_id?: string | null;
+  pending_approval_id?: string | null;
+  pending_approval_risk_class?: string | null;
+  pending_approval_summary?: string | null;
+  triage_pending_for_me?: boolean | null;
 }
 
 export interface InboxPinReceipt {

@@ -35,6 +35,7 @@ import { useScrollRestorationAdapter } from "../platform/scroll-restoration";
 import { SelectionActionHost } from "../selection-actions/selection-action-host";
 import { InboxPage } from "./components/inbox-page";
 import { InboxResolving } from "./components/inbox-resolving";
+import { UnifiedActionableView } from "./components/unified-actionable-view";
 
 class EntryTargetChanged extends Error {}
 
@@ -68,10 +69,10 @@ function InboxSession({ destination }: { destination: AccountInboxDestination })
   const invalidWorkspace = directory.ready && destination.workspaceId !== null && !workspace;
   const selectedSource = destination.source;
   const entry = useQuery({ ...inboxEntryOptions(client, scope, workspaceId), enabled: scope.userId !== "" && !invalidWorkspace });
-  const ordinary = useQuery({ ...inboxListOptions(workspaceId ?? ""), enabled: workspaceId !== null && !invalidWorkspace && selectedSource !== "collaboration" });
+  const ordinary = useQuery({ ...inboxListOptions(workspaceId ?? ""), enabled: workspaceId !== null && !invalidWorkspace && selectedSource !== "collaboration" && selectedSource !== "actionable" });
   const collaboration = useInfiniteQuery({ ...collaborationNotificationsOptions(client, scope), enabled: scope.userId !== "" && entry.isError });
   const workspaceDenied = ordinary.error instanceof ApiError && [401, 403, 404].includes(ordinary.error.status);
-  const showWorkspaceSelector = selectedSource !== "collaboration" && directory.workspaces.length > 0 && (directory.workspaces.length > 1 || invalidWorkspace || workspaceDenied);
+  const showWorkspaceSelector = selectedSource !== "collaboration" && selectedSource !== "actionable" && directory.workspaces.length > 0 && (directory.workspaces.length > 1 || invalidWorkspace || workspaceDenied);
   const summaries = useQuery({ ...inboxUnreadSummaryOptions(workspaceId ?? undefined), enabled: workspaceId !== null && showWorkspaceSelector });
   const manualWorkspace = workspaceDenied ? directory.workspaces.find((item) => item.id !== workspaceId) : workspace ?? directory.workspaces[0];
   const [attempt, setAttempt] = useState(0);
@@ -171,7 +172,7 @@ function InboxSession({ destination }: { destination: AccountInboxDestination })
     async function open() {
       // History restores coordinates, including an empty list, without comparing unread.
       if (isRestore) {
-        const fallback = recent?.view === "inbox" && recent.source && (recent.source === "collaboration" || recent.workspaceId === workspaceId)
+        const fallback = recent?.view === "inbox" && recent.source && (recent.source === "actionable" || recent.source === "collaboration" || recent.workspaceId === workspaceId)
           ? recent : { source: workspaceId ? "workspace" as const : "collaboration" as const, workspaceId, inboxFilter: "all" as const };
         if (stillCurrent() && commitInboxEntryIntent(current, latest.current)) route.current.replace(inboxPath(fallback));
         return;
@@ -225,25 +226,42 @@ function InboxSession({ destination }: { destination: AccountInboxDestination })
     cancelInboxEntryIntent(intent.current);
     setStatus("changed");
   }
-  function switchSource(source: "workspace" | "collaboration") {
+  function switchSource(source: "actionable" | "workspace" | "collaboration", mode: "push" | "replace" = "push") {
     cancel();
+    if (source === "actionable") {
+      const target = inboxPath({ source: "actionable" });
+      if (mode === "replace") route.current.replace(target);
+      else route.current.push(target);
+      return;
+    }
     const selectedWorkspaceId = source === "workspace" ? manualWorkspace?.id ?? null : null;
     const remembered = memory[source === "workspace" ? `workspace:${selectedWorkspaceId}` : "collaboration"];
-    route.current.push(remembered ?? inboxPath({ source, workspaceId: selectedWorkspaceId, inboxFilter: source === "workspace" ? "all" : "unread" }));
+    const target = remembered ?? inboxPath({ source, workspaceId: selectedWorkspaceId, inboxFilter: source === "workspace" ? "all" : "unread" });
+    if (mode === "replace") route.current.replace(target);
+    else route.current.push(target);
+  }
+  function switchToAll(mode: "push" | "replace" = "push") {
+    const preferred = manualWorkspace ? "workspace" : "collaboration";
+    switchSource(preferred, mode);
   }
   const counts = entry.isError ? undefined : entry.data;
+  const actionRequiredCount = counts?.account?.action_required_count;
   const workspaceCount = directory.ready && workspace && !ordinary.isError ? counts?.workspace.unread_count ?? (ordinary.data ? deduplicateInboxItems(ordinary.data).filter((item) => !item.read).length : undefined) : undefined;
   const collaborationCount = counts?.collaboration.unread_count ?? (!collaboration.isError ? collaboration.data?.pages[0]?.unread_count : undefined);
+  const allUnreadCount = counts?.account?.unread_count
+    ?? (workspaceCount !== undefined && collaborationCount !== undefined ? workspaceCount + collaborationCount : undefined);
   const bypass = bypassPath === path || restoration?.getViewState?.("inbox-bypass-filters") === "true";
   const workspaceError = directory.unavailable ? "workspace_failed" : invalidWorkspace || workspaceDenied ? "workspace_unavailable" : directory.ready && !workspace ? "no_workspace" : null;
   const entryStatus = directory.unavailable || invalidWorkspace ? "unavailable" : status ?? "resolving";
   function retry() { cancel(); manualNavigationKey.current = null; void directory.refetch(); setAttempt((value) => value + 1); }
 
+  const hasActionablePanel = selectedSource === "actionable";
   const hasWorkspacePanel = selectedSource === "workspace" && Boolean(workspace) && !workspaceDenied;
   const hasCollaborationPanel = selectedSource === "collaboration";
-  const hasEmbeddedPanel = hasWorkspacePanel || hasCollaborationPanel;
-  const showSingleWorkspaceLabel = selectedSource !== "collaboration" && !showWorkspaceSelector && Boolean(workspace);
-  const showScopeBar = selectedSource === "collaboration" || showWorkspaceSelector || showSingleWorkspaceLabel || Boolean(workspaceError) || directory.unavailable;
+  const hasEmbeddedPanel = hasActionablePanel || hasWorkspacePanel || hasCollaborationPanel;
+  const showSingleWorkspaceLabel = selectedSource !== "collaboration" && selectedSource !== "actionable" && !showWorkspaceSelector && Boolean(workspace);
+  const showScopeBar = selectedSource !== "actionable" && (selectedSource === "collaboration" || showWorkspaceSelector || showSingleWorkspaceLabel || Boolean(workspaceError) || directory.unavailable);
+  const topTab: "actionable" | "all" | null = selectedSource === "actionable" ? "actionable" : selectedSource ? "all" : null;
 
   const renderInboxHeader = (headerActions?: ReactNode, refresh?: { onRefresh: () => void; isFetching: boolean }, workspaceRefreshing = false) => (
     <div className={cn("shrink-0", !hasEmbeddedPanel && "border-b")}>
@@ -284,15 +302,64 @@ function InboxSession({ destination }: { destination: AccountInboxDestination })
         </div>
       </PageHeader>
       <div className="space-y-2 px-3 pt-2.5 pb-2">
-        <TabsList aria-label={t(($) => $.unified.sources)} className="grid h-8 w-full grid-cols-2">
-          {(["workspace", "collaboration"] as const).map((source) => {
-            const count = source === "workspace" ? workspaceCount : collaborationCount;
-            return <TabsTrigger key={source} value={source} disabled={source === "workspace" && !manualWorkspace} className="min-w-0 gap-1 px-1.5 text-caption data-active:font-semibold @[280px]/inbox:gap-1.5 @[280px]/inbox:px-2 pointer-coarse:min-h-9">
-              <span className="truncate">{t(($) => $.unified[source])}</span>
-              <span className="shrink-0 rounded bg-background/70 px-1 text-caption tabular-nums text-muted-foreground" aria-label={count === undefined ? t(($) => $.unified.unknown) : undefined}>{count ?? "—"}</span>
-            </TabsTrigger>;
-          })}
-        </TabsList>
+        <div role="tablist" aria-label={t(($) => $.unified.views)} className="grid h-8 w-full grid-cols-2 rounded-lg bg-muted p-0.5 text-muted-foreground">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={topTab === "actionable"}
+            data-active={topTab === "actionable" ? "" : undefined}
+            onClick={() => switchSource("actionable")}
+            className={cn(
+              "inline-flex min-w-0 items-center justify-center gap-1 rounded-md px-1.5 text-caption transition-colors @[280px]/inbox:gap-1.5 @[280px]/inbox:px-2 pointer-coarse:min-h-9",
+              "hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+              "data-active:bg-background data-active:font-semibold data-active:text-foreground data-active:shadow-xs",
+            )}
+          >
+            <span className="truncate">{t(($) => $.unified.actionable)}</span>
+            {actionRequiredCount !== undefined && (
+              <span
+                className={cn(
+                  "shrink-0 rounded px-1 text-caption tabular-nums",
+                  actionRequiredCount > 0
+                    ? "bg-brand/15 font-semibold text-brand"
+                    : "bg-background/70 text-muted-foreground",
+                )}
+              >
+                {actionRequiredCount > 99 ? "99+" : actionRequiredCount}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={topTab === "all"}
+            data-active={topTab === "all" ? "" : undefined}
+            onClick={() => { if (topTab !== "all") switchToAll(); }}
+            className={cn(
+              "inline-flex min-w-0 items-center justify-center gap-1 rounded-md px-1.5 text-caption transition-colors @[280px]/inbox:gap-1.5 @[280px]/inbox:px-2 pointer-coarse:min-h-9",
+              "hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+              "data-active:bg-background data-active:font-semibold data-active:text-foreground data-active:shadow-xs",
+            )}
+          >
+            <span className="truncate">{t(($) => $.unified.all)}</span>
+            {allUnreadCount !== undefined && allUnreadCount > 0 && (
+              <span className="shrink-0 rounded bg-background/70 px-1 text-caption tabular-nums text-muted-foreground">
+                {allUnreadCount > 99 ? "99+" : allUnreadCount}
+              </span>
+            )}
+          </button>
+        </div>
+        {selectedSource !== "actionable" && (
+          <TabsList aria-label={t(($) => $.unified.sources)} className="grid h-8 w-full grid-cols-2">
+            {(["workspace", "collaboration"] as const).map((source) => {
+              const count = source === "workspace" ? workspaceCount : collaborationCount;
+              return <TabsTrigger key={source} value={source} disabled={source === "workspace" && !manualWorkspace} className="min-w-0 gap-1 px-1.5 text-caption data-active:font-semibold @[280px]/inbox:gap-1.5 @[280px]/inbox:px-2 pointer-coarse:min-h-9">
+                <span className="truncate">{t(($) => $.unified[source])}</span>
+                <span className="shrink-0 rounded bg-background/70 px-1 text-caption tabular-nums text-muted-foreground" aria-label={count === undefined ? t(($) => $.unified.unknown) : undefined}>{count ?? "—"}</span>
+              </TabsTrigger>;
+            })}
+          </TabsList>
+        )}
         {showScopeBar && <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground">
           {selectedSource === "collaboration" ? <p className="leading-snug">{t(($) => $.unified.scope)}</p>
             : showWorkspaceSelector ? <div className="relative w-full min-w-0">
@@ -327,6 +394,16 @@ function InboxSession({ destination }: { destination: AccountInboxDestination })
           {(status === "unavailable" || status === "changed") && <Button variant="outline" onClick={retry}>{t(($) => $.unified.retry)}</Button>}
         </div>
       ))}
+      <TabsContent value="actionable" className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        {hasActionablePanel && (
+          <UnifiedActionableView
+            destination={destination}
+            renderHeader={(actions, refresh) => renderInboxHeader(actions, refresh)}
+            onBrowseAll={() => switchToAll("push")}
+            onFallbackToAll={() => switchToAll("replace")}
+          />
+        )}
+      </TabsContent>
       <TabsContent value="workspace" className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         {selectedSource === "workspace" && !workspace && !directory.ready && !directory.unavailable && <PageLoading />}
         {hasWorkspacePanel && workspace && <WorkspaceScopeProvider key={`${owner}:${workspace.id}`} scope={{ id: workspace.id, slug: workspace.slug }}>

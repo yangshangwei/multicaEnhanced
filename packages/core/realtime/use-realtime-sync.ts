@@ -16,6 +16,7 @@ import { clearWorkspaceStorage } from "../platform/storage-cleanup";
 import { defaultStorage } from "../platform/storage";
 import { getCurrentWsId, getCurrentSlug } from "../platform/workspace-storage";
 import { codeReviewKeys } from "../code-review/queries";
+import { agentApprovalKeys } from "../agent-approvals/queries";
 import { issueKeys } from "../issues/queries";
 import { issueReminderKeys, upsertIssueReminderInList } from "../issues/reminders";
 import type { IssueReminder } from "../types";
@@ -60,7 +61,7 @@ import {
   invalidateUpdatedAtSortedIssueLists,
 } from "../issues/cache-coordinator";
 import { onInboxNew, onInboxUpdated, inboxEventWorkspaceId, onInboxIssueStatusChanged, onInboxIssueDeleted, onInboxSummaryInvalidate } from "../inbox/ws-updaters";
-import { isInboxItemSnoozed } from "../inbox/queries";
+import { inboxKeys, isInboxItemSnoozed } from "../inbox/queries";
 import {
   notificationPreferenceOptions,
   notificationPreferenceKeys,
@@ -1031,6 +1032,7 @@ export function useRealtimeSync(
       // still receive it via ws.on() (a separate subscription channel).
       "task:message",
       "task:code_review_updated",
+      "approval:updated",
       // task:completed / task:failed deliberately NOT here. They go through
       // both the task-prefix invalidate (refreshes the agent-task-snapshot
       // cache) AND the chat-specific ws.on() handlers below. The two
@@ -1592,11 +1594,37 @@ export function useRealtimeSync(
       qc.setQueryData(key, nextList);
     };
 
+    const invalidateInboxGateProjections = (wsId: string | null | undefined) => {
+      if (wsId) {
+        qc.invalidateQueries({ queryKey: inboxKeys.all(wsId) });
+      }
+      qc.invalidateQueries({ queryKey: inboxKeys.unreadSummary() });
+      qc.invalidateQueries({ queryKey: ["inbox-entry"] });
+      qc.invalidateQueries({ queryKey: ["inbox-actionable"] });
+    };
+
     const unsubTaskCodeReview = ws.on("task:code_review_updated", (p) => {
-      const payload = p as { task_id?: string };
-      const wsId = getCurrentWsId();
-      if (!wsId || !payload?.task_id) return;
-      qc.invalidateQueries({ queryKey: codeReviewKeys.taskRoot(wsId, payload.task_id) });
+      const payload = p as { task_id?: string; issue_id?: string; workspace_id?: string };
+      const wsId = payload?.workspace_id || getCurrentWsId();
+      if (wsId && payload?.task_id) {
+        qc.invalidateQueries({ queryKey: codeReviewKeys.taskRoot(wsId, payload.task_id) });
+      }
+      invalidateInboxGateProjections(wsId);
+    });
+
+    const unsubTaskBranchAdopted = ws.on("task:branch_adopted", (p) => {
+      const payload = p as { workspace_id?: string };
+      const wsId = payload?.workspace_id || getCurrentWsId();
+      invalidateInboxGateProjections(wsId);
+    });
+
+    const unsubApprovalUpdated = ws.on("approval:updated", (p) => {
+      const payload = p as { workspace_id?: string };
+      const wsId = payload?.workspace_id || getCurrentWsId();
+      if (wsId) {
+        qc.invalidateQueries({ queryKey: agentApprovalKeys.all(wsId) });
+      }
+      invalidateInboxGateProjections(wsId);
     });
 
     const unsubTaskMessage = ws.on("task:message", (p) => {
@@ -1956,6 +1984,8 @@ export function useRealtimeSync(
       unsubInvitationDeclined();
       unsubInvitationRevoked();
       unsubTaskCodeReview();
+      unsubTaskBranchAdopted();
+      unsubApprovalUpdated();
       unsubTaskMessage();
       unsubChatMessage();
       unsubChatDone();

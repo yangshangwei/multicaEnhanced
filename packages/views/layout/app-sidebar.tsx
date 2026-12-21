@@ -797,32 +797,58 @@ function UnifiedInboxNavigation({ workspace, workspaceActive }: { workspace: Wor
   const workspaceId = destination?.view === "inbox" && destination.workspaceId ? destination.workspaceId
     : destination?.view === "inbox" ? rememberedWorkspace ?? workspace?.id ?? null : workspace?.id ?? null;
   const entry = useQuery({ ...inboxEntryOptions(client, scope, workspaceId), enabled: scope.userId !== "" });
-  const unreadCount = !entry.isError && entry.data
-    ? entry.data.workspace.unread_count + entry.data.collaboration.unread_count
+  const actionRequiredCount = !entry.isError && entry.data
+    ? (entry.data.account?.action_required_count ?? 0)
     : 0;
-  const unreadLabel = unreadCount > 0 ? t(($) => $.unified.unread_count, { count: unreadCount }) : undefined;
+  const unreadCount = !entry.isError && entry.data
+    ? (entry.data.account?.unread_count ?? (entry.data.workspace.unread_count + entry.data.collaboration.unread_count))
+    : 0;
+  const badgeLabel = actionRequiredCount > 0
+    ? t(($) => $.unified.action_required_count, { count: actionRequiredCount })
+    : unreadCount > 0
+      ? t(($) => $.unified.unread_count, { count: unreadCount })
+      : undefined;
   const { state, isCompact } = useSidebar();
   const collapsed = state === "collapsed" && !isCompact;
   const selected = destination?.view === "inbox";
   return <SidebarGroup className={collapsed ? "items-center px-0" : undefined}>
     {workspaceActive && <WorkspaceNotificationRealtime scope={scope} />}
-    <SidebarMenu><SidebarMenuItem><SidebarMenuButton render={<AppLink href={inboxPath({ workspaceId })} />}
+    <SidebarMenu>
+      <SidebarMenuItem><SidebarMenuButton render={<AppLink href={inboxPath({ workspaceId })} />}
       isActive={selected} aria-current={selected ? "page" : undefined} aria-label={t(($) => $.page.title)}
-      aria-description={unreadLabel}
-      tooltip={collapsed ? (unreadLabel ? `${t(($) => $.page.title)} · ${unreadLabel}` : t(($) => $.page.title)) : undefined}
+      aria-description={badgeLabel}
+      tooltip={collapsed ? (badgeLabel ? `${t(($) => $.page.title)} · ${badgeLabel}` : t(($) => $.page.title)) : undefined}
       className={cn("relative text-muted-foreground data-active:bg-sidebar-accent data-active:font-medium data-active:text-sidebar-accent-foreground data-active:hover:bg-sidebar-accent", collapsed && "mx-auto")}>
       <Inbox aria-hidden />{!collapsed && <span className="min-w-0 flex-1 truncate">{t(($) => $.page.title)}</span>}
-      {unreadCount > 0 && (
-        <span className={collapsed ? "absolute right-0 top-0 rounded bg-sidebar px-0.5 text-micro" : "ml-auto shrink-0"}>
+      {actionRequiredCount > 0 ? (
+        <span
+          data-inbox-badge="action-required"
+          className={
+            collapsed
+              ? "absolute right-0 top-0 rounded bg-brand/15 px-0.5 font-semibold text-brand text-micro"
+              : "ml-auto shrink-0 rounded bg-brand/15 px-1.5 py-0.5 font-semibold text-brand"
+          }
+        >
           <CappedNumberFlow
-            value={unreadCount}
+            value={actionRequiredCount}
             animated={false}
-            aria-label={unreadLabel}
+            aria-label={badgeLabel}
             className={collapsed ? "text-micro" : "text-caption"}
           />
         </span>
-      )}
-    </SidebarMenuButton></SidebarMenuItem></SidebarMenu>
+      ) : unreadCount > 0 ? (
+        <span
+          data-inbox-badge="unread-dot"
+          aria-hidden="true"
+          className={
+            collapsed
+              ? "absolute right-1 top-1 size-1.5 rounded-full bg-muted-foreground/60"
+              : "ml-auto size-1.5 shrink-0 rounded-full bg-muted-foreground/60"
+          }
+        />
+      ) : null}
+    </SidebarMenuButton></SidebarMenuItem>
+    </SidebarMenu>
   </SidebarGroup>;
 }
 
@@ -832,6 +858,7 @@ function WorkspaceNotificationRealtime({ scope }: { scope: CollaborationScope })
     if (isCollaborationScopeCurrent(scope)) {
       void client.invalidateQueries({ queryKey: collaborationKeys.notifications(scope) }, { cancelRefetch: false });
       void client.invalidateQueries({ queryKey: ["inbox-entry", scope.apiScope, scope.userId] }, { cancelRefetch: false });
+      void client.invalidateQueries({ queryKey: ["inbox-actionable", scope.apiScope, scope.userId] }, { cancelRefetch: false });
     }
   }, [client, scope]);
   useWSEvent("collaboration:workbench_changed", refresh);

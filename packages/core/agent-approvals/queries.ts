@@ -47,7 +47,7 @@ export function agentApprovalListOptions(
 export function agentApprovalDetailOptions(wsId: string, id: string) {
   return queryOptions({
     queryKey: agentApprovalKeys.detail(wsId, id),
-    queryFn: () => api.getAgentApproval(id),
+    queryFn: ({ signal }) => api.getAgentApproval(id, { workspaceId: wsId, signal }),
     enabled: wsId.length > 0 && id.length > 0,
   });
 }

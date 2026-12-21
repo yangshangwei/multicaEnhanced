@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
-import { useWorkspaceId } from "../hooks";
+import { useOptionalWorkspaceId } from "../hooks";
+import { inboxKeys } from "../inbox/queries";
 import { agentApprovalKeys } from "./queries";
 import type { AgentApproval } from "../types/agent-template";
 
@@ -15,9 +16,10 @@ import type { AgentApproval } from "../types/agent-template";
  */
 
 /** Records a person's approve/reject on one request. */
-export function useDecideAgentApproval() {
+export function useDecideAgentApproval(explicitWsId?: string) {
   const qc = useQueryClient();
-  const wsId = useWorkspaceId();
+  const contextWsId = useOptionalWorkspaceId();
+  const wsId = explicitWsId ?? contextWsId ?? "";
   return useMutation({
     mutationFn: ({
       id,
@@ -27,30 +29,53 @@ export function useDecideAgentApproval() {
       id: string;
       decision: "approve" | "reject";
       note?: string;
-    }) => api.decideAgentApproval(id, { decision, note }),
+    }) =>
+      explicitWsId
+        ? api.decideAgentApproval(id, { decision, note }, { workspaceId: explicitWsId })
+        : api.decideAgentApproval(id, { decision, note }),
     onSuccess: (decided: AgentApproval) => {
-      qc.setQueryData(agentApprovalKeys.detail(wsId, decided.id), decided);
+      if (wsId) {
+        qc.setQueryData(agentApprovalKeys.detail(wsId, decided.id), decided);
+      }
     },
     onSettled: () => {
       // Every list variant, because a decision moves the row between status
       // filters — the pending list it leaves is a different cache entry from the
       // approved list it joins.
-      qc.invalidateQueries({ queryKey: agentApprovalKeys.all(wsId) });
+      if (wsId) {
+        qc.invalidateQueries({ queryKey: agentApprovalKeys.all(wsId) });
+        qc.invalidateQueries({ queryKey: inboxKeys.all(wsId) });
+      }
+      qc.invalidateQueries({ queryKey: inboxKeys.unreadSummary() });
+      qc.invalidateQueries({ queryKey: ["inbox-entry"] });
+      qc.invalidateQueries({ queryKey: ["inbox-actionable"] });
     },
   });
 }
 
 /** Withdraws a request a person no longer wants decided. */
-export function useCancelAgentApproval() {
+export function useCancelAgentApproval(explicitWsId?: string) {
   const qc = useQueryClient();
-  const wsId = useWorkspaceId();
+  const contextWsId = useOptionalWorkspaceId();
+  const wsId = explicitWsId ?? contextWsId ?? "";
   return useMutation({
-    mutationFn: (id: string) => api.cancelAgentApproval(id),
+    mutationFn: (id: string) =>
+      explicitWsId
+        ? api.cancelAgentApproval(id, { workspaceId: explicitWsId })
+        : api.cancelAgentApproval(id),
     onSuccess: (cancelled: AgentApproval) => {
-      qc.setQueryData(agentApprovalKeys.detail(wsId, cancelled.id), cancelled);
+      if (wsId) {
+        qc.setQueryData(agentApprovalKeys.detail(wsId, cancelled.id), cancelled);
+      }
     },
     onSettled: () => {
-      qc.invalidateQueries({ queryKey: agentApprovalKeys.all(wsId) });
+      if (wsId) {
+        qc.invalidateQueries({ queryKey: agentApprovalKeys.all(wsId) });
+        qc.invalidateQueries({ queryKey: inboxKeys.all(wsId) });
+      }
+      qc.invalidateQueries({ queryKey: inboxKeys.unreadSummary() });
+      qc.invalidateQueries({ queryKey: ["inbox-entry"] });
+      qc.invalidateQueries({ queryKey: ["inbox-actionable"] });
     },
   });
 }

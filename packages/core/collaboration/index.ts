@@ -112,7 +112,7 @@ export { collaborationCommentsOptions, collaborationCommentOptions, collaboratio
 export { COLLABORATION_NOTIFICATION_VIEWS, isCollaborationNotificationView } from "./notification-view";
 export type { CollaborationNotificationView } from "./notification-view";
 export { isTerminalCollaborationStatus, resolveCollaborationAttention, collaborationNotificationGroupKey, groupCollaborationNotificationsByIssue, splitCollaborationAttention } from "./notification-attention";
-export type { CollaborationAttentionPriority, CollaborationAttentionReason, CollaborationAttention, CollaborationNotificationGroup } from "./notification-attention";
+export type { CollaborationAttentionPriority, CollaborationAttentionKind, CollaborationAttentionReason, CollaborationAttention, CollaborationNotificationGroup } from "./notification-attention";
 export type { CollaborationNotificationPreferenceInput, CollaborationNotificationPreferenceReceipt } from "./content-queries";
 // Historical stage refusals and ordinary completion authorization.
 export * from "./stage-schema";

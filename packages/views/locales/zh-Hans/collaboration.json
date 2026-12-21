@@ -221,7 +221,7 @@
     "returnLatest": "返回最新消息",
     "emptyWindow": "此位置附近暂无消息，可返回最新消息继续查看。",
     "attention": {
-      "blockedHeading": "阻塞与异常",
+      "actionRequiredHeading": "需要处理",
       "waitingHeading": "待响应与确认",
       "otherHeading": "其他协作动态",
       "badges": {

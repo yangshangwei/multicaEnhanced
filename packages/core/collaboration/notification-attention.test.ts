@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { CollaborationNotification } from "./content-schema";
 import {
@@ -48,26 +49,27 @@ describe("isTerminalCollaborationStatus", () => {
 
 describe("resolveCollaborationAttention", () => {
   it.each([
-    ["ai_failed", "blocked", "ai_failed"],
-    ["ai_stopped", "blocked", "ai_stopped"],
-    ["stage_rollback_observed", "blocked", "stage_rollback_observed"],
-    ["information_requested", "waiting", "information_requested"],
-    ["acceptance_submitted", "waiting", "acceptance_submitted"],
-    ["stage_proposal_created", "waiting", "stage_proposal"],
-    ["stage_proposal_revised", "waiting", "stage_proposal"],
-    ["assigned", "waiting", "assigned"],
-    ["transferred", "waiting", "transferred"],
-  ] as const)("maps %s to priority=%s reason=%s", (kind, priority, reason) => {
+    ["ai_failed", "action_required", "blocking", "ai_failed"],
+    ["ai_stopped", "action_required", "blocking", "ai_stopped"],
+    ["stage_rollback_observed", "action_required", "blocking", "stage_rollback_observed"],
+    ["information_requested", "action_required", "decision", "information_requested"],
+    ["acceptance_submitted", "action_required", "decision", "acceptance_submitted"],
+    ["stage_proposal_created", "action_required", "decision", "stage_proposal"],
+    ["stage_proposal_revised", "action_required", "decision", "stage_proposal"],
+    ["assigned", "waiting", "follow_up", "assigned"],
+    ["transferred", "waiting", "follow_up", "transferred"],
+  ] as const)("maps %s to priority=%s kind=%s reason=%s", (kind, priority, kindTag, reason) => {
     expect(resolveCollaborationAttention(makeNotification({ kind }))).toEqual({
       priority,
+      kind: kindTag,
       reason,
     });
   });
 
-  it("maps is_mention=true to waiting/mention even for ordinary kinds", () => {
+  it("maps is_mention=true to waiting/follow_up/mention even for ordinary kinds", () => {
     expect(
       resolveCollaborationAttention(makeNotification({ kind: "comment_created", is_mention: true })),
-    ).toEqual({ priority: "waiting", reason: "mention" });
+    ).toEqual({ priority: "waiting", kind: "follow_up", reason: "mention" });
   });
 
   it("returns null for ordinary FYI events", () => {
@@ -143,7 +145,11 @@ describe("groupCollaborationNotificationsByIssue", () => {
     expect(group.latest.id).toBe(newestComment.id);
     expect(group.count).toBe(3);
     expect(group.unreadCount).toBe(2);
-    expect(group.attention).toEqual({ priority: "blocked", reason: "ai_failed" });
+    expect(group.attention).toEqual({
+      priority: "action_required",
+      kind: "blocking",
+      reason: "ai_failed",
+    });
     expect(group.issueStatus).toBe("in_progress");
     expect(group.workspaceName).toBe("Core Workspace");
   });
@@ -195,16 +201,22 @@ describe("groupCollaborationNotificationsByIssue", () => {
     expect(groups.every((g) => !g.canOpen && g.issueId === null && g.attention === null)).toBe(true);
   });
 
-  it("splits grouped notifications into blocked, waiting, and other tiers", () => {
-    const blocked = makeNotification({
+  it("splits grouped notifications into actionRequired, waiting, and other tiers", () => {
+    const blocking = makeNotification({
       id: "00000000-0000-4000-8000-000000000001",
       issue_id: issueA,
       kind: "stage_rollback_observed",
+      created_at: "2026-12-11T10:05:00Z",
     });
-    const waiting = makeNotification({
+    const decision = makeNotification({
       id: "00000000-0000-4000-8000-000000000002",
       issue_id: issueB,
       kind: "acceptance_submitted",
+    });
+    const waiting = makeNotification({
+      id: "00000000-0000-4000-8000-000000000004",
+      issue_id: "00000000-0000-4000-8000-000000000040",
+      kind: "assigned",
     });
     const other = makeNotification({
       id: "00000000-0000-4000-8000-000000000003",
@@ -212,11 +224,11 @@ describe("groupCollaborationNotificationsByIssue", () => {
       kind: "ai_completed",
     });
     const split = splitCollaborationAttention(
-      groupCollaborationNotificationsByIssue([blocked, waiting, other]),
+      groupCollaborationNotificationsByIssue([blocking, decision, waiting, other]),
     );
-    expect(split.blocked.map((g) => g.latest.id)).toEqual([blocked.id]);
+    expect(split.actionRequired.map((g) => g.latest.id)).toEqual([blocking.id, decision.id]);
     expect(split.waiting.map((g) => g.latest.id)).toEqual([waiting.id]);
     expect(split.other.map((g) => g.latest.id)).toEqual([other.id]);
-    expect(split.actionable).toHaveLength(2);
+    expect(split.actionable).toHaveLength(3);
   });
 });

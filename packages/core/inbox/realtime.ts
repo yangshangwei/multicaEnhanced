@@ -50,6 +50,7 @@ export function denyInboxWorkspace(client: QueryClient, workspaceId: string): vo
   }
   void client.invalidateQueries({ queryKey: workspaceKeys.list() });
   void client.invalidateQueries({ queryKey: ["inbox-entry"] });
+  void client.invalidateQueries({ queryKey: ["inbox-actionable"] });
 }
 
 /** Reuses the account socket's existing, membership-checked workspace room. */
@@ -64,12 +65,14 @@ export function useWorkspaceInboxRealtime(workspaceId: string | null): void {
     const refresh = () => {
       void client.invalidateQueries({ predicate: (query) => belongsToWorkspace(query.queryKey, workspaceId) });
       void client.invalidateQueries({ queryKey: ["inbox-entry"] });
+      void client.invalidateQueries({ queryKey: ["inbox-actionable"] });
     };
     const unsubscribe = [subscribeScope("workspace", workspaceId), authenticated(refresh)];
     const events: WSEventType[] = [
       "issue:updated", "issue:deleted", "issue_attachments:changed", "issue_labels:changed",
       "issue_metadata:changed", "issue_properties:changed", "task:queued", "task:dispatch",
       "task:running", "task:waiting_local_directory", "task:completed", "task:failed", "task:cancelled",
+      "task:code_review_updated", "task:branch_adopted", "approval:updated",
       "member:added", "member:updated", "member:removed", "agent:status",
       "agent:created", "agent:archived", "agent:restored", "property:created", "property:updated",
     ];

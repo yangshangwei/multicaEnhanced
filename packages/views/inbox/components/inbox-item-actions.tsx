@@ -78,7 +78,7 @@ export function useInboxItemActions(
     icon: (
       <CircleAlert
         className={
-          currentAttention.priority === "blocked"
+          currentAttention.kind === "blocking"
             ? "h-4 w-4 text-destructive"
             : "h-4 w-4 text-brand"
         }

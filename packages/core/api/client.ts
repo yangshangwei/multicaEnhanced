@@ -5,7 +5,7 @@ import {
   IssueWriteIdentitySchema, ChatSessionWriteIdentitySchema, ChatSendIdentitySchema, ConfirmedIssueCandidatesSchema,
 } from "./selection-write-schema";
 import type { CommentDelegationReceipt } from "../types/comment";
-import { parseInboxEntryResponse } from "./inbox-entry-schema";
+import { parseInboxEntryResponse, parseUnifiedActionableInboxResponse } from "./inbox-entry-schema";
 import { parseCollaborationNotificationWindow, type CollaborationNotificationWindowRequest } from "../collaboration/notification-window";
 import { OptionalFailureDiagnosticSchema } from "../task-failure/schema";
 import type { FailureDiagnosticResponse } from "../task-failure/types";
@@ -1950,6 +1950,12 @@ export class ApiClient {
     return parseInboxEntryResponse(await this.fetchCollaboration(`/api/me/inbox-entry${query.size ? `?${query}` : ""}`, { signal: options?.signal }), params.workspaceId);
   }
 
+  async getAccountActionableInbox(options?: { signal?: AbortSignal }) {
+    return parseUnifiedActionableInboxResponse(
+      await this.fetchCollaboration("/api/me/inbox/actionable", { signal: options?.signal }),
+    );
+  }
+
   async getCollaborationNotifications(params: { cursor?: string; view?: CollaborationNotificationView; includeArchived?: boolean } & CollaborationNotificationWindowRequest = {}, options?: { signal?: AbortSignal }) {
     const modes = [params.anchor, params.position, params.newerCursor, params.cursor].filter((value) => value !== undefined);
     const isWindow = params.anchor !== undefined || params.position !== undefined || params.newerCursor !== undefined || params.cursor?.startsWith("ni1.") === true;
@@ -2773,7 +2779,7 @@ export class ApiClient {
       !/^\/api\/collaboration\/recipients\/(?:search|resolve)$/.test(path)) {
       await this.requireHumanDelivery(init?.signal ?? undefined);
     }
-    const collaborationRequest = path.startsWith("/api/collaboration/") || /^\/api\/me\/(?:workbench|collaboration-notifications|inbox-entry)(?:[/?]|$)/.test(path);
+    const collaborationRequest = path.startsWith("/api/collaboration/") || /^\/api\/me\/(?:workbench|collaboration-notifications|inbox-entry|inbox\/actionable)(?:[/?]|$)/.test(path);
     const sourceIssueRequest = /^\/api\/(?:issues|delivery-completion-authorizations|admin\/collaboration\/issues\/[^/?]+\/delivery-evidence)(?:[/?]|$)/.test(path);
     // Target knowledge stays workspace-scoped for headers, but its cursor and
     // server error text need the same private logging boundary as source reads.
@@ -4453,8 +4459,14 @@ export class ApiClient {
     ).approvals as AgentApproval[];
   }
 
-  async getAgentApproval(id: string): Promise<AgentApproval> {
-    const raw = await this.fetch<unknown>(`/api/agent-approvals/${id}`);
+  async getAgentApproval(
+    id: string,
+    options?: { workspaceId?: string; signal?: AbortSignal },
+  ): Promise<AgentApproval> {
+    const raw = await this.fetch<unknown>(
+      `/api/agent-approvals/${id}`,
+      options ? workspaceRequestInit(options) : undefined,
+    );
     return parseWithFallback(raw, AgentApprovalSchema, EMPTY_AGENT_APPROVAL, {
       endpoint: "GET /api/agent-approvals/:id",
     }) as AgentApproval;
@@ -4468,10 +4480,11 @@ export class ApiClient {
   async decideAgentApproval(
     id: string,
     data: { decision: "approve" | "reject"; note?: string },
+    options?: { workspaceId?: string; signal?: AbortSignal },
   ): Promise<AgentApproval> {
     const raw = await this.fetch<unknown>(
       `/api/agent-approvals/${id}/decision`,
-      { method: "POST", body: JSON.stringify(data) },
+      { ...workspaceRequestInit(options), method: "POST", body: JSON.stringify(data) },
     );
     return parseWithFallback(raw, AgentApprovalSchema, EMPTY_AGENT_APPROVAL, {
       endpoint: "POST /api/agent-approvals/:id/decision",
@@ -4479,8 +4492,12 @@ export class ApiClient {
   }
 
   /** Withdraws a request whose plan no longer applies. */
-  async cancelAgentApproval(id: string): Promise<AgentApproval> {
+  async cancelAgentApproval(
+    id: string,
+    options?: { workspaceId?: string; signal?: AbortSignal },
+  ): Promise<AgentApproval> {
     const raw = await this.fetch<unknown>(`/api/agent-approvals/${id}/cancel`, {
+      ...workspaceRequestInit(options),
       method: "POST",
     });
     return parseWithFallback(raw, AgentApprovalSchema, EMPTY_AGENT_APPROVAL, {

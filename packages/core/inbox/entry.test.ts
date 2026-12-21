@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
 import { ApiClient, setApiInstance } from "../api";
-import { parseInboxEntryResponse, type InboxEntry, type WorkspaceInboxCandidate, type CollaborationInboxCandidate } from "../api/inbox-entry-schema";
+import { parseInboxEntryResponse, parseUnifiedActionableInboxResponse, type InboxEntry, type WorkspaceInboxCandidate, type CollaborationInboxCandidate } from "../api/inbox-entry-schema";
 import { setSchemaLogger } from "../api/schema";
 import { collaborationScope } from "../collaboration/access";
 import { withHumanDeliveryContract } from "../collaboration/test-server";
@@ -83,9 +83,95 @@ describe("entry response boundary", () => {
     expect(parseInboxEntryResponse(value, id(2))).not.toBeNull();
     expect(collaborationInboxDestination(value.collaboration.oldest_unread!.notification)).toMatchObject({ notificationId: id(6), issueId: null, commentId: null });
   });
+
+  it("parses additive account and per-source action_required_count while keeping entry_version 1 legacy payloads valid", () => {
+    const legacy = entry();
+    expect(parseInboxEntryResponse(legacy, id(2))?.account).toBeUndefined();
+
+    const extended = {
+      ...legacy,
+      account: {
+        action_required_count: 4,
+        unread_count: 7,
+        all_workspaces_unread_count: 5,
+        all_workspaces_action_required_count: 3,
+      },
+      workspace: { ...legacy.workspace, action_required_count: 2 },
+      collaboration: { ...legacy.collaboration, action_required_count: 1 },
+    };
+    const parsed = parseInboxEntryResponse(extended, id(2));
+    expect(parsed?.account).toEqual({
+      action_required_count: 4,
+      unread_count: 7,
+      all_workspaces_unread_count: 5,
+      all_workspaces_action_required_count: 3,
+    });
+    expect(parsed?.workspace.action_required_count).toBe(2);
+    expect(parsed?.collaboration.action_required_count).toBe(1);
+
+    // Malformed additive account count fails closed.
+    expect(parseInboxEntryResponse({ ...extended, account: { ...extended.account, action_required_count: -1 } }, id(2))).toBeNull();
+  });
+
+  it("parses cross-source actionable inbox payloads and rejects malformed responses", () => {
+    const valid = {
+      evaluated_at: "2026-12-09T10:00:00Z",
+      total_action_required: 2,
+      items: [
+        {
+          source: "workspace",
+          workspace_id: id(2),
+          workspace_name: "Workspace A",
+          workspace_slug: "workspace-a",
+          attention_kind: "blocking",
+          attention_reason: "approval",
+          attention_at: time,
+          pinned_at: null,
+          item: workspace().item,
+        },
+        {
+          source: "collaboration",
+          workspace_id: id(2),
+          workspace_name: "Workspace A",
+          attention_kind: "decision",
+          attention_reason: "acceptance_submitted",
+          attention_at: time,
+          pinned_at: time,
+          notification: collaboration().notification,
+          unread_count: 1,
+          notification_count: 2,
+        },
+      ],
+    };
+    const parsed = parseUnifiedActionableInboxResponse(valid);
+    expect(parsed?.total_action_required).toBe(2);
+    expect(parsed?.items).toHaveLength(2);
+    expect(parsed?.items[0]?.source).toBe("workspace");
+    expect(parsed?.items[1]?.source).toBe("collaboration");
+
+    expect(parseUnifiedActionableInboxResponse({ ...valid, total_action_required: -1 })).toBeNull();
+    expect(parseUnifiedActionableInboxResponse({ ...valid, items: [{ source: "unknown" }] })).toBeNull();
+    expect(parseUnifiedActionableInboxResponse("not-an-object")).toBeNull();
+  });
 });
 
 describe("entry selection", () => {
+  it("lands on actionable when account.action_required_count > 0", () => {
+    const withActionable: InboxEntry = {
+      ...entry(),
+      account: {
+        action_required_count: 2,
+        unread_count: 2,
+        all_workspaces_unread_count: 1,
+        all_workspaces_action_required_count: 1,
+      },
+    };
+    expect(resolveInboxEntry(withActionable, { workspaceId: id(2) })).toMatchObject({
+      destination: { source: "actionable", workspaceId: null, inboxFilter: null },
+      reason: "action-required",
+      bypassFilters: false,
+    });
+  });
   it("compares microseconds within one millisecond and gives workspace exact ties", () => {
     expect(resolveInboxEntry(entry(workspace("2026-12-09T08:00:00.123999Z"), collaboration()), { workspaceId: id(2) }).destination.source).toBe("collaboration");
     expect(resolveInboxEntry(entry(), { workspaceId: id(2) })).toMatchObject({ destination: { source: "workspace", inboxFilter: "all", commentId: id(5) }, bypassFilters: true });

@@ -255,11 +255,12 @@ describe("useRealtimeSync — ws instance change", () => {
     // (16 workspace-scoped [incl. property definitions] + 6 per-issue
     // prefixes + the workspace working-agents projection + issue execution
     // summary + 5 per-chat prefixes + 1 workspaceKeys.list() + 1
-    // cross-workspace inbox unread summary + unified inbox entry + triage
-    // + iterations + source code = 36 calls)
-    expect(invalidateSpy).toHaveBeenCalledTimes(36);
+    // cross-workspace inbox unread summary + unified inbox entry + account
+    // actionable inbox + triage + iterations + source code = 37 calls)
+    expect(invalidateSpy).toHaveBeenCalledTimes(37);
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: sourceCodeKeys.workspace("ws-1") });
     expect(invalidateSpy.mock.calls.filter(([filters]) => filters?.queryKey?.[0] === "inbox-entry")).toHaveLength(1);
+    expect(invalidateSpy.mock.calls.filter(([filters]) => filters?.queryKey?.[0] === "inbox-actionable")).toHaveLength(1);
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["iterations", "ws-1"] });
   });
 

@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
+import { inboxKeys } from "../inbox/queries";
 import { issueKeys } from "../issues/queries";
 import type {
   AdoptBranchResponse,
@@ -53,6 +54,9 @@ export function useAdoptBranchMutation(wsId: string) {
       void queryClient.invalidateQueries({
         queryKey: issueExecutionSummaryKeys.all(wsId),
       });
+      void queryClient.invalidateQueries({ queryKey: inboxKeys.all(wsId) });
+      void queryClient.invalidateQueries({ queryKey: ["inbox-entry"] });
+      void queryClient.invalidateQueries({ queryKey: ["inbox-actionable"] });
     },
   });
 }

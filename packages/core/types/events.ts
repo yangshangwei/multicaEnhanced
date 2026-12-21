@@ -45,6 +45,7 @@ export type WSEventType =
   | "task:code_review_updated"
   | "task:branch_adopted"
   | "task:cancelled"
+  | "approval:updated"
   | "inbox:new"
   | "inbox:updated"
   | "inbox:read"
@@ -620,6 +621,12 @@ export interface WSEventPayloadMap {
   "task:code_review_updated": TaskCodeReviewUpdatedPayload;
   "task:branch_adopted": TaskBranchAdoptedPayload;
   "task:cancelled": TaskCancelledPayload;
+  "approval:updated": {
+    approval_id?: string;
+    issue_id?: string | null;
+    status?: string;
+    workspace_id?: string;
+  };
   "task:progress": unknown;
   "inbox:new": InboxNewPayload;
   "inbox:updated": InboxUpdatedPayload;

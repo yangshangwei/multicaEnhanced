@@ -88,6 +88,8 @@ interface ExecutionTopologyDialogProps {
   onOpenChange: (open: boolean) => void;
   workspaceId: string;
   defaultScope: TopologyScope;
+  /** Optional initial view mode when opening the dialog (defaults to "graph"). */
+  initialViewMode?: "graph" | "compare";
   /** Optional anchor issue when opened from issue detail or sub-issues header. */
   issue?: TopologyIssueMeta | null;
   /** Optional pre-loaded tasks for the anchor issue. */
@@ -341,6 +343,7 @@ export function ExecutionTopologyDialog({
   onOpenChange,
   workspaceId,
   defaultScope,
+  initialViewMode = "graph",
   issue = null,
   issueTasks: providedIssueTasks,
   childIssues: providedChildIssues,
@@ -349,14 +352,14 @@ export function ExecutionTopologyDialog({
   const paths = useWorkspacePaths();
 
   const [scope, setScope] = useState<TopologyScope>(defaultScope);
-  const [viewMode, setViewMode] = useState<"graph" | "compare">("graph");
+  const [viewMode, setViewMode] = useState<"graph" | "compare">(initialViewMode);
   const [showArchived, setShowArchived] = useState(true);
   useEffect(() => {
     if (open) {
       setScope(defaultScope);
-      setViewMode("graph");
+      setViewMode(initialViewMode);
     }
-  }, [open, defaultScope]);
+  }, [open, defaultScope, initialViewMode]);
 
   // 1s live timer while dialog is open and any task is active.
   const [nowMs, setNowMs] = useState(() => Date.now());

@@ -127,7 +127,7 @@ describe("inbox row context menu", () => {
         view="inbox"
         actions={actions}
         items={[entry]}
-        attentionByKey={new Map<string, InboxAttention>([[groupKey, { priority: "blocked", reason }]])}
+        attentionByKey={new Map<string, InboxAttention>([[groupKey, { priority: "action_required", kind: "blocking", reason }]])}
       >
         <InboxListItem item={entry} view="inbox" isSelected={false} onClick={vi.fn()} onAction={() => actions.onAction(entry.id)} />
       </InboxContextMenuProvider>,

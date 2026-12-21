@@ -53,8 +53,10 @@ export function useSetInboxPin(wsId: string) {
         );
       }
     },
-    onSettled: (_data, _error, _input, context) =>
-      qc.invalidateQueries({ queryKey: inboxKeys.all(context?.workspaceId ?? wsId) }),
+    onSettled: (_data, _error, _input, context) => {
+      qc.invalidateQueries({ queryKey: inboxKeys.all(context?.workspaceId ?? wsId) });
+      qc.invalidateQueries({ queryKey: ["inbox-actionable"] });
+    },
   });
 }
 
@@ -89,6 +91,7 @@ export function useMarkInboxRead() {
       qc.invalidateQueries({ queryKey: inboxKeys.all(context?.workspaceId ?? wsId) });
       qc.invalidateQueries({ queryKey: inboxKeys.unreadSummary() });
       qc.invalidateQueries({ queryKey: ["inbox-entry"] });
+      qc.invalidateQueries({ queryKey: ["inbox-actionable"] });
     },
   });
 }
@@ -102,6 +105,8 @@ export function useRetrySourceContextQuickCreate() {
     onMutate: () => ({ workspaceId: wsId }),
     onSettled: (_data, _error, _input, context) => {
       qc.invalidateQueries({ queryKey: inboxKeys.all(context?.workspaceId ?? wsId) });
+      qc.invalidateQueries({ queryKey: ["inbox-entry"] });
+      qc.invalidateQueries({ queryKey: ["inbox-actionable"] });
     },
   });
 }
@@ -148,6 +153,7 @@ export function useMarkInboxUnread() {
       // having unread items — that count lives on the server.
       qc.invalidateQueries({ queryKey: inboxKeys.unreadSummary() });
       qc.invalidateQueries({ queryKey: ["inbox-entry"] });
+      qc.invalidateQueries({ queryKey: ["inbox-actionable"] });
     },
   });
 }
@@ -182,6 +188,7 @@ export function useArchiveInbox() {
       qc.invalidateQueries({ queryKey: inboxKeys.all(wsId) });
       qc.invalidateQueries({ queryKey: inboxKeys.unreadSummary() });
       qc.invalidateQueries({ queryKey: ["inbox-entry"] });
+      qc.invalidateQueries({ queryKey: ["inbox-actionable"] });
     },
   });
 }
@@ -229,6 +236,7 @@ export function useUnarchiveInbox() {
       qc.invalidateQueries({ queryKey: inboxKeys.all(wsId) });
       qc.invalidateQueries({ queryKey: inboxKeys.unreadSummary() });
       qc.invalidateQueries({ queryKey: ["inbox-entry"] });
+      qc.invalidateQueries({ queryKey: ["inbox-actionable"] });
     },
   });
 }
@@ -257,6 +265,7 @@ export function useMarkAllInboxRead() {
       qc.invalidateQueries({ queryKey: inboxKeys.all(context?.workspaceId ?? wsId) });
       qc.invalidateQueries({ queryKey: inboxKeys.unreadSummary() });
       qc.invalidateQueries({ queryKey: ["inbox-entry"] });
+      qc.invalidateQueries({ queryKey: ["inbox-actionable"] });
     },
   });
 }
@@ -273,6 +282,7 @@ export function useInboxBatchArchive(wsId: string) {
       qc.invalidateQueries({ queryKey: inboxKeys.all(typeof action === "string" ? wsId : action.workspaceId) }),
       qc.invalidateQueries({ queryKey: inboxKeys.unreadSummary() }),
       qc.invalidateQueries({ queryKey: ["inbox-entry"] }),
+      qc.invalidateQueries({ queryKey: ["inbox-actionable"] }),
     ]),
   });
 }
@@ -287,6 +297,7 @@ function useInboxSnoozeMutation<Variables>(
       qc.invalidateQueries({ queryKey: inboxKeys.all(wsId) }),
       qc.invalidateQueries({ queryKey: inboxKeys.unreadSummary() }),
       qc.invalidateQueries({ queryKey: ["inbox-entry"] }),
+      qc.invalidateQueries({ queryKey: ["inbox-actionable"] }),
     ]);
   };
   return useSessionMutation({

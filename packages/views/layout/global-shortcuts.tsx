@@ -14,9 +14,11 @@ import { useChatStore } from "@multica/core/chat";
 import { openCreateIssueWithPreference } from "@multica/core/issues/stores";
 import { useModalStore } from "@multica/core/modals";
 import { useWorkspacePaths } from "@multica/core/paths";
+import { inboxPath } from "@multica/core/paths/account";
+import { getCurrentWsId } from "@multica/core/platform";
 import { isImeComposing } from "@multica/core/utils";
 import { isFloatingChatRouteSuppressed } from "../chat/floating-chat-visibility";
-import { useNavigation } from "../navigation";
+import { currentPath, useNavigation } from "../navigation";
 import { useSearchStore } from "../search/search-store";
 
 const GLOBAL_ACTIONS: readonly ShortcutActionId[] = [
@@ -57,7 +59,6 @@ export function GlobalShortcuts() {
   useEffect(() => {
     const chatPath = workspacePaths.chat();
     const destinations: Partial<Record<ShortcutActionId, string>> = {
-      goInbox: workspacePaths.inbox(),
       goChat: chatPath,
       goMyIssues: workspacePaths.myIssues(),
       goIssues: workspacePaths.issues(),
@@ -128,6 +129,14 @@ export function GlobalShortcuts() {
           ? { project_id: projectMatch[1] }
           : undefined;
         openCreateIssueWithPreference(data);
+        return;
+      }
+
+      if (actionId === "goInbox") {
+        const target = inboxPath({ workspaceId: getCurrentWsId() });
+        if (target !== currentPath(navigation)) {
+          navigation.push(target);
+        }
         return;
       }
 

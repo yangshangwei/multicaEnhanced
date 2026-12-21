@@ -113,6 +113,11 @@ import { InboxFilterMenu } from "./inbox-filter-menu";
 import { InboxContextMenuProvider } from "./inbox-context-menu";
 import { ARCHIVED_VIEW_PARAM, SNOOZED_VIEW_PARAM, type InboxView } from "./inbox-view";
 import { InboxSnoozePicker, type InboxSnoozeTarget } from "./inbox-snooze-picker";
+import {
+  InboxDecisionBanner,
+  InboxApprovalDetail,
+  hasActiveInboxDecisionGate,
+} from "./inbox-decision-banner";
 import { formatInboxReminderTime } from "./inbox-reminder-time";
 import { useTypeLabels } from "./inbox-detail-label";
 import {
@@ -153,7 +158,7 @@ export function InboxPage({ destination, workspaceScope, headerSlot, renderHeade
   const [pendingRemovalKey, setPendingRemovalKey] = useState<string | null>(null);
   const [snoozeTarget, setSnoozeTarget] = useState<InboxSnoozeTarget | null>(null);
   const [pinsCollapsed, setPinsCollapsed] = useState(false);
-  const [blockedCollapsed, setBlockedCollapsed] = useState(false);
+  const [actionRequiredCollapsed, setActionRequiredCollapsed] = useState(false);
   const [waitingCollapsed, setWaitingCollapsed] = useState(false);
   const [otherCollapsed, setOtherCollapsed] = useState(false);
   const [pendingPins, setPendingPins] = useState<ReadonlySet<string>>(() => new Set());
@@ -245,7 +250,7 @@ export function InboxPage({ destination, workspaceScope, headerSlot, renderHeade
   );
   const displayedItems = useMemo(() => {
     if (!isInboxView) return visibleItems;
-    // InboxList renders pinned -> blocked -> waiting -> ordinary. Keep action
+    // InboxList renders pinned -> action_required -> waiting -> ordinary. Keep action
     // neighbors aligned with that sequence so archiving/snoozing the selected
     // row moves to the same next visible item that keyboard navigation uses.
     const pinned = visibleItems.filter(isInboxItemPinned);
@@ -254,11 +259,11 @@ export function InboxPage({ destination, workspaceScope, headerSlot, renderHeade
       item,
       attention: attentionByKey.get(inboxGroupKey(item)) ?? null,
     })));
-    const blocked = blockedCollapsed ? [] : sortInboxItemsByActivity(split.blocked.map((row) => row.item));
+    const actionRequired = actionRequiredCollapsed ? [] : sortInboxItemsByActivity(split.actionRequired.map((row) => row.item));
     const waiting = waitingCollapsed ? [] : sortInboxItemsByActivity(split.waiting.map((row) => row.item));
     const other = otherCollapsed ? [] : split.other.map((row) => row.item);
-    return [...(pinsCollapsed ? [] : pinned), ...blocked, ...waiting, ...other];
-  }, [visibleItems, isInboxView, blockedCollapsed, waitingCollapsed, otherCollapsed, pinsCollapsed, attentionByKey]);
+    return [...(pinsCollapsed ? [] : pinned), ...actionRequired, ...waiting, ...other];
+  }, [visibleItems, isInboxView, actionRequiredCollapsed, waitingCollapsed, otherCollapsed, pinsCollapsed, attentionByKey]);
   const hasActiveFilters = inboxFilterCount(effectiveFilters) > 0;
 
   const selected =
@@ -969,8 +974,8 @@ export function InboxPage({ destination, workspaceScope, headerSlot, renderHeade
         view={view}
         pinsCollapsed={pinsCollapsed}
         onPinsCollapsedChange={setPinsCollapsed}
-        blockedCollapsed={blockedCollapsed}
-        onBlockedCollapsedChange={setBlockedCollapsed}
+        actionRequiredCollapsed={actionRequiredCollapsed}
+        onActionRequiredCollapsedChange={setActionRequiredCollapsed}
         waitingCollapsed={waitingCollapsed}
         onWaitingCollapsedChange={setWaitingCollapsed}
         otherCollapsed={otherCollapsed}
@@ -1130,49 +1135,56 @@ export function InboxPage({ destination, workspaceScope, headerSlot, renderHeade
         </div>
       ) : undefined}
     >
-      <IssueDetail
-        key={`${wsId}:${detailIssueId}`}
-        issueId={detailIssueId}
-        workspaceScope={workspaceScope}
-        defaultSidebarOpen={false}
-        layoutId="multica_inbox_issue_detail_layout"
-        highlightCommentId={destination?.commentId ?? detailItem?.details?.comment_id ?? undefined}
-        highlightRunId={destination?.runId ?? undefined}
-        highlightRequestToken={highlightRequestToken}
-        // Host controls replace the detail's fallback navigation trigger; the
-        // split layout already owns navigation in the list header.
-        leadingAction={compactBackAction
-          ? <div className="flex min-w-0 items-center gap-2">{compactBackAction}{isCompact && <PageGuideEntry context={{ id: "inbox", variant: view }} controller={pageGuide} />}</div>
-          : false}
-        headerActions={detailHeaderActions}
-        inboxFloatingControls={detailItem ? {
-          isArchived: isArchivedView,
-          isSnoozed: isSnoozedView,
-          isRead: detailItem.read === true,
-          isPinned: isInboxItemPinned(detailItem),
-          snoozedUntil: detailItem.snoozed_until ?? null,
-          snoozeNote: detailItem.snooze_note ?? null,
-          snoozeBusy,
-          pinBusy: pendingPins.has(inboxGroupKey(detailItem)),
-          onSnooze: (anchor) => handleOpenSnooze(detailItem.id, anchor),
-          onUnsnooze: isSnoozedView ? () => handleUnsnooze(detailItem.id) : undefined,
-          onArchiveToggle: () =>
-            isArchivedView ? handleUnarchive(detailItem.id) : handleArchive(detailItem.id),
-          onReadToggle: () =>
-            detailItem.read ? handleMarkUnread(detailItem.id) : handleMarkRead(detailItem.id),
-          onPinToggle: !isArchivedView ? () => handleTogglePin(detailItem) : undefined,
-        } : undefined}
-        onDelete={() => {
-          // Issue cleanup deletes its inbox rows server-side, and the
-          // issue:deleted WS event prunes them from the inbox cache. Just clear
-          // the selection — calling archive here would 404 on a row that no
-          // longer exists.
-          setSelectedKey("");
-        }}
-        onDone={isArchivedView ? undefined : () => {
-          if (detailItem) handleArchive(detailItem.id);
-        }}
-      />
+      <div className="flex flex-1 min-h-0 flex-col">
+        {detailItem && !isArchivedView && hasActiveInboxDecisionGate(detailItem) && (
+          <InboxDecisionBanner item={detailItem} workspaceId={wsId} />
+        )}
+        <div className="flex flex-1 min-h-0 flex-col">
+          <IssueDetail
+            key={`${wsId}:${detailIssueId}`}
+            issueId={detailIssueId}
+            workspaceScope={workspaceScope}
+            defaultSidebarOpen={false}
+            layoutId="multica_inbox_issue_detail_layout"
+            highlightCommentId={destination?.commentId ?? detailItem?.details?.comment_id ?? undefined}
+            highlightRunId={destination?.runId ?? undefined}
+            highlightRequestToken={highlightRequestToken}
+            // Host controls replace the detail's fallback navigation trigger; the
+            // split layout already owns navigation in the list header.
+            leadingAction={compactBackAction
+              ? <div className="flex min-w-0 items-center gap-2">{compactBackAction}{isCompact && <PageGuideEntry context={{ id: "inbox", variant: view }} controller={pageGuide} />}</div>
+              : false}
+            headerActions={detailHeaderActions}
+            inboxFloatingControls={detailItem ? {
+              isArchived: isArchivedView,
+              isSnoozed: isSnoozedView,
+              isRead: detailItem.read === true,
+              isPinned: isInboxItemPinned(detailItem),
+              snoozedUntil: detailItem.snoozed_until ?? null,
+              snoozeNote: detailItem.snooze_note ?? null,
+              snoozeBusy,
+              pinBusy: pendingPins.has(inboxGroupKey(detailItem)),
+              onSnooze: (anchor) => handleOpenSnooze(detailItem.id, anchor),
+              onUnsnooze: isSnoozedView ? () => handleUnsnooze(detailItem.id) : undefined,
+              onArchiveToggle: () =>
+                isArchivedView ? handleUnarchive(detailItem.id) : handleArchive(detailItem.id),
+              onReadToggle: () =>
+                detailItem.read ? handleMarkUnread(detailItem.id) : handleMarkRead(detailItem.id),
+              onPinToggle: !isArchivedView ? () => handleTogglePin(detailItem) : undefined,
+            } : undefined}
+            onDelete={() => {
+              // Issue cleanup deletes its inbox rows server-side, and the
+              // issue:deleted WS event prunes them from the inbox cache. Just clear
+              // the selection — calling archive here would 404 on a row that no
+              // longer exists.
+              setSelectedKey("");
+            }}
+            onDone={isArchivedView ? undefined : () => {
+              if (detailItem) handleArchive(detailItem.id);
+            }}
+          />
+        </div>
+      </div>
     </ErrorBoundary>
   ) : detailItem ? (
     <div className="p-6">
@@ -1180,7 +1192,9 @@ export function InboxPage({ destination, workspaceScope, headerSlot, renderHeade
       <p className="mt-1 text-body text-muted-foreground">
         {typeLabels[detailItem.type]} · {timeAgo(detailItem.created_at)}
       </p>
-      {detailItem.body && (
+      {(detailItem.type === "agent_approval_required" || Boolean(detailItem.pending_approval_id)) ? (
+        <InboxApprovalDetail item={detailItem} workspaceId={wsId} />
+      ) : detailItem.body && (
         <div className="mt-4 whitespace-pre-wrap text-body leading-relaxed text-foreground">
           {detailItem.body}
         </div>

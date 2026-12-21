@@ -1,7 +1,9 @@
 import type { CollaborationNotification } from "./content-schema";
 import { compareNotificationPosition } from "./notification-window";
 
-export type CollaborationAttentionPriority = "blocked" | "waiting";
+export type CollaborationAttentionPriority = "action_required" | "waiting";
+
+export type CollaborationAttentionKind = "blocking" | "decision" | "follow_up";
 
 export type CollaborationAttentionReason =
   | "ai_failed"
@@ -16,6 +18,7 @@ export type CollaborationAttentionReason =
 
 export interface CollaborationAttention {
   priority: CollaborationAttentionPriority;
+  kind: CollaborationAttentionKind;
   reason: CollaborationAttentionReason;
 }
 
@@ -46,8 +49,14 @@ export interface CollaborationNotificationGroup {
 const TERMINAL_STATUSES = new Set(["done", "cancelled", "completed"]);
 
 const PRIORITY_RANK: Record<CollaborationAttentionPriority, number> = {
-  blocked: 2,
+  action_required: 2,
   waiting: 1,
+};
+
+const KIND_RANK: Record<CollaborationAttentionKind, number> = {
+  blocking: 3,
+  decision: 2,
+  follow_up: 1,
 };
 
 /** Terminal collaboration issues auto-downgrade out of urgent attention tiers. */
@@ -66,35 +75,37 @@ export function resolveCollaborationAttention(
   if (!item.can_open || item.kind === "removed") return null;
   if (isTerminalCollaborationStatus(item.issue_status)) return null;
 
-  // Tier 1: Blocked & anomalous execution.
+  // Tier 1 (blocking): Blocked & anomalous execution.
   if (item.kind === "ai_failed") {
-    return { priority: "blocked", reason: "ai_failed" };
+    return { priority: "action_required", kind: "blocking", reason: "ai_failed" };
   }
   if (item.kind === "ai_stopped") {
-    return { priority: "blocked", reason: "ai_stopped" };
+    return { priority: "action_required", kind: "blocking", reason: "ai_stopped" };
   }
   if (item.kind === "stage_rollback_observed") {
-    return { priority: "blocked", reason: "stage_rollback_observed" };
+    return { priority: "action_required", kind: "blocking", reason: "stage_rollback_observed" };
   }
 
-  // Tier 2: Awaiting human response or confirmation.
+  // Tier 1 (decision): Explicit human decision / reply required.
   if (item.kind === "information_requested") {
-    return { priority: "waiting", reason: "information_requested" };
+    return { priority: "action_required", kind: "decision", reason: "information_requested" };
   }
   if (item.kind === "acceptance_submitted") {
-    return { priority: "waiting", reason: "acceptance_submitted" };
+    return { priority: "action_required", kind: "decision", reason: "acceptance_submitted" };
   }
   if (item.kind === "stage_proposal_created" || item.kind === "stage_proposal_revised") {
-    return { priority: "waiting", reason: "stage_proposal" };
+    return { priority: "action_required", kind: "decision", reason: "stage_proposal" };
   }
+
+  // Tier 2 (waiting): Mention, assignment, or transfer.
   if (item.is_mention) {
-    return { priority: "waiting", reason: "mention" };
+    return { priority: "waiting", kind: "follow_up", reason: "mention" };
   }
   if (item.kind === "assigned") {
-    return { priority: "waiting", reason: "assigned" };
+    return { priority: "waiting", kind: "follow_up", reason: "assigned" };
   }
   if (item.kind === "transferred") {
-    return { priority: "waiting", reason: "transferred" };
+    return { priority: "waiting", kind: "follow_up", reason: "transferred" };
   }
 
   return null;
@@ -117,7 +128,10 @@ function pickHigherAttention(
 ): CollaborationAttention | null {
   if (!candidate) return current;
   if (!current) return candidate;
-  return PRIORITY_RANK[candidate.priority] > PRIORITY_RANK[current.priority] ? candidate : current;
+  if (PRIORITY_RANK[candidate.priority] !== PRIORITY_RANK[current.priority]) {
+    return PRIORITY_RANK[candidate.priority] > PRIORITY_RANK[current.priority] ? candidate : current;
+  }
+  return KIND_RANK[candidate.kind] > KIND_RANK[current.kind] ? candidate : current;
 }
 
 /**
@@ -186,25 +200,25 @@ export function groupCollaborationNotificationsByIssue(
 
 /**
  * Splits grouped collaboration rows into three action tiers:
- * 1. `blocked` — AI failure / stop / stage rollback
- * 2. `waiting` — awaiting response, acceptance, proposal confirmation, mention, assignment
+ * 1. `actionRequired` — AI failure / stop / stage rollback + information requests / acceptance / proposals
+ * 2. `waiting` — mentions, assignments, and transfers
  * 3. `other` — FYI / ordinary updates & terminal-status auto-downgraded issues
  */
 export function splitCollaborationAttention<T extends { attention: CollaborationAttention | null }>(
   rows: readonly T[],
 ): {
-  blocked: T[];
+  actionRequired: T[];
   waiting: T[];
   actionable: T[];
   other: T[];
 } {
-  const blocked = rows.filter((row) => row.attention?.priority === "blocked");
+  const actionRequired = rows.filter((row) => row.attention?.priority === "action_required");
   const waiting = rows.filter((row) => row.attention?.priority === "waiting");
   const other = rows.filter((row) => row.attention === null);
   return {
-    blocked,
+    actionRequired,
     waiting,
-    actionable: [...blocked, ...waiting],
+    actionable: [...actionRequired, ...waiting],
     other,
   };
 }

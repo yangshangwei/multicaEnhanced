@@ -118,8 +118,10 @@ export function InboxListItem({
     ? formatInboxReminderTime(item.snoozed_until, i18n?.language ?? "en")
     : "";
   const actionable = attention != null && !isArchivedView;
-  const isBlockedAttention = actionable && attention.priority === "blocked";
+  const isBlockingAttention = actionable && attention.kind === "blocking";
+  const isDecisionAttention = actionable && attention.kind === "decision";
   const isWaitingAttention = actionable && attention.priority === "waiting";
+  const isBrandAttention = isDecisionAttention || isWaitingAttention;
   const attentionReason = attention
     ? t(($) => $.list.attention.reasons[attention.reason])
     : "";
@@ -173,13 +175,14 @@ export function InboxListItem({
         openContextMenu ? (e) => openContextMenu(item, e) : undefined
       }
       data-inbox-attention={attention?.priority ?? undefined}
+      data-inbox-attention-kind={attention?.kind ?? undefined}
       className={cn(
         "group flex w-full cursor-default select-none items-center gap-3 rounded-md px-2 py-2.5 text-left outline-none transition-colors has-[:focus-visible]:ring-1 has-[:focus-visible]:ring-ring",
         isSelected ? "bg-accent" : "hover:bg-accent/50 data-[popup-open]:bg-accent/50",
-        isBlockedAttention && "bg-destructive/5",
-        isBlockedAttention && isSelected && "bg-destructive/10",
-        isWaitingAttention && "bg-brand/5",
-        isWaitingAttention && isSelected && "bg-brand/10",
+        isBlockingAttention && "bg-destructive/5",
+        isBlockingAttention && isSelected && "bg-destructive/10",
+        isBrandAttention && "bg-brand/5",
+        isBrandAttention && isSelected && "bg-brand/10",
       )}
     >
       <ActorAvatar
@@ -219,9 +222,9 @@ export function InboxListItem({
             <div id={`${detailId}-attention`} className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 text-caption leading-4">
               <span className={cn(
                 "inline-flex shrink-0 items-center gap-1 rounded px-1.5 text-micro font-medium",
-                isBlockedAttention
+                isBlockingAttention
                   ? "bg-destructive/15 text-destructive"
-                  : isWaitingAttention
+                  : isBrandAttention
                     ? "bg-brand/15 text-brand"
                     : "text-muted-foreground",
               )}>

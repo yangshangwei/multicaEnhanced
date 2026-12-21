@@ -901,39 +901,44 @@ it("keeps the visible row at its offset when a background window refresh adds me
 });
 
 it("groups notifications into 3 collapsible attention tiers, auto-downgrades terminal issues, and renders status", async () => {
+  const fourthId = "00000000-0000-4000-8000-000000000044";
+  const fourthIssueId = "00000000-0000-4000-8000-000000000144";
   const items = [
     notification({ id: firstId, issue_id: issueId, kind: "ai_failed", issue_title: "Blocked AI task", issue_status: "in_progress", workspace_name: "Alpha" }),
-    notification({ id: secondId, issue_id: secondIssueId, kind: "information_requested", issue_title: "Waiting for info", issue_status: "blocked" }),
+    notification({ id: secondId, issue_id: secondIssueId, kind: "information_requested", issue_title: "Needs info decision", issue_status: "blocked" }),
+    notification({ id: fourthId, issue_id: fourthIssueId, kind: "assigned", issue_title: "Assigned follow-up", issue_status: "in_progress" }),
     notification({ id: runId, issue_id: thirdIssueId, kind: "ai_failed", issue_title: "Done task downgraded", issue_status: "done" }),
   ];
-  vi.stubGlobal("fetch", withHumanDeliveryContract(vi.fn(async () => page(items, "unread", null, 3))));
+  vi.stubGlobal("fetch", withHumanDeliveryContract(vi.fn(async () => page(items, "unread", null, 4))));
   mount();
 
   await screen.findByRole("link", { name: "Blocked AI task" });
-  const blockedHeading = screen.getByRole("button", { name: "Blocked & failed 1" });
+  const actionRequiredHeading = screen.getByRole("button", { name: "Action required 2" });
   const waitingHeading = screen.getByRole("button", { name: "Needs response & review 1" });
   const otherHeading = screen.getByRole("button", { name: "Other updates 1" });
-  expect(blockedHeading).toHaveAttribute("aria-expanded", "true");
+  expect(actionRequiredHeading).toHaveAttribute("aria-expanded", "true");
   expect(waitingHeading).toHaveAttribute("aria-expanded", "true");
   expect(otherHeading).toHaveAttribute("aria-expanded", "true");
 
   expect(row(firstId).getByText("AI failed")).toBeInTheDocument();
   expect(row(firstId).getByText("In progress")).toBeInTheDocument();
   expect(row(secondId).getByText("Info requested")).toBeInTheDocument();
+  expect(row(fourthId).getByText("Assigned")).toBeInTheDocument();
   expect(row(runId).getByText("Done")).toBeInTheDocument();
   expect(row(runId).queryByText("AI failed")).not.toBeInTheDocument();
 
-  await userEvent.click(blockedHeading);
-  expect(blockedHeading).toHaveAttribute("aria-expanded", "false");
+  await userEvent.click(actionRequiredHeading);
+  expect(actionRequiredHeading).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByRole("link", { name: "Blocked AI task" })).not.toBeInTheDocument();
-  await userEvent.click(blockedHeading);
+  expect(screen.queryByRole("link", { name: "Needs info decision" })).not.toBeInTheDocument();
+  await userEvent.click(actionRequiredHeading);
   expect(await screen.findByRole("link", { name: "Blocked AI task" })).toBeInTheDocument();
 
   await userEvent.click(waitingHeading);
   expect(waitingHeading).toHaveAttribute("aria-expanded", "false");
-  expect(screen.queryByRole("link", { name: "Waiting for info" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "Assigned follow-up" })).not.toBeInTheDocument();
   await userEvent.click(waitingHeading);
-  expect(await screen.findByRole("link", { name: "Waiting for info" })).toBeInTheDocument();
+  expect(await screen.findByRole("link", { name: "Assigned follow-up" })).toBeInTheDocument();
 
   await userEvent.click(otherHeading);
   expect(otherHeading).toHaveAttribute("aria-expanded", "false");
@@ -1220,12 +1225,12 @@ it("moves pinned waiting collaboration groups above attention tiers and restores
   await screen.findByRole("link", { name: "Response task" });
   const groupOrder = () => [...document.querySelectorAll<HTMLElement>("[data-collaboration-group], [data-notification-id]")]
     .map((element) => element.dataset.collaborationGroup ?? element.dataset.notificationId);
-  const originalOrder = ["blocked", bodyId, "waiting", firstId, secondId, "other", runId];
+  const originalOrder = ["action_required", bodyId, secondId, "waiting", firstId, "other", runId];
   expect(groupOrder()).toEqual(originalOrder);
 
   await userEvent.click(row(firstId).getByRole("button", { name: "Pin" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Unpin" })).toBeInTheDocument());
-  expect(groupOrder()).toEqual(["pinned", firstId, "blocked", bodyId, "waiting", secondId, "other", runId]);
+  expect(groupOrder()).toEqual(["pinned", firstId, "action_required", bodyId, secondId, "other", runId]);
 
   const pinnedHeading = screen.getByRole("button", { name: "Pinned 1" });
   await userEvent.click(pinnedHeading);

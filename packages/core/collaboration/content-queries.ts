@@ -134,6 +134,7 @@ export function useUpdateCollaborationNotification(scope: CollaborationScope) {
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: collaborationKeys.notifications(scope) });
       void client.invalidateQueries({ queryKey: ["inbox-entry", scope.apiScope, scope.userId] });
+      void client.invalidateQueries({ queryKey: ["inbox-actionable", scope.apiScope, scope.userId] });
     },
   });
 }
@@ -147,6 +148,7 @@ export function useUpdateCollaborationIssueNotifications(scope: CollaborationSco
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: collaborationKeys.notifications(scope) });
       void client.invalidateQueries({ queryKey: ["inbox-entry", scope.apiScope, scope.userId] });
+      void client.invalidateQueries({ queryKey: ["inbox-actionable", scope.apiScope, scope.userId] });
     },
   });
 }
@@ -159,6 +161,7 @@ export function useMarkAllCollaborationNotificationsRead(scope: CollaborationSco
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: collaborationKeys.notifications(scope) });
       void client.invalidateQueries({ queryKey: ["inbox-entry", scope.apiScope, scope.userId] });
+      void client.invalidateQueries({ queryKey: ["inbox-actionable", scope.apiScope, scope.userId] });
     },
   });
 }
@@ -171,6 +174,7 @@ export function useArchiveReadCollaborationNotifications(scope: CollaborationSco
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: collaborationKeys.notifications(scope) });
       void client.invalidateQueries({ queryKey: ["inbox-entry", scope.apiScope, scope.userId] });
+      void client.invalidateQueries({ queryKey: ["inbox-actionable", scope.apiScope, scope.userId] });
     },
   });
 }
@@ -220,6 +224,7 @@ export function useCollaborationNotificationPreference(scope: CollaborationScope
       client.invalidateQueries({ queryKey: inboxKeys.all(receipt.workspace_id) }),
       client.invalidateQueries({ queryKey: inboxKeys.unreadSummary() }),
       client.invalidateQueries({ queryKey: ["inbox-entry", scope.apiScope, scope.userId] }),
+      client.invalidateQueries({ queryKey: ["inbox-actionable", scope.apiScope, scope.userId] }),
     ]),
     // A stale revision means another tab or device changed the task first. The
     // error carries no workspace, so refresh every workspace inbox projection.
@@ -228,6 +233,7 @@ export function useCollaborationNotificationPreference(scope: CollaborationScope
       void client.invalidateQueries({ queryKey: collaborationKeys.notifications(scope) });
       void client.invalidateQueries({ queryKey: ["inbox"] });
       void client.invalidateQueries({ queryKey: ["inbox-entry", scope.apiScope, scope.userId] });
+      void client.invalidateQueries({ queryKey: ["inbox-actionable", scope.apiScope, scope.userId] });
     },
   });
   return {
