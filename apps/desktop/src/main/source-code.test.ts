@@ -228,4 +228,53 @@ describe("local Git source", () => {
     expect((await source.search({ ...request, subRepoPath, query: "index" })).matches).toMatchObject([{ path }]);
     await expect(source.file({ ...request, subRepoPath, path: "../../../server/src/index file.ts" })).rejects.toThrow();
   });
+
+  it("searches code content across git repositories (working tree and refs) and plain directories", async () => {
+    const initialRef = await repository(root);
+    await writeFile(join(root, "src", "index file.ts"), "line one\nconst TargetToken = 42;\nline three\n");
+    await writeFile(join(root, "binary.bin"), Buffer.from([0, 1, 2, 84, 97, 114, 103, 101, 116]));
+    await mkdir(join(root, "node_modules", "dep"), { recursive: true });
+    await writeFile(join(root, "node_modules", "dep", "ignored.ts"), "TargetToken ignored\n");
+
+    const working = await source.search({ ...request, query: "targettoken", mode: "content" });
+    expect(working.mode).toBe("content");
+    expect(working.matches).toEqual([
+      expect.objectContaining({
+        path: "src/index file.ts",
+        name: "index file.ts",
+        kind: "file",
+        line: 2,
+        preview: "const TargetToken = 42;",
+        match_start: 6,
+        match_end: 17,
+      }),
+    ]);
+
+    const historical = await source.search({ ...request, query: "original", ref: initialRef, mode: "content" });
+    expect(historical.matches).toMatchObject([
+      { path: "src/index file.ts", line: 1, preview: "original", match_start: 0, match_end: 8 },
+    ]);
+
+    const empty = await source.search({ ...request, query: "nonexistent_symbol", mode: "content" });
+    expect(empty.matches).toEqual([]);
+
+    // Non-git directory falls back to safe filesystem content scan.
+    const plain = join(tmp, "plain");
+    await mkdir(join(plain, "sub"), { recursive: true });
+    await writeFile(join(plain, "sub", "notes.txt"), "alpha\n  FindMeHere();\n");
+    await writeFile(join(plain, "sub", "bin.dat"), Buffer.from([0, 70, 105, 110, 100]));
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({
+      resources: [{ ...binding(), resource_ref: { local_path: plain, daemon_id: session.daemonId } }],
+    }));
+    const plainHits = await source.search({ ...request, query: "findmehere", mode: "content" });
+    expect(plainHits.matches).toEqual([
+      expect.objectContaining({
+        path: "sub/notes.txt",
+        line: 2,
+        preview: "FindMeHere();",
+        match_start: 0,
+        match_end: 10,
+      }),
+    ]);
+  });
 });

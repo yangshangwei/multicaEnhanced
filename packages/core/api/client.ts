@@ -5621,11 +5621,12 @@ export class ApiClient {
   async searchProjectResourceCode(
     projectId: string,
     resourceId: string,
-    params: { q: string; ref?: string },
+    params: { q: string; ref?: string; mode?: "filename" | "content" },
     options?: { workspaceId?: string; signal?: AbortSignal },
   ): Promise<SourceSearchResponse> {
     const qs = new URLSearchParams({ q: params.q });
     if (params.ref) qs.set("ref", params.ref);
+    if (params.mode && params.mode !== "filename") qs.set("mode", params.mode);
     const raw = await this.fetch<unknown>(
       `/api/projects/${encodeURIComponent(projectId)}/resources/${encodeURIComponent(resourceId)}/code/search?${qs}`,
       workspaceRequestInit(options),

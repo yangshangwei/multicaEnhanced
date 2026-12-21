@@ -414,7 +414,10 @@ func (s *gitlabSource) file(ctx context.Context) (any, error) {
 	}, nil
 }
 
-func (s *gitlabSource) search(ctx context.Context, queryStr string) (any, error) {
+func (s *gitlabSource) search(ctx context.Context, queryStr string, mode string) (any, error) {
+	if mode == "content" {
+		return s.searchContent(ctx, queryStr)
+	}
 	needle := strings.ToLower(queryStr)
 	matches := make([]sourceTreeEntry, 0)
 	truncated := false
@@ -439,7 +442,7 @@ func (s *gitlabSource) search(ctx context.Context, queryStr string) (any, error)
 			}
 			if len(matches) == sourceSearchLimit {
 				truncated = true
-				return map[string]any{"query": queryStr, "matches": matches, "truncated": truncated}, nil
+				return map[string]any{"query": queryStr, "mode": "filename", "matches": matches, "truncated": truncated}, nil
 			}
 			matches = append(matches, sourceTreeEntry{Name: name, Path: item.Path, Kind: "file"})
 		}
@@ -450,7 +453,120 @@ func (s *gitlabSource) search(ctx context.Context, queryStr string) (any, error)
 			truncated = true
 		}
 	}
-	return map[string]any{"query": queryStr, "matches": matches, "truncated": truncated}, nil
+	return map[string]any{"query": queryStr, "mode": "filename", "matches": matches, "truncated": truncated}, nil
+}
+
+type gitlabBlobSearchItem struct {
+	Basename  string `json:"basename"`
+	Data      string `json:"data"`
+	Path      string `json:"path"`
+	Filename  string `json:"filename"`
+	Ref       string `json:"ref"`
+	Startline int    `json:"startline"`
+}
+
+func (s *gitlabSource) searchContent(ctx context.Context, queryStr string) (any, error) {
+	matches := make([]sourceContentSearchMatch, 0)
+	truncated := false
+	const maxMatchesPerBlob = 5
+
+	for page := 1; page <= 3; page++ {
+		params := url.Values{
+			"scope":    {"blobs"},
+			"search":   {queryStr},
+			"per_page": {"50"},
+			"page":     {strconv.Itoa(page)},
+		}
+		if s.ref != "" {
+			params.Set("ref", s.ref)
+		}
+		var items []gitlabBlobSearchItem
+		more, err := s.getPage(ctx, "/search?"+params.Encode(), &items)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range items {
+			filePath := cmp.Or(item.Path, item.Filename)
+			if !validSourcePath(filePath) {
+				continue
+			}
+			name := path.Base(filePath)
+			lines := strings.Split(strings.ReplaceAll(item.Data, "\r\n", "\n"), "\n")
+			baseLine := item.Startline
+			if baseLine <= 0 {
+				baseLine = 1
+			}
+			addedForBlob := 0
+			for idx, rawLine := range lines {
+				if addedForBlob >= maxMatchesPerBlob {
+					break
+				}
+				start, end := findCaseInsensitiveRuneSpan(rawLine, queryStr)
+				if start < 0 {
+					continue
+				}
+				if len(matches) >= sourceSearchLimit {
+					truncated = true
+					return map[string]any{
+						"query":     queryStr,
+						"mode":      "content",
+						"matches":   matches,
+						"truncated": truncated,
+					}, nil
+				}
+				preview, ms, me := trimContentPreview(rawLine, start, end)
+				matches = append(matches, sourceContentSearchMatch{
+					Path:       filePath,
+					Name:       name,
+					Kind:       "file",
+					Line:       baseLine + idx,
+					Preview:    preview,
+					MatchStart: ms,
+					MatchEnd:   me,
+				})
+				addedForBlob++
+			}
+			if addedForBlob == 0 {
+				if len(matches) >= sourceSearchLimit {
+					truncated = true
+					return map[string]any{
+						"query":     queryStr,
+						"mode":      "content",
+						"matches":   matches,
+						"truncated": truncated,
+					}, nil
+				}
+				firstNonEmpty := ""
+				for _, rawLine := range lines {
+					if strings.TrimSpace(rawLine) != "" {
+						firstNonEmpty = rawLine
+						break
+					}
+				}
+				preview, _, _ := trimContentPreview(firstNonEmpty, -1, -1)
+				matches = append(matches, sourceContentSearchMatch{
+					Path:    filePath,
+					Name:    name,
+					Kind:    "file",
+					Line:    baseLine,
+					Preview: preview,
+				})
+			}
+		}
+		if !more {
+			break
+		}
+		if page == 3 {
+			truncated = true
+		}
+	}
+
+	return map[string]any{
+		"query":     queryStr,
+		"mode":      "content",
+		"matches":   matches,
+		"truncated": truncated,
+	}, nil
 }
 
 func (s *gitlabSource) branches(ctx context.Context) (any, error) {

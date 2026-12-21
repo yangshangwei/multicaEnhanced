@@ -4,6 +4,7 @@ import type {
   SourceGitCommitsResponse,
   SourceGitDiff,
   SourceInspection,
+  SourceSearchMode,
   SourceSearchResponse,
   SourceTreeResponse,
 } from "../types/source-code";
@@ -31,7 +32,7 @@ export interface LocalSourceCodeAdapter {
     req: LocalSourceCodeRequestBase & { path: string; ref?: string },
   ) => Promise<SourceFileContent>;
   search: (
-    req: LocalSourceCodeRequestBase & { query: string; ref?: string },
+    req: LocalSourceCodeRequestBase & { query: string; ref?: string; mode?: SourceSearchMode },
   ) => Promise<SourceSearchResponse>;
   branches: (
     req: LocalSourceCodeRequestBase,

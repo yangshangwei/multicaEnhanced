@@ -20,6 +20,17 @@ const excerptSchema = z.object({
     z.object({ kind: z.literal("collaboration_description"), issueId: text }),
     z.object({ kind: z.literal("collaboration_comment"), issueId: text, commentId: text }),
     z.object({ kind: z.literal("collaboration_delivery"), issueId: text, submissionId: text }),
+    z.object({
+      kind: z.literal("source_code"),
+      projectId: text,
+      resourceId: text,
+      sourceKind: z.enum(["github_repo", "local_directory"]),
+      path: text,
+      subRepoPath: text.optional(),
+      ref: text.optional(),
+      startLine: z.number().int().positive().optional(),
+      endLine: z.number().int().positive().optional(),
+    }),
   ]),
 });
 const intentSchema = z.enum(["create_only", "create_and_start"]);

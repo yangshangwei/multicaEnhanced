@@ -15,11 +15,13 @@ export interface SelectionActionRequest { action: SelectionAction; excerpt: Sele
 interface CapturedSelection { excerpt: SelectionExcerpt; scope: SelectionScope; range: Range; focus: HTMLElement | null }
 
 /** A registered source owns capture; the core operation store owns the handoff. */
-export function SelectionSource({ source, workspaceId, canCapture, inlineActions = false, children, onAction }: {
+export function SelectionSource({ source, resolveMetadata, workspaceId, canCapture, inlineActions = false, className, children, onAction }: {
   source: SelectionSourceMetadata | null;
+  resolveMetadata?: (capture: { text: string; range: Range; root: HTMLElement }) => SelectionSourceMetadata | null;
   workspaceId: string | null;
   canCapture?: () => boolean;
   inlineActions?: boolean;
+  className?: string;
   children: ReactNode | ((actions: ReactNode) => ReactNode);
   /** An explicit callback is useful for embedded owners and component tests. */
   onAction?: (request: SelectionActionRequest) => void | Promise<void>;
@@ -38,7 +40,9 @@ export function SelectionSource({ source, workspaceId, canCapture, inlineActions
   const current = source && captured && visible && isSelectionScopeCurrent(captured.scope) ? captured : null;
   const sourceKeyRef = useRef(sourceKey);
   const canCaptureRef = useRef(canCapture);
+  const resolveMetadataRef = useRef(resolveMetadata);
   canCaptureRef.current = canCapture;
+  resolveMetadataRef.current = resolveMetadata;
 
   const close = useCallback((restoreFocus = false) => {
     const ownedFocus = toolbarRef.current?.contains(document.activeElement);
@@ -60,11 +64,15 @@ export function SelectionSource({ source, workspaceId, canCapture, inlineActions
     const scope = captureSelectionScope(workspaceId);
     const selection = captureSourceSelection(root, root.ownerDocument.getSelection());
     if (!scope || !selection) { close(); return; }
+    const metadata = resolveMetadataRef.current
+      ? resolveMetadataRef.current({ text: selection.text, range: selection.range, root })
+      : source;
+    if (!metadata) { close(); return; }
     setMoreOpen(false);
     setCaptured({
       scope, range: selection.range,
       focus: document.activeElement instanceof HTMLElement ? document.activeElement : null,
-      excerpt: { ...source, version: 1, text: selection.text, capturedAt: new Date().toISOString() },
+      excerpt: { ...metadata, version: 1, text: selection.text, capturedAt: new Date().toISOString() },
     });
   };
 
@@ -179,7 +187,7 @@ export function SelectionSource({ source, workspaceId, canCapture, inlineActions
     </DropdownMenu>
   </div> : null;
 
-  return <div ref={rootRef} data-selection-source={source?.source.kind}
+  return <div ref={rootRef} className={className} data-selection-source={source?.source.kind}
     onInput={() => close()}
     onCompositionStart={() => { composingRef.current = true; close(); }}
     onCompositionEnd={() => { composingRef.current = false; }}

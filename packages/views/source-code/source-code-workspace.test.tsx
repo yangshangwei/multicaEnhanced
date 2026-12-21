@@ -15,7 +15,11 @@ vi.mock("@multica/core/api", async (importOriginal) => ({
 }));
 vi.mock("@multica/core/paths", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/paths")>();
-  return { ...actual, useWorkspacePaths: () => actual.paths.workspace("acme") };
+  return {
+    ...actual,
+    useWorkspacePaths: () => actual.paths.workspace("acme"),
+    useCurrentWorkspace: () => ({ id: "ws", slug: "acme" }),
+  };
 });
 vi.mock("@multica/core/runtimes", () => ({
   runtimeListOptions: () => ({ queryKey: ["runtimes"], queryFn: async () => [] }),
@@ -185,7 +189,7 @@ describe("SourceCodeWorkspace", () => {
     expect(symbol).toHaveTextContent("display");
     expect(view.container.querySelector("code .hljs-keyword")).toBeInTheDocument();
     fireEvent.click(symbol);
-    expect(view.container.querySelector("code")?.parentElement?.parentElement?.scrollTop).toBeGreaterThan(0);
+    expect(view.container.querySelector("code")?.closest(".overflow-auto")?.scrollTop).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "Close example.ts" }));
     expect(screen.getByText("Select a file to view its contents")).toBeVisible();
   });
@@ -247,5 +251,65 @@ describe("SourceCodeWorkspace", () => {
     expect(await screen.findByText("replacement")).toBeVisible();
     expect(screen.getByText("previous")).toBeVisible();
     expect(adapter.diff).toHaveBeenCalledWith(expect.objectContaining({ path: "example.ts", ref: "abc123" }));
+  });
+
+  it("supports content search mode, groups matches, shows default-branch note, and jumps to the matched line", async () => {
+    adapter.file.mockResolvedValue({
+      ...file,
+      path: "src/app.ts",
+      content: "line 1\nline 2\nexport const magic = 1;\nline 4",
+      line_count: 4,
+    });
+    adapter.search.mockResolvedValue({
+      query: "magic",
+      mode: "content",
+      ref_note: "default_branch_only",
+      truncated: false,
+      matches: [
+        {
+          path: "src/app.ts",
+          name: "app.ts",
+          kind: "file",
+          line: 3,
+          preview: "export const magic = 1;",
+          match_start: 13,
+          match_end: 18,
+        },
+      ],
+    });
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Content" }));
+    const searchBox = screen.getByRole("searchbox", { name: "Search code content..." });
+    fireEvent.change(searchBox, { target: { value: "m" } });
+    expect(screen.getByText("Enter at least 2 characters to search code content.")).toBeVisible();
+    fireEvent.change(searchBox, { target: { value: "magic" } });
+    fireEvent.keyDown(searchBox, { key: "Enter" });
+    expect(await screen.findByText("GitHub content search covers the default branch only.")).toBeVisible();
+    expect(adapter.search).toHaveBeenCalledWith(expect.objectContaining({ query: "magic", mode: "content" }));
+    const hitButton = await screen.findByRole("button", { name: /L3/ });
+    fireEvent.click(hitButton);
+    const highlight = await screen.findByTestId("source-line-highlight");
+    expect(highlight).toHaveStyle({ top: "42px", height: "21px" });
+  });
+
+  it("jumps to and highlights the requested initial line range", async () => {
+    adapter.file.mockResolvedValue({
+      ...file,
+      path: "example.ts",
+      content: "l1\nl2\nl3\nl4\nl5",
+      line_count: 5,
+    });
+    mount({ initialSelection: { path: "example.ts", line: 2, endLine: 4 } });
+    const highlight = await screen.findByTestId("source-line-highlight");
+    expect(highlight).toHaveStyle({ top: "21px", height: "63px" });
+  });
+
+  it("mounts the source_code selection wrapper only around code text and not the line gutter", async () => {
+    const view = mount({ initialSelection: { path: "example.ts" } });
+    await screen.findByRole("button", { name: "Copy code" });
+    const wrapper = view.container.querySelector('[data-selection-source="source_code"]');
+    expect(wrapper).toBeInTheDocument();
+    expect(wrapper?.querySelector("code")).toBeInTheDocument();
+    expect(wrapper?.textContent).not.toMatch(/^1\n2$/);
   });
 });

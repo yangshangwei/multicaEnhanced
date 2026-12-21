@@ -90,18 +90,25 @@ const SourceFileContentSchema = z.object({
   ref: z.string().optional(),
 });
 
+const SourceSearchModeSchema = z.enum(["filename", "content"]);
+const SourceSearchRefNoteSchema = z.enum(["default_branch_only"]);
+
 const SourceSearchMatchSchema = z.object({
   path: z.string().catch(""),
   name: z.string().catch(""),
   kind: z.enum(["file", "dir"]).catch("file"),
-  line: z.number().int().positive().optional(),
-  preview: z.string().optional(),
+  line: z.number().int().positive().optional().catch(undefined),
+  preview: z.string().optional().catch(undefined),
+  match_start: z.number().int().nonnegative().optional().catch(undefined),
+  match_end: z.number().int().nonnegative().optional().catch(undefined),
 });
 
 const SourceSearchResponseSchema = z.object({
   query: z.string().catch(""),
+  mode: SourceSearchModeSchema.optional().catch(undefined),
   matches: z.array(SourceSearchMatchSchema).catch([]),
   truncated: z.boolean().catch(false),
+  ref_note: SourceSearchRefNoteSchema.optional().catch(undefined),
 });
 
 const SourceGitBranchSchema = z.object({

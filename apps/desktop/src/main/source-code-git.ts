@@ -3,7 +3,7 @@ import { lstat, readFile, realpath } from "node:fs/promises";
 import { devNull } from "node:os";
 import { isAbsolute, join, posix, resolve } from "node:path";
 import { promisify } from "node:util";
-import type { SourceGitDiff, SourceGitDiffFile, SourceTreeEntry } from "@multica/core/types/source-code";
+import type { SourceGitDiff, SourceGitDiffFile, SourceSearchMatch, SourceTreeEntry } from "@multica/core/types/source-code";
 
 const run = promisify(execFile);
 const maxOutput = 8 * 1024 * 1024;
@@ -198,6 +198,95 @@ async function disableWorktreeFilters(root: string): Promise<string[]> {
     overrides.push("-c", key + (key.endsWith(".required") ? "=false" : "="));
   }
   return overrides;
+}
+
+const maxContentPreviewLength = 240;
+
+export function clipContentPreview(
+  rawLine: string,
+  needle: string,
+): { preview: string; match_start?: number; match_end?: number } {
+  const cleaned = rawLine.replace(/\r$/, "");
+  const leading = cleaned.length - cleaned.trimStart().length;
+  let preview = cleaned.slice(leading);
+  const lowerPreview = preview.toLowerCase();
+  const lowerNeedle = needle.toLowerCase();
+  let matchStart = lowerNeedle ? lowerPreview.indexOf(lowerNeedle) : -1;
+  let matchEnd = matchStart >= 0 ? matchStart + lowerNeedle.length : -1;
+
+  if (preview.length > maxContentPreviewLength) {
+    let start = 0;
+    if (matchStart > 60) {
+      start = Math.min(matchStart - 60, preview.length - maxContentPreviewLength);
+    }
+    preview = preview.slice(start, start + maxContentPreviewLength);
+    if (matchStart >= 0) {
+      matchStart = Math.max(0, matchStart - start);
+      matchEnd = Math.min(preview.length, matchEnd - start);
+    }
+  }
+
+  return matchStart >= 0 && matchEnd > matchStart
+    ? { preview, match_start: matchStart, match_end: matchEnd }
+    : { preview };
+}
+
+export async function gitGrep(
+  root: string,
+  query: string,
+  ref: string | undefined,
+  maxMatches: number,
+): Promise<{ matches: SourceSearchMatch[]; truncated: boolean }> {
+  const commit = ref ? await resolveCommit(root, ref) : undefined;
+  const args = ["grep", "-n", "-I", "-i", "-F", "-z", "--max-count=20", "-e", query];
+  if (commit) args.push(commit);
+  args.push("--");
+
+  let output: Buffer;
+  try {
+    output = await git(root, args);
+  } catch (error) {
+    const err = error as { code?: number; stdout?: Buffer };
+    // git grep exits with code 1 when no lines match.
+    if (err.code === 1) return { matches: [], truncated: false };
+    throw error;
+  }
+
+  const matches: SourceSearchMatch[] = [];
+  let truncated = false;
+  const raw = output.toString("utf8");
+  for (const record of raw.split("\n")) {
+    if (!record) continue;
+    // With -z, git grep outputs:
+    //   working tree: path\0line\0content
+    //   commit tree:  commit:path\0line\0content
+    const parts = record.split("\0");
+    if (parts.length < 3) continue;
+    let filePath = parts[0] ?? "";
+    if (commit) {
+      const prefix = commit + ":";
+      if (!filePath.startsWith(prefix)) continue;
+      filePath = filePath.slice(prefix.length);
+    }
+    const lineRaw = parts[1] ?? "";
+    const content = parts.slice(2).join("\0");
+    const line = Number.parseInt(lineRaw, 10);
+    if (!filePath || !Number.isInteger(line) || line <= 0) continue;
+    if (matches.length >= maxMatches) {
+      truncated = true;
+      break;
+    }
+    const { preview, match_start, match_end } = clipContentPreview(content, query);
+    matches.push({
+      path: filePath,
+      name: posix.basename(filePath),
+      kind: "file",
+      line,
+      preview,
+      ...(match_start !== undefined && match_end !== undefined ? { match_start, match_end } : {}),
+    });
+  }
+  return { matches, truncated };
 }
 
 export async function gitDiff(

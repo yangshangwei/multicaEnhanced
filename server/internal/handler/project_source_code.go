@@ -48,7 +48,7 @@ type remoteSourceProvider interface {
 	inspect(ctx context.Context) (any, error)
 	tree(ctx context.Context) (any, error)
 	file(ctx context.Context) (any, error)
-	search(ctx context.Context, query string) (any, error)
+	search(ctx context.Context, query string, mode string) (any, error)
 	branches(ctx context.Context) (any, error)
 	commits(ctx context.Context, limit int) (any, error)
 	diff(ctx context.Context, base string) (any, error)
@@ -57,6 +57,8 @@ type remoteSourceProvider interface {
 type githubSource struct {
 	client     *http.Client
 	endpoint   string
+	apiBase    string
+	owner      string
 	token      string
 	resourceID string
 	repo       string
@@ -136,9 +138,12 @@ func (h *Handler) resolveRemoteSourceProvider(
 ) (remoteSourceProvider, func(), error) {
 	if parts := githubCloneURL.FindStringSubmatch(rawURL); parts != nil && validSourcePath(strings.TrimSuffix(parts[2], ".git")) {
 		owner, repo := parts[1], strings.TrimSuffix(parts[2], ".git")
+		apiBase := strings.TrimRight(githubAPIBase, "/")
 		source := &githubSource{
 			client:     newSourceHTTPClient(),
-			endpoint:   strings.TrimRight(githubAPIBase, "/") + "/repos/" + owner + "/" + repo,
+			endpoint:   apiBase + "/repos/" + owner + "/" + repo,
+			apiBase:    apiBase,
+			owner:      owner,
 			resourceID: resourceID,
 			repo:       repo,
 			ref:        sourceRef,
@@ -350,16 +355,115 @@ func (s *githubSource) file(ctx context.Context) (any, error) {
 
 func (h *Handler) SearchProjectResourceCode(w http.ResponseWriter, r *http.Request) {
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
-	if query == "" || len(query) > 256 {
-		writeErrorCode(w, http.StatusBadRequest, "invalid_request", "invalid filename search")
+	mode := strings.TrimSpace(r.URL.Query().Get("mode"))
+	if mode == "" {
+		mode = "filename"
+	}
+	if mode != "filename" && mode != "content" {
+		writeErrorCode(w, http.StatusBadRequest, "invalid_request", "invalid search mode")
+		return
+	}
+	minLen := 1
+	if mode == "content" {
+		minLen = 2
+	}
+	if len(query) < minLen || len(query) > 256 {
+		writeErrorCode(w, http.StatusBadRequest, "invalid_request", "invalid search query")
 		return
 	}
 	h.serveProjectSource(w, r, func(ctx context.Context, p remoteSourceProvider) (any, error) {
-		return p.search(ctx, query)
+		return p.search(ctx, query, mode)
 	})
 }
 
-func (s *githubSource) search(ctx context.Context, query string) (any, error) {
+type sourceContentSearchMatch struct {
+	Path       string `json:"path"`
+	Name       string `json:"name"`
+	Kind       string `json:"kind"`
+	Line       int    `json:"line,omitempty"`
+	Preview    string `json:"preview,omitempty"`
+	MatchStart *int   `json:"match_start,omitempty"`
+	MatchEnd   *int   `json:"match_end,omitempty"`
+}
+
+const sourceContentPreviewLimit = 240
+
+// trimContentPreview clips a matched source line around the match span so
+// minified or generated single-line files never bloat search responses.
+func trimContentPreview(line string, matchStart, matchEnd int) (string, *int, *int) {
+	line = strings.TrimRight(line, "\r\n")
+	runes := []rune(line)
+	if len(runes) == 0 {
+		return "", nil, nil
+	}
+	// Trim leading whitespace while keeping match offsets aligned.
+	leadTrim := 0
+	for leadTrim < len(runes) && (runes[leadTrim] == ' ' || runes[leadTrim] == '\t') {
+		leadTrim++
+	}
+	if leadTrim > 0 && leadTrim < len(runes) {
+		runes = runes[leadTrim:]
+		if matchStart >= 0 {
+			matchStart -= leadTrim
+			matchEnd -= leadTrim
+			if matchStart < 0 {
+				matchStart = 0
+			}
+			if matchEnd < matchStart {
+				matchEnd = matchStart
+			}
+		}
+	}
+	if len(runes) > sourceContentPreviewLimit {
+		start := 0
+		if matchStart > 60 {
+			start = matchStart - 60
+			if start+sourceContentPreviewLimit > len(runes) {
+				start = len(runes) - sourceContentPreviewLimit
+			}
+		}
+		end := start + sourceContentPreviewLimit
+		if end > len(runes) {
+			end = len(runes)
+		}
+		runes = runes[start:end]
+		if matchStart >= 0 {
+			matchStart -= start
+			matchEnd -= start
+			if matchStart < 0 {
+				matchStart = 0
+			}
+			if matchEnd > len(runes) {
+				matchEnd = len(runes)
+			}
+		}
+	}
+	preview := string(runes)
+	if matchStart >= 0 && matchEnd > matchStart && matchEnd <= len(runes) {
+		s, e := matchStart, matchEnd
+		return preview, &s, &e
+	}
+	return preview, nil, nil
+}
+
+// findCaseInsensitiveRuneSpan locates the first case-insensitive match of
+// needle inside text and returns rune indices suitable for frontend slicing.
+func findCaseInsensitiveRuneSpan(text, needle string) (int, int) {
+	lowerText := strings.ToLower(text)
+	lowerNeedle := strings.ToLower(needle)
+	byteIdx := strings.Index(lowerText, lowerNeedle)
+	if byteIdx < 0 {
+		return -1, -1
+	}
+	start := utf8.RuneCountInString(lowerText[:byteIdx])
+	end := start + utf8.RuneCountInString(lowerNeedle)
+	return start, end
+}
+
+func (s *githubSource) search(ctx context.Context, query string, mode string) (any, error) {
+	if mode == "content" {
+		return s.searchContent(ctx, query)
+	}
 	var tree githubTreeResponse
 	endpoint := "/git/trees/" + url.PathEscape(cmp.Or(s.ref, "HEAD")) + "?recursive=1"
 	if err := s.get(ctx, endpoint, &tree); err != nil {
@@ -381,7 +485,172 @@ func (s *githubSource) search(ctx context.Context, query string) (any, error) {
 		}
 		matches = append(matches, sourceTreeEntry{Name: name, Path: item.Path, Kind: "file", Size: item.Size})
 	}
-	return map[string]any{"query": query, "matches": matches, "truncated": tree.Truncated}, nil
+	return map[string]any{"query": query, "mode": "filename", "matches": matches, "truncated": tree.Truncated}, nil
+}
+
+func escapeGitHubCodeSearchQuery(query string) string {
+	cleaned := strings.ReplaceAll(query, "\x00", "")
+	cleaned = strings.ReplaceAll(cleaned, `"`, `\"`)
+	return `"` + cleaned + `"`
+}
+
+func (s *githubSource) searchContent(ctx context.Context, query string) (any, error) {
+	// GitHub's /search/code endpoint requires authentication.
+	if s.token == "" {
+		return nil, projectErr(http.StatusForbidden, "remote_auth_required", "GitHub App authorization is required for code content search")
+	}
+
+	// GitHub code search indexes only the repository's default branch.
+	var refNote string
+	if s.ref != "" {
+		var info githubRepoInfo
+		if err := s.get(ctx, "", &info); err == nil && info.DefaultBranch != "" && s.ref != info.DefaultBranch {
+			refNote = "default_branch_only"
+		}
+	}
+
+	searchQuery := escapeGitHubCodeSearchQuery(query) + " repo:" + s.owner + "/" + s.repo
+	endpoint := s.apiBase + "/search/code?q=" + url.QueryEscape(searchQuery) + "&per_page=50"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, errSourceUpstream
+	}
+	setGitHubAPIHeaders(req, s.token)
+	req.Header.Set("Accept", "application/vnd.github.text-match+json")
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return nil, errSourceUpstream
+	}
+	defer resp.Body.Close()
+
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusForbidden, http.StatusTooManyRequests, http.StatusUnauthorized:
+		if resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusForbidden &&
+			(resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != "")) {
+			return nil, projectErr(http.StatusTooManyRequests, "rate_limited", "GitHub code search rate limit exceeded")
+		}
+		return nil, projectErr(http.StatusForbidden, "remote_auth_required", "repository unavailable, check GitHub App access")
+	case http.StatusUnprocessableEntity:
+		// GitHub returns 422 when a query has no indexable tokens or the repo is unindexed.
+		result := map[string]any{"query": query, "mode": "content", "matches": []sourceContentSearchMatch{}, "truncated": false}
+		if refNote != "" {
+			result["ref_note"] = refNote
+		}
+		return result, nil
+	default:
+		return nil, errSourceUpstream
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(githubAPIResponseLimit)+1))
+	if err != nil || int64(len(body)) > int64(githubAPIResponseLimit) {
+		return nil, errSourceUpstream
+	}
+
+	var payload struct {
+		TotalCount        int  `json:"total_count"`
+		IncompleteResults bool `json:"incomplete_results"`
+		Items             []struct {
+			Name       string `json:"name"`
+			Path       string `json:"path"`
+			Repository struct {
+				FullName string `json:"full_name"`
+			} `json:"repository"`
+			TextMatches []struct {
+				Fragment string `json:"fragment"`
+				Matches  []struct {
+					Text    string `json:"text"`
+					Indices []int  `json:"indices"`
+				} `json:"matches"`
+			} `json:"text_matches"`
+		} `json:"items"`
+	}
+	if json.Unmarshal(body, &payload) != nil {
+		return nil, errSourceUpstream
+	}
+
+	expectedRepo := s.owner + "/" + s.repo
+	matches := make([]sourceContentSearchMatch, 0)
+	truncated := payload.IncompleteResults || payload.TotalCount > len(payload.Items)
+
+	for _, item := range payload.Items {
+		if item.Repository.FullName != "" && !strings.EqualFold(item.Repository.FullName, expectedRepo) {
+			continue
+		}
+		if !validSourcePath(item.Path) {
+			continue
+		}
+		name := cmp.Or(item.Name, path.Base(item.Path))
+		if len(item.TextMatches) == 0 {
+			if len(matches) >= sourceSearchLimit {
+				truncated = true
+				break
+			}
+			matches = append(matches, sourceContentSearchMatch{
+				Path: item.Path,
+				Name: name,
+				Kind: "file",
+			})
+			continue
+		}
+		for _, tm := range item.TextMatches {
+			if len(matches) >= sourceSearchLimit {
+				truncated = true
+				break
+			}
+			lines := strings.Split(strings.ReplaceAll(tm.Fragment, "\r\n", "\n"), "\n")
+			selectedLine := ""
+			start, end := -1, -1
+			for _, candidate := range lines {
+				if sIdx, eIdx := findCaseInsensitiveRuneSpan(candidate, query); sIdx >= 0 {
+					selectedLine = candidate
+					start, end = sIdx, eIdx
+					break
+				}
+			}
+			if selectedLine == "" && len(tm.Matches) > 0 {
+				needle := tm.Matches[0].Text
+				for _, candidate := range lines {
+					if needle != "" {
+						if sIdx, eIdx := findCaseInsensitiveRuneSpan(candidate, needle); sIdx >= 0 {
+							selectedLine = candidate
+							start, end = sIdx, eIdx
+							break
+						}
+					}
+				}
+			}
+			if selectedLine == "" {
+				for _, candidate := range lines {
+					if strings.TrimSpace(candidate) != "" {
+						selectedLine = candidate
+						break
+					}
+				}
+			}
+			preview, ms, me := trimContentPreview(selectedLine, start, end)
+			matches = append(matches, sourceContentSearchMatch{
+				Path:       item.Path,
+				Name:       name,
+				Kind:       "file",
+				Preview:    preview,
+				MatchStart: ms,
+				MatchEnd:   me,
+			})
+		}
+	}
+
+	result := map[string]any{
+		"query":     query,
+		"mode":      "content",
+		"matches":   matches,
+		"truncated": truncated,
+	}
+	if refNote != "" {
+		result["ref_note"] = refNote
+	}
+	return result, nil
 }
 
 func (h *Handler) ListProjectResourceCodeBranches(w http.ResponseWriter, r *http.Request) {

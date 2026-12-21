@@ -13,7 +13,8 @@
     "reply": "Agent reply",
     "collaboration_description": "Collaboration description",
     "collaboration_comment": "Collaboration comment",
-    "collaboration_delivery": "Collaboration delivery"
+    "collaboration_delivery": "Collaboration delivery",
+    "source_code": "Source code"
   },
   "preview": {
     "reference": "Selected text",

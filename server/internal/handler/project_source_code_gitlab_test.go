@@ -339,3 +339,65 @@ func TestCountUnifiedDiffLines(t *testing.T) {
 		t.Fatalf("expected additions=2 deletions=2, got additions=%d deletions=%d", add, del)
 	}
 }
+
+func TestProjectResourceCodeGitLabContentSearch(t *testing.T) {
+	withVCSBox(t)
+
+	const token = "glpat-content-search"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("PRIVATE-TOKEN") != token {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if r.URL.EscapedPath() != "/api/v4/projects/team%2Fservice/search" {
+			t.Errorf("unexpected GitLab search path: %s", r.URL.EscapedPath())
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Query().Get("scope") != "blobs" || r.URL.Query().Get("search") != "RunTask" || r.URL.Query().Get("ref") != "dev" {
+			t.Errorf("unexpected GitLab search query: %s", r.URL.RawQuery)
+		}
+		writeJSON(w, http.StatusOK, []map[string]any{
+			{
+				"basename":  "worker.go",
+				"path":      "pkg/worker.go",
+				"filename":  "pkg/worker.go",
+				"ref":       "dev",
+				"startline": 40,
+				"data":      "// comment\nfunc runTask(ctx context.Context) error {\n  return nil\n}\n",
+			},
+			{
+				"basename":  "bad.go",
+				"path":      "../escape.go",
+				"startline": 1,
+				"data":      "RunTask",
+			},
+		})
+	}))
+	defer server.Close()
+
+	insertTestGitLabConnection(t, testWorkspaceID, server.URL, token)
+	project := dbfx.Project(t, "GitLab Content Search")
+	resource := sourceResource(t, project, "github_repo", githubRepoRef{URL: server.URL + "/team/service.git", Ref: "dev"})
+
+	var res struct {
+		Mode      string                     `json:"mode"`
+		Truncated bool                       `json:"truncated"`
+		Matches   []sourceContentSearchMatch `json:"matches"`
+	}
+	testutil.Call(
+		t,
+		testHandler.SearchProjectResourceCode,
+		sourceRequest(project, resource, "search?q=RunTask&mode=content"),
+	).Want(http.StatusOK).JSON(&res)
+	if res.Mode != "content" || res.Truncated || len(res.Matches) != 1 {
+		t.Fatalf("unexpected GitLab content search response: %+v", res)
+	}
+	m := res.Matches[0]
+	if m.Path != "pkg/worker.go" || m.Line != 41 || m.Preview != "func runTask(ctx context.Context) error {" {
+		t.Fatalf("unexpected GitLab match: %+v", m)
+	}
+	if m.MatchStart == nil || *m.MatchStart != 5 || m.MatchEnd == nil || *m.MatchEnd != 12 {
+		t.Fatalf("unexpected GitLab match span: %+v", m)
+	}
+}

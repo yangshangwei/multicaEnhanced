@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import type { CollaborationComment } from "@multica/core/collaboration";
 import { accountPath, paths, useCurrentWorkspace, useWorkspaceScope } from "@multica/core/paths";
-import type { ChatMessage, TimelineEntry } from "@multica/core/types";
+import type { ChatMessage, SourceCodeKind, TimelineEntry } from "@multica/core/types";
 import { useT } from "../i18n";
 import { SelectionSource } from "./selection-source";
 
@@ -106,4 +106,118 @@ export function CollaborationDeliverySelectionSource({ issueId, issueTitle, subm
     locatorPath: safeAccountLocator({ view: "participating", issueId, submissionId }),
     visibility: "collaboration",
   } : null}>{children}</SelectionSource>;
+}
+
+/** Compute 1-based inclusive line numbers for a DOM Range inside a single preformatted code block. */
+export function computeCodeSelectionLineRange(
+  container: HTMLElement,
+  range: Range,
+): { startLine: number; endLine: number } | null {
+  try {
+    const startPrefix = container.ownerDocument.createRange();
+    startPrefix.selectNodeContents(container);
+    startPrefix.setEnd(range.startContainer, range.startOffset);
+    const startText = startPrefix.toString();
+    const startLine = (startText.match(/\n/g)?.length ?? 0) + 1;
+
+    const endPrefix = container.ownerDocument.createRange();
+    endPrefix.selectNodeContents(container);
+    endPrefix.setEnd(range.endContainer, range.endOffset);
+    let endText = endPrefix.toString();
+    // If the user dragged across a trailing newline at the start of the next line,
+    // keep endLine anchored to the last actually selected line.
+    if (endText.length > startText.length && endText.endsWith("\n")) {
+      endText = endText.slice(0, -1);
+    }
+    const endLine = Math.max(startLine, (endText.match(/\n/g)?.length ?? 0) + 1);
+    return { startLine, endLine };
+  } catch {
+    return null;
+  }
+}
+
+export function SourceCodeSelectionSource({
+  projectId,
+  resourceId,
+  sourceKind,
+  path,
+  subRepoPath,
+  refName,
+  className,
+  children,
+}: {
+  projectId: string;
+  resourceId: string;
+  sourceKind: SourceCodeKind;
+  path: string;
+  subRepoPath?: string;
+  refName?: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  const workspace = useCurrentWorkspace();
+  const { t } = useT("selection-actions");
+  const baseSource = workspace && path
+    ? {
+        source: {
+          kind: "source_code" as const,
+          projectId,
+          resourceId,
+          sourceKind,
+          path,
+          ...(subRepoPath ? { subRepoPath } : {}),
+          ...(refName ? { ref: refName } : {}),
+        },
+        label: `${t(($) => $.source.source_code)} · ${path}`,
+        locatorPath: paths.workspace(workspace.slug).projectCode(projectId, {
+          resourceId,
+          subRepo: subRepoPath,
+          path,
+          ref: refName,
+        }),
+        visibility: "workspace" as const,
+      }
+    : null;
+
+  return (
+    <SelectionSource
+      workspaceId={workspace?.id ?? null}
+      className={className}
+      source={baseSource}
+      resolveMetadata={({ range, root }) => {
+        if (!workspace || !path) return null;
+        const codeNode = root.querySelector("code") ?? root;
+        const lines = computeCodeSelectionLineRange(codeNode, range);
+        const lineSuffix = lines
+          ? lines.endLine > lines.startLine
+            ? `:L${lines.startLine}-L${lines.endLine}`
+            : `:L${lines.startLine}`
+          : "";
+        return {
+          source: {
+            kind: "source_code",
+            projectId,
+            resourceId,
+            sourceKind,
+            path,
+            ...(subRepoPath ? { subRepoPath } : {}),
+            ...(refName ? { ref: refName } : {}),
+            ...(lines ? { startLine: lines.startLine, endLine: lines.endLine } : {}),
+          },
+          label: `${t(($) => $.source.source_code)} · ${path}${lineSuffix}`,
+          locatorPath: paths.workspace(workspace.slug).projectCode(projectId, {
+            resourceId,
+            subRepo: subRepoPath,
+            path,
+            ref: refName,
+            line: lines?.startLine,
+            endLine: lines?.endLine,
+          }),
+          visibility: "workspace",
+        };
+      }}
+    >
+      {children}
+    </SelectionSource>
+  );
 }

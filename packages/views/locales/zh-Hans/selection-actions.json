@@ -13,7 +13,8 @@
     "reply": "智能体回复",
     "collaboration_description": "协作任务描述",
     "collaboration_comment": "协作任务评论",
-    "collaboration_delivery": "协作任务交付结果"
+    "collaboration_delivery": "协作任务交付结果",
+    "source_code": "源码片段"
   },
   "preview": {
     "reference": "选中文字",

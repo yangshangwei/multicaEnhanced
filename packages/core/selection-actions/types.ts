@@ -1,3 +1,5 @@
+import type { SourceCodeKind } from "../types/source-code";
+
 export type SelectionAction = "quote" | "ask" | "create_issue" | "append_issue";
 export type SelectionCreateIntent = "create_only" | "create_and_start";
 export interface SelectionScope {
@@ -15,7 +17,18 @@ export interface SelectionExcerpt {
     | { kind: "chat_reply"; sessionId: string; messageId: string }
     | { kind: "collaboration_description"; issueId: string }
     | { kind: "collaboration_comment"; issueId: string; commentId: string }
-    | { kind: "collaboration_delivery"; issueId: string; submissionId: string };
+    | { kind: "collaboration_delivery"; issueId: string; submissionId: string }
+    | {
+        kind: "source_code";
+        projectId: string;
+        resourceId: string;
+        sourceKind: SourceCodeKind;
+        path: string;
+        subRepoPath?: string;
+        ref?: string;
+        startLine?: number;
+        endLine?: number;
+      };
   label: string;
   locatorPath?: string;
   capturedAt: string;

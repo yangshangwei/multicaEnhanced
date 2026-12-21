@@ -24,7 +24,7 @@ import { buildRuntimeMachines } from "../runtimes/components/runtime-machines";
 import { extractCodeOutline } from "./outline";
 import { SourceCodeViewer, type LineNavigation } from "./source-code-viewer";
 import { SourceOutlinePanel } from "./source-outline-panel";
-import { SourceTreePanel } from "./source-tree-panel";
+import { SourceTreePanel, type SourceOpenTarget } from "./source-tree-panel";
 
 export interface SourceCodeWorkspaceProps {
   projectId: string;
@@ -32,7 +32,14 @@ export interface SourceCodeWorkspaceProps {
   sources: ProjectResource[];
   mode: "page" | "drawer";
   scopeKey: string;
-  initialSelection?: { resourceId?: string; subRepo?: string; path?: string; ref?: string };
+  initialSelection?: {
+    resourceId?: string;
+    subRepo?: string;
+    path?: string;
+    ref?: string;
+    line?: number;
+    endLine?: number;
+  };
 }
 
 export interface SourceLocation {
@@ -146,14 +153,16 @@ function BoundSourceWorkspace({ projectId, projectName, sources, mode, scopeKey,
     }),
     retry: false,
   });
-  const { subRepo, path, ref, resourceId } = initialSelection ?? {};
+  const { subRepo, path, ref, resourceId, line, endLine } = initialSelection ?? {};
   const targetId = target?.value;
   const previousSelection = useRef<string | null>(null);
   const findingDefault = useRef(!current && !target && !path && !ref && !subRepo);
+  const [pendingTarget, setPendingTarget] = useState<(SourceOpenTarget & { path: string; nonce: number }) | null>(null);
+  const targetNonce = useRef(0);
   useEffect(() => {
     const state = useSourceCodeStore.getState();
-    const request = JSON.stringify([resourceId, subRepo, path, ref]);
-    const applySelection = previousSelection.current !== request && !!(resourceId || subRepo || path || ref);
+    const request = JSON.stringify([resourceId, subRepo, path, ref, line, endLine]);
+    const applySelection = previousSelection.current !== request && !!(resourceId || subRepo || path || ref || line);
     previousSelection.current = request;
     if (!currentId || applySelection) state.selectResource(scopeKey, targetId ?? preferred.value);
     if (applySelection && (!resourceId || targetId)) {
@@ -161,9 +170,15 @@ function BoundSourceWorkspace({ projectId, projectName, sources, mode, scopeKey,
       state.selectSubRepo(scopeKey, relativePath(subRepo) ?? "");
       state.selectRef(scopeKey, ref ?? null);
       const file = relativePath(path);
-      if (file) state.openFile(scopeKey, file);
+      if (file) {
+        state.openFile(scopeKey, file);
+        if (line && line > 0) {
+          targetNonce.current += 1;
+          setPendingTarget({ path: file, line, endLine, nonce: targetNonce.current });
+        }
+      }
     }
-  }, [currentId, targetId, preferred.value, resourceId, subRepo, path, ref, scopeKey]);
+  }, [currentId, targetId, preferred.value, resourceId, subRepo, path, ref, line, endLine, scopeKey]);
 
   // Probe candidates one at a time, and never replace a user's chosen source
   // on a later refresh failure. The desktop daemon ID may arrive after mount.
@@ -225,16 +240,27 @@ function BoundSourceWorkspace({ projectId, projectName, sources, mode, scopeKey,
     ref: scope.selectedRef ?? undefined,
   };
   return <SourceLayout key={source.value} mode={mode} projectName={projectName} scopeKey={scopeKey}
-    info={info} location={location} picker={picker} />;
+    info={info} location={location} picker={picker} initialTarget={pendingTarget} />;
 }
 
-function SourceLayout({ mode, projectName, scopeKey, info, location, picker }: {
+function findFallbackLine(content: string, fallbackText: string): number | undefined {
+  const needle = fallbackText.trim().toLowerCase();
+  if (!needle) return undefined;
+  const lines = content.replace(/\r\n/g, "\n").split("\n");
+  for (let index = 0; index < lines.length; index++) {
+    if ((lines[index] ?? "").toLowerCase().includes(needle)) return index + 1;
+  }
+  return undefined;
+}
+
+function SourceLayout({ mode, projectName, scopeKey, info, location, picker, initialTarget }: {
   mode: SourceCodeWorkspaceProps["mode"];
   projectName: string;
   scopeKey: string;
   info: SourceInspection;
   location: SourceLocation;
   picker: ReactNode;
+  initialTarget?: (SourceOpenTarget & { path: string; nonce: number }) | null;
 }) {
   const { t } = useT("projects");
   const scope = useSourceCodeStore((state) => state.scopes[scopeKey] ?? EMPTY_SOURCE_SCOPE_STATE);
@@ -251,6 +277,22 @@ function SourceLayout({ mode, projectName, scopeKey, info, location, picker }: {
   const container = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(1024);
   const [showFiles, setShowFiles] = useState(!path);
+  const [pendingTarget, setPendingTarget] = useState<(SourceOpenTarget & { path: string; nonce: number }) | null>(null);
+  const localNonce = useRef(0);
+  const appliedNonce = useRef<number | null>(null);
+  useEffect(() => {
+    if (initialTarget) setPendingTarget(initialTarget);
+  }, [initialTarget]);
+  useEffect(() => {
+    if (!pendingTarget || scope.viewMode !== "code") return;
+    if (pendingTarget.path !== path || !file.isSuccess || file.data.is_binary || file.data.truncated) return;
+    if (appliedNonce.current === pendingTarget.nonce) return;
+    const resolvedLine = pendingTarget.line ?? (pendingTarget.fallbackText ? findFallbackLine(file.data.content, pendingTarget.fallbackText) : undefined);
+    appliedNonce.current = pendingTarget.nonce;
+    if (resolvedLine && resolvedLine > 0) {
+      navigation.current?.jump(resolvedLine, pendingTarget.endLine);
+    }
+  }, [pendingTarget, path, scope.viewMode, file.isSuccess, file.data]);
   useEffect(() => {
     const element = container.current;
     if (!element) return;
@@ -266,9 +308,15 @@ function SourceLayout({ mode, projectName, scopeKey, info, location, picker }: {
     <div className="flex h-full min-h-0 flex-col bg-muted/20">
       {picker}
       <SourceTreePanel key={location.subRepoPath} location={location} info={info} scopeKey={scopeKey}
-        onOpen={(filePath) => {
+        onOpen={(filePath, target) => {
           useSourceCodeStore.getState().openFile(scopeKey, filePath);
           setShowFiles(false);
+          if (target && (target.line || target.fallbackText)) {
+            localNonce.current += 1;
+            setPendingTarget({ ...target, path: filePath, nonce: -localNonce.current });
+          } else {
+            setPendingTarget(null);
+          }
         }} />
     </div>
   );

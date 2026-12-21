@@ -6,11 +6,12 @@ import { parseWithFallback } from "@multica/core/api/schema";
 import { ListProjectResourcesResponseSchema } from "@multica/core/api/project-resource-schemas";
 import type { ListProjectResourcesResponse } from "@multica/core/types/project";
 import type {
-  SourceCodeAvailability, SourceFileContent, SourceInspection, SourceSubRepo, SourceTreeEntry,
+  SourceCodeAvailability, SourceFileContent, SourceInspection, SourceSearchMatch,
+  SourceSearchMode, SourceSearchResponse, SourceSubRepo, SourceTreeEntry,
 } from "@multica/core/types/source-code";
 import type { LocalSourceCodeAdapter, LocalSourceCodeRequestBase } from "@multica/core/source-code/transport";
 import {
-  gitBranches, gitCommits, gitDiff, gitDirectory, gitFile, gitIdentity, gitTree, hasGitRoot,
+  clipContentPreview, gitBranches, gitCommits, gitDiff, gitDirectory, gitFile, gitGrep, gitIdentity, gitTree, hasGitRoot,
 } from "./source-code-git";
 
 const maxFileSize = 1024 * 1024;
@@ -229,9 +230,92 @@ async function inspectRoot(root: string, resourceId: string, daemonId: string): 
   };
 }
 
-async function search(root: string, query: string, ref?: string) {
-  if (typeof query !== "string" || !query.trim() || query.length > 1024) throw new Error("invalid_query");
+async function scanContent(root: string, query: string): Promise<SourceSearchResponse> {
   const term = query.trim().toLowerCase();
+  const matches: SourceSearchMatch[] = [];
+  const pending = [""];
+  const deadline = Date.now() + 8_000;
+  let remaining = 50_000;
+  let truncated = false;
+  const maxPerFile = 20;
+
+  outer: for (const parent of pending) {
+    if (Date.now() > deadline) {
+      truncated = true;
+      break;
+    }
+    try {
+      const directory = await checkedPath(root, parent);
+      for await (const entry of await opendir(directory)) {
+        if (--remaining < 0 || Date.now() > deadline) {
+          truncated = true;
+          break outer;
+        }
+        if (entry.isSymbolicLink() || skipped.has(entry.name)) continue;
+        const relPath = posix.join(parent, entry.name);
+        if (entry.isDirectory()) {
+          pending.push(relPath);
+          continue;
+        }
+        if (!entry.isFile()) continue;
+        try {
+          const { bytes, size } = await readWorkingFile(root, relPath);
+          if (size > maxFileSize || bytes.length === 0 || bytes.subarray(0, 8192).includes(0)) continue;
+          const text = bytes.toString("utf8");
+          if (!text.toLowerCase().includes(term)) continue;
+          const lines = text.split("\n");
+          let fileHits = 0;
+          for (let index = 0; index < lines.length; index++) {
+            const lineText = lines[index] ?? "";
+            if (!lineText.toLowerCase().includes(term)) continue;
+            if (matches.length >= maxMatches) {
+              truncated = true;
+              break outer;
+            }
+            const { preview, match_start, match_end } = clipContentPreview(lineText, query);
+            matches.push({
+              path: relPath,
+              name: entry.name,
+              kind: "file",
+              line: index + 1,
+              preview,
+              ...(match_start !== undefined && match_end !== undefined ? { match_start, match_end } : {}),
+            });
+            fileHits++;
+            if (fileHits >= maxPerFile) break;
+          }
+        } catch {
+          // Skip unreadable or vanished files without aborting the directory search.
+        }
+      }
+    } catch (error) {
+      if (!parent) throw error;
+    }
+  }
+  return { query, mode: "content", matches, truncated };
+}
+
+async function search(root: string, query: string, ref?: string, mode: SourceSearchMode = "filename"): Promise<SourceSearchResponse> {
+  if (mode !== "filename" && mode !== "content") throw new Error("invalid_query");
+  const trimmed = typeof query === "string" ? query.trim() : "";
+  const minLength = mode === "content" ? 2 : 1;
+  if (trimmed.length < minLength || query.length > 1024) throw new Error("invalid_query");
+
+  if (mode === "content") {
+    if (ref || await hasGitRoot(root).catch(() => false)) {
+      try {
+        const result = await gitGrep(root, trimmed, ref, maxMatches);
+        return { query: trimmed, mode: "content", matches: result.matches, truncated: result.truncated };
+      } catch (error) {
+        // If ref was explicitly requested, propagate the Git error; otherwise fall back to
+        // filesystem scan when the repo config cannot be read by Git.
+        if (ref) throw error;
+      }
+    }
+    return scanContent(root, trimmed);
+  }
+
+  const term = trimmed.toLowerCase();
   const matches: SourceTreeEntry[] = [];
   function match(entry: SourceTreeEntry) {
     if (entry.name.toLowerCase().includes(term)) matches.push(entry);
@@ -240,7 +324,7 @@ async function search(root: string, query: string, ref?: string) {
   const truncated = ref
     ? (await gitTree(root, "", ref, true)).some(match)
     : await scan(root, false, match);
-  return { query, matches: matches.slice(0, maxMatches), truncated };
+  return { query: trimmed, mode: "filename", matches: matches.slice(0, maxMatches), truncated };
 }
 
 type SourceReadError = SourceCodeAvailability | "network_error" | "session_unavailable";
@@ -302,7 +386,7 @@ export function localSourceCode(session: SourceSession): LocalSourceCodeAdapter 
       return { path, entries: entries.slice(0, maxTreeEntries), truncated: entries.length > maxTreeEntries };
     }),
     file: request => read(request, root => readFileContent(root, request.path, request.ref)),
-    search: request => read(request, root => search(root, request.query, request.ref)),
+    search: request => read(request, root => search(root, request.query, request.ref, request.mode ?? "filename")),
     branches: request => read(request, gitBranches),
     commits: request => read(request, root => gitCommits(root, request.ref, request.limit ?? 30)),
     diff: request => read(request, async root => {

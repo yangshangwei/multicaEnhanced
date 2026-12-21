@@ -189,4 +189,34 @@ describe("explicit unknown-result parking", () => {
     await store.getState().hydrate(store.getState().captureScope()!);
     expect(store.getState().unresolvedOperations).toEqual([]);
   });
+  it("persists and rehydrates source_code excerpts with line ranges cleanly", async () => {
+    const { store, storage } = setup();
+    const scope = store.getState().captureScope()!;
+    await store.getState().hydrate(scope);
+    const codeExcerpt: SelectionExcerpt = {
+      version: 1,
+      text: "const answer = 42;",
+      label: "Source code · src/app.ts:L10-L12",
+      locatorPath: "/acme/projects/p1/code?resource=r1&path=src%2Fapp.ts&line=10&endLine=12",
+      capturedAt: "2026-12-21T00:00:00Z",
+      visibility: "workspace",
+      source: {
+        kind: "source_code",
+        projectId: "p1",
+        resourceId: "r1",
+        sourceKind: "local_directory",
+        path: "src/app.ts",
+        subRepoPath: "web",
+        ref: "main",
+        startLine: 10,
+        endLine: 12,
+      },
+    };
+    const op = store.getState().begin("create_issue", codeExcerpt, scope)!;
+    const reopened = createSelectionActionStore({ storage, getIdentity: () => scope });
+    await reopened.getState().hydrate(reopened.getState().captureScope()!);
+    expect(reopened.getState().persistenceError).toBe(false);
+    expect(reopened.getState().operation?.id).toBe(op.id);
+    expect(reopened.getState().operation?.excerpt).toEqual(codeExcerpt);
+  });
 });

@@ -28,6 +28,67 @@ describe("source API compatibility", () => {
     expect(parseSourceTreeResponse(null, "src")).toEqual({ path: "src", entries: [], truncated: false });
     expect(parseSourceTreeResponse({ entries: [{ name: "bad" }] }).entries).toEqual([]);
     expect(parseSourceSearchResponse(false, "main")).toMatchObject({ query: "main", matches: [] });
+    expect(
+      parseSourceSearchResponse({
+        query: "needle",
+        mode: "content",
+        ref_note: "default_branch_only",
+        truncated: false,
+        matches: [
+          {
+            path: "src/app.ts",
+            name: "app.ts",
+            kind: "file",
+            line: 12,
+            preview: "const needle = 1;",
+            match_start: 6,
+            match_end: 12,
+          },
+          {
+            path: "src/weird.ts",
+            name: "weird.ts",
+            kind: "file",
+            line: -3,
+            match_start: "bad",
+            match_end: -1,
+          },
+        ],
+      }),
+    ).toEqual({
+      query: "needle",
+      mode: "content",
+      ref_note: "default_branch_only",
+      truncated: false,
+      matches: [
+        {
+          path: "src/app.ts",
+          name: "app.ts",
+          kind: "file",
+          line: 12,
+          preview: "const needle = 1;",
+          match_start: 6,
+          match_end: 12,
+        },
+        {
+          path: "src/weird.ts",
+          name: "weird.ts",
+          kind: "file",
+          line: undefined,
+          preview: undefined,
+          match_start: undefined,
+          match_end: undefined,
+        },
+      ],
+    });
+    expect(
+      parseSourceSearchResponse({ query: "q", mode: "future_mode", ref_note: "future_note", matches: [] }),
+    ).toEqual({
+      query: "q",
+      mode: undefined,
+      ref_note: undefined,
+      matches: [],
+      truncated: false,
+    });
     expect(parseSourceGitBranchesResponse({ branches: 1 }).branches).toEqual([]);
     expect(parseSourceGitCommitsResponse({ commits: [null] }).commits).toEqual([]);
     expect(parseSourceGitDiff({ files: "missing" }).files).toEqual([]);

@@ -19,11 +19,12 @@ import { cn } from "@multica/ui/lib/utils";
 import { UnifiedDiffViewer } from "../code-review/unified-diff-viewer";
 import { highlightBlock, languageForPath } from "../common/task-transcript/diff-highlight";
 import { useT } from "../i18n";
+import { SourceCodeSelectionSource } from "../selection-actions";
 import type { SourceLocation } from "./source-code-workspace";
 import "../editor/styles/code.css";
 
 export interface LineNavigation {
-  jump: (line: number) => void;
+  jump: (line: number, endLine?: number) => void;
 }
 
 interface ViewerProps {
@@ -100,7 +101,13 @@ export function SourceCodeViewer({ scopeKey, info, location, file, navigation }:
         </div>
       )}
       {diff ? <SourceDiff location={location} path={path ?? undefined} /> : path ? (
-        <FilePreview key={JSON.stringify([location.subRepoPath, location.ref, path])} file={file} path={path} navigation={navigation} />
+        <FilePreview
+          key={JSON.stringify([location.subRepoPath, location.ref, path])}
+          file={file}
+          path={path}
+          location={location}
+          navigation={navigation}
+        />
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-muted-foreground">
           <FileCode2 className="size-7" />{t(($) => $.sourceCode.openFile)}
@@ -161,7 +168,12 @@ function RevisionPicker({ location, scopeKey, info }: Pick<ViewerProps, "locatio
   );
 }
 
-function FilePreview({ file, path, navigation }: Pick<ViewerProps, "file" | "navigation"> & { path: string }) {
+function FilePreview({
+  file,
+  path,
+  location,
+  navigation,
+}: Pick<ViewerProps, "file" | "location" | "navigation"> & { path: string }) {
   const { t } = useT("projects");
   let message: string;
   if (file.isPending) message = t(($) => $.sourceCode.loading);
@@ -169,7 +181,17 @@ function FilePreview({ file, path, navigation }: Pick<ViewerProps, "file" | "nav
   else if (file.data.is_binary) message = t(($) => $.sourceCode.binary);
   else if (file.data.truncated) message = t(($) => $.sourceCode.large);
   else if (!file.data.content) message = t(($) => $.sourceCode.emptyFile);
-  else return <CodeLines content={file.data.content} language={languageForPath(path)} navigation={navigation} />;
+  else {
+    return (
+      <CodeLines
+        content={file.data.content}
+        language={languageForPath(path)}
+        path={path}
+        location={location}
+        navigation={navigation}
+      />
+    );
+  }
   return (
     <div role="status" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-4 text-center text-muted-foreground">
       {message}
@@ -178,39 +200,72 @@ function FilePreview({ file, path, navigation }: Pick<ViewerProps, "file" | "nav
   );
 }
 
-function CodeLines({ content, language, navigation }: {
+function CodeLines({
+  content,
+  language,
+  path,
+  location,
+  navigation,
+}: {
   content: string;
   language?: string;
+  path: string;
+  location: SourceLocation;
   navigation: Ref<LineNavigation>;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
-  const [target, setTarget] = useState(0);
+  const [target, setTarget] = useState<{ start: number; end: number } | null>(null);
   const source = content.replace(/\r\n/g, "\n").replace(/\n$/, "");
   // Keep the DOM small for generated files by rendering the gutter and code
   // as two continuous blocks with the same line height, even for deep jumps.
+  const lineCount = useMemo(() => (source.match(/\n/g)?.length ?? 0) + 1, [source]);
   const lineNumbers = useMemo(() => {
-    const count = (source.match(/\n/g)?.length ?? 0) + 1;
-    return Array.from({ length: count }, (_, index) => index + 1).join("\n");
-  }, [source]);
+    return Array.from({ length: lineCount }, (_, index) => index + 1).join("\n");
+  }, [lineCount]);
   const html = useMemo(() => language && source.length <= 200_000 ? highlightBlock(source, language) : null, [source, language]);
+  // Memoize dangerouslySetInnerHTML so parent re-renders never collapse an active text selection.
+  const highlightedMarkup = useMemo(() => (html === null ? null : { __html: html }), [html]);
   useImperativeHandle(navigation, () => ({
-    jump(line) {
+    jump(line, endLine) {
       const element = scroller.current;
-      if (!element) return;
-      element.scrollTop = Math.max(0, (line - 1) * 21 - element.clientHeight / 3);
-      element.scrollLeft = 0;
-      setTarget(line);
+      const clampedStart = Math.max(1, Math.min(line, lineCount));
+      const clampedEnd = endLine && endLine >= clampedStart ? Math.min(endLine, lineCount) : clampedStart;
+      if (element) {
+        element.scrollTop = Math.max(0, (clampedStart - 1) * 21 - element.clientHeight / 3);
+        element.scrollLeft = 0;
+      }
+      setTarget({ start: clampedStart, end: clampedEnd });
     },
-  }), []);
+  }), [lineCount]);
   return (
     <div className="min-h-0 flex-1 overflow-auto" ref={scroller}>
       <div className="transcript-code relative my-3 flex w-max min-w-full font-mono text-label leading-[21px] whitespace-pre [font-variant-ligatures:none]">
-        {target > 0 && <div aria-hidden className="pointer-events-none absolute inset-x-0 h-[21px] bg-brand/10" style={{ top: (target - 1) * 21 }} />}
-        <span className="sticky left-0 z-10 border-r bg-background px-4 text-right text-faint-foreground tabular-nums select-none" aria-hidden>{lineNumbers}</span>
-        {html === null ? <code className="px-4">{source}</code> : (
-          // Only the lowlight serializer emits HTML. It escapes all source text.
-          <code className="hljs px-4" dangerouslySetInnerHTML={{ __html: html }} />
+        {target && (
+          <div
+            aria-hidden
+            data-testid="source-line-highlight"
+            className="pointer-events-none absolute inset-x-0 bg-brand/10"
+            style={{
+              top: (target.start - 1) * 21,
+              height: (target.end - target.start + 1) * 21,
+            }}
+          />
         )}
+        <span className="sticky left-0 z-10 border-r bg-background px-4 text-right text-faint-foreground tabular-nums select-none" aria-hidden>{lineNumbers}</span>
+        <SourceCodeSelectionSource
+          projectId={location.projectId}
+          resourceId={location.resourceId}
+          sourceKind={location.kind}
+          path={path}
+          subRepoPath={location.subRepoPath}
+          refName={location.ref}
+          className="min-w-0 flex-1"
+        >
+          {highlightedMarkup === null ? <code className="block px-4">{source}</code> : (
+            // Only the lowlight serializer emits HTML. It escapes all source text.
+            <code className="hljs block px-4" dangerouslySetInnerHTML={highlightedMarkup} />
+          )}
+        </SourceCodeSelectionSource>
       </div>
     </div>
   );

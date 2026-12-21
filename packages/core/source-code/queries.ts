@@ -8,6 +8,7 @@ import type {
   SourceGitCommitsResponse,
   SourceGitDiff,
   SourceInspection,
+  SourceSearchMode,
   SourceSearchResponse,
   SourceTreeResponse,
 } from "../types/source-code";
@@ -57,8 +58,9 @@ export const sourceCodeKeys = {
     query: string,
     ref?: string,
     subRepoPath?: string,
+    mode: SourceSearchMode = "filename",
   ) =>
-    [...sourceCodeKeys.all(wsId, projectId), "search", resourceId, kind, query, ref ?? "", subRepoPath ?? ""] as const,
+    [...sourceCodeKeys.all(wsId, projectId), "search", resourceId, kind, mode, query, ref ?? "", subRepoPath ?? ""] as const,
   branches: (
     wsId: string,
     projectId: string,
@@ -294,20 +296,22 @@ export function sourceSearchOptions(params: {
   resourceId: string;
   kind: SourceCodeKind;
   query: string;
+  mode?: SourceSearchMode;
   ref?: string;
   subRepoPath?: string;
   enabled?: boolean;
 }) {
-  const { wsId, projectId, resourceId, kind, query, ref, subRepoPath, enabled = true } = params;
+  const { wsId, projectId, resourceId, kind, query, mode = "filename", ref, subRepoPath, enabled = true } = params;
   const trimmed = query.trim();
+  const minLength = mode === "content" ? 2 : 1;
   return queryOptions<SourceSearchResponse>({
-    queryKey: sourceCodeKeys.search(wsId, projectId, resourceId, kind, trimmed, ref, subRepoPath),
+    queryKey: sourceCodeKeys.search(wsId, projectId, resourceId, kind, trimmed, ref, subRepoPath, mode),
     enabled:
       enabled &&
       Boolean(wsId) &&
       Boolean(projectId) &&
       Boolean(resourceId) &&
-      trimmed.length > 0,
+      trimmed.length >= minLength,
     staleTime: 10_000,
     queryFn: ({ signal }) => {
       if (kind === "local_directory") {
@@ -316,6 +320,7 @@ export function sourceSearchOptions(params: {
           projectId,
           resourceId,
           query: trimmed,
+          mode,
           ref,
           subRepoPath,
         });
@@ -323,7 +328,7 @@ export function sourceSearchOptions(params: {
       return api.searchProjectResourceCode(
         projectId,
         resourceId,
-        { q: trimmed, ref },
+        { q: trimmed, ref, mode },
         { workspaceId: wsId, signal },
       );
     },

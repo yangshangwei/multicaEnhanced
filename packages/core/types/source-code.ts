@@ -62,18 +62,26 @@ export interface SourceFileContent {
   ref?: string;
 }
 
+export type SourceSearchMode = "filename" | "content";
+
+export type SourceSearchRefNote = "default_branch_only";
+
 export interface SourceSearchMatch {
   path: string;
   name: string;
   kind: "file" | "dir";
   line?: number;
   preview?: string;
+  match_start?: number;
+  match_end?: number;
 }
 
 export interface SourceSearchResponse {
   query: string;
+  mode?: SourceSearchMode;
   matches: SourceSearchMatch[];
   truncated: boolean;
+  ref_note?: SourceSearchRefNote;
 }
 
 export interface SourceGitBranch {

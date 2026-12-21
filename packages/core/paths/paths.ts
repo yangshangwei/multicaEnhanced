@@ -52,13 +52,30 @@ function workspaceScoped(slug: string) {
     },
     projectCode: (
       id: string,
-      selection?: { resourceId?: string; path?: string; ref?: string; subRepo?: string },
+      selection?: {
+        resourceId?: string;
+        path?: string;
+        ref?: string;
+        subRepo?: string;
+        line?: number;
+        endLine?: number;
+      },
     ) => {
       const params = new URLSearchParams();
       if (selection?.resourceId) params.set("resource", selection.resourceId);
       if (selection?.path) params.set("path", selection.path);
       if (selection?.ref) params.set("ref", selection.ref);
       if (selection?.subRepo) params.set("subRepo", selection.subRepo);
+      if (selection?.line && Number.isInteger(selection.line) && selection.line > 0) {
+        params.set("line", String(selection.line));
+        if (
+          selection.endLine &&
+          Number.isInteger(selection.endLine) &&
+          selection.endLine > selection.line
+        ) {
+          params.set("endLine", String(selection.endLine));
+        }
+      }
       return `${ws}/projects/${encode(id)}/code${params.size ? `?${params}` : ""}`;
     },
     projectUpdate: (id: string, updateId: string) => `${ws}/projects/${encode(id)}?section=overview&update=${encode(updateId)}`,

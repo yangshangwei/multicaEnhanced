@@ -9,6 +9,7 @@ import {
   CollaborationDeliverySelectionSource,
   CollaborationDescriptionSelectionSource,
   CommentSelectionSource,
+  SourceCodeSelectionSource,
 } from "./source-adapters";
 
 const mocks = vi.hoisted(() => ({
@@ -136,6 +137,48 @@ describe("selection source adapters", () => {
       visibility: "collaboration",
       locatorPath: `/account?view=participating&issue=${issueId}#delivery-${submissionId}`,
       source: { kind: "collaboration_delivery", issueId, submissionId },
+    }), mocks.scope));
+  });
+
+  it("captures source_code selections with computed 1-based line ranges and deep-link locators", async () => {
+    renderWithI18n(
+      <SourceCodeSelectionSource
+        projectId="proj-1"
+        resourceId="res-1"
+        sourceKind="github_repo"
+        path="src/auth/login.ts"
+        refName="main"
+      >
+        <code>{"line 1\nconst token = sign();\nreturn token;\nline 4"}</code>
+      </SourceCodeSelectionSource>,
+    );
+    const codeEl = document.querySelector("code")!;
+    const textNode = codeEl.firstChild!;
+    const range = document.createRange();
+    // Select across lines 2 and 3.
+    range.setStart(textNode, 7);
+    range.setEnd(textNode, 41);
+    const selection = document.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    fireEvent.pointerUp(codeEl);
+
+    fireEvent.click(screen.getByRole("button", { name: "Ask about this" }));
+    await waitFor(() => expect(mocks.begin).toHaveBeenCalledWith("ask", expect.objectContaining({
+      text: "const token = sign();\nreturn token",
+      visibility: "workspace",
+      label: "Source code · src/auth/login.ts:L2-L3",
+      locatorPath: "/team/projects/proj-1/code?resource=res-1&path=src%2Fauth%2Flogin.ts&ref=main&line=2&endLine=3",
+      source: {
+        kind: "source_code",
+        projectId: "proj-1",
+        resourceId: "res-1",
+        sourceKind: "github_repo",
+        path: "src/auth/login.ts",
+        ref: "main",
+        startLine: 2,
+        endLine: 3,
+      },
     }), mocks.scope));
   });
 });

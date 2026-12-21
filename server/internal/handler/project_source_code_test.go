@@ -290,3 +290,95 @@ func TestProjectResourceCodePagination(t *testing.T) {
 		t.Errorf("missing rename in later commit page: %v", diff)
 	}
 }
+
+func TestProjectResourceCodeGitHubContentSearch(t *testing.T) {
+	// 1. Invalid mode or too-short content query returns 400.
+	sourceGitHubServer(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected GitHub request: %s", r.URL.Path)
+	})
+	project := dbfx.Project(t, "Content search validation")
+	resource := sourceResource(t, project, "github_repo", githubRepoRef{URL: "https://github.com/acme/demo"})
+	testutil.Call(t, testHandler.SearchProjectResourceCode, sourceRequest(project, resource, "search?q=ab&mode=regex")).Want(400)
+	testutil.Call(t, testHandler.SearchProjectResourceCode, sourceRequest(project, resource, "search?q=a&mode=content")).Want(400)
+	// Anonymous content search requires GitHub App authorization.
+	anonErr := testutil.Call(t, testHandler.SearchProjectResourceCode, sourceRequest(project, resource, "search?q=needle&mode=content")).Want(403).Map()
+	if anonErr["code"] != "remote_auth_required" {
+		t.Fatalf("expected remote_auth_required, got %v", anonErr)
+	}
+
+	// 2. Authenticated content search queries /search/code and flags non-default ref.
+	var revoked atomic.Int32
+	sourceGitHubServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "POST /app/installations/991001/access_tokens":
+			writeJSON(w, 201, map[string]string{"token": "content-search-token"})
+		case "GET /repos/acme/demo":
+			writeJSON(w, 200, githubRepoInfo{DefaultBranch: "main"})
+		case "GET /search/code":
+			if r.Header.Get("Accept") != "application/vnd.github.text-match+json" {
+				t.Errorf("expected text-match accept header, got %q", r.Header.Get("Accept"))
+			}
+			q := r.URL.Query().Get("q")
+			if !strings.Contains(q, `"hello world"`) || !strings.Contains(q, "repo:acme/demo") {
+				t.Errorf("unexpected code search query: %q", q)
+			}
+			writeJSON(w, 200, map[string]any{
+				"total_count":        1,
+				"incomplete_results": false,
+				"items": []map[string]any{
+					{
+						"name":       "greet.ts",
+						"path":       "src/greet.ts",
+						"repository": map[string]string{"full_name": "acme/demo"},
+						"text_matches": []map[string]any{
+							{
+								"fragment": "export function greet() {\n  return 'Hello World';\n}",
+								"matches":  []map[string]any{{"text": "Hello World"}},
+							},
+						},
+					},
+					{
+						"name":       "leak.ts",
+						"path":       "src/leak.ts",
+						"repository": map[string]string{"full_name": "other/repo"},
+					},
+				},
+			})
+		case "DELETE /installation/token":
+			revoked.Add(1)
+			w.WriteHeader(204)
+		default:
+			t.Errorf("unexpected GitHub request: %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	})
+	pem, _ := generateTestRSAKeyPEM(t)
+	t.Setenv("GITHUB_APP_ID", "8888")
+	t.Setenv("GITHUB_APP_PRIVATE_KEY", string(pem))
+	dbfx.Insert(t, "github_installation", testutil.Cols{"workspace_id": testWorkspaceID, "installation_id": 991001, "account_login": "acme"})
+
+	var res struct {
+		Query     string                     `json:"query"`
+		Mode      string                     `json:"mode"`
+		RefNote   string                     `json:"ref_note"`
+		Truncated bool                       `json:"truncated"`
+		Matches   []sourceContentSearchMatch `json:"matches"`
+	}
+	testutil.Call(
+		t,
+		testHandler.SearchProjectResourceCode,
+		sourceRequest(project, resource, "search?q="+url.QueryEscape("hello world")+"&mode=content&ref=feature/branch"),
+	).Want(200).JSON(&res)
+	if res.Mode != "content" || res.RefNote != "default_branch_only" || len(res.Matches) != 1 {
+		t.Fatalf("unexpected content search response: %+v", res)
+	}
+	if res.Matches[0].Path != "src/greet.ts" || res.Matches[0].Preview != "return 'Hello World';" {
+		t.Fatalf("unexpected match: %+v", res.Matches[0])
+	}
+	if res.Matches[0].MatchStart == nil || *res.Matches[0].MatchStart != 8 || res.Matches[0].MatchEnd == nil || *res.Matches[0].MatchEnd != 19 {
+		t.Fatalf("unexpected match span: %+v", res.Matches[0])
+	}
+	if revoked.Load() != 1 {
+		t.Errorf("expected token revocation, got %d", revoked.Load())
+	}
+}

@@ -7,5 +7,7 @@ export {
   CollaborationDescriptionSelectionSource,
   CollaborationCommentSelectionSource,
   CollaborationDeliverySelectionSource,
+  SourceCodeSelectionSource,
+  computeCodeSelectionLineRange,
 } from "./source-adapters";
 export { SelectionExcerptPreview } from "./excerpt-preview";

@@ -71,6 +71,16 @@ export function selectionSourceAccessOptions(operation: SelectionOperation) {
               }
             }
           }
+        } else if (source.kind === "source_code") {
+          const response = await api.listProjectResources(source.projectId, options);
+          assertCurrent();
+          available = response.resources.some(
+            (resource) =>
+              resource.id === source.resourceId &&
+              resource.project_id === source.projectId &&
+              resource.workspace_id === scope.workspaceId &&
+              resource.resource_type === source.sourceKind,
+          );
         } else {
           const issue = await api.getIssue(source.issueId, options);
           assertCurrent();

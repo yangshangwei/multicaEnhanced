@@ -59,11 +59,18 @@ export default function ProjectSource({ projectId, projectName, issueId, scopeKe
     subRepo: recent.repo_path || undefined,
     ref: recent.ref || undefined,
   } : undefined;
+  const parsePositiveInt = (raw: string | null) => {
+    if (!raw) return undefined;
+    const parsed = Number.parseInt(raw, 10);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
+  };
   const initialSelection = issueId ? reviewSelection : {
     resourceId: searchParams?.get("resource") || undefined,
     subRepo: searchParams?.get("subRepo") || undefined,
     path: searchParams?.get("path") || undefined,
     ref: searchParams?.get("ref") || undefined,
+    line: parsePositiveInt(searchParams?.get("line") ?? null),
+    endLine: parsePositiveInt(searchParams?.get("endLine") ?? null),
   };
   return (
     <div className="min-h-0 min-w-0 flex-1 overflow-hidden">

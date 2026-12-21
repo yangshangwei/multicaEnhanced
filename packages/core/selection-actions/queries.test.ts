@@ -7,6 +7,7 @@ import type { SelectionOperation } from "./types";
 
 const mocks = vi.hoisted(() => ({
   getIssue: vi.fn(), listComments: vi.fn(), getChatSession: vi.fn(), listChatMessages: vi.fn(),
+  listProjectResources: vi.fn(),
   getCollaborationIssue: vi.fn(), getCollaborationComment: vi.fn(), getCollaborationDeliveryHistory: vi.fn(),
   getSessionScope: vi.fn(() => "session"), current: vi.fn(() => true),
 }));
@@ -33,6 +34,9 @@ beforeEach(() => {
   mocks.listComments.mockResolvedValue([{ id: "comment", issue_id: "issue", type: "comment", author_type: "member" }]);
   mocks.getChatSession.mockResolvedValue({ id: "chat", workspace_id: "workspace", creator_id: "viewer" });
   mocks.listChatMessages.mockResolvedValue([{ id: "reply", chat_session_id: "chat", role: "assistant" }]);
+  mocks.listProjectResources.mockResolvedValue({
+    resources: [{ id: "res-1", project_id: "proj-1", workspace_id: "workspace", resource_type: "github_repo" }],
+  });
   mocks.getCollaborationIssue.mockResolvedValue({
     id: "collab-issue",
     capabilities: { read: true },
@@ -176,5 +180,37 @@ describe("selection source restoration authority", () => {
       },
     };
     expect(await check(missingDeliveryOp)).toBe(false);
+  });
+
+  it("validates source_code excerpts via project resources in the captured workspace", async () => {
+    const codeOp: SelectionOperation = {
+      ...operation,
+      excerpt: {
+        ...operation.excerpt,
+        visibility: "workspace",
+        source: {
+          kind: "source_code",
+          projectId: "proj-1",
+          resourceId: "res-1",
+          sourceKind: "github_repo",
+          path: "src/app.ts",
+          startLine: 10,
+          endLine: 15,
+        },
+      },
+    };
+    expect(await check(codeOp)).toBe(true);
+    expect(mocks.listProjectResources).toHaveBeenCalledWith("proj-1", {
+      workspaceId: "workspace",
+      signal: expect.any(AbortSignal),
+    });
+
+    mocks.listProjectResources.mockResolvedValueOnce({ resources: [] });
+    expect(await check(codeOp)).toBe(false);
+
+    mocks.listProjectResources.mockResolvedValueOnce({
+      resources: [{ id: "res-1", project_id: "proj-1", workspace_id: "other-ws", resource_type: "github_repo" }],
+    });
+    expect(await check(codeOp)).toBe(false);
   });
 });
