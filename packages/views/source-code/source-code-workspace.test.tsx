@@ -163,7 +163,7 @@ describe("SourceCodeWorkspace", () => {
   it("does not substitute a different source when the requested repository needs authorization", async () => {
     vi.mocked(api.inspectProjectResourceCode).mockRejectedValue(new ApiError("Access denied", 403, "Forbidden", { code: "remote_auth_required" }));
     mount({ sources: [remote, resource], initialSelection: { resourceId: "remote", path: "example.ts" } });
-    expect(await screen.findByText("Allow the GitHub app to read this repository.")).toBeVisible();
+    expect(await screen.findByText("Check your GitHub app or GitLab connection access for this repository.")).toBeVisible();
     expect(adapter.inspect).not.toHaveBeenCalled();
     expect(adapter.file).not.toHaveBeenCalled();
   });

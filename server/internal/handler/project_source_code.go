@@ -20,6 +20,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -43,6 +44,16 @@ func validSourceRef(value string) bool {
 		!strings.Contains(value, "..") && !strings.Contains(value, "@{"))
 }
 
+type remoteSourceProvider interface {
+	inspect(ctx context.Context) (any, error)
+	tree(ctx context.Context) (any, error)
+	file(ctx context.Context) (any, error)
+	search(ctx context.Context, query string) (any, error)
+	branches(ctx context.Context) (any, error)
+	commits(ctx context.Context, limit int) (any, error)
+	diff(ctx context.Context, base string) (any, error)
+}
+
 type githubSource struct {
 	client     *http.Client
 	endpoint   string
@@ -53,9 +64,18 @@ type githubSource struct {
 	path       string
 }
 
+func newSourceHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: 15 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
 // Share authorization and token lifetime across all read operations, including
-// early returns and cancellation while GitHub is serving the requested object.
-func (h *Handler) serveProjectSource(w http.ResponseWriter, r *http.Request, read func(context.Context, *githubSource) (any, error)) {
+// early returns and cancellation while the Git host is serving the requested object.
+func (h *Handler) serveProjectSource(w http.ResponseWriter, r *http.Request, read func(context.Context, remoteSourceProvider) (any, error)) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	project, ok := h.loadProjectForResource(w, r, chi.URLParam(r, "id"))
 	if !ok {
@@ -81,53 +101,78 @@ func (h *Handler) serveProjectSource(w http.ResponseWriter, r *http.Request, rea
 	}
 	var ref githubRepoRef
 	if resource.ResourceType != "github_repo" || json.Unmarshal(resource.ResourceRef, &ref) != nil {
-		writeErrorCode(w, http.StatusUnprocessableEntity, "unsupported_remote_provider", "expected a GitHub repository")
+		writeErrorCode(w, http.StatusUnprocessableEntity, "unsupported_remote_provider", "expected a remote Git repository")
 		return
 	}
-	parts := githubCloneURL.FindStringSubmatch(ref.URL)
-	if parts == nil || !validSourcePath(strings.TrimSuffix(parts[2], ".git")) {
-		writeErrorCode(w, http.StatusUnprocessableEntity, "unsupported_remote_provider", "only github.com repositories are supported")
-		return
-	}
-	owner, repo := parts[1], strings.TrimSuffix(parts[2], ".git")
 	query := r.URL.Query()
-	source := &githubSource{
-		client:     &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		endpoint:   strings.TrimRight(githubAPIBase, "/") + "/repos/" + owner + "/" + repo,
-		resourceID: uuidToString(resource.ID),
-		repo:       repo,
-		ref:        cmp.Or(query.Get("ref"), ref.Ref),
-		path:       query.Get("path"),
-	}
-	if (source.path != "" && !validSourcePath(source.path)) || !validSourceRef(source.ref) || !validSourceRef(query.Get("base")) {
+	sourceRef := cmp.Or(query.Get("ref"), ref.Ref)
+	sourcePath := query.Get("path")
+	if (sourcePath != "" && !validSourcePath(sourcePath)) || !validSourceRef(sourceRef) || !validSourceRef(query.Get("base")) {
 		writeErrorCode(w, http.StatusBadRequest, "invalid_request", "invalid repository path or reference")
 		return
 	}
-	if isGitHubRepositoryBrowseConfigured() {
-		installations, err := h.Queries.ListGitHubInstallationsByWorkspace(ctx, project.WorkspaceID)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to load GitHub installations")
-			return
-		}
-		for _, installation := range installations {
-			if !strings.EqualFold(installation.AccountLogin, owner) {
-				continue
-			}
-			token, err := githubInstallationReadToken(ctx, source.client, installation.InstallationID, repo)
-			if err == nil {
-				source.token = token
-				defer revokeGitHubInstallationToken(source.client, token)
-				break
-			}
-			// A repository outside the installation may still be public.
-		}
+
+	provider, cleanup, err := h.resolveRemoteSourceProvider(ctx, project.WorkspaceID, uuidToString(resource.ID), ref.URL, sourceRef, sourcePath)
+	if err != nil {
+		writeProjectAPIError(w, err)
+		return
 	}
-	result, err := read(ctx, source)
+	if cleanup != nil {
+		defer cleanup()
+	}
+
+	result, err := read(ctx, provider)
 	if err != nil {
 		writeProjectAPIError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+func (h *Handler) resolveRemoteSourceProvider(
+	ctx context.Context,
+	workspaceID pgtype.UUID,
+	resourceID, rawURL, sourceRef, sourcePath string,
+) (remoteSourceProvider, func(), error) {
+	if parts := githubCloneURL.FindStringSubmatch(rawURL); parts != nil && validSourcePath(strings.TrimSuffix(parts[2], ".git")) {
+		owner, repo := parts[1], strings.TrimSuffix(parts[2], ".git")
+		source := &githubSource{
+			client:     newSourceHTTPClient(),
+			endpoint:   strings.TrimRight(githubAPIBase, "/") + "/repos/" + owner + "/" + repo,
+			resourceID: resourceID,
+			repo:       repo,
+			ref:        sourceRef,
+			path:       sourcePath,
+		}
+		var cleanup func()
+		if isGitHubRepositoryBrowseConfigured() {
+			installations, err := h.Queries.ListGitHubInstallationsByWorkspace(ctx, workspaceID)
+			if err != nil {
+				return nil, nil, projectErr(http.StatusInternalServerError, "internal_error", "failed to load GitHub installations")
+			}
+			for _, installation := range installations {
+				if !strings.EqualFold(installation.AccountLogin, owner) {
+					continue
+				}
+				token, err := githubInstallationReadToken(ctx, source.client, installation.InstallationID, repo)
+				if err == nil {
+					source.token = token
+					cleanup = func() { revokeGitHubInstallationToken(source.client, token) }
+					break
+				}
+				// A repository outside the installation may still be public.
+			}
+		}
+		return source, cleanup, nil
+	}
+
+	if source, ok, err := h.resolveGitLabSourceProvider(ctx, workspaceID, resourceID, rawURL, sourceRef, sourcePath); err != nil {
+		return nil, nil, err
+	} else if ok {
+		return source, nil, nil
+	}
+
+	return nil, nil, projectErr(http.StatusUnprocessableEntity, "unsupported_remote_provider", "only GitHub and configured GitLab repositories are supported")
 }
 
 var errSourceUpstream = projectErr(http.StatusBadGateway, "remote_error", "could not read repository from GitHub")
@@ -183,20 +228,24 @@ func (s *githubSource) getPage(ctx context.Context, endpoint string, out any) (b
 }
 
 func (h *Handler) InspectProjectResourceCode(w http.ResponseWriter, r *http.Request) {
-	h.serveProjectSource(w, r, func(ctx context.Context, s *githubSource) (any, error) {
-		var info githubRepoInfo
-		if err := s.get(ctx, "", &info); err != nil {
-			return nil, err
-		}
-		if info.DefaultBranch == "" {
-			return nil, errSourceUpstream
-		}
-		return map[string]any{
-			"resource_id": s.resourceID, "kind": "github_repo", "availability": "accessible",
-			"is_git_repo": true, "is_parent_directory": false, "sub_repos": []string{},
-			"root_name": s.repo, "default_branch": info.DefaultBranch, "current_branch": cmp.Or(s.ref, info.DefaultBranch),
-		}, nil
+	h.serveProjectSource(w, r, func(ctx context.Context, p remoteSourceProvider) (any, error) {
+		return p.inspect(ctx)
 	})
+}
+
+func (s *githubSource) inspect(ctx context.Context) (any, error) {
+	var info githubRepoInfo
+	if err := s.get(ctx, "", &info); err != nil {
+		return nil, err
+	}
+	if info.DefaultBranch == "" {
+		return nil, errSourceUpstream
+	}
+	return map[string]any{
+		"resource_id": s.resourceID, "kind": "github_repo", "availability": "accessible",
+		"is_git_repo": true, "is_parent_directory": false, "sub_repos": []string{},
+		"root_name": s.repo, "default_branch": info.DefaultBranch, "current_branch": cmp.Or(s.ref, info.DefaultBranch),
+	}, nil
 }
 
 type sourceTreeEntry struct {
@@ -235,24 +284,28 @@ func (s *githubSource) contents(ctx context.Context, kind string) (githubSourceC
 }
 
 func (h *Handler) ListProjectResourceCodeTree(w http.ResponseWriter, r *http.Request) {
-	h.serveProjectSource(w, r, func(ctx context.Context, s *githubSource) (any, error) {
-		content, err := s.contents(ctx, "dir")
-		if err != nil {
-			return nil, err
-		}
-		if content.Entries == nil {
-			return nil, errSourceUpstream
-		}
-		entries := make([]sourceTreeEntry, 0, len(content.Entries))
-		for _, item := range content.Entries {
-			if (item.Type != "dir" && item.Type != "file") || !validSourcePath(item.Path) {
-				continue
-			}
-			entries = append(entries, sourceTreeEntry{Name: item.Name, Path: item.Path, Kind: item.Type, Size: item.Size})
-		}
-		// The contents endpoint stops at 1,000 entries and has no pagination.
-		return map[string]any{"path": s.path, "entries": entries, "truncated": len(content.Entries) >= 1000}, nil
+	h.serveProjectSource(w, r, func(ctx context.Context, p remoteSourceProvider) (any, error) {
+		return p.tree(ctx)
 	})
+}
+
+func (s *githubSource) tree(ctx context.Context) (any, error) {
+	content, err := s.contents(ctx, "dir")
+	if err != nil {
+		return nil, err
+	}
+	if content.Entries == nil {
+		return nil, errSourceUpstream
+	}
+	entries := make([]sourceTreeEntry, 0, len(content.Entries))
+	for _, item := range content.Entries {
+		if (item.Type != "dir" && item.Type != "file") || !validSourcePath(item.Path) {
+			continue
+		}
+		entries = append(entries, sourceTreeEntry{Name: item.Name, Path: item.Path, Kind: item.Type, Size: item.Size})
+	}
+	// The contents endpoint stops at 1,000 entries and has no pagination.
+	return map[string]any{"path": s.path, "entries": entries, "truncated": len(content.Entries) >= 1000}, nil
 }
 
 func (h *Handler) GetProjectResourceCodeFile(w http.ResponseWriter, r *http.Request) {
@@ -260,35 +313,39 @@ func (h *Handler) GetProjectResourceCodeFile(w http.ResponseWriter, r *http.Requ
 		writeErrorCode(w, http.StatusBadRequest, "invalid_request", "path is required")
 		return
 	}
-	h.serveProjectSource(w, r, func(ctx context.Context, s *githubSource) (any, error) {
-		content, err := s.contents(ctx, "file")
-		if err != nil {
-			return nil, err
-		}
-		truncated := content.Size > sourceFileLimit
-		var data []byte
-		if !truncated {
-			if content.Encoding != "base64" {
-				return nil, errSourceUpstream
-			}
-			data, err = base64.StdEncoding.DecodeString(content.Content)
-			if err != nil || int64(len(data)) != content.Size {
-				return nil, errSourceUpstream
-			}
-		}
-		binary := bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data)
-		if binary {
-			data = nil
-		}
-		lines := bytes.Count(data, []byte("\n"))
-		if len(data) > 0 && data[len(data)-1] != '\n' {
-			lines++
-		}
-		return map[string]any{
-			"path": s.path, "ref": s.ref, "content": string(data), "encoding": "utf-8",
-			"size": content.Size, "line_count": lines, "is_binary": binary, "truncated": truncated,
-		}, nil
+	h.serveProjectSource(w, r, func(ctx context.Context, p remoteSourceProvider) (any, error) {
+		return p.file(ctx)
 	})
+}
+
+func (s *githubSource) file(ctx context.Context) (any, error) {
+	content, err := s.contents(ctx, "file")
+	if err != nil {
+		return nil, err
+	}
+	truncated := content.Size > sourceFileLimit
+	var data []byte
+	if !truncated {
+		if content.Encoding != "base64" {
+			return nil, errSourceUpstream
+		}
+		data, err = base64.StdEncoding.DecodeString(content.Content)
+		if err != nil || int64(len(data)) != content.Size {
+			return nil, errSourceUpstream
+		}
+	}
+	binary := bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data)
+	if binary {
+		data = nil
+	}
+	lines := bytes.Count(data, []byte("\n"))
+	if len(data) > 0 && data[len(data)-1] != '\n' {
+		lines++
+	}
+	return map[string]any{
+		"path": s.path, "ref": s.ref, "content": string(data), "encoding": "utf-8",
+		"size": content.Size, "line_count": lines, "is_binary": binary, "truncated": truncated,
+	}, nil
 }
 
 func (h *Handler) SearchProjectResourceCode(w http.ResponseWriter, r *http.Request) {
@@ -297,62 +354,70 @@ func (h *Handler) SearchProjectResourceCode(w http.ResponseWriter, r *http.Reque
 		writeErrorCode(w, http.StatusBadRequest, "invalid_request", "invalid filename search")
 		return
 	}
-	h.serveProjectSource(w, r, func(ctx context.Context, s *githubSource) (any, error) {
-		var tree githubTreeResponse
-		endpoint := "/git/trees/" + url.PathEscape(cmp.Or(s.ref, "HEAD")) + "?recursive=1"
-		if err := s.get(ctx, endpoint, &tree); err != nil {
-			return nil, err
-		}
-		if tree.Tree == nil {
-			return nil, errSourceUpstream
-		}
-		needle := strings.ToLower(query)
-		matches := make([]sourceTreeEntry, 0)
-		for _, item := range tree.Tree {
-			name := path.Base(item.Path)
-			if item.Type != "blob" || !strings.Contains(strings.ToLower(name), needle) || !validSourcePath(item.Path) {
-				continue
-			}
-			if len(matches) == sourceSearchLimit {
-				tree.Truncated = true
-				break
-			}
-			matches = append(matches, sourceTreeEntry{Name: name, Path: item.Path, Kind: "file", Size: item.Size})
-		}
-		return map[string]any{"query": query, "matches": matches, "truncated": tree.Truncated}, nil
+	h.serveProjectSource(w, r, func(ctx context.Context, p remoteSourceProvider) (any, error) {
+		return p.search(ctx, query)
 	})
 }
 
+func (s *githubSource) search(ctx context.Context, query string) (any, error) {
+	var tree githubTreeResponse
+	endpoint := "/git/trees/" + url.PathEscape(cmp.Or(s.ref, "HEAD")) + "?recursive=1"
+	if err := s.get(ctx, endpoint, &tree); err != nil {
+		return nil, err
+	}
+	if tree.Tree == nil {
+		return nil, errSourceUpstream
+	}
+	needle := strings.ToLower(query)
+	matches := make([]sourceTreeEntry, 0)
+	for _, item := range tree.Tree {
+		name := path.Base(item.Path)
+		if item.Type != "blob" || !strings.Contains(strings.ToLower(name), needle) || !validSourcePath(item.Path) {
+			continue
+		}
+		if len(matches) == sourceSearchLimit {
+			tree.Truncated = true
+			break
+		}
+		matches = append(matches, sourceTreeEntry{Name: name, Path: item.Path, Kind: "file", Size: item.Size})
+	}
+	return map[string]any{"query": query, "matches": matches, "truncated": tree.Truncated}, nil
+}
+
 func (h *Handler) ListProjectResourceCodeBranches(w http.ResponseWriter, r *http.Request) {
-	h.serveProjectSource(w, r, func(ctx context.Context, s *githubSource) (any, error) {
-		var info githubRepoInfo
-		if err := s.get(ctx, "", &info); err != nil {
+	h.serveProjectSource(w, r, func(ctx context.Context, p remoteSourceProvider) (any, error) {
+		return p.branches(ctx)
+	})
+}
+
+func (s *githubSource) branches(ctx context.Context) (any, error) {
+	var info githubRepoInfo
+	if err := s.get(ctx, "", &info); err != nil {
+		return nil, err
+	}
+	var items []struct {
+		Name   string `json:"name"`
+		Commit struct {
+			SHA string `json:"sha"`
+		} `json:"commit"`
+	}
+	branches := make([]map[string]any, 0)
+	for page := 1; page <= 10; page++ {
+		more, err := s.getPage(ctx, "/branches?per_page=100&page="+strconv.Itoa(page), &items)
+		if err != nil {
 			return nil, err
 		}
-		var items []struct {
-			Name   string `json:"name"`
-			Commit struct {
-				SHA string `json:"sha"`
-			} `json:"commit"`
+		for _, item := range items {
+			branches = append(branches, map[string]any{
+				"name": item.Name, "sha": item.Commit.SHA,
+				"is_current": item.Name == cmp.Or(s.ref, info.DefaultBranch), "is_default": item.Name == info.DefaultBranch,
+			})
 		}
-		branches := make([]map[string]any, 0)
-		for page := 1; page <= 10; page++ {
-			more, err := s.getPage(ctx, "/branches?per_page=100&page="+strconv.Itoa(page), &items)
-			if err != nil {
-				return nil, err
-			}
-			for _, item := range items {
-				branches = append(branches, map[string]any{
-					"name": item.Name, "sha": item.Commit.SHA,
-					"is_current": item.Name == cmp.Or(s.ref, info.DefaultBranch), "is_default": item.Name == info.DefaultBranch,
-				})
-			}
-			if !more {
-				break
-			}
+		if !more {
+			break
 		}
-		return map[string]any{"branches": branches}, nil
-	})
+	}
+	return map[string]any{"branches": branches}, nil
 }
 
 func (h *Handler) ListProjectResourceCodeCommits(w http.ResponseWriter, r *http.Request) {
@@ -360,99 +425,107 @@ func (h *Handler) ListProjectResourceCodeCommits(w http.ResponseWriter, r *http.
 	if !ok {
 		return
 	}
-	h.serveProjectSource(w, r, func(ctx context.Context, s *githubSource) (any, error) {
-		var items []struct {
-			SHA    string `json:"sha"`
-			Commit struct {
-				Message string `json:"message"`
-				Author  struct {
-					Name string `json:"name"`
-					Date string `json:"date"`
-				} `json:"author"`
-			} `json:"commit"`
-		}
-		query := url.Values{"per_page": {strconv.Itoa(limit)}}
-		if s.ref != "" {
-			query.Set("sha", s.ref)
-		}
-		if err := s.get(ctx, "/commits?"+query.Encode(), &items); err != nil {
-			return nil, err
-		}
-		commits := make([]map[string]string, 0, len(items))
-		for _, item := range items {
-			commits = append(commits, map[string]string{
-				"sha": item.SHA, "short_sha": item.SHA[:min(7, len(item.SHA))], "message": item.Commit.Message,
-				"author": item.Commit.Author.Name, "authored_at": item.Commit.Author.Date,
-			})
-		}
-		return map[string]any{"commits": commits}, nil
+	h.serveProjectSource(w, r, func(ctx context.Context, p remoteSourceProvider) (any, error) {
+		return p.commits(ctx, limit)
 	})
 }
 
+func (s *githubSource) commits(ctx context.Context, limit int) (any, error) {
+	var items []struct {
+		SHA    string `json:"sha"`
+		Commit struct {
+			Message string `json:"message"`
+			Author  struct {
+				Name string `json:"name"`
+				Date string `json:"date"`
+			} `json:"author"`
+		} `json:"commit"`
+	}
+	query := url.Values{"per_page": {strconv.Itoa(limit)}}
+	if s.ref != "" {
+		query.Set("sha", s.ref)
+	}
+	if err := s.get(ctx, "/commits?"+query.Encode(), &items); err != nil {
+		return nil, err
+	}
+	commits := make([]map[string]string, 0, len(items))
+	for _, item := range items {
+		commits = append(commits, map[string]string{
+			"sha": item.SHA, "short_sha": item.SHA[:min(7, len(item.SHA))], "message": item.Commit.Message,
+			"author": item.Commit.Author.Name, "authored_at": item.Commit.Author.Date,
+		})
+	}
+	return map[string]any{"commits": commits}, nil
+}
+
 func (h *Handler) GetProjectResourceCodeDiff(w http.ResponseWriter, r *http.Request) {
-	h.serveProjectSource(w, r, func(ctx context.Context, s *githubSource) (any, error) {
-		head := cmp.Or(s.ref, "HEAD")
-		base := r.URL.Query().Get("base")
-		endpoint := "/commits/" + url.PathEscape(head)
-		if base != "" {
-			endpoint = "/compare/" + url.PathEscape(base) + "..." + url.PathEscape(head)
-		}
-		type diffPage struct {
-			Files []struct {
-				Path      string  `json:"filename"`
-				OldPath   string  `json:"previous_filename"`
-				Status    string  `json:"status"`
-				Additions int     `json:"additions"`
-				Deletions int     `json:"deletions"`
-				Patch     *string `json:"patch"`
-			} `json:"files"`
-		}
-		files := make([]map[string]any, 0)
-		remainingBytes := 2 << 20
-		// Commit details page through up to 3,000 files. Compare returns all
-		// available files on its first page, even when commits span pages.
-		for page := 1; page <= 10; page++ {
-			var diff diffPage
-			more, err := s.getPage(ctx, endpoint+"?page="+strconv.Itoa(page), &diff)
-			if err != nil {
-				return nil, err
-			}
-			if diff.Files == nil {
-				return nil, errSourceUpstream
-			}
-			for _, file := range diff.Files {
-				if s.path != "" && s.path != file.Path && s.path != file.OldPath {
-					continue
-				}
-				status := file.Status
-				switch status {
-				case "removed":
-					status = "deleted"
-				case "added", "renamed", "copied":
-				default:
-					status = "modified"
-				}
-				var patch string
-				if file.Patch != nil {
-					patch = *file.Patch
-				}
-				// GitHub omits patches for binaries and can omit a large textual
-				// patch too. Nonzero textual stats distinguish the latter.
-				binary := file.Patch == nil && file.Additions+file.Deletions == 0 && status != "renamed" && status != "copied"
-				truncated := len(patch) > min(sourcePatchLimit, remainingBytes) || (file.Patch == nil && file.Additions+file.Deletions > 0)
-				if truncated {
-					patch = ""
-				}
-				remainingBytes -= len(patch)
-				files = append(files, map[string]any{
-					"path": file.Path, "old_path": file.OldPath, "status": status, "additions": file.Additions, "deletions": file.Deletions,
-					"is_binary": binary, "truncated": truncated, "patch": patch,
-				})
-			}
-			if !more || base != "" || (s.path != "" && len(files) > 0) {
-				break
-			}
-		}
-		return map[string]any{"repo_path": "", "base_ref": base, "head_ref": head, "files": files}, nil
+	base := r.URL.Query().Get("base")
+	h.serveProjectSource(w, r, func(ctx context.Context, p remoteSourceProvider) (any, error) {
+		return p.diff(ctx, base)
 	})
+}
+
+func (s *githubSource) diff(ctx context.Context, base string) (any, error) {
+	head := cmp.Or(s.ref, "HEAD")
+	endpoint := "/commits/" + url.PathEscape(head)
+	if base != "" {
+		endpoint = "/compare/" + url.PathEscape(base) + "..." + url.PathEscape(head)
+	}
+	type diffPage struct {
+		Files []struct {
+			Path      string  `json:"filename"`
+			OldPath   string  `json:"previous_filename"`
+			Status    string  `json:"status"`
+			Additions int     `json:"additions"`
+			Deletions int     `json:"deletions"`
+			Patch     *string `json:"patch"`
+		} `json:"files"`
+	}
+	files := make([]map[string]any, 0)
+	remainingBytes := 2 << 20
+	// Commit details page through up to 3,000 files. Compare returns all
+	// available files on its first page, even when commits span pages.
+	for page := 1; page <= 10; page++ {
+		var diff diffPage
+		more, err := s.getPage(ctx, endpoint+"?page="+strconv.Itoa(page), &diff)
+		if err != nil {
+			return nil, err
+		}
+		if diff.Files == nil {
+			return nil, errSourceUpstream
+		}
+		for _, file := range diff.Files {
+			if s.path != "" && s.path != file.Path && s.path != file.OldPath {
+				continue
+			}
+			status := file.Status
+			switch status {
+			case "removed":
+				status = "deleted"
+			case "added", "renamed", "copied":
+			default:
+				status = "modified"
+			}
+			var patch string
+			if file.Patch != nil {
+				patch = *file.Patch
+			}
+			// GitHub omits patches for binaries and can omit a large textual
+			// patch too. Nonzero textual stats distinguish the latter.
+			binary := file.Patch == nil && file.Additions+file.Deletions == 0 && status != "renamed" && status != "copied"
+			truncated := len(patch) > min(sourcePatchLimit, remainingBytes) || (file.Patch == nil && file.Additions+file.Deletions > 0)
+			if truncated {
+				patch = ""
+			}
+			remainingBytes -= len(patch)
+			files = append(files, map[string]any{
+				"path": file.Path, "old_path": file.OldPath, "status": status, "additions": file.Additions, "deletions": file.Deletions,
+				"is_binary": binary, "truncated": truncated, "patch": patch,
+			})
+		}
+		if !more || base != "" || (s.path != "" && len(files) > 0) {
+			break
+		}
+	}
+	return map[string]any{"repo_path": "", "base_ref": base, "head_ref": head, "files": files}, nil
 }
