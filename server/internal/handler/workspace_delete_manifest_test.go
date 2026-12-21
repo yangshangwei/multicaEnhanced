@@ -193,6 +193,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"comment_reaction":                   workspaceDelete,
 	"contact_sales_inquiry":              workspaceDeleteKeep,
 	"daemon_connection":                  workspaceDelete,
+	"daemon_git_push_request":            workspaceDelete,
 	"daemon_token":                       workspaceDelete,
 	"dingtalk_group_presence":            workspaceDelete,
 	"dingtalk_bot_identity":              workspaceDelete,
@@ -222,67 +223,74 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"issue_subscriber":                   workspaceDelete,
 	"issue_to_label":                     workspaceDelete,
 	"issue_vcs_pull_request":             workspaceDelete,
-	"lark_binding_token":                 workspaceDelete,
-	"lark_chat_session_binding":          workspaceDelete,
-	"lark_inbound_audit":                 workspaceDelete,
-	"lark_inbound_message_dedup":         workspaceDelete,
-	"lark_installation":                  workspaceDelete,
-	"lark_outbound_card_message":         workspaceDelete,
-	"lark_user_binding":                  workspaceDelete,
-	"member":                             workspaceDelete,
-	"agent_mcp_server":                   workspaceDelete,
-	"workspace_mcp_server":               workspaceDelete,
-	"notification_preference":            workspaceDelete,
-	"personal_access_token":              workspaceDeleteKeep,
-	"user_password_credential":           workspaceDeleteKeep,
-	"pinned_item":                        workspaceDelete,
-	"plugin_installation":                workspaceDelete,
-	"plugin_hook_schedule":               workspaceDelete,
-	"plugin_invocation":                  workspaceDelete,
-	"plugin_storage":                     workspaceDelete,
-	"plugin_secret":                      workspaceDelete,
-	"plugin_package":                     workspaceDelete,
-	"plugin_package_version":             workspaceDelete,
-	"plugin_package_file":                workspaceDelete,
-	"project":                            workspaceDelete,
-	"project_resource":                   workspaceDelete,
-	"project_state_change":               workspaceDelete,
-	"project_update":                     workspaceDelete,
-	"project_update_revision":            workspaceDelete,
-	"project_update_request":             workspaceDelete,
-	"project_update_notification":        workspaceDelete,
-	"quick_action":                       workspaceDelete,
-	"report_snapshot":                    workspaceDelete,
-	"report_snapshot_control":            workspaceDelete,
-	"runtime_profile":                    workspaceDelete,
-	"schema_migrations":                  workspaceDeleteKeep,
-	"seat_capacity_outbox":               workspaceDeleteSettle,
-	"skill":                              workspaceDelete,
-	"skill_file":                         workspaceDelete,
-	"skill_to_label":                     workspaceDelete,
-	"squad":                              workspaceDelete,
-	"squad_member":                       workspaceDelete,
-	"sys_cron_executions":                workspaceDeleteKeep,
-	"task_code_review":                   workspaceDelete,
-	"task_code_review_file":              workspaceDelete,
-	"task_message":                       workspaceDelete,
-	"task_token":                         workspaceDelete,
-	"task_usage":                         workspaceDelete,
-	"task_usage_hourly":                  workspaceDelete,
-	"task_usage_hourly_dirty":            workspaceDelete,
-	"task_usage_hourly_rollup_state":     workspaceDeleteKeep,
-	"pr_webhook_delivery":                workspaceDelete,
-	"template_upgrade":                   workspaceDelete,
-	"user":                               workspaceDeleteKeep,
-	"user_composio_connection":           workspaceDeleteKeep,
-	"vcs_commit_status":                  workspaceDelete,
-	"vcs_connection":                     workspaceDelete,
-	"vcs_pull_request":                   workspaceDelete,
-	"verification_code":                  workspaceDeleteKeep,
-	"webhook_delivery":                   workspaceDelete,
-	"workspace":                          workspaceDelete,
-	"workspace_invitation":               workspaceDelete,
-	"workspace_share_link":               workspaceDelete,
+	// Account-scoped personal knowledge base (owned by owner_user_id); survives workspace deletion.
+	"knowledge_distillation_job":     workspaceDeleteKeep,
+	"knowledge_document":             workspaceDeleteKeep,
+	"knowledge_folder":               workspaceDeleteKeep,
+	"lark_binding_token":             workspaceDelete,
+	"lark_chat_session_binding":      workspaceDelete,
+	"lark_inbound_audit":             workspaceDelete,
+	"lark_inbound_message_dedup":     workspaceDelete,
+	"lark_installation":              workspaceDelete,
+	"lark_outbound_card_message":     workspaceDelete,
+	"lark_user_binding":              workspaceDelete,
+	"member":                         workspaceDelete,
+	"agent_mcp_server":               workspaceDelete,
+	"workspace_mcp_server":           workspaceDelete,
+	"notification_preference":        workspaceDelete,
+	"personal_access_token":          workspaceDeleteKeep,
+	"user_password_credential":       workspaceDeleteKeep,
+	"pinned_item":                    workspaceDelete,
+	"plugin_installation":            workspaceDelete,
+	"plugin_hook_schedule":           workspaceDelete,
+	"plugin_invocation":              workspaceDelete,
+	"plugin_storage":                 workspaceDelete,
+	"plugin_secret":                  workspaceDelete,
+	"plugin_package":                 workspaceDelete,
+	"plugin_package_version":         workspaceDelete,
+	"plugin_package_file":            workspaceDelete,
+	"project":                        workspaceDelete,
+	"project_resource":               workspaceDelete,
+	"project_state_change":           workspaceDelete,
+	"project_update":                 workspaceDelete,
+	"project_update_revision":        workspaceDelete,
+	"project_update_request":         workspaceDelete,
+	"project_update_notification":    workspaceDelete,
+	"quick_action":                   workspaceDelete,
+	"report_snapshot":                workspaceDelete,
+	"report_snapshot_control":        workspaceDelete,
+	"runtime_profile":                workspaceDelete,
+	"schema_migrations":              workspaceDeleteKeep,
+	"seat_capacity_outbox":           workspaceDeleteSettle,
+	"skill":                          workspaceDelete,
+	"skill_file":                     workspaceDelete,
+	"skill_to_label":                 workspaceDelete,
+	"squad":                          workspaceDelete,
+	"squad_member":                   workspaceDelete,
+	"sys_cron_executions":            workspaceDeleteKeep,
+	"task_checkpoint":                workspaceDelete,
+	"task_code_review":               workspaceDelete,
+	"task_code_review_comment":       workspaceDelete,
+	"task_code_review_file":          workspaceDelete,
+	"task_code_review_submission":    workspaceDelete,
+	"task_message":                   workspaceDelete,
+	"task_token":                     workspaceDelete,
+	"task_usage":                     workspaceDelete,
+	"task_usage_hourly":              workspaceDelete,
+	"task_usage_hourly_dirty":        workspaceDelete,
+	"task_usage_hourly_rollup_state": workspaceDeleteKeep,
+	"pr_webhook_delivery":            workspaceDelete,
+	"template_upgrade":               workspaceDelete,
+	"user":                           workspaceDeleteKeep,
+	"user_composio_connection":       workspaceDeleteKeep,
+	"vcs_commit_status":              workspaceDelete,
+	"vcs_connection":                 workspaceDelete,
+	"vcs_pull_request":               workspaceDelete,
+	"verification_code":              workspaceDeleteKeep,
+	"webhook_delivery":               workspaceDelete,
+	"workspace":                      workspaceDelete,
+	"workspace_invitation":           workspaceDelete,
+	"workspace_share_link":           workspaceDelete,
 }
 
 func TestWorkspaceDeletionManifestPreservesKnowledgeHistory(t *testing.T) {
@@ -532,5 +540,69 @@ func TestWorkspaceDeletionRemovesPRWebhookDeliveries(t *testing.T) {
 	}
 	if dbfx.Count(t, `SELECT count(*) FROM pr_webhook_delivery WHERE id=$1`, github) != 1 {
 		t.Fatal("workspace deletion removed a GitHub delivery that belongs to no workspace")
+	}
+}
+
+func TestWorkspaceDeletionRemovesDaemonGitPushRequestsAndKeepsPersonalKnowledge(t *testing.T) {
+	t.Setenv("MULTICA_AUTH_MODE", "legacy")
+	victim := knowledgeHookWorkspace(t)
+	neighbor := knowledgeHookWorkspace(t)
+
+	victimPush := dbfx.Insert(t, "daemon_git_push_request", testutil.Cols{
+		"workspace_id": victim,
+		"daemon_id":    "daemon-delete-victim",
+		"runtime_id":   uuid.NewString(),
+		"task_id":      uuid.NewString(),
+		"local_path":   "/tmp/victim-repo",
+		"branch_name":  "feat/victim",
+		"requested_by": testUserID,
+	})
+	neighborPush := dbfx.Insert(t, "daemon_git_push_request", testutil.Cols{
+		"workspace_id": neighbor,
+		"daemon_id":    "daemon-delete-neighbor",
+		"runtime_id":   uuid.NewString(),
+		"task_id":      uuid.NewString(),
+		"local_path":   "/tmp/neighbor-repo",
+		"branch_name":  "feat/neighbor",
+		"requested_by": testUserID,
+	})
+	dbfx.Cleanup(t, `DELETE FROM daemon_git_push_request WHERE id=$1`, neighborPush)
+
+	folderID := dbfx.Insert(t, "knowledge_folder", testutil.Cols{
+		"owner_user_id": testUserID,
+		"name":          "Survived Folder",
+	})
+	docID := dbfx.Insert(t, "knowledge_document", testutil.Cols{
+		"owner_user_id":       testUserID,
+		"folder_id":           folderID,
+		"title":               "Survived Doc",
+		"source_type":         "issue",
+		"source_workspace_id": victim,
+		"source_ref_id":       uuid.NewString(),
+	})
+	jobID := dbfx.Insert(t, "knowledge_distillation_job", testutil.Cols{
+		"owner_user_id":       testUserID,
+		"source_type":         "issue",
+		"source_workspace_id": victim,
+		"source_ref_id":       uuid.NewString(),
+	})
+	dbfx.Cleanup(t, `DELETE FROM knowledge_distillation_job WHERE id=$1`, jobID)
+	dbfx.Cleanup(t, `DELETE FROM knowledge_document WHERE id=$1`, docID)
+	dbfx.Cleanup(t, `DELETE FROM knowledge_folder WHERE id=$1`, folderID)
+
+	r := newRequest("DELETE", "/api/workspaces/"+victim, nil)
+	r.Header.Set("X-Workspace-ID", victim)
+	testutil.Call(t, testHandler.DeleteWorkspace, withURLParam(r, "id", victim)).Want(204)
+
+	if dbfx.Count(t, `SELECT count(*) FROM daemon_git_push_request WHERE id=$1`, victimPush) != 0 {
+		t.Fatal("workspace deletion retained its daemon_git_push_request")
+	}
+	if dbfx.Count(t, `SELECT count(*) FROM daemon_git_push_request WHERE id=$1`, neighborPush) != 1 {
+		t.Fatal("workspace deletion removed another workspace's daemon_git_push_request")
+	}
+	if dbfx.Count(t, `SELECT count(*) FROM knowledge_folder WHERE id=$1`, folderID) != 1 ||
+		dbfx.Count(t, `SELECT count(*) FROM knowledge_document WHERE id=$1`, docID) != 1 ||
+		dbfx.Count(t, `SELECT count(*) FROM knowledge_distillation_job WHERE id=$1`, jobID) != 1 {
+		t.Fatal("workspace deletion removed account-scoped personal knowledge records")
 	}
 }

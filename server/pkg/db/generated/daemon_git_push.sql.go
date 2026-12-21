@@ -203,6 +203,16 @@ func (q *Queries) CreateDaemonGitPushRequest(ctx context.Context, arg CreateDaem
 	return i, err
 }
 
+const deleteDaemonGitPushRequestsByWorkspace = `-- name: DeleteDaemonGitPushRequestsByWorkspace :exec
+DELETE FROM daemon_git_push_request
+WHERE workspace_id = $1
+`
+
+func (q *Queries) DeleteDaemonGitPushRequestsByWorkspace(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteDaemonGitPushRequestsByWorkspace, workspaceID)
+	return err
+}
+
 const failTimedOutDaemonGitPushRequest = `-- name: FailTimedOutDaemonGitPushRequest :exec
 UPDATE daemon_git_push_request
 SET status = 'failed',

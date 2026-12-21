@@ -121,6 +121,22 @@ var commentContentBigramIndex = usableIndexRequirement{
 // they are still pending: a fresh self-hosted install, which is exactly where an
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
+	"955_daemon_git_push_request_runtime_status_idx":        "idx_daemon_git_push_request_runtime_status",
+	"953_task_code_review_file_review_scope_sort_idx":       "idx_task_code_review_file_review_scope_sort",
+	"951_knowledge_distillation_job_source_idx":             "idx_knowledge_distillation_job_source",
+	"950_knowledge_distillation_job_dedupe_uidx":            "uq_knowledge_distillation_job_auto_dedupe",
+	"949_knowledge_distillation_job_queue_idx":              "idx_knowledge_distillation_job_queue",
+	"948_knowledge_document_search_gin_idx":                 "idx_knowledge_document_search_gin",
+	"947_knowledge_document_tags_gin_idx":                   "idx_knowledge_document_tags_gin",
+	"946_knowledge_document_owner_folder_idx":               "idx_knowledge_document_owner_folder",
+	"945_knowledge_document_owner_status_updated_idx":       "idx_knowledge_document_owner_status_updated",
+	"944_knowledge_folder_owner_parent_idx":                 "idx_knowledge_folder_owner_parent",
+	"942_task_checkpoint_workspace_issue_idx":               "idx_task_checkpoint_workspace_issue",
+	"941_task_checkpoint_task_seq_uidx":                     "uq_task_checkpoint_task_seq",
+	"939_agent_task_adopted_issue_idx":                      "idx_agent_task_issue_adoption",
+	"938_agent_task_fork_root_idx":                          "idx_agent_task_fork_root",
+	"936_task_code_review_submission_task_idx":              "idx_task_code_review_submission_task",
+	"935_task_code_review_comment_task_idx":                 "idx_task_code_review_comment_task",
 	"932_task_code_review_file_review_sort_idx":             "idx_task_code_review_file_review_sort",
 	"931_task_code_review_workspace_issue_idx":              "idx_task_code_review_workspace_issue",
 	"930_task_code_review_task_id_uidx":                     "uq_task_code_review_task_id",

@@ -62,3 +62,7 @@ SET status = 'failed',
     updated_at = now()
 WHERE id = $1
   AND status IN ('pending', 'running');
+
+-- name: DeleteDaemonGitPushRequestsByWorkspace :exec
+DELETE FROM daemon_git_push_request
+WHERE workspace_id = $1;

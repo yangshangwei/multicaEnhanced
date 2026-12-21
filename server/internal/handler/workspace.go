@@ -1374,6 +1374,10 @@ func (h *Handler) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 			run:  func() error { return qtx.DeleteTaskCodeReviewsByWorkspace(ctx, requester.WorkspaceID) },
 		},
 		{
+			name: "delete daemon git push requests",
+			run:  func() error { return qtx.DeleteDaemonGitPushRequestsByWorkspace(ctx, requester.WorkspaceID) },
+		},
+		{
 			name: "delete task checkpoints",
 			run:  func() error { return qtx.DeleteTaskCheckpointsByWorkspace(ctx, requester.WorkspaceID) },
 		},
