@@ -1,5 +1,16 @@
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import {
+  queryOptions,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { api } from "../api";
+import { issueKeys } from "../issues/queries";
+import type {
+  CreateTaskCodeReviewCommentRequest,
+  SubmitTaskCodeReviewRequest,
+  UpdateTaskCodeReviewCommentRequest,
+} from "../types/code-review";
 
 export const codeReviewKeys = {
   all: (wsId: string) => ["code-review", wsId] as const,
@@ -58,5 +69,77 @@ export function useTaskCodeReviewFileDiff(
     ...taskCodeReviewFileDiffOptions(wsId, taskId ?? "", fileId ?? ""),
     enabled:
       Boolean(wsId && taskId && fileId) && (options?.enabled ?? true),
+  });
+}
+
+export function useCreateTaskCodeReviewComment(wsId: string, taskId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (data: CreateTaskCodeReviewCommentRequest) =>
+      api.createTaskCodeReviewComment(taskId, data, { workspaceId: wsId }),
+    onSuccess: () => {
+      void qc.invalidateQueries({
+        queryKey: codeReviewKeys.detail(wsId, taskId),
+      });
+    },
+  });
+}
+
+export function useUpdateTaskCodeReviewComment(wsId: string, taskId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      commentId,
+      data,
+    }: {
+      commentId: string;
+      data: UpdateTaskCodeReviewCommentRequest;
+    }) =>
+      api.updateTaskCodeReviewComment(taskId, commentId, data, {
+        workspaceId: wsId,
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({
+        queryKey: codeReviewKeys.detail(wsId, taskId),
+      });
+    },
+  });
+}
+
+export function useDeleteTaskCodeReviewComment(wsId: string, taskId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (commentId: string) =>
+      api.deleteTaskCodeReviewComment(taskId, commentId, { workspaceId: wsId }),
+    onSuccess: () => {
+      void qc.invalidateQueries({
+        queryKey: codeReviewKeys.detail(wsId, taskId),
+      });
+    },
+  });
+}
+
+export function useSubmitTaskCodeReview(
+  wsId: string,
+  taskId: string,
+  issueId?: string,
+) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (data: SubmitTaskCodeReviewRequest) =>
+      api.submitTaskCodeReview(taskId, data, { workspaceId: wsId }),
+    onSuccess: (result) => {
+      void qc.invalidateQueries({
+        queryKey: codeReviewKeys.detail(wsId, taskId),
+      });
+      if (issueId && result.issue_comment_id) {
+        void qc.invalidateQueries({
+          queryKey: issueKeys.timeline(issueId, wsId),
+        });
+        void qc.invalidateQueries({
+          queryKey: issueKeys.detail(wsId, issueId),
+        });
+      }
+    },
   });
 }

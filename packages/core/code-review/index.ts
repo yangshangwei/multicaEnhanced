@@ -4,4 +4,8 @@ export {
   taskCodeReviewFileDiffOptions,
   useTaskCodeReview,
   useTaskCodeReviewFileDiff,
+  useCreateTaskCodeReviewComment,
+  useUpdateTaskCodeReviewComment,
+  useDeleteTaskCodeReviewComment,
+  useSubmitTaskCodeReview,
 } from "./queries";

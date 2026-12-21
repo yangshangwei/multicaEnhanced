@@ -1358,6 +1358,14 @@ func (h *Handler) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 			run:  func() error { return qtx.ExpireWorkspaceInstallationChallenges(ctx, requester.WorkspaceID) },
 		},
 		{
+			name: "delete task code review submissions",
+			run:  func() error { return qtx.DeleteTaskCodeReviewSubmissionsByWorkspace(ctx, requester.WorkspaceID) },
+		},
+		{
+			name: "delete task code review comments",
+			run:  func() error { return qtx.DeleteTaskCodeReviewCommentsByWorkspace(ctx, requester.WorkspaceID) },
+		},
+		{
 			name: "delete task code review files",
 			run:  func() error { return qtx.DeleteTaskCodeReviewFilesByWorkspace(ctx, requester.WorkspaceID) },
 		},

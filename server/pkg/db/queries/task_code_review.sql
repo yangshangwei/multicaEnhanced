@@ -138,3 +138,147 @@ WHERE workspace_id = $1;
 -- name: DeleteTaskCodeReviewFilesByWorkspace :exec
 DELETE FROM task_code_review_file
 WHERE workspace_id = $1;
+
+-- name: DeleteTaskCodeReviewCommentsByWorkspace :exec
+DELETE FROM task_code_review_comment
+WHERE workspace_id = $1;
+
+-- name: DeleteTaskCodeReviewSubmissionsByWorkspace :exec
+DELETE FROM task_code_review_submission
+WHERE workspace_id = $1;
+
+-- name: CreateTaskCodeReviewComment :one
+INSERT INTO task_code_review_comment (
+    id,
+    review_id,
+    workspace_id,
+    task_id,
+    issue_id,
+    repo_path,
+    file_path,
+    side,
+    line_number,
+    hunk_header,
+    code_excerpt,
+    author_id,
+    content,
+    created_at,
+    updated_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now(), now()
+)
+RETURNING *;
+
+-- name: GetTaskCodeReviewCommentByID :one
+SELECT * FROM task_code_review_comment
+WHERE id = $1 AND task_id = $2 AND workspace_id = $3;
+
+-- name: ListTaskCodeReviewCommentsByTask :many
+SELECT
+    c.id,
+    c.review_id,
+    c.workspace_id,
+    c.task_id,
+    c.issue_id,
+    c.repo_path,
+    c.file_path,
+    c.side,
+    c.line_number,
+    c.hunk_header,
+    c.code_excerpt,
+    c.author_id,
+    COALESCE(u.name, '')::text AS author_name,
+    COALESCE(u.avatar_url, '')::text AS author_avatar_url,
+    c.content,
+    c.status,
+    c.resolved_by,
+    c.resolved_at,
+    c.dispatched_at,
+    c.dispatched_issue_comment_id,
+    c.created_at,
+    c.updated_at
+FROM task_code_review_comment c
+LEFT JOIN "user" u ON u.id = c.author_id
+WHERE c.workspace_id = $1 AND c.task_id = $2
+ORDER BY c.created_at ASC, c.id ASC;
+
+-- name: UpdateTaskCodeReviewCommentContent :one
+UPDATE task_code_review_comment
+SET content = $4, updated_at = now()
+WHERE id = $1 AND task_id = $2 AND workspace_id = $3
+RETURNING *;
+
+-- name: UpdateTaskCodeReviewCommentStatus :one
+UPDATE task_code_review_comment
+SET status = $4, resolved_by = $5, resolved_at = $6, updated_at = now()
+WHERE id = $1 AND task_id = $2 AND workspace_id = $3
+RETURNING *;
+
+-- name: DeleteTaskCodeReviewComment :execrows
+DELETE FROM task_code_review_comment
+WHERE id = $1 AND task_id = $2 AND workspace_id = $3;
+
+-- name: MarkTaskCodeReviewCommentsDispatched :exec
+UPDATE task_code_review_comment
+SET dispatched_at = now(), dispatched_issue_comment_id = $1, updated_at = now()
+WHERE workspace_id = $2 AND task_id = $3 AND id = ANY($4::uuid[]);
+
+-- name: UpdateTaskCodeReviewVerdict :one
+UPDATE task_code_review
+SET review_status = $3,
+    reviewed_by = $4,
+    reviewed_at = $5,
+    review_summary = $6,
+    updated_at = now()
+WHERE task_id = $1 AND workspace_id = $2
+RETURNING *;
+
+-- name: SetTaskCodeReviewIssueCommentID :exec
+UPDATE task_code_review
+SET review_issue_comment_id = $3, updated_at = now()
+WHERE task_id = $1 AND workspace_id = $2;
+
+-- name: CreateTaskCodeReviewSubmission :one
+INSERT INTO task_code_review_submission (
+    id,
+    review_id,
+    workspace_id,
+    task_id,
+    issue_id,
+    reviewer_id,
+    verdict,
+    summary,
+    comment_count,
+    issue_comment_id,
+    dispatch_requested,
+    created_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now()
+)
+RETURNING *;
+
+-- name: SetTaskCodeReviewSubmissionIssueCommentID :exec
+UPDATE task_code_review_submission
+SET issue_comment_id = $3
+WHERE id = $1 AND workspace_id = $2;
+
+-- name: ListTaskCodeReviewSubmissionsByTask :many
+SELECT
+    s.id,
+    s.review_id,
+    s.workspace_id,
+    s.task_id,
+    s.issue_id,
+    s.reviewer_id,
+    COALESCE(u.name, '')::text AS reviewer_name,
+    COALESCE(u.avatar_url, '')::text AS reviewer_avatar_url,
+    s.verdict,
+    s.summary,
+    s.comment_count,
+    s.issue_comment_id,
+    s.dispatch_requested,
+    s.created_at
+FROM task_code_review_submission s
+LEFT JOIN "user" u ON u.id = s.reviewer_id
+WHERE s.workspace_id = $1 AND s.task_id = $2
+ORDER BY s.created_at DESC, s.id DESC;

@@ -253,11 +253,14 @@ func (h *Handler) GetTaskCodeReview(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeJSON(w, http.StatusOK, protocol.TaskCodeReviewSummaryResponse{
-				Available: false,
-				TaskID:    uuidToString(task.ID),
-				IssueID:   uuidToString(task.IssueID),
-				Repos:     []protocol.TaskCodeReviewRepoSummary{},
-				Files:     []protocol.TaskCodeReviewFileSummary{},
+				Available:    false,
+				TaskID:       uuidToString(task.ID),
+				IssueID:      uuidToString(task.IssueID),
+				ReviewStatus: protocol.CodeReviewStatusPending,
+				Repos:        []protocol.TaskCodeReviewRepoSummary{},
+				Files:        []protocol.TaskCodeReviewFileSummary{},
+				Comments:     []protocol.TaskCodeReviewCommentResponse{},
+				Submissions:  []protocol.TaskCodeReviewSubmissionResponse{},
 			})
 			return
 		}
@@ -268,6 +271,24 @@ func (h *Handler) GetTaskCodeReview(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.Queries.ListTaskCodeReviewFileSummaries(r.Context(), review.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list task code review files")
+		return
+	}
+
+	commentRows, err := h.Queries.ListTaskCodeReviewCommentsByTask(r.Context(), db.ListTaskCodeReviewCommentsByTaskParams{
+		WorkspaceID: wsUUID,
+		TaskID:      task.ID,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list task code review comments")
+		return
+	}
+
+	submissionRows, err := h.Queries.ListTaskCodeReviewSubmissionsByTask(r.Context(), db.ListTaskCodeReviewSubmissionsByTaskParams{
+		WorkspaceID: wsUUID,
+		TaskID:      task.ID,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list task code review submissions")
 		return
 	}
 
@@ -287,6 +308,31 @@ func (h *Handler) GetTaskCodeReview(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	comments := make([]protocol.TaskCodeReviewCommentResponse, 0, len(commentRows))
+	openCommentCount := 0
+	for _, row := range commentRows {
+		if row.Status == protocol.CodeReviewCommentStatusOpen {
+			openCommentCount++
+		}
+		comments = append(comments, taskCodeReviewCommentRowToResponse(row))
+	}
+
+	submissions := make([]protocol.TaskCodeReviewSubmissionResponse, 0, len(submissionRows))
+	reviewedByName := ""
+	reviewedByID := uuidToString(review.ReviewedBy)
+	for _, row := range submissionRows {
+		item := taskCodeReviewSubmissionRowToResponse(row)
+		if reviewedByName == "" && reviewedByID != "" && item.ReviewerID == reviewedByID {
+			reviewedByName = item.ReviewerName
+		}
+		submissions = append(submissions, item)
+	}
+	if reviewedByName == "" && review.ReviewedBy.Valid {
+		if u, err := h.Queries.GetUser(r.Context(), review.ReviewedBy); err == nil {
+			reviewedByName = u.Name
+		}
+	}
+
 	repos := []protocol.TaskCodeReviewRepoSummary{}
 	if len(review.Repos) > 0 {
 		_ = json.Unmarshal(review.Repos, &repos)
@@ -295,6 +341,14 @@ func (h *Handler) GetTaskCodeReview(w http.ResponseWriter, r *http.Request) {
 	capturedAt := ""
 	if review.CapturedAt.Valid {
 		capturedAt = review.CapturedAt.Time.UTC().Format(time.RFC3339Nano)
+	}
+	reviewedAt := ""
+	if review.ReviewedAt.Valid {
+		reviewedAt = review.ReviewedAt.Time.UTC().Format(time.RFC3339Nano)
+	}
+	reviewStatus := review.ReviewStatus
+	if reviewStatus == "" {
+		reviewStatus = protocol.CodeReviewStatusPending
 	}
 
 	writeJSON(w, http.StatusOK, protocol.TaskCodeReviewSummaryResponse{
@@ -316,8 +370,18 @@ func (h *Handler) GetTaskCodeReview(w http.ResponseWriter, r *http.Request) {
 		Truncated:              review.Truncated,
 		SnapshotSeq:            int(review.SnapshotSeq),
 		CapturedAt:             capturedAt,
+		ReviewStatus:           reviewStatus,
+		ReviewedBy:             reviewedByID,
+		ReviewedByName:         reviewedByName,
+		ReviewedAt:             reviewedAt,
+		ReviewSummary:          review.ReviewSummary,
+		ReviewIssueCommentID:   uuidToString(review.ReviewIssueCommentID),
+		OpenCommentCount:       openCommentCount,
+		TotalCommentCount:      len(comments),
 		Repos:                  repos,
 		Files:                  files,
+		Comments:               comments,
+		Submissions:            submissions,
 	})
 }
 

@@ -384,7 +384,9 @@ import { getCurrentSlug, getCurrentWsId } from "../platform/workspace-storage";
 import { parseWithFallback } from "./schema";
 import { parseIssueExecutionSummaries } from "./execution-summary-schema";
 import {
+  parseTaskCodeReviewComment,
   parseTaskCodeReviewFileDiff,
+  parseTaskCodeReviewSubmitResult,
   parseTaskCodeReviewSummary,
 } from "./code-review-schemas";
 import {
@@ -407,8 +409,13 @@ import type {
   SourceTreeResponse,
 } from "../types/source-code";
 import type {
+  CreateTaskCodeReviewCommentRequest,
+  SubmitTaskCodeReviewRequest,
+  TaskCodeReviewComment,
   TaskCodeReviewFileDiff,
+  TaskCodeReviewSubmitResult,
   TaskCodeReviewSummary,
+  UpdateTaskCodeReviewCommentRequest,
 } from "../types/code-review";
 import {
   getAIAssistPlatformAdapter,
@@ -5470,6 +5477,81 @@ export class ApiClient {
       raw,
       fileId,
       "GET /api/tasks/:id/code-review/files/:fileId",
+    );
+  }
+
+  async createTaskCodeReviewComment(
+    taskId: string,
+    data: CreateTaskCodeReviewCommentRequest,
+    options?: { workspaceId?: string },
+  ): Promise<TaskCodeReviewComment> {
+    const raw = await this.fetch<unknown>(
+      `/api/tasks/${encodeURIComponent(taskId)}/code-review/comments`,
+      {
+        ...workspaceRequestInit(options),
+        method: "POST",
+        body: JSON.stringify(data),
+      },
+    );
+    return parseTaskCodeReviewComment(
+      raw,
+      taskId,
+      "POST /api/tasks/:id/code-review/comments",
+    );
+  }
+
+  async updateTaskCodeReviewComment(
+    taskId: string,
+    commentId: string,
+    data: UpdateTaskCodeReviewCommentRequest,
+    options?: { workspaceId?: string },
+  ): Promise<TaskCodeReviewComment> {
+    const raw = await this.fetch<unknown>(
+      `/api/tasks/${encodeURIComponent(taskId)}/code-review/comments/${encodeURIComponent(commentId)}`,
+      {
+        ...workspaceRequestInit(options),
+        method: "PATCH",
+        body: JSON.stringify(data),
+      },
+    );
+    return parseTaskCodeReviewComment(
+      raw,
+      taskId,
+      "PATCH /api/tasks/:id/code-review/comments/:commentId",
+    );
+  }
+
+  async deleteTaskCodeReviewComment(
+    taskId: string,
+    commentId: string,
+    options?: { workspaceId?: string },
+  ): Promise<void> {
+    await this.fetch<void>(
+      `/api/tasks/${encodeURIComponent(taskId)}/code-review/comments/${encodeURIComponent(commentId)}`,
+      {
+        ...workspaceRequestInit(options),
+        method: "DELETE",
+      },
+    );
+  }
+
+  async submitTaskCodeReview(
+    taskId: string,
+    data: SubmitTaskCodeReviewRequest,
+    options?: { workspaceId?: string },
+  ): Promise<TaskCodeReviewSubmitResult> {
+    const raw = await this.fetch<unknown>(
+      `/api/tasks/${encodeURIComponent(taskId)}/code-review/submit`,
+      {
+        ...workspaceRequestInit(options),
+        method: "POST",
+        body: JSON.stringify(data),
+      },
+    );
+    return parseTaskCodeReviewSubmitResult(
+      raw,
+      taskId,
+      "POST /api/tasks/:id/code-review/submit",
     );
   }
 

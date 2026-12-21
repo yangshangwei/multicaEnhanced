@@ -2393,6 +2393,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Get("/api/tasks/{taskId}/messages", h.ListTaskMessagesByUser)
 			r.Get("/api/tasks/{taskId}/code-review", h.GetTaskCodeReview)
 			r.Get("/api/tasks/{taskId}/code-review/files/{fileId}", h.GetTaskCodeReviewFileDiff)
+			r.With(handler.RequireHumanActor).Post("/api/tasks/{taskId}/code-review/comments", h.CreateTaskCodeReviewComment)
+			r.With(handler.RequireHumanActor).Patch("/api/tasks/{taskId}/code-review/comments/{commentId}", h.UpdateTaskCodeReviewComment)
+			r.With(handler.RequireHumanActor).Delete("/api/tasks/{taskId}/code-review/comments/{commentId}", h.DeleteTaskCodeReviewComment)
+			r.With(handler.RequireHumanActor).Post("/api/tasks/{taskId}/code-review/submit", h.SubmitTaskCodeReview)
 			r.With(handler.RequireHumanActor).Get("/api/tasks/{taskId}/failure-diagnostic", h.GetTaskFailureDiagnostic)
 			r.With(handler.RequireHumanActor).Post("/api/tasks/{taskId}/retry-source-context", h.RetrySourceContextQuickCreate)
 

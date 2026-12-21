@@ -11,6 +11,87 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const createTaskCodeReviewComment = `-- name: CreateTaskCodeReviewComment :one
+INSERT INTO task_code_review_comment (
+    id,
+    review_id,
+    workspace_id,
+    task_id,
+    issue_id,
+    repo_path,
+    file_path,
+    side,
+    line_number,
+    hunk_header,
+    code_excerpt,
+    author_id,
+    content,
+    created_at,
+    updated_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now(), now()
+)
+RETURNING id, review_id, workspace_id, task_id, issue_id, repo_path, file_path, side, line_number, hunk_header, code_excerpt, author_id, content, status, resolved_by, resolved_at, dispatched_at, dispatched_issue_comment_id, created_at, updated_at
+`
+
+type CreateTaskCodeReviewCommentParams struct {
+	ID          pgtype.UUID `json:"id"`
+	ReviewID    pgtype.UUID `json:"review_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	TaskID      pgtype.UUID `json:"task_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	RepoPath    string      `json:"repo_path"`
+	FilePath    string      `json:"file_path"`
+	Side        string      `json:"side"`
+	LineNumber  int32       `json:"line_number"`
+	HunkHeader  string      `json:"hunk_header"`
+	CodeExcerpt string      `json:"code_excerpt"`
+	AuthorID    pgtype.UUID `json:"author_id"`
+	Content     string      `json:"content"`
+}
+
+func (q *Queries) CreateTaskCodeReviewComment(ctx context.Context, arg CreateTaskCodeReviewCommentParams) (TaskCodeReviewComment, error) {
+	row := q.db.QueryRow(ctx, createTaskCodeReviewComment,
+		arg.ID,
+		arg.ReviewID,
+		arg.WorkspaceID,
+		arg.TaskID,
+		arg.IssueID,
+		arg.RepoPath,
+		arg.FilePath,
+		arg.Side,
+		arg.LineNumber,
+		arg.HunkHeader,
+		arg.CodeExcerpt,
+		arg.AuthorID,
+		arg.Content,
+	)
+	var i TaskCodeReviewComment
+	err := row.Scan(
+		&i.ID,
+		&i.ReviewID,
+		&i.WorkspaceID,
+		&i.TaskID,
+		&i.IssueID,
+		&i.RepoPath,
+		&i.FilePath,
+		&i.Side,
+		&i.LineNumber,
+		&i.HunkHeader,
+		&i.CodeExcerpt,
+		&i.AuthorID,
+		&i.Content,
+		&i.Status,
+		&i.ResolvedBy,
+		&i.ResolvedAt,
+		&i.DispatchedAt,
+		&i.DispatchedIssueCommentID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const createTaskCodeReviewFile = `-- name: CreateTaskCodeReviewFile :one
 INSERT INTO task_code_review_file (
     id,
@@ -91,6 +172,101 @@ func (q *Queries) CreateTaskCodeReviewFile(ctx context.Context, arg CreateTaskCo
 	return i, err
 }
 
+const createTaskCodeReviewSubmission = `-- name: CreateTaskCodeReviewSubmission :one
+INSERT INTO task_code_review_submission (
+    id,
+    review_id,
+    workspace_id,
+    task_id,
+    issue_id,
+    reviewer_id,
+    verdict,
+    summary,
+    comment_count,
+    issue_comment_id,
+    dispatch_requested,
+    created_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now()
+)
+RETURNING id, review_id, workspace_id, task_id, issue_id, reviewer_id, verdict, summary, comment_count, issue_comment_id, dispatch_requested, created_at
+`
+
+type CreateTaskCodeReviewSubmissionParams struct {
+	ID                pgtype.UUID `json:"id"`
+	ReviewID          pgtype.UUID `json:"review_id"`
+	WorkspaceID       pgtype.UUID `json:"workspace_id"`
+	TaskID            pgtype.UUID `json:"task_id"`
+	IssueID           pgtype.UUID `json:"issue_id"`
+	ReviewerID        pgtype.UUID `json:"reviewer_id"`
+	Verdict           string      `json:"verdict"`
+	Summary           string      `json:"summary"`
+	CommentCount      int32       `json:"comment_count"`
+	IssueCommentID    pgtype.UUID `json:"issue_comment_id"`
+	DispatchRequested bool        `json:"dispatch_requested"`
+}
+
+func (q *Queries) CreateTaskCodeReviewSubmission(ctx context.Context, arg CreateTaskCodeReviewSubmissionParams) (TaskCodeReviewSubmission, error) {
+	row := q.db.QueryRow(ctx, createTaskCodeReviewSubmission,
+		arg.ID,
+		arg.ReviewID,
+		arg.WorkspaceID,
+		arg.TaskID,
+		arg.IssueID,
+		arg.ReviewerID,
+		arg.Verdict,
+		arg.Summary,
+		arg.CommentCount,
+		arg.IssueCommentID,
+		arg.DispatchRequested,
+	)
+	var i TaskCodeReviewSubmission
+	err := row.Scan(
+		&i.ID,
+		&i.ReviewID,
+		&i.WorkspaceID,
+		&i.TaskID,
+		&i.IssueID,
+		&i.ReviewerID,
+		&i.Verdict,
+		&i.Summary,
+		&i.CommentCount,
+		&i.IssueCommentID,
+		&i.DispatchRequested,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const deleteTaskCodeReviewComment = `-- name: DeleteTaskCodeReviewComment :execrows
+DELETE FROM task_code_review_comment
+WHERE id = $1 AND task_id = $2 AND workspace_id = $3
+`
+
+type DeleteTaskCodeReviewCommentParams struct {
+	ID          pgtype.UUID `json:"id"`
+	TaskID      pgtype.UUID `json:"task_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+func (q *Queries) DeleteTaskCodeReviewComment(ctx context.Context, arg DeleteTaskCodeReviewCommentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteTaskCodeReviewComment, arg.ID, arg.TaskID, arg.WorkspaceID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteTaskCodeReviewCommentsByWorkspace = `-- name: DeleteTaskCodeReviewCommentsByWorkspace :exec
+DELETE FROM task_code_review_comment
+WHERE workspace_id = $1
+`
+
+func (q *Queries) DeleteTaskCodeReviewCommentsByWorkspace(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteTaskCodeReviewCommentsByWorkspace, workspaceID)
+	return err
+}
+
 const deleteTaskCodeReviewFilesByReviewID = `-- name: DeleteTaskCodeReviewFilesByReviewID :exec
 DELETE FROM task_code_review_file
 WHERE review_id = $1
@@ -108,6 +284,16 @@ WHERE workspace_id = $1
 
 func (q *Queries) DeleteTaskCodeReviewFilesByWorkspace(ctx context.Context, workspaceID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, deleteTaskCodeReviewFilesByWorkspace, workspaceID)
+	return err
+}
+
+const deleteTaskCodeReviewSubmissionsByWorkspace = `-- name: DeleteTaskCodeReviewSubmissionsByWorkspace :exec
+DELETE FROM task_code_review_submission
+WHERE workspace_id = $1
+`
+
+func (q *Queries) DeleteTaskCodeReviewSubmissionsByWorkspace(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteTaskCodeReviewSubmissionsByWorkspace, workspaceID)
 	return err
 }
 
@@ -171,7 +357,7 @@ func (q *Queries) GetIssueSourceSelection(ctx context.Context, arg GetIssueSourc
 }
 
 const getTaskCodeReviewByTaskAndWorkspace = `-- name: GetTaskCodeReviewByTaskAndWorkspace :one
-SELECT id, workspace_id, task_id, issue_id, execution_mode, git_branch, relative_work_dir, base_tree_oid, current_tree_oid, attribution_mode, concurrent_edit_detected, is_final, unavailable_reason, total_files, total_additions, total_deletions, truncated, snapshot_seq, captured_at, created_at, updated_at, repos FROM task_code_review
+SELECT id, workspace_id, task_id, issue_id, execution_mode, git_branch, relative_work_dir, base_tree_oid, current_tree_oid, attribution_mode, concurrent_edit_detected, is_final, unavailable_reason, total_files, total_additions, total_deletions, truncated, snapshot_seq, captured_at, created_at, updated_at, repos, review_status, reviewed_by, reviewed_at, review_summary, review_issue_comment_id FROM task_code_review
 WHERE task_id = $1 AND workspace_id = $2
 `
 
@@ -206,12 +392,17 @@ func (q *Queries) GetTaskCodeReviewByTaskAndWorkspace(ctx context.Context, arg G
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Repos,
+		&i.ReviewStatus,
+		&i.ReviewedBy,
+		&i.ReviewedAt,
+		&i.ReviewSummary,
+		&i.ReviewIssueCommentID,
 	)
 	return i, err
 }
 
 const getTaskCodeReviewByTaskID = `-- name: GetTaskCodeReviewByTaskID :one
-SELECT id, workspace_id, task_id, issue_id, execution_mode, git_branch, relative_work_dir, base_tree_oid, current_tree_oid, attribution_mode, concurrent_edit_detected, is_final, unavailable_reason, total_files, total_additions, total_deletions, truncated, snapshot_seq, captured_at, created_at, updated_at, repos FROM task_code_review
+SELECT id, workspace_id, task_id, issue_id, execution_mode, git_branch, relative_work_dir, base_tree_oid, current_tree_oid, attribution_mode, concurrent_edit_detected, is_final, unavailable_reason, total_files, total_additions, total_deletions, truncated, snapshot_seq, captured_at, created_at, updated_at, repos, review_status, reviewed_by, reviewed_at, review_summary, review_issue_comment_id FROM task_code_review
 WHERE task_id = $1
 `
 
@@ -241,6 +432,50 @@ func (q *Queries) GetTaskCodeReviewByTaskID(ctx context.Context, taskID pgtype.U
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Repos,
+		&i.ReviewStatus,
+		&i.ReviewedBy,
+		&i.ReviewedAt,
+		&i.ReviewSummary,
+		&i.ReviewIssueCommentID,
+	)
+	return i, err
+}
+
+const getTaskCodeReviewCommentByID = `-- name: GetTaskCodeReviewCommentByID :one
+SELECT id, review_id, workspace_id, task_id, issue_id, repo_path, file_path, side, line_number, hunk_header, code_excerpt, author_id, content, status, resolved_by, resolved_at, dispatched_at, dispatched_issue_comment_id, created_at, updated_at FROM task_code_review_comment
+WHERE id = $1 AND task_id = $2 AND workspace_id = $3
+`
+
+type GetTaskCodeReviewCommentByIDParams struct {
+	ID          pgtype.UUID `json:"id"`
+	TaskID      pgtype.UUID `json:"task_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+func (q *Queries) GetTaskCodeReviewCommentByID(ctx context.Context, arg GetTaskCodeReviewCommentByIDParams) (TaskCodeReviewComment, error) {
+	row := q.db.QueryRow(ctx, getTaskCodeReviewCommentByID, arg.ID, arg.TaskID, arg.WorkspaceID)
+	var i TaskCodeReviewComment
+	err := row.Scan(
+		&i.ID,
+		&i.ReviewID,
+		&i.WorkspaceID,
+		&i.TaskID,
+		&i.IssueID,
+		&i.RepoPath,
+		&i.FilePath,
+		&i.Side,
+		&i.LineNumber,
+		&i.HunkHeader,
+		&i.CodeExcerpt,
+		&i.AuthorID,
+		&i.Content,
+		&i.Status,
+		&i.ResolvedBy,
+		&i.ResolvedAt,
+		&i.DispatchedAt,
+		&i.DispatchedIssueCommentID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
@@ -280,7 +515,7 @@ func (q *Queries) GetTaskCodeReviewFileByID(ctx context.Context, arg GetTaskCode
 }
 
 const getTaskCodeReviewForUpdate = `-- name: GetTaskCodeReviewForUpdate :one
-SELECT id, workspace_id, task_id, issue_id, execution_mode, git_branch, relative_work_dir, base_tree_oid, current_tree_oid, attribution_mode, concurrent_edit_detected, is_final, unavailable_reason, total_files, total_additions, total_deletions, truncated, snapshot_seq, captured_at, created_at, updated_at, repos FROM task_code_review
+SELECT id, workspace_id, task_id, issue_id, execution_mode, git_branch, relative_work_dir, base_tree_oid, current_tree_oid, attribution_mode, concurrent_edit_detected, is_final, unavailable_reason, total_files, total_additions, total_deletions, truncated, snapshot_seq, captured_at, created_at, updated_at, repos, review_status, reviewed_by, reviewed_at, review_summary, review_issue_comment_id FROM task_code_review
 WHERE task_id = $1
 FOR UPDATE
 `
@@ -311,8 +546,116 @@ func (q *Queries) GetTaskCodeReviewForUpdate(ctx context.Context, taskID pgtype.
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Repos,
+		&i.ReviewStatus,
+		&i.ReviewedBy,
+		&i.ReviewedAt,
+		&i.ReviewSummary,
+		&i.ReviewIssueCommentID,
 	)
 	return i, err
+}
+
+const listTaskCodeReviewCommentsByTask = `-- name: ListTaskCodeReviewCommentsByTask :many
+SELECT
+    c.id,
+    c.review_id,
+    c.workspace_id,
+    c.task_id,
+    c.issue_id,
+    c.repo_path,
+    c.file_path,
+    c.side,
+    c.line_number,
+    c.hunk_header,
+    c.code_excerpt,
+    c.author_id,
+    COALESCE(u.name, '')::text AS author_name,
+    COALESCE(u.avatar_url, '')::text AS author_avatar_url,
+    c.content,
+    c.status,
+    c.resolved_by,
+    c.resolved_at,
+    c.dispatched_at,
+    c.dispatched_issue_comment_id,
+    c.created_at,
+    c.updated_at
+FROM task_code_review_comment c
+LEFT JOIN "user" u ON u.id = c.author_id
+WHERE c.workspace_id = $1 AND c.task_id = $2
+ORDER BY c.created_at ASC, c.id ASC
+`
+
+type ListTaskCodeReviewCommentsByTaskParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	TaskID      pgtype.UUID `json:"task_id"`
+}
+
+type ListTaskCodeReviewCommentsByTaskRow struct {
+	ID                       pgtype.UUID        `json:"id"`
+	ReviewID                 pgtype.UUID        `json:"review_id"`
+	WorkspaceID              pgtype.UUID        `json:"workspace_id"`
+	TaskID                   pgtype.UUID        `json:"task_id"`
+	IssueID                  pgtype.UUID        `json:"issue_id"`
+	RepoPath                 string             `json:"repo_path"`
+	FilePath                 string             `json:"file_path"`
+	Side                     string             `json:"side"`
+	LineNumber               int32              `json:"line_number"`
+	HunkHeader               string             `json:"hunk_header"`
+	CodeExcerpt              string             `json:"code_excerpt"`
+	AuthorID                 pgtype.UUID        `json:"author_id"`
+	AuthorName               string             `json:"author_name"`
+	AuthorAvatarUrl          string             `json:"author_avatar_url"`
+	Content                  string             `json:"content"`
+	Status                   string             `json:"status"`
+	ResolvedBy               pgtype.UUID        `json:"resolved_by"`
+	ResolvedAt               pgtype.Timestamptz `json:"resolved_at"`
+	DispatchedAt             pgtype.Timestamptz `json:"dispatched_at"`
+	DispatchedIssueCommentID pgtype.UUID        `json:"dispatched_issue_comment_id"`
+	CreatedAt                pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt                pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) ListTaskCodeReviewCommentsByTask(ctx context.Context, arg ListTaskCodeReviewCommentsByTaskParams) ([]ListTaskCodeReviewCommentsByTaskRow, error) {
+	rows, err := q.db.Query(ctx, listTaskCodeReviewCommentsByTask, arg.WorkspaceID, arg.TaskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTaskCodeReviewCommentsByTaskRow{}
+	for rows.Next() {
+		var i ListTaskCodeReviewCommentsByTaskRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ReviewID,
+			&i.WorkspaceID,
+			&i.TaskID,
+			&i.IssueID,
+			&i.RepoPath,
+			&i.FilePath,
+			&i.Side,
+			&i.LineNumber,
+			&i.HunkHeader,
+			&i.CodeExcerpt,
+			&i.AuthorID,
+			&i.AuthorName,
+			&i.AuthorAvatarUrl,
+			&i.Content,
+			&i.Status,
+			&i.ResolvedBy,
+			&i.ResolvedAt,
+			&i.DispatchedAt,
+			&i.DispatchedIssueCommentID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listTaskCodeReviewFileSummaries = `-- name: ListTaskCodeReviewFileSummaries :many
@@ -388,6 +731,302 @@ func (q *Queries) ListTaskCodeReviewFileSummaries(ctx context.Context, reviewID 
 	return items, nil
 }
 
+const listTaskCodeReviewSubmissionsByTask = `-- name: ListTaskCodeReviewSubmissionsByTask :many
+SELECT
+    s.id,
+    s.review_id,
+    s.workspace_id,
+    s.task_id,
+    s.issue_id,
+    s.reviewer_id,
+    COALESCE(u.name, '')::text AS reviewer_name,
+    COALESCE(u.avatar_url, '')::text AS reviewer_avatar_url,
+    s.verdict,
+    s.summary,
+    s.comment_count,
+    s.issue_comment_id,
+    s.dispatch_requested,
+    s.created_at
+FROM task_code_review_submission s
+LEFT JOIN "user" u ON u.id = s.reviewer_id
+WHERE s.workspace_id = $1 AND s.task_id = $2
+ORDER BY s.created_at DESC, s.id DESC
+`
+
+type ListTaskCodeReviewSubmissionsByTaskParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	TaskID      pgtype.UUID `json:"task_id"`
+}
+
+type ListTaskCodeReviewSubmissionsByTaskRow struct {
+	ID                pgtype.UUID        `json:"id"`
+	ReviewID          pgtype.UUID        `json:"review_id"`
+	WorkspaceID       pgtype.UUID        `json:"workspace_id"`
+	TaskID            pgtype.UUID        `json:"task_id"`
+	IssueID           pgtype.UUID        `json:"issue_id"`
+	ReviewerID        pgtype.UUID        `json:"reviewer_id"`
+	ReviewerName      string             `json:"reviewer_name"`
+	ReviewerAvatarUrl string             `json:"reviewer_avatar_url"`
+	Verdict           string             `json:"verdict"`
+	Summary           string             `json:"summary"`
+	CommentCount      int32              `json:"comment_count"`
+	IssueCommentID    pgtype.UUID        `json:"issue_comment_id"`
+	DispatchRequested bool               `json:"dispatch_requested"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) ListTaskCodeReviewSubmissionsByTask(ctx context.Context, arg ListTaskCodeReviewSubmissionsByTaskParams) ([]ListTaskCodeReviewSubmissionsByTaskRow, error) {
+	rows, err := q.db.Query(ctx, listTaskCodeReviewSubmissionsByTask, arg.WorkspaceID, arg.TaskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTaskCodeReviewSubmissionsByTaskRow{}
+	for rows.Next() {
+		var i ListTaskCodeReviewSubmissionsByTaskRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ReviewID,
+			&i.WorkspaceID,
+			&i.TaskID,
+			&i.IssueID,
+			&i.ReviewerID,
+			&i.ReviewerName,
+			&i.ReviewerAvatarUrl,
+			&i.Verdict,
+			&i.Summary,
+			&i.CommentCount,
+			&i.IssueCommentID,
+			&i.DispatchRequested,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markTaskCodeReviewCommentsDispatched = `-- name: MarkTaskCodeReviewCommentsDispatched :exec
+UPDATE task_code_review_comment
+SET dispatched_at = now(), dispatched_issue_comment_id = $1, updated_at = now()
+WHERE workspace_id = $2 AND task_id = $3 AND id = ANY($4::uuid[])
+`
+
+type MarkTaskCodeReviewCommentsDispatchedParams struct {
+	DispatchedIssueCommentID pgtype.UUID   `json:"dispatched_issue_comment_id"`
+	WorkspaceID              pgtype.UUID   `json:"workspace_id"`
+	TaskID                   pgtype.UUID   `json:"task_id"`
+	Column4                  []pgtype.UUID `json:"column_4"`
+}
+
+func (q *Queries) MarkTaskCodeReviewCommentsDispatched(ctx context.Context, arg MarkTaskCodeReviewCommentsDispatchedParams) error {
+	_, err := q.db.Exec(ctx, markTaskCodeReviewCommentsDispatched,
+		arg.DispatchedIssueCommentID,
+		arg.WorkspaceID,
+		arg.TaskID,
+		arg.Column4,
+	)
+	return err
+}
+
+const setTaskCodeReviewIssueCommentID = `-- name: SetTaskCodeReviewIssueCommentID :exec
+UPDATE task_code_review
+SET review_issue_comment_id = $3, updated_at = now()
+WHERE task_id = $1 AND workspace_id = $2
+`
+
+type SetTaskCodeReviewIssueCommentIDParams struct {
+	TaskID               pgtype.UUID `json:"task_id"`
+	WorkspaceID          pgtype.UUID `json:"workspace_id"`
+	ReviewIssueCommentID pgtype.UUID `json:"review_issue_comment_id"`
+}
+
+func (q *Queries) SetTaskCodeReviewIssueCommentID(ctx context.Context, arg SetTaskCodeReviewIssueCommentIDParams) error {
+	_, err := q.db.Exec(ctx, setTaskCodeReviewIssueCommentID, arg.TaskID, arg.WorkspaceID, arg.ReviewIssueCommentID)
+	return err
+}
+
+const setTaskCodeReviewSubmissionIssueCommentID = `-- name: SetTaskCodeReviewSubmissionIssueCommentID :exec
+UPDATE task_code_review_submission
+SET issue_comment_id = $3
+WHERE id = $1 AND workspace_id = $2
+`
+
+type SetTaskCodeReviewSubmissionIssueCommentIDParams struct {
+	ID             pgtype.UUID `json:"id"`
+	WorkspaceID    pgtype.UUID `json:"workspace_id"`
+	IssueCommentID pgtype.UUID `json:"issue_comment_id"`
+}
+
+func (q *Queries) SetTaskCodeReviewSubmissionIssueCommentID(ctx context.Context, arg SetTaskCodeReviewSubmissionIssueCommentIDParams) error {
+	_, err := q.db.Exec(ctx, setTaskCodeReviewSubmissionIssueCommentID, arg.ID, arg.WorkspaceID, arg.IssueCommentID)
+	return err
+}
+
+const updateTaskCodeReviewCommentContent = `-- name: UpdateTaskCodeReviewCommentContent :one
+UPDATE task_code_review_comment
+SET content = $4, updated_at = now()
+WHERE id = $1 AND task_id = $2 AND workspace_id = $3
+RETURNING id, review_id, workspace_id, task_id, issue_id, repo_path, file_path, side, line_number, hunk_header, code_excerpt, author_id, content, status, resolved_by, resolved_at, dispatched_at, dispatched_issue_comment_id, created_at, updated_at
+`
+
+type UpdateTaskCodeReviewCommentContentParams struct {
+	ID          pgtype.UUID `json:"id"`
+	TaskID      pgtype.UUID `json:"task_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Content     string      `json:"content"`
+}
+
+func (q *Queries) UpdateTaskCodeReviewCommentContent(ctx context.Context, arg UpdateTaskCodeReviewCommentContentParams) (TaskCodeReviewComment, error) {
+	row := q.db.QueryRow(ctx, updateTaskCodeReviewCommentContent,
+		arg.ID,
+		arg.TaskID,
+		arg.WorkspaceID,
+		arg.Content,
+	)
+	var i TaskCodeReviewComment
+	err := row.Scan(
+		&i.ID,
+		&i.ReviewID,
+		&i.WorkspaceID,
+		&i.TaskID,
+		&i.IssueID,
+		&i.RepoPath,
+		&i.FilePath,
+		&i.Side,
+		&i.LineNumber,
+		&i.HunkHeader,
+		&i.CodeExcerpt,
+		&i.AuthorID,
+		&i.Content,
+		&i.Status,
+		&i.ResolvedBy,
+		&i.ResolvedAt,
+		&i.DispatchedAt,
+		&i.DispatchedIssueCommentID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const updateTaskCodeReviewCommentStatus = `-- name: UpdateTaskCodeReviewCommentStatus :one
+UPDATE task_code_review_comment
+SET status = $4, resolved_by = $5, resolved_at = $6, updated_at = now()
+WHERE id = $1 AND task_id = $2 AND workspace_id = $3
+RETURNING id, review_id, workspace_id, task_id, issue_id, repo_path, file_path, side, line_number, hunk_header, code_excerpt, author_id, content, status, resolved_by, resolved_at, dispatched_at, dispatched_issue_comment_id, created_at, updated_at
+`
+
+type UpdateTaskCodeReviewCommentStatusParams struct {
+	ID          pgtype.UUID        `json:"id"`
+	TaskID      pgtype.UUID        `json:"task_id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Status      string             `json:"status"`
+	ResolvedBy  pgtype.UUID        `json:"resolved_by"`
+	ResolvedAt  pgtype.Timestamptz `json:"resolved_at"`
+}
+
+func (q *Queries) UpdateTaskCodeReviewCommentStatus(ctx context.Context, arg UpdateTaskCodeReviewCommentStatusParams) (TaskCodeReviewComment, error) {
+	row := q.db.QueryRow(ctx, updateTaskCodeReviewCommentStatus,
+		arg.ID,
+		arg.TaskID,
+		arg.WorkspaceID,
+		arg.Status,
+		arg.ResolvedBy,
+		arg.ResolvedAt,
+	)
+	var i TaskCodeReviewComment
+	err := row.Scan(
+		&i.ID,
+		&i.ReviewID,
+		&i.WorkspaceID,
+		&i.TaskID,
+		&i.IssueID,
+		&i.RepoPath,
+		&i.FilePath,
+		&i.Side,
+		&i.LineNumber,
+		&i.HunkHeader,
+		&i.CodeExcerpt,
+		&i.AuthorID,
+		&i.Content,
+		&i.Status,
+		&i.ResolvedBy,
+		&i.ResolvedAt,
+		&i.DispatchedAt,
+		&i.DispatchedIssueCommentID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const updateTaskCodeReviewVerdict = `-- name: UpdateTaskCodeReviewVerdict :one
+UPDATE task_code_review
+SET review_status = $3,
+    reviewed_by = $4,
+    reviewed_at = $5,
+    review_summary = $6,
+    updated_at = now()
+WHERE task_id = $1 AND workspace_id = $2
+RETURNING id, workspace_id, task_id, issue_id, execution_mode, git_branch, relative_work_dir, base_tree_oid, current_tree_oid, attribution_mode, concurrent_edit_detected, is_final, unavailable_reason, total_files, total_additions, total_deletions, truncated, snapshot_seq, captured_at, created_at, updated_at, repos, review_status, reviewed_by, reviewed_at, review_summary, review_issue_comment_id
+`
+
+type UpdateTaskCodeReviewVerdictParams struct {
+	TaskID        pgtype.UUID        `json:"task_id"`
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	ReviewStatus  string             `json:"review_status"`
+	ReviewedBy    pgtype.UUID        `json:"reviewed_by"`
+	ReviewedAt    pgtype.Timestamptz `json:"reviewed_at"`
+	ReviewSummary string             `json:"review_summary"`
+}
+
+func (q *Queries) UpdateTaskCodeReviewVerdict(ctx context.Context, arg UpdateTaskCodeReviewVerdictParams) (TaskCodeReview, error) {
+	row := q.db.QueryRow(ctx, updateTaskCodeReviewVerdict,
+		arg.TaskID,
+		arg.WorkspaceID,
+		arg.ReviewStatus,
+		arg.ReviewedBy,
+		arg.ReviewedAt,
+		arg.ReviewSummary,
+	)
+	var i TaskCodeReview
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.TaskID,
+		&i.IssueID,
+		&i.ExecutionMode,
+		&i.GitBranch,
+		&i.RelativeWorkDir,
+		&i.BaseTreeOid,
+		&i.CurrentTreeOid,
+		&i.AttributionMode,
+		&i.ConcurrentEditDetected,
+		&i.IsFinal,
+		&i.UnavailableReason,
+		&i.TotalFiles,
+		&i.TotalAdditions,
+		&i.TotalDeletions,
+		&i.Truncated,
+		&i.SnapshotSeq,
+		&i.CapturedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Repos,
+		&i.ReviewStatus,
+		&i.ReviewedBy,
+		&i.ReviewedAt,
+		&i.ReviewSummary,
+		&i.ReviewIssueCommentID,
+	)
+	return i, err
+}
+
 const upsertTaskCodeReview = `-- name: UpsertTaskCodeReview :one
 INSERT INTO task_code_review (
     id,
@@ -435,7 +1074,7 @@ ON CONFLICT (task_id) DO UPDATE SET
     captured_at = EXCLUDED.captured_at,
     repos = EXCLUDED.repos,
     updated_at = now()
-RETURNING id, workspace_id, task_id, issue_id, execution_mode, git_branch, relative_work_dir, base_tree_oid, current_tree_oid, attribution_mode, concurrent_edit_detected, is_final, unavailable_reason, total_files, total_additions, total_deletions, truncated, snapshot_seq, captured_at, created_at, updated_at, repos
+RETURNING id, workspace_id, task_id, issue_id, execution_mode, git_branch, relative_work_dir, base_tree_oid, current_tree_oid, attribution_mode, concurrent_edit_detected, is_final, unavailable_reason, total_files, total_additions, total_deletions, truncated, snapshot_seq, captured_at, created_at, updated_at, repos, review_status, reviewed_by, reviewed_at, review_summary, review_issue_comment_id
 `
 
 type UpsertTaskCodeReviewParams struct {
@@ -508,6 +1147,11 @@ func (q *Queries) UpsertTaskCodeReview(ctx context.Context, arg UpsertTaskCodeRe
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Repos,
+		&i.ReviewStatus,
+		&i.ReviewedBy,
+		&i.ReviewedAt,
+		&i.ReviewSummary,
+		&i.ReviewIssueCommentID,
 	)
 	return i, err
 }

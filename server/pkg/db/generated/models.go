@@ -3212,6 +3212,34 @@ type TaskCodeReview struct {
 	CreatedAt              pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt              pgtype.Timestamptz `json:"updated_at"`
 	Repos                  []byte             `json:"repos"`
+	ReviewStatus           string             `json:"review_status"`
+	ReviewedBy             pgtype.UUID        `json:"reviewed_by"`
+	ReviewedAt             pgtype.Timestamptz `json:"reviewed_at"`
+	ReviewSummary          string             `json:"review_summary"`
+	ReviewIssueCommentID   pgtype.UUID        `json:"review_issue_comment_id"`
+}
+
+type TaskCodeReviewComment struct {
+	ID                       pgtype.UUID        `json:"id"`
+	ReviewID                 pgtype.UUID        `json:"review_id"`
+	WorkspaceID              pgtype.UUID        `json:"workspace_id"`
+	TaskID                   pgtype.UUID        `json:"task_id"`
+	IssueID                  pgtype.UUID        `json:"issue_id"`
+	RepoPath                 string             `json:"repo_path"`
+	FilePath                 string             `json:"file_path"`
+	Side                     string             `json:"side"`
+	LineNumber               int32              `json:"line_number"`
+	HunkHeader               string             `json:"hunk_header"`
+	CodeExcerpt              string             `json:"code_excerpt"`
+	AuthorID                 pgtype.UUID        `json:"author_id"`
+	Content                  string             `json:"content"`
+	Status                   string             `json:"status"`
+	ResolvedBy               pgtype.UUID        `json:"resolved_by"`
+	ResolvedAt               pgtype.Timestamptz `json:"resolved_at"`
+	DispatchedAt             pgtype.Timestamptz `json:"dispatched_at"`
+	DispatchedIssueCommentID pgtype.UUID        `json:"dispatched_issue_comment_id"`
+	CreatedAt                pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt                pgtype.Timestamptz `json:"updated_at"`
 }
 
 type TaskCodeReviewFile struct {
@@ -3230,6 +3258,21 @@ type TaskCodeReviewFile struct {
 	SortOrder   int32       `json:"sort_order"`
 	RepoPath    string      `json:"repo_path"`
 	GitBranch   string      `json:"git_branch"`
+}
+
+type TaskCodeReviewSubmission struct {
+	ID                pgtype.UUID        `json:"id"`
+	ReviewID          pgtype.UUID        `json:"review_id"`
+	WorkspaceID       pgtype.UUID        `json:"workspace_id"`
+	TaskID            pgtype.UUID        `json:"task_id"`
+	IssueID           pgtype.UUID        `json:"issue_id"`
+	ReviewerID        pgtype.UUID        `json:"reviewer_id"`
+	Verdict           string             `json:"verdict"`
+	Summary           string             `json:"summary"`
+	CommentCount      int32              `json:"comment_count"`
+	IssueCommentID    pgtype.UUID        `json:"issue_comment_id"`
+	DispatchRequested bool               `json:"dispatch_requested"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
 }
 
 type TaskMessage struct {

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
+  CheckCircle2,
   ChevronRight,
   Copy,
   FileDiff,
@@ -11,29 +12,49 @@ import {
   GitBranch,
   GitPullRequest,
   Lock,
+  MessageSquare,
   RefreshCw,
   Search,
+  Send,
   X,
 } from "lucide-react";
+import { toast } from "sonner";
+import { useAuthStore } from "@multica/core/auth";
 import {
+  useCreateTaskCodeReviewComment,
+  useDeleteTaskCodeReviewComment,
+  useSubmitTaskCodeReview,
   useTaskCodeReview,
   useTaskCodeReviewFileDiff,
+  useUpdateTaskCodeReviewComment,
 } from "@multica/core/code-review";
 import { issuePullRequestsOptions } from "@multica/core/github";
 import { useOptionalWorkspaceId } from "@multica/core/hooks";
+import { memberListOptions } from "@multica/core/workspace/queries";
 import type {
   AgentTask,
   TaskCodeReviewFileSummary,
+  TaskCodeReviewVerdict,
 } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
   DialogTitle,
 } from "@multica/ui/components/ui/dialog";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@multica/ui/components/ui/popover";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
-import { UnifiedDiffViewer, type DiffViewMode } from "./unified-diff-viewer";
+import {
+  UnifiedDiffViewer,
+  type DiffViewMode,
+  type InlineCommentCreateInput,
+} from "./unified-diff-viewer";
 
 interface TaskCodeReviewDialogProps {
   task: AgentTask;
@@ -83,6 +104,10 @@ function splitFilePath(path: string): { name: string; dir: string } {
   return { name: path.slice(idx + 1), dir: path.slice(0, idx) };
 }
 
+function fileCommentKey(repoPath: string | undefined, filePath: string): string {
+  return `${repoPath ?? ""}::${filePath}`;
+}
+
 export function TaskCodeReviewDialog({
   task,
   workspaceId: explicitWorkspaceId,
@@ -91,9 +116,10 @@ export function TaskCodeReviewDialog({
 }: TaskCodeReviewDialogProps) {
   const contextWorkspaceId = useOptionalWorkspaceId();
   const wsId = explicitWorkspaceId ?? contextWorkspaceId ?? "";
+  const currentUserId = useAuthStore((s) => s.user?.id);
   const { t } = useT("issues");
 
-  const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
+  const [selectedFileKey, setSelectedFileKey] = useState<string | null>(null);
   const [selectedRepoFilter, setSelectedRepoFilter] = useState<string | null>(
     null,
   );
@@ -103,6 +129,12 @@ export function TaskCodeReviewDialog({
   const [searchQuery, setSearchQuery] = useState("");
   const [diffMode, setDiffMode] = useState<DiffViewMode>("unified");
   const [copiedPath, setCopiedPath] = useState(false);
+
+  // Submit review popover state
+  const [submitOpen, setSubmitOpen] = useState(false);
+  const [verdict, setVerdict] = useState<TaskCodeReviewVerdict>("changes_requested");
+  const [reviewSummary, setReviewSummary] = useState("");
+  const [dispatchToAgent, setDispatchToAgent] = useState(true);
 
   const isRunning = isActiveTaskStatus(task.status);
 
@@ -117,6 +149,20 @@ export function TaskCodeReviewDialog({
     refetchInterval: open && isRunning ? 8_000 : false,
   });
 
+  const createComment = useCreateTaskCodeReviewComment(wsId, task.id);
+  const updateComment = useUpdateTaskCodeReviewComment(wsId, task.id);
+  const deleteComment = useDeleteTaskCodeReviewComment(wsId, task.id);
+  const submitReview = useSubmitTaskCodeReview(wsId, task.id, task.issue_id);
+
+  const { data: members = [] } = useQuery({
+    ...memberListOptions(wsId),
+    enabled: open && Boolean(wsId),
+  });
+  const currentUserRole =
+    members.find((m) => m.user_id === currentUserId)?.role ?? null;
+  const canModerateComments =
+    currentUserRole === "owner" || currentUserRole === "admin";
+
   const { data: prData } = useQuery({
     ...issuePullRequestsOptions(task.issue_id, wsId),
     enabled: open && Boolean(wsId && task.issue_id),
@@ -126,6 +172,33 @@ export function TaskCodeReviewDialog({
 
   const files = useMemo(() => review?.files ?? [], [review?.files]);
   const repos = useMemo(() => review?.repos ?? [], [review?.repos]);
+  const comments = useMemo(() => review?.comments ?? [], [review?.comments]);
+  const submissions = useMemo(
+    () => review?.submissions ?? [],
+    [review?.submissions],
+  );
+
+  const openCommentsCount = useMemo(
+    () =>
+      review?.open_comment_count ??
+      comments.filter((c) => c.status === "open").length,
+    [review?.open_comment_count, comments],
+  );
+
+  const unsentOpenComments = useMemo(
+    () => comments.filter((c) => c.status === "open" && !c.dispatched_at),
+    [comments],
+  );
+
+  const openCommentsByFile = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const c of comments) {
+      if (c.status !== "open") continue;
+      const key = fileCommentKey(c.repo_path, c.file_path);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return counts;
+  }, [comments]);
 
   const changedRepoSummaries = useMemo(() => {
     const map = new Map<
@@ -183,7 +256,8 @@ export function TaskCodeReviewDialog({
       if (!group) {
         group = {
           repoPath: key,
-          gitBranch: f.git_branch || branchByRepo.get(key) || review?.git_branch || "",
+          gitBranch:
+            f.git_branch || branchByRepo.get(key) || review?.git_branch || "",
           files: [],
           additions: 0,
           deletions: 0,
@@ -200,18 +274,34 @@ export function TaskCodeReviewDialog({
   useEffect(() => {
     if (!open) return;
     if (filteredFiles.length === 0) {
-      setSelectedFileId(null);
+      setSelectedFileKey(null);
       return;
     }
-    if (!filteredFiles.some((f) => f.id === selectedFileId)) {
-      setSelectedFileId(filteredFiles[0]?.id ?? null);
+    if (
+      !filteredFiles.some(
+        (f) => fileCommentKey(f.repo_path, f.path) === selectedFileKey,
+      )
+    ) {
+      const first = filteredFiles[0];
+      setSelectedFileKey(first ? fileCommentKey(first.repo_path, first.path) : null);
     }
-  }, [open, filteredFiles, selectedFileId]);
+  }, [open, filteredFiles, selectedFileKey]);
 
   const activeFile: TaskCodeReviewFileSummary | null = useMemo(
-    () => filteredFiles.find((f) => f.id === selectedFileId) ?? null,
-    [filteredFiles, selectedFileId],
+    () =>
+      filteredFiles.find(
+        (f) => fileCommentKey(f.repo_path, f.path) === selectedFileKey,
+      ) ?? null,
+    [filteredFiles, selectedFileKey],
   );
+
+  const activeFileComments = useMemo(() => {
+    if (!activeFile) return [];
+    const repo = activeFile.repo_path ?? "";
+    return comments.filter(
+      (c) => (c.repo_path ?? "") === repo && c.file_path === activeFile.path,
+    );
+  }, [activeFile, comments]);
 
   const { data: activeFileDiff, isLoading: loadingFileDiff } =
     useTaskCodeReviewFileDiff(wsId, task.id, activeFile?.id, {
@@ -226,6 +316,101 @@ export function TaskCodeReviewDialog({
     review?.attribution_mode === "in_place_window_net_diff" ||
     review?.execution_mode === "in_place";
   const isWorktree = review?.execution_mode === "worktree";
+  const reviewStatus = review?.review_status ?? "pending";
+  const canSubmitReview = review?.available === true && files.length > 0;
+
+  const handleOpenSubmitChange = (nextOpen: boolean) => {
+    setSubmitOpen(nextOpen);
+    if (nextOpen) {
+      const defaultVerdict: TaskCodeReviewVerdict =
+        unsentOpenComments.length > 0 ? "changes_requested" : "approved";
+      setVerdict(defaultVerdict);
+      setDispatchToAgent(defaultVerdict === "changes_requested");
+    }
+  };
+
+  const handleSelectVerdict = (next: TaskCodeReviewVerdict) => {
+    setVerdict(next);
+    setDispatchToAgent(next === "changes_requested");
+  };
+
+  const handleCreateInlineComment = async (input: InlineCommentCreateInput) => {
+    if (!activeFile) return;
+    try {
+      await createComment.mutateAsync({
+        repo_path: activeFile.repo_path ?? "",
+        file_path: activeFile.path,
+        side: input.side,
+        line_number: input.line_number,
+        hunk_header: input.hunk_header,
+        code_excerpt: input.code_excerpt,
+        content: input.content,
+      });
+    } catch {
+      toast.error(t(($) => $.code_review.comment_action_failed));
+      throw new Error("comment_create_failed");
+    }
+  };
+
+  const handleUpdateInlineComment = async (
+    commentId: string,
+    data: { content?: string; status?: "open" | "resolved" },
+  ) => {
+    try {
+      await updateComment.mutateAsync({ commentId, data });
+    } catch {
+      toast.error(t(($) => $.code_review.comment_action_failed));
+      throw new Error("comment_update_failed");
+    }
+  };
+
+  const handleDeleteInlineComment = async (commentId: string) => {
+    try {
+      await deleteComment.mutateAsync(commentId);
+    } catch {
+      toast.error(t(($) => $.code_review.comment_action_failed));
+      throw new Error("comment_delete_failed");
+    }
+  };
+
+  const canConfirmSubmit =
+    verdict === "approved" ||
+    reviewSummary.trim().length > 0 ||
+    unsentOpenComments.length > 0;
+
+  const handleSubmitReview = async () => {
+    if (!canConfirmSubmit || submitReview.isPending) return;
+    const shouldDispatch = Boolean(task.issue_id) && dispatchToAgent;
+    try {
+      const result = await submitReview.mutateAsync({
+        verdict,
+        summary: reviewSummary.trim(),
+        dispatch_to_agent: shouldDispatch,
+      });
+      setReviewSummary("");
+      setSubmitOpen(false);
+      if (verdict === "approved") {
+        toast.success(t(($) => $.code_review.submit_approved_toast));
+        return;
+      }
+      if (!shouldDispatch) {
+        toast.success(t(($) => $.code_review.submit_changes_saved_toast));
+        return;
+      }
+      const outcomes = result.trigger_outcomes ?? [];
+      if (outcomes.some((o) => o.status === "queued")) {
+        toast.success(t(($) => $.code_review.submit_changes_queued_toast));
+      } else if (outcomes.some((o) => o.status === "coalesced")) {
+        toast.success(t(($) => $.code_review.submit_changes_coalesced_toast));
+      } else if (outcomes.some((o) => o.status === "blocked")) {
+        toast.warning(t(($) => $.code_review.submit_changes_blocked_toast));
+      } else {
+        toast.success(t(($) => $.code_review.submit_changes_saved_toast));
+      }
+    } catch {
+      toast.error(t(($) => $.code_review.submit_failed_toast));
+    }
+  };
 
   const toggleRepoCollapse = (repoPath: string) => {
     setCollapsedRepos((prev) => ({
@@ -251,6 +436,9 @@ export function TaskCodeReviewDialog({
     const active = file.id === activeFile?.id;
     const st = statusLetter(file.status);
     const { name, dir } = splitFilePath(file.path);
+    const commentCount =
+      openCommentsByFile.get(fileCommentKey(file.repo_path, file.path)) ?? 0;
+
     return (
       <button
         key={file.id}
@@ -258,7 +446,7 @@ export function TaskCodeReviewDialog({
         role="option"
         aria-selected={active}
         data-active={active || undefined}
-        onClick={() => setSelectedFileId(file.id)}
+        onClick={() => setSelectedFileKey(fileCommentKey(file.repo_path, file.path))}
         className={cn(
           "flex w-full items-center gap-2 rounded-md border border-transparent px-2 py-1.5 text-left transition-colors hover:bg-accent/60",
           "data-active:border-border data-active:bg-accent data-active:hover:border-info/40 data-active:hover:bg-accent",
@@ -287,7 +475,16 @@ export function TaskCodeReviewDialog({
             </div>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-1 font-mono text-micro tabular-nums">
+        <div className="flex shrink-0 items-center gap-1.5 font-mono text-micro tabular-nums">
+          {commentCount > 0 && (
+            <span
+              data-testid="code-review-file-comment-count"
+              className="inline-flex items-center gap-0.5 rounded bg-info/15 px-1 py-0.25 text-info-foreground"
+            >
+              <MessageSquare className="size-2.5" />
+              <span>{commentCount}</span>
+            </span>
+          )}
           {file.is_binary ? (
             <span className="text-muted-foreground">BIN</span>
           ) : (
@@ -356,9 +553,234 @@ export function TaskCodeReviewDialog({
                   {t(($) => $.code_review.mode_in_place)}
                 </span>
               ) : null}
+
+              {review?.available === true && reviewStatus !== "pending" && (
+                <span
+                  data-testid="code-review-verdict-badge"
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-micro font-medium",
+                    reviewStatus === "approved"
+                      ? "border-success/35 bg-success/15 text-success-foreground"
+                      : "border-warning/40 bg-warning/15 text-warning-foreground",
+                  )}
+                >
+                  {reviewStatus === "approved" ? (
+                    <CheckCircle2 className="size-3" />
+                  ) : (
+                    <AlertTriangle className="size-3" />
+                  )}
+                  <span>
+                    {reviewStatus === "approved"
+                      ? t(($) => $.code_review.verdict_approved)
+                      : t(($) => $.code_review.verdict_changes_requested)}
+                  </span>
+                </span>
+              )}
+
+              {openCommentsCount > 0 && (
+                <span
+                  data-testid="code-review-open-comments-badge"
+                  className="inline-flex items-center gap-1 rounded-full border border-info/30 bg-info/10 px-2 py-0.5 text-micro font-medium text-info-foreground"
+                >
+                  <MessageSquare className="size-3" />
+                  <span>
+                    {t(($) => $.code_review.open_comments_badge, {
+                      count: openCommentsCount,
+                    })}
+                  </span>
+                </span>
+              )}
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
+              {canSubmitReview && (
+                <Popover open={submitOpen} onOpenChange={handleOpenSubmitChange}>
+                  <PopoverTrigger
+                    render={
+                      <Button
+                        type="button"
+                        size="sm"
+                        data-testid="code-review-submit-trigger"
+                        className="h-7 gap-1.5 px-2.5 text-caption"
+                      />
+                    }
+                  >
+                    <Send className="size-3" />
+                    <span>{t(($) => $.code_review.submit_review_button)}</span>
+                  </PopoverTrigger>
+                  <PopoverContent
+                    align="end"
+                    className="w-96 space-y-3 p-3.5"
+                    data-testid="code-review-submit-popover"
+                  >
+                    <div className="text-body font-semibold text-foreground">
+                      {t(($) => $.code_review.submit_review_title)}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        data-testid="code-review-verdict-approve"
+                        data-active={verdict === "approved" || undefined}
+                        onClick={() => handleSelectVerdict("approved")}
+                        className={cn(
+                          "rounded-md border p-2 text-left transition-colors",
+                          verdict === "approved"
+                            ? "border-success bg-success/10 text-foreground"
+                            : "border-border bg-background text-muted-foreground hover:bg-accent/50",
+                        )}
+                      >
+                        <div className="flex items-center gap-1.5 text-caption font-medium text-foreground">
+                          <CheckCircle2 className="size-3.5 text-success-foreground" />
+                          <span>{t(($) => $.code_review.verdict_approve_label)}</span>
+                        </div>
+                        <p className="mt-0.5 text-micro text-muted-foreground">
+                          {t(($) => $.code_review.verdict_approve_desc)}
+                        </p>
+                      </button>
+
+                      <button
+                        type="button"
+                        data-testid="code-review-verdict-changes"
+                        data-active={verdict === "changes_requested" || undefined}
+                        onClick={() => handleSelectVerdict("changes_requested")}
+                        className={cn(
+                          "rounded-md border p-2 text-left transition-colors",
+                          verdict === "changes_requested"
+                            ? "border-warning bg-warning/10 text-foreground"
+                            : "border-border bg-background text-muted-foreground hover:bg-accent/50",
+                        )}
+                      >
+                        <div className="flex items-center gap-1.5 text-caption font-medium text-foreground">
+                          <AlertTriangle className="size-3.5 text-warning-foreground" />
+                          <span>{t(($) => $.code_review.verdict_changes_label)}</span>
+                        </div>
+                        <p className="mt-0.5 text-micro text-muted-foreground">
+                          {t(($) => $.code_review.verdict_changes_desc)}
+                        </p>
+                      </button>
+                    </div>
+
+                    {verdict === "changes_requested" && unsentOpenComments.length > 0 && (
+                      <div className="rounded-md border border-info/30 bg-info/10 px-2.5 py-1.5 text-micro text-info-foreground">
+                        {t(($) => $.code_review.pending_comments_bundle, {
+                          count: unsentOpenComments.length,
+                        })}
+                      </div>
+                    )}
+
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="code-review-summary-input"
+                        className="text-micro font-medium text-muted-foreground"
+                      >
+                        {t(($) => $.code_review.summary_label)}
+                      </label>
+                      <textarea
+                        id="code-review-summary-input"
+                        rows={3}
+                        value={reviewSummary}
+                        onChange={(e) => setReviewSummary(e.target.value)}
+                        placeholder={
+                          verdict === "approved"
+                            ? t(($) => $.code_review.summary_placeholder_approve)
+                            : t(($) => $.code_review.summary_placeholder_changes)
+                        }
+                        className="w-full resize-y rounded-md border border-border bg-background px-2.5 py-1.5 text-caption text-foreground placeholder:text-faint-foreground focus:border-brand focus:outline-none"
+                      />
+                    </div>
+
+                    {Boolean(task.issue_id) && (
+                      <label className="flex cursor-pointer items-start gap-2 text-caption text-foreground">
+                        <Checkbox
+                          checked={dispatchToAgent}
+                          onCheckedChange={(checked) =>
+                            setDispatchToAgent(checked === true)
+                          }
+                          className="mt-0.5"
+                        />
+                        <span>
+                          {verdict === "changes_requested"
+                            ? t(($) => $.code_review.dispatch_to_agent_label)
+                            : t(($) => $.code_review.sync_approval_to_issue_label)}
+                        </span>
+                      </label>
+                    )}
+
+                    {!canConfirmSubmit && (
+                      <p className="text-micro text-warning-foreground">
+                        {t(($) => $.code_review.submit_changes_validation)}
+                      </p>
+                    )}
+
+                    <div className="flex items-center justify-end gap-2">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setSubmitOpen(false)}
+                        className="h-7 px-2.5 text-caption"
+                      >
+                        {t(($) => $.code_review.comment_cancel)}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        data-testid="code-review-submit-confirm"
+                        disabled={!canConfirmSubmit || submitReview.isPending}
+                        onClick={() => void handleSubmitReview()}
+                        className="h-7 px-3 text-caption"
+                      >
+                        {submitReview.isPending
+                          ? t(($) => $.code_review.submitting)
+                          : t(($) => $.code_review.submit_action)}
+                      </Button>
+                    </div>
+
+                    {submissions.length > 0 && (
+                      <div className="space-y-1.5 border-t border-border/70 pt-2.5">
+                        <div className="text-micro font-medium text-muted-foreground">
+                          {t(($) => $.code_review.recent_submissions_title)}
+                        </div>
+                        <div className="max-h-32 space-y-1 overflow-y-auto">
+                          {submissions.slice(0, 5).map((sub) => (
+                            <div
+                              key={sub.id}
+                              className="flex items-center justify-between gap-2 rounded bg-muted/40 px-2 py-1 text-micro"
+                            >
+                              <div className="flex min-w-0 items-center gap-1.5">
+                                <span
+                                  className={cn(
+                                    "font-medium",
+                                    sub.verdict === "approved"
+                                      ? "text-success-foreground"
+                                      : "text-warning-foreground",
+                                  )}
+                                >
+                                  {sub.verdict === "approved"
+                                    ? t(($) => $.code_review.verdict_approved)
+                                    : t(($) => $.code_review.verdict_changes_requested)}
+                                </span>
+                                <span className="truncate text-muted-foreground">
+                                  {sub.reviewer_name || sub.reviewer_id}
+                                </span>
+                              </div>
+                              {sub.comment_count > 0 && (
+                                <span className="shrink-0 text-muted-foreground">
+                                  {t(($) => $.code_review.submission_comments_count, {
+                                    count: sub.comment_count,
+                                  })}
+                                </span>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </PopoverContent>
+                </Popover>
+              )}
+
               {isLive && (
                 <Button
                   type="button"
@@ -721,6 +1143,7 @@ export function TaskCodeReviewDialog({
                   </div>
 
                   <UnifiedDiffViewer
+                    repoPath={activeFile.repo_path ?? ""}
                     path={activeFile.path}
                     patch={activeFileDiff?.patch ?? ""}
                     isBinary={activeFile.is_binary}
@@ -729,6 +1152,13 @@ export function TaskCodeReviewDialog({
                     }
                     mode={diffMode}
                     isLoading={loadingFileDiff && activeFile.is_binary !== true}
+                    interactive={review.available === true}
+                    comments={activeFileComments}
+                    currentUserId={currentUserId}
+                    canModerateComments={canModerateComments}
+                    onCreateComment={handleCreateInlineComment}
+                    onUpdateComment={handleUpdateInlineComment}
+                    onDeleteComment={handleDeleteInlineComment}
                   />
                 </>
               ) : (
