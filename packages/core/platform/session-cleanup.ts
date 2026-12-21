@@ -4,6 +4,7 @@ import { useSourceCodeStore } from "../source-code/store";
 import { resetAllRegisteredDrafts } from "../drafts/cleanup-registry";
 import { clearAdminControlDrafts } from "../admin/operation-draft";
 import { clearCollaborationDrafts } from "../collaboration/draft";
+import { clearCollaborationKnowledgeDrafts } from "../collaboration/knowledge-draft-store";
 import { clearIssueDescriptionDrafts } from "../issues/stores/description-draft-store";
 import { clearCompletionDrafts } from "../issues/completion-draft";
 import { resetIterationParticipationStores } from "../issues/stores/iteration-participation-store";
@@ -52,6 +53,7 @@ export function clearClientSessionData(
   resetIterationParticipationStores();
   clearAdminControlDrafts(storage);
   clearCollaborationDrafts(storage);
+  clearCollaborationKnowledgeDrafts();
   clearCompletionDrafts(storage);
   clearIssueDescriptionDrafts(storage);
 

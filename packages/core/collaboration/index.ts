@@ -64,6 +64,35 @@ export * from "./knowledge-actions";
 export { buildKnowledgeSources, knowledgeSourceSelectionKey } from "./knowledge-sources";
 export type { KnowledgeSourceSelection } from "./knowledge-sources";
 export { readPendingKnowledgeOperations, KnowledgeRecoveryStorageError } from "./knowledge-recovery";
+export {
+  KNOWLEDGE_DRAFT_STORAGE_PREFIX,
+  knowledgeProposalModeKey,
+  proposalDraftKey,
+  reviewDraftKey,
+  isProposalDraftNonEmpty,
+  useCollaborationKnowledgeDraftStore,
+  setProposalDraft,
+  setReviewDraft,
+  hydrateProposalDraft,
+  hydrateReviewDraft,
+  clearProposalDraft,
+  clearReviewDraft,
+  hasProposalDraft,
+  hasReviewDraft,
+  clearCollaborationKnowledgeDrafts,
+} from "./knowledge-draft-store";
+export type {
+  KnowledgeDraftScope,
+  KnowledgeProposalVerification,
+  KnowledgeProposalEvidenceKind,
+  KnowledgeProposalSurface,
+  PersistedKnowledgeProposalDraft,
+  KnowledgeProposalDraft,
+  KnowledgeProposalDraftInput,
+  PersistedKnowledgeReviewDraft,
+  KnowledgeReviewDraft,
+  CollaborationKnowledgeDraftState,
+} from "./knowledge-draft-store";
 export { expireKnowledgeProjections } from "./knowledge-cache";
 export type { AuthorizedKnowledgeProjection } from "./knowledge-cache";
 export type { KnowledgeProjectionBoundary } from "./knowledge-lease";

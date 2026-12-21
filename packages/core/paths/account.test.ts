@@ -57,7 +57,9 @@ describe("account destinations", () => {
     [{ informationHandoffId: runId }, `#information-${runId}`],
     [{ anchor: "description" as const }, "#description"],
     [{ anchor: "memory" as const }, "#memory"],
+    [{ anchor: "knowledge" as const }, "#knowledge"],
     [{ memoryVersion: "9007199254740993" }, "#memory-v9007199254740993"],
+    [{ knowledgeCandidateId: runId }, `#knowledge-${runId}`],
   ] as const)("preserves an exact notification content target %j", (target, hash) => {
     const path = accountPath({ view: "notifications", notificationView: "all", notificationId, issueId, ...target });
     expect(path).toBe(`/account?view=notifications&filter=all&notification=${notificationId}&issue=${issueId}${hash}`);
@@ -187,6 +189,49 @@ describe("account destinations", () => {
     expect(() => accountPath({ issueId, runId, memoryVersion: "1" })).toThrow();
     expect(() => accountPath({ issueId, commentId, anchor: "memory" })).toThrow();
     expect(() => accountPath({ administration: true, issueId, memoryVersion: "1" })).toThrow();
+  });
+
+  it("round-trips #knowledge and exact #knowledge-<uuid> deep-links and rejects malformed or conflicting targets", () => {
+    const root = accountPath({ view: "participating", issueId, anchor: "knowledge" });
+    expect(root).toBe(`/account?view=participating&issue=${issueId}#knowledge`);
+    expect(parseAccountPath(root)).toEqual({ view: "participating", issueId, commentId: null, anchor: "knowledge" });
+    expect(accountRouteKey(root)).toBe(accountPath({ view: "participating", issueId }));
+
+    const candidatePath = accountPath({ view: "participating", issueId, knowledgeCandidateId: runId.toUpperCase() });
+    expect(candidatePath).toBe(`/account?view=participating&issue=${issueId}#knowledge-${runId}`);
+    expect(parseAccountPath(candidatePath.replace(runId, runId.toUpperCase()))).toEqual({
+      view: "participating", issueId, commentId: null, knowledgeCandidateId: runId,
+    });
+    expect(accountPath(parseAccountPath(candidatePath)!)).toBe(candidatePath);
+    expect(accountRouteKey(candidatePath)).toBe(accountPath({ view: "participating", issueId }));
+
+    for (const bad of [
+      "/account#knowledge",
+      `/account#knowledge-${runId}`,
+      `/account?issue=${issueId}#knowledge-invalid`,
+      `/account?issue=${issueId}#knowledge-${runId}#comment-${commentId}`,
+      `/account?issue=${issueId}#knowledge-${runId}%2Fother`,
+      `/account?administration=collaboration&issue=${issueId}#knowledge`,
+      `/account?administration=collaboration&issue=${issueId}#knowledge-${runId}`,
+    ]) {
+      expect(parseAccountPath(bad), bad).toBeNull();
+    }
+
+    expect(() => accountPath({ knowledgeCandidateId: runId })).toThrow(TypeError);
+    expect(() => accountPath({ anchor: "knowledge" })).toThrow(TypeError);
+    expect(() => accountPath({ help: "docs", knowledgeCandidateId: runId })).toThrow(TypeError);
+    expect(() => accountPath({ administration: true, issueId, knowledgeCandidateId: runId })).toThrow(TypeError);
+    for (const conflict of [
+      { commentId },
+      { runId },
+      { submissionId: runId },
+      { informationHandoffId: runId },
+      { anchor: "memory" as const },
+      { anchor: "knowledge" as const },
+      { memoryVersion: "1" },
+    ]) {
+      expect(() => accountPath({ issueId, knowledgeCandidateId: runId, ...conflict })).toThrow(TypeError);
+    }
   });
 
   it("retains the limited administration destination as its own account-tab view", () => {

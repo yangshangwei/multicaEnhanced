@@ -10,9 +10,11 @@ export interface AccountTarget {
   submissionId?: string | null;
   /** Exact information request or return, including an earlier exchange. */
   informationHandoffId?: string | null;
-  anchor?: "description" | "memory";
+  anchor?: "description" | "memory" | "knowledge";
   /** Exact shared-context version; implies the memory section. */
   memoryVersion?: string | null;
+  /** Exact knowledge candidate; implies the knowledge section. */
+  knowledgeCandidateId?: string | null;
   /** Deployment help remains reachable when the viewer has no active workspace. */
   help?: "docs" | "changelog";
   helpPage?: string;
@@ -34,7 +36,7 @@ export interface AccountNotificationsDestination extends AccountTarget {
   administration?: never;
 }
 
-export type InboxSource = "workspace" | "collaboration";
+export type InboxSource = "actionable" | "workspace" | "collaboration";
 export type InboxFilter = "all" | "unread" | "snoozed" | "archived";
 export interface AccountInboxDestination extends AccountTarget {
   view: "inbox";
@@ -134,27 +136,32 @@ export function parseAccountPath(path: string): AccountDestination | null {
     const itemId = query.get("item");
     const windowPosition = query.get("window");
     const filter = query.get("filter");
-    if (source !== null && source !== "workspace" && source !== "collaboration") return null;
+    if (source !== null && source !== "actionable" && source !== "workspace" && source !== "collaboration") return null;
     if (workspaceId !== null && !uuid.test(workspaceId)) return null;
     if (itemId !== null && !uuid.test(itemId)) return null;
     if (!source && (filter !== null || itemId !== null || notificationId !== null || issueId !== null || windowPosition !== null || url.hash)) return null;
+    if (source === "actionable" && (filter !== null || windowPosition !== null || (itemId !== null && notificationId !== null))) return null;
     if (source === "workspace" && (!workspaceId || notificationId !== null || windowPosition !== null ||
       (filter !== null && !["all", "unread", "snoozed", "archived"].includes(filter)))) return null;
     if (source === "collaboration" && (itemId !== null || workspaceId !== null || (filter !== null && !isCollaborationNotificationView(filter)))) return null;
     if (windowPosition !== null && !isNotificationWindowPosition(windowPosition)) return null;
     inbox = { view, source, workspaceId: workspaceId?.toLowerCase() ?? null, itemId: itemId?.toLowerCase() ?? null,
       notificationId: notificationId?.toLowerCase() ?? null, windowPosition,
-      inboxFilter: source ? (filter ?? (source === "workspace" ? "all" : "unread")) as InboxFilter : null, ...target };
+      inboxFilter: source && source !== "actionable" ? (filter ?? (source === "workspace" ? "all" : "unread")) as InboxFilter : null, ...target };
   }
   const destination: AccountDestination = inbox ?? (view === "notifications"
     ? { view, notificationView: notificationView as CollaborationNotificationView, notificationId: notificationId?.toLowerCase() ?? null, ...target }
     : { view: view as AccountView, ...target });
-  if (url.hash === "#description" || url.hash === "#memory") {
-    return issueId ? { ...destination, anchor: url.hash === "#memory" ? "memory" : "description" } : null;
+  if (url.hash === "#description" || url.hash === "#memory" || url.hash === "#knowledge") {
+    return issueId ? { ...destination, anchor: url.hash.slice(1) as "description" | "memory" | "knowledge" } : null;
   }
   if (url.hash.startsWith("#memory-v")) {
     const version = url.hash.slice("#memory-v".length);
     return issueId && memoryVersion(version) ? { ...destination, memoryVersion: version } : null;
+  }
+  if (url.hash.startsWith("#knowledge-")) {
+    const knowledgeCandidateId = url.hash.slice("#knowledge-".length);
+    return issueId && uuid.test(knowledgeCandidateId) ? { ...destination, knowledgeCandidateId: knowledgeCandidateId.toLowerCase() } : null;
   }
   if (url.hash.startsWith("#run-")) {
     const runId = url.hash.slice("#run-".length);
@@ -175,7 +182,7 @@ export function parseAccountPath(path: string): AccountDestination | null {
 
 export function accountPath(input: Partial<AccountDestination> = {}): string {
   if (input.help !== undefined) {
-    const hasOtherTarget = [input.issueId, input.commentId, input.runId, input.submissionId, input.informationHandoffId, input.anchor, input.memoryVersion, input.administration].some(Boolean);
+    const hasOtherTarget = [input.issueId, input.commentId, input.runId, input.submissionId, input.informationHandoffId, input.anchor, input.memoryVersion, input.knowledgeCandidateId, input.administration].some(Boolean);
     if ((input.help !== "docs" && input.help !== "changelog") || input.view && input.view !== "current" || hasOtherTarget) {
       throw new TypeError("Invalid account help destination");
     }
@@ -209,7 +216,7 @@ export function accountPath(input: Partial<AccountDestination> = {}): string {
   if (input.helpPage || input.helpQuery || input.helpVersion || input.helpReleaseId || input.helpAnchor) {
     throw new TypeError("Help parameters require a help destination");
   }
-  if ([input.runId, input.submissionId, input.informationHandoffId, input.commentId, input.anchor, input.memoryVersion].filter(Boolean).length > 1) throw new TypeError("Invalid account destination");
+  if ([input.runId, input.submissionId, input.informationHandoffId, input.commentId, input.anchor, input.memoryVersion, input.knowledgeCandidateId].filter(Boolean).length > 1) throw new TypeError("Invalid account destination");
   const query = new URLSearchParams({ view: input.view ?? "current" });
   if (input.view === "notifications") {
     query.set("filter", input.notificationView ?? "unread");
@@ -218,7 +225,7 @@ export function accountPath(input: Partial<AccountDestination> = {}): string {
   if (input.view === "inbox") {
     if (input.source) query.set("source", input.source);
     if (input.workspaceId) query.set("workspace", input.workspaceId.toLowerCase());
-    if (input.source) query.set("filter", input.inboxFilter ?? (input.source === "workspace" ? "all" : "unread"));
+    if (input.source && input.source !== "actionable") query.set("filter", input.inboxFilter ?? (input.source === "workspace" ? "all" : "unread"));
     else if (input.inboxFilter) throw new TypeError("Invalid account destination");
     if (input.itemId) query.set("item", input.itemId.toLowerCase());
     if (input.notificationId) query.set("notification", input.notificationId.toLowerCase());
@@ -229,7 +236,9 @@ export function accountPath(input: Partial<AccountDestination> = {}): string {
   const hash = input.informationHandoffId ? `#information-${input.informationHandoffId.toLowerCase()}`
     : input.submissionId ? `#delivery-${input.submissionId.toLowerCase()}` : input.runId ? `#run-${input.runId.toLowerCase()}`
     : input.commentId ? `#comment-${input.commentId.toLowerCase()}`
-      : input.memoryVersion ? `#memory-v${input.memoryVersion}` : input.anchor ? `#${input.anchor}` : "";
+      : input.memoryVersion ? `#memory-v${input.memoryVersion}`
+        : input.knowledgeCandidateId ? `#knowledge-${input.knowledgeCandidateId.toLowerCase()}`
+          : input.anchor ? `#${input.anchor}` : "";
   const path = `/account?${query}${hash}`;
   if (!parseAccountPath(path)) throw new TypeError("Invalid account destination");
   return path;

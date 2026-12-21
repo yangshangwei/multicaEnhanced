@@ -21,6 +21,14 @@ import {
   createIterationParticipationStore,
   registerIterationParticipationStore,
 } from "../issues/stores/iteration-participation-store";
+import {
+  KNOWLEDGE_DRAFT_STORAGE_PREFIX,
+  hasProposalDraft,
+  hasReviewDraft,
+  knowledgeProposalModeKey,
+  setProposalDraft,
+  setReviewDraft,
+} from "../collaboration/knowledge-draft-store";
 
 function makeStorage(
   initial: Record<string, string> = {},
@@ -209,5 +217,47 @@ describe("clearClientSessionData", () => {
     clearClientSessionData(queryClient, storage);
 
     expect(storage.snapshot()).toEqual({});
+  });
+
+  it("clears both in-memory and sessionStorage collaboration knowledge drafts on session teardown", () => {
+    window.sessionStorage.clear();
+    window.sessionStorage.setItem("unrelated_session_key", "keep");
+    const scope = {
+      apiScope: '["https://server.test",1,0]',
+      userId: "11111111-1111-4111-8111-111111111111",
+    };
+    const issueId = "22222222-2222-4222-8222-222222222222";
+    const candidateId = "33333333-3333-4333-8333-333333333333";
+    const modeKey = knowledgeProposalModeKey();
+
+    setProposalDraft(scope, issueId, modeKey, {
+      summary: "Private proposal draft",
+      content: "Private body",
+      expiry: "",
+      evidence: "",
+      verification: "unverified",
+      evidenceKind: "test",
+      surfaces: ["issue"],
+    });
+    setReviewDraft(scope, candidateId, "Private rejection reason");
+
+    expect(hasProposalDraft(scope, issueId, modeKey)).toBe(true);
+    expect(hasReviewDraft(scope, candidateId)).toBe(true);
+    expect(
+      Object.keys(window.sessionStorage).some((k) =>
+        k.startsWith(KNOWLEDGE_DRAFT_STORAGE_PREFIX),
+      ),
+    ).toBe(true);
+
+    clearClientSessionData(new QueryClient(), makeStorage());
+
+    expect(hasProposalDraft(scope, issueId, modeKey)).toBe(false);
+    expect(hasReviewDraft(scope, candidateId)).toBe(false);
+    expect(
+      Object.keys(window.sessionStorage).some((k) =>
+        k.startsWith(KNOWLEDGE_DRAFT_STORAGE_PREFIX),
+      ),
+    ).toBe(false);
+    expect(window.sessionStorage.getItem("unrelated_session_key")).toBe("keep");
   });
 });
