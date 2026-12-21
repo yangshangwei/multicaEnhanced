@@ -487,7 +487,7 @@ func criticalSource(ctx context.Context, tx pgx.Tx, params db.CreateInboxItemPar
 	case "task_code_review":
 		err = tx.QueryRow(ctx, `SELECT captured_at FROM task_code_review WHERE task_id=$1 AND workspace_id=$2 AND is_final=true`, src.id, params.WorkspaceID).Scan(&src.at)
 	case "task_fork_candidate":
-		err = tx.QueryRow(ctx, `SELECT COALESCE(completed_at, created_at) FROM agent_task_queue WHERE id=$1 AND branch_adoption_state='candidate'`, src.id).Scan(&src.at)
+		err = tx.QueryRow(ctx, `SELECT COALESCE(completed_at, created_at) FROM agent_task_queue WHERE id=$1 AND branch_adoption_state='candidate' AND status='completed'`, src.id).Scan(&src.at)
 	case "agent_approval":
 		err = tx.QueryRow(ctx, `SELECT created_at FROM agent_approval_request WHERE id=$1 AND workspace_id=$2 AND status='pending'`, src.id, params.WorkspaceID).Scan(&src.at)
 	default:

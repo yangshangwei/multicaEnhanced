@@ -602,7 +602,7 @@ LEFT JOIN LATERAL (
     WHERE i.issue_id IS NOT NULL
       AND atq.issue_id = i.issue_id
       AND atq.branch_adoption_state = 'candidate'
-      AND atq.status NOT IN ('queued', 'dispatched', 'waiting_local_directory')
+      AND atq.status = 'completed'
       AND atq.fork_root_task_id IS NOT NULL
 ) pending_fork ON TRUE
 LEFT JOIN LATERAL (
@@ -610,8 +610,16 @@ LEFT JOIN LATERAL (
            aar.risk_class,
            aar.summary
     FROM agent_approval_request aar
+    JOIN agent a
+      ON a.id = aar.agent_id
+     AND a.workspace_id = aar.workspace_id
+    JOIN member approver_m
+      ON approver_m.workspace_id = aar.workspace_id
+     AND approver_m.user_id = i.recipient_id
     WHERE aar.workspace_id = i.workspace_id
       AND aar.status = 'pending'
+      AND i.recipient_type = 'member'
+      AND (approver_m.role IN ('owner', 'admin') OR a.owner_id = i.recipient_id)
       AND (
           (i.issue_id IS NOT NULL AND aar.issue_id = i.issue_id)
           OR (
@@ -839,7 +847,7 @@ LEFT JOIN LATERAL (
     WHERE i.issue_id IS NOT NULL
       AND atq.issue_id = i.issue_id
       AND atq.branch_adoption_state = 'candidate'
-      AND atq.status NOT IN ('queued', 'dispatched', 'waiting_local_directory')
+      AND atq.status = 'completed'
       AND atq.fork_root_task_id IS NOT NULL
 ) pending_fork ON TRUE
 LEFT JOIN LATERAL (
@@ -847,8 +855,16 @@ LEFT JOIN LATERAL (
            aar.risk_class,
            aar.summary
     FROM agent_approval_request aar
+    JOIN agent a
+      ON a.id = aar.agent_id
+     AND a.workspace_id = aar.workspace_id
+    JOIN member approver_m
+      ON approver_m.workspace_id = aar.workspace_id
+     AND approver_m.user_id = i.recipient_id
     WHERE aar.workspace_id = i.workspace_id
       AND aar.status = 'pending'
+      AND i.recipient_type = 'member'
+      AND (approver_m.role IN ('owner', 'admin') OR a.owner_id = i.recipient_id)
       AND (
           (i.issue_id IS NOT NULL AND aar.issue_id = i.issue_id)
           OR (
@@ -1058,7 +1074,7 @@ LEFT JOIN LATERAL (
     WHERE i.issue_id IS NOT NULL
       AND atq.issue_id = i.issue_id
       AND atq.branch_adoption_state = 'candidate'
-      AND atq.status NOT IN ('queued', 'dispatched', 'waiting_local_directory')
+      AND atq.status = 'completed'
       AND atq.fork_root_task_id IS NOT NULL
 ) pending_fork ON TRUE
 LEFT JOIN LATERAL (
@@ -1066,8 +1082,16 @@ LEFT JOIN LATERAL (
            aar.risk_class,
            aar.summary
     FROM agent_approval_request aar
+    JOIN agent a
+      ON a.id = aar.agent_id
+     AND a.workspace_id = aar.workspace_id
+    JOIN member approver_m
+      ON approver_m.workspace_id = aar.workspace_id
+     AND approver_m.user_id = i.recipient_id
     WHERE aar.workspace_id = i.workspace_id
       AND aar.status = 'pending'
+      AND i.recipient_type = 'member'
+      AND (approver_m.role IN ('owner', 'admin') OR a.owner_id = i.recipient_id)
       AND (
           (i.issue_id IS NOT NULL AND aar.issue_id = i.issue_id)
           OR (

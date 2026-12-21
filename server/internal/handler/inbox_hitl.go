@@ -4,13 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"strconv"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/inboxstate"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 )
+
+// Fixed namespace UUID for deterministic issue-less agent approval inbox item IDs
+// so repeated deliveries share a stable (group_kind="item", group_id) key and
+// deduplicate cleanly via inbox_critical_source.
+var agentApprovalInboxItemNamespace = uuid.MustParse("9b2d3b1e-4b3a-4b1e-8c9a-1f4e5d6c7b8a")
 
 // ResolveTaskDecisionRecipients returns deduplicated active workspace members
 // responsible for making HITL decisions (code review, fork branch adoption)
@@ -56,14 +63,14 @@ func ResolveTaskDecisionRecipients(
 }
 
 // ResolveApprovalRecipients returns deduplicated active workspace members who
-// should be notified of a pending agent approval request: responsible human
-// actors for the linked task/issue plus workspace owners/admins.
+// are authorized to approve or reject the request (matching canManageAgent:
+// the agent owner plus workspace owners/admins), excluding excludeUserID.
 func ResolveApprovalRecipients(
 	ctx context.Context,
 	q *db.Queries,
 	wsID pgtype.UUID,
 	approval db.AgentApprovalRequest,
-	issue *db.Issue,
+	_ *db.Issue,
 	excludeUserID string,
 ) []pgtype.UUID {
 	members, err := q.ListMembers(ctx, wsID)
@@ -96,18 +103,12 @@ func ResolveApprovalRecipients(
 		recipients = append(recipients, id)
 	}
 
-	if approval.TaskID.Valid {
-		if task, taskErr := q.GetAgentTask(ctx, approval.TaskID); taskErr == nil {
-			add(task.AccountableUserID)
-			add(task.OriginatorUserID)
-		}
-	}
-	if issue != nil {
-		if issue.AssigneeType.Valid && issue.AssigneeType.String == "member" {
-			add(issue.AssigneeID)
-		}
-		if issue.CreatorType == "member" {
-			add(issue.CreatorID)
+	if approval.AgentID.Valid {
+		if agent, agentErr := q.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{
+			ID:          approval.AgentID,
+			WorkspaceID: wsID,
+		}); agentErr == nil && agent.OwnerID.Valid {
+			add(agent.OwnerID)
 		}
 	}
 	for _, m := range members {
@@ -139,10 +140,10 @@ func (h *Handler) deliverCodeReviewInbox(
 	if len(recipients) == 0 {
 		return
 	}
-	details, err := json.Marshal(map[string]any{
+	details, err := json.Marshal(map[string]string{
 		"task_id":     uuidToString(task.ID),
 		"review_id":   uuidToString(review.ID),
-		"total_files": review.TotalFiles,
+		"total_files": strconv.Itoa(int(review.TotalFiles)),
 	})
 	if err != nil {
 		return
@@ -188,7 +189,7 @@ func (h *Handler) deliverAgentApprovalInbox(
 	if len(recipients) == 0 {
 		return
 	}
-	details, err := json.Marshal(map[string]any{
+	details, err := json.Marshal(map[string]string{
 		"approval_id": uuidToString(approval.ID),
 		"risk_class":  approval.RiskClass,
 		"agent_id":    uuidToString(approval.AgentID),
@@ -210,8 +211,13 @@ func (h *Handler) deliverAgentApprovalInbox(
 		}
 	}
 	for _, recipientID := range recipients {
+		itemID := dbid.NewV7()
+		if !approval.IssueID.Valid {
+			deterministic := uuid.NewSHA1(agentApprovalInboxItemNamespace, []byte(uuidToString(approval.ID)+":"+uuidToString(recipientID)))
+			itemID = pgtype.UUID{Bytes: deterministic, Valid: true}
+		}
 		delivery, deliverErr := inboxstate.Deliver(ctx, h.TxStarter, db.CreateInboxItemParams{
-			ID:            dbid.NewV7(),
+			ID:            itemID,
 			WorkspaceID:   wsID,
 			RecipientType: "member",
 			RecipientID:   recipientID,

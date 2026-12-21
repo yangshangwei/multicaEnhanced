@@ -381,3 +381,67 @@ func TestUnifiedActionableInboxMultiWorkspaceAndCollaborationAggregation(t *test
 		t.Fatalf("unexpected account-only summary: %+v", accountOnly.Account)
 	}
 }
+
+func TestUnifiedActionableInboxDeduplicatesCrossSourceIssue(t *testing.T) {
+	reader := dbfx.User(t, "Cross-source reader", "cross-source-"+uuid.NewString()+"@example.test")
+	dbfx.Member(t, testWorkspaceID, reader, "member")
+
+	base := time.Now().UTC().Truncate(time.Second).Add(-30 * time.Minute)
+	sharedIssue := dbfx.Issue(t, "Dual-source actionable issue", testutil.Cols{
+		"workspace_id":  testWorkspaceID,
+		"status":        "blocked",
+		"assignee_type": "member",
+		"assignee_id":   reader,
+	})
+	// 1. Actionable in workspace inbox_item.
+	dbfx.Insert(t, "inbox_item", testutil.Cols{
+		"workspace_id":   testWorkspaceID,
+		"recipient_type": "member",
+		"recipient_id":   reader,
+		"type":           "status_changed",
+		"issue_id":       sharedIssue,
+		"title":          "Dual-source actionable issue",
+		"created_at":     base,
+	})
+	// 2. Also actionable in collaboration_notification for the exact same issue_id.
+	dbfx.InsertNoID(t, "issue_participant", testutil.Cols{
+		"issue_id": sharedIssue,
+		"user_id":  reader,
+	}, "issue_id=$1 AND user_id=$2", sharedIssue, reader)
+	dbfx.Insert(t, "collaboration_notification", testutil.Cols{
+		"recipient_user_id": reader,
+		"issue_id":          sharedIssue,
+		"event_seq":         1,
+		"kind":              "ai_failed",
+		"source_kind":       "issue",
+		"created_at":        base.Add(5 * time.Minute),
+	})
+
+	var actionable unifiedActionableInboxHTTPResponse
+	testutil.Call(t, testHandler.GetUnifiedActionableInbox, inboxAccountRequest(reader, "/api/me/inbox/actionable")).Want(200).JSON(&actionable)
+	if actionable.TotalActionRequired != 1 {
+		t.Fatalf("expected deduplicated total_action_required=1, got %d (items=%+v)", actionable.TotalActionRequired, actionable.Items)
+	}
+	if len(actionable.Items) != 1 {
+		t.Fatalf("expected 1 deduplicated item, got %d (%+v)", len(actionable.Items), actionable.Items)
+	}
+	if actionable.Items[0].Source != "workspace" {
+		t.Fatalf("expected workspace item to take precedence over collaboration duplicate, got source=%q", actionable.Items[0].Source)
+	}
+
+	var entry struct {
+		Account       service.AccountInboxEntrySummary                                   `json:"account"`
+		Workspace     workspaceInboxEntryResponse                                        `json:"workspace"`
+		Collaboration service.InboxEntrySource[service.CollaborationInboxEntryCandidate] `json:"collaboration"`
+	}
+	testutil.Call(t, testHandler.GetUnifiedInboxEntry, inboxAccountRequest(reader, "/api/me/inbox-entry?workspace_id="+testWorkspaceID)).Want(200).JSON(&entry)
+	if entry.Workspace.ActionRequiredCount != 1 {
+		t.Fatalf("expected workspace action_required_count=1, got %d", entry.Workspace.ActionRequiredCount)
+	}
+	if entry.Collaboration.ActionRequiredCount != 1 {
+		t.Fatalf("expected collaboration source action_required_count=1, got %d", entry.Collaboration.ActionRequiredCount)
+	}
+	if entry.Account.ActionRequiredCount != 1 {
+		t.Fatalf("expected deduplicated account action_required_count=1, got %d", entry.Account.ActionRequiredCount)
+	}
+}

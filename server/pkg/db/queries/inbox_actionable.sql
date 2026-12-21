@@ -58,6 +58,7 @@ WITH representatives AS MATERIALIZED (
 ),
 evaluated AS (
     SELECT r.workspace_id,
+           r.issue_id,
            r.effective_read,
            CASE
                WHEN r.issue_id IS NULL AND pending_approval.id IS NOT NULL THEN 'approval'
@@ -124,14 +125,22 @@ evaluated AS (
         WHERE r.issue_id IS NOT NULL
           AND atq.issue_id = r.issue_id
           AND atq.branch_adoption_state = 'candidate'
-          AND atq.status NOT IN ('queued', 'dispatched', 'waiting_local_directory')
+          AND atq.status = 'completed'
           AND atq.fork_root_task_id IS NOT NULL
     ) pending_fork ON TRUE
     LEFT JOIN LATERAL (
         SELECT aar.id
         FROM agent_approval_request aar
+        JOIN agent a
+          ON a.id = aar.agent_id
+         AND a.workspace_id = aar.workspace_id
+        JOIN member approver_m
+          ON approver_m.workspace_id = aar.workspace_id
+         AND approver_m.user_id = r.recipient_id
         WHERE aar.workspace_id = r.workspace_id
           AND aar.status = 'pending'
+          AND r.recipient_type = 'member'
+          AND (approver_m.role IN ('owner', 'admin') OR a.owner_id = r.recipient_id)
           AND (
               (r.issue_id IS NOT NULL AND aar.issue_id = r.issue_id)
               OR (
@@ -153,11 +162,18 @@ SELECT COUNT(*) FILTER (WHERE NOT effective_read)::bigint AS all_workspaces_unre
            WHERE sqlc.narg(workspace_id)::uuid IS NOT NULL
              AND workspace_id = sqlc.narg(workspace_id)::uuid
              AND attention_reason <> ''
-       )::bigint AS current_workspace_action_required_count
+       )::bigint AS current_workspace_action_required_count,
+       COALESCE(
+           ARRAY_AGG(DISTINCT issue_id) FILTER (WHERE attention_reason <> '' AND issue_id IS NOT NULL),
+           '{}'::uuid[]
+       )::uuid[] AS action_required_issue_ids
 FROM evaluated;
 
 -- name: CountActionRequiredCollaborationNotifications :one
-SELECT COUNT(DISTINCT n.issue_id)::bigint
+SELECT COUNT(DISTINCT n.issue_id)::bigint AS total_count,
+       COUNT(DISTINCT n.issue_id) FILTER (
+           WHERE NOT (n.issue_id = ANY(COALESCE(sqlc.arg(exclude_issue_ids)::uuid[], '{}'::uuid[])))
+       )::bigint AS exclusive_count
 FROM collaboration_notification n
 JOIN issue i ON i.id = n.issue_id
 LEFT JOIN inbox_snooze s
@@ -328,7 +344,7 @@ evaluated AS (
         WHERE i.issue_id IS NOT NULL
           AND atq.issue_id = i.issue_id
           AND atq.branch_adoption_state = 'candidate'
-          AND atq.status NOT IN ('queued', 'dispatched', 'waiting_local_directory')
+          AND atq.status = 'completed'
           AND atq.fork_root_task_id IS NOT NULL
     ) pending_fork ON TRUE
     LEFT JOIN LATERAL (
@@ -336,8 +352,16 @@ evaluated AS (
                aar.risk_class,
                aar.summary
         FROM agent_approval_request aar
+        JOIN agent a
+          ON a.id = aar.agent_id
+         AND a.workspace_id = aar.workspace_id
+        JOIN member approver_m
+          ON approver_m.workspace_id = aar.workspace_id
+         AND approver_m.user_id = i.recipient_id
         WHERE aar.workspace_id = i.workspace_id
           AND aar.status = 'pending'
+          AND i.recipient_type = 'member'
+          AND (approver_m.role IN ('owner', 'admin') OR a.owner_id = i.recipient_id)
           AND (
               (i.issue_id IS NOT NULL AND aar.issue_id = i.issue_id)
               OR (

@@ -173,13 +173,16 @@ func (s *CollaborationService) UnifiedInboxEntry(ctx context.Context, workspaceI
 	if err != nil {
 		return out, err
 	}
-	collabActionRequired, err := q.CountActionRequiredCollaborationNotifications(ctx, viewer)
+	collabActionRequired, err := q.CountActionRequiredCollaborationNotifications(ctx, db.CountActionRequiredCollaborationNotificationsParams{
+		RecipientID:     viewer,
+		ExcludeIssueIds: wsAccountSummary.ActionRequiredIssueIds,
+	})
 	if err != nil {
 		return out, err
 	}
 	out.Workspace.ActionRequiredCount = wsAccountSummary.CurrentWorkspaceActionRequiredCount
 	out.Account = AccountInboxEntrySummary{
-		ActionRequiredCount:              wsAccountSummary.AllWorkspacesActionRequiredCount + collabActionRequired,
+		ActionRequiredCount:              wsAccountSummary.AllWorkspacesActionRequiredCount + collabActionRequired.ExclusiveCount,
 		UnreadCount:                      wsAccountSummary.AllWorkspacesUnreadCount + unread,
 		AllWorkspacesUnreadCount:         wsAccountSummary.AllWorkspacesUnreadCount,
 		AllWorkspacesActionRequiredCount: wsAccountSummary.AllWorkspacesActionRequiredCount,
@@ -189,7 +192,7 @@ func (s *CollaborationService) UnifiedInboxEntry(ctx context.Context, workspaceI
 		Status:              "ready",
 		UnreadCount:         unread,
 		ActiveCount:         active,
-		ActionRequiredCount: collabActionRequired,
+		ActionRequiredCount: collabActionRequired.TotalCount,
 	}
 	oldest, err := q.GetOldestUnreadCollaborationNotification(ctx, viewer)
 	if err == nil {
@@ -260,11 +263,14 @@ func (s *CollaborationService) UnifiedActionableInbox(ctx context.Context) (Unif
 	if err != nil {
 		return out, err
 	}
-	collabActionRequired, err := q.CountActionRequiredCollaborationNotifications(ctx, viewer)
+	collabActionRequired, err := q.CountActionRequiredCollaborationNotifications(ctx, db.CountActionRequiredCollaborationNotificationsParams{
+		RecipientID:     viewer,
+		ExcludeIssueIds: wsSummary.ActionRequiredIssueIds,
+	})
 	if err != nil {
 		return out, err
 	}
-	out.TotalActionRequired = wsSummary.AllWorkspacesActionRequiredCount + collabActionRequired
+	out.TotalActionRequired = wsSummary.AllWorkspacesActionRequiredCount + collabActionRequired.ExclusiveCount
 
 	wsRows, err := q.ListAccountActionableWorkspaceInbox(ctx, viewer)
 	if err != nil {
@@ -275,9 +281,19 @@ func (s *CollaborationService) UnifiedActionableInbox(ctx context.Context) (Unif
 		return out, err
 	}
 
+	seenWorkspaceIssues := make(map[pgtype.UUID]struct{}, len(wsSummary.ActionRequiredIssueIds)+len(wsRows))
+	for _, issueID := range wsSummary.ActionRequiredIssueIds {
+		if issueID.Valid {
+			seenWorkspaceIssues[issueID] = struct{}{}
+		}
+	}
+
 	items := make([]UnifiedActionableItem, 0, len(wsRows)+len(collabRows))
 	for i := range wsRows {
 		row := wsRows[i]
+		if row.IssueID.Valid {
+			seenWorkspaceIssues[row.IssueID] = struct{}{}
+		}
 		wsID := util.UUIDToString(row.WorkspaceID)
 		wsName := row.WorkspaceName
 		wsSlug := row.WorkspaceSlug
@@ -309,6 +325,9 @@ func (s *CollaborationService) UnifiedActionableInbox(ctx context.Context) (Unif
 	fences := make(map[pgtype.UUID]*informationState)
 	for i := range collabRows {
 		row := collabRows[i]
+		if _, dup := seenWorkspaceIssues[row.CollaborationNotification.IssueID]; dup {
+			continue
+		}
 		projected, projectErr := s.projectNotification(ctx, q, row.CollaborationNotification, row.IssueTitle, row.IssueStatus, row.WorkspaceName, true, collaborationNotificationState{
 			workspaceID:    row.WorkspaceID,
 			pinnedAt:       row.PinnedAt,

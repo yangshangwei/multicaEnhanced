@@ -2,11 +2,13 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -90,6 +92,21 @@ func TestReportTaskCodeReviewDeliversInboxAndProjectsLiveGate(t *testing.T) {
 	}
 	if found.PendingCodeReviewFiles != 2 || found.PendingCodeReviewAdditions != 15 || found.PendingCodeReviewDeletions != 4 {
 		t.Fatalf("unexpected code review stats: files=%d +%d -%d", found.PendingCodeReviewFiles, found.PendingCodeReviewAdditions, found.PendingCodeReviewDeletions)
+	}
+	// Verify every value in details JSON is a string (mobile Record<string, string> contract).
+	var rawDetails []byte
+	dbfx.QueryRow(t, `SELECT details FROM inbox_item WHERE id = $1`, found.ID).Scan(&rawDetails)
+	var detailsMap map[string]any
+	if err := json.Unmarshal(rawDetails, &detailsMap); err != nil {
+		t.Fatalf("unmarshal review_requested details: %v", err)
+	}
+	if gotFiles, ok := detailsMap["total_files"].(string); !ok || gotFiles != "2" {
+		t.Fatalf("details.total_files = %#v (%T), want string \"2\"", detailsMap["total_files"], detailsMap["total_files"])
+	}
+	for k, v := range detailsMap {
+		if _, ok := v.(string); !ok {
+			t.Fatalf("details[%q] = %#v (%T), want string", k, v, v)
+		}
 	}
 
 	// Idempotent re-report must not create duplicate review_requested rows.
@@ -276,6 +293,21 @@ func TestInboxLiveProjectionsForkAndTriage(t *testing.T) {
 		"fork_root_task_id":     rootTaskID,
 		"branch_adoption_state": "candidate",
 	})
+	// Failed and cancelled fork candidates must never inflate pending_fork_candidate_count.
+	dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id":            runtimeID,
+		"issue_id":              issueID,
+		"status":                "failed",
+		"fork_root_task_id":     rootTaskID,
+		"branch_adoption_state": "candidate",
+	})
+	dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id":            runtimeID,
+		"issue_id":              issueID,
+		"status":                "cancelled",
+		"fork_root_task_id":     rootTaskID,
+		"branch_adoption_state": "candidate",
+	})
 
 	var row *InboxItemResponse
 	for _, item := range listTestInboxItems(t) {
@@ -312,5 +344,118 @@ func TestInboxLiveProjectionsForkAndTriage(t *testing.T) {
 				t.Fatalf("expected triage_pending_for_me = false after acceptance")
 			}
 		}
+	}
+}
+
+func TestAgentApprovalInboxPermissionAndIssuelessDedup(t *testing.T) {
+	if testPool == nil || testHandler == nil {
+		t.Skip("database test environment not initialized")
+	}
+	ctx := context.Background()
+
+	// Create a non-admin workspace member who does NOT own the agent.
+	regularMember := dbfx.User(t, "Regular Member", "regular-member-"+uuid.NewString()+"@example.test")
+	dbfx.Member(t, testWorkspaceID, regularMember, "member")
+
+	agentID, taskID := approvalTestAgent(t, "Scoped Approval Agent", "operator")
+	issueID := dbfx.Issue(t, "Member created issue needing approval", testutil.Cols{
+		"creator_type":  "member",
+		"creator_id":    regularMember,
+		"assignee_type": "member",
+		"assignee_id":   regularMember,
+	})
+	dbfx.Exec(t, `UPDATE agent_task_queue SET originator_user_id = $1, accountable_user_id = $1 WHERE id = $2`, regularMember, taskID)
+
+	// Give regularMember an ordinary inbox row on the same issue to verify live projection filtering.
+	memberInboxID := dbfx.Insert(t, "inbox_item", testutil.Cols{
+		"workspace_id":   testWorkspaceID,
+		"recipient_type": "member",
+		"recipient_id":   regularMember,
+		"type":           "new_comment",
+		"severity":       "info",
+		"issue_id":       issueID,
+		"title":          "Comment on issue",
+	})
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(ctx, `DELETE FROM inbox_critical_source WHERE workspace_id = $1 AND notification_type = 'agent_approval_required'`, testWorkspaceID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM inbox_snooze WHERE workspace_id = $1 AND recipient_id IN ($2, $3)`, testWorkspaceID, testUserID, regularMember)
+		_, _ = testPool.Exec(ctx, `DELETE FROM inbox_item WHERE workspace_id = $1 AND recipient_id IN ($2, $3) AND type = 'agent_approval_required'`, testWorkspaceID, testUserID, regularMember)
+	})
+
+	// Create issue-linked approval as the agent.
+	var linked AgentApprovalResponse
+	createReq := asAgent(newRequest(http.MethodPost, "/api/agent-approvals", map[string]any{
+		"issue_id":   issueID,
+		"risk_class": "production_release",
+		"summary":    "Deploy prod release",
+		"plan":       "Roll out",
+	}), agentID, taskID)
+	testutil.Call(t, testHandler.CreateAgentApproval, createReq).Want(http.StatusCreated).JSON(&linked)
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(ctx, `DELETE FROM agent_approval_request WHERE id = $1`, linked.ID)
+	})
+
+	// Regular member (not owner/admin/agent-owner) must NOT receive an approval notification.
+	if count := dbfx.Count(t,
+		`SELECT COUNT(*) FROM inbox_item WHERE workspace_id = $1 AND recipient_id = $2 AND type = 'agent_approval_required'`,
+		testWorkspaceID, regularMember); count != 0 {
+		t.Fatalf("non-approver member must not receive agent_approval_required notification, got count=%d", count)
+	}
+
+	// Regular member's existing inbox item on the same issue must NOT project pending_approval_id.
+	var memberItems []InboxItemResponse
+	memberReq := inboxRequest(http.MethodGet, "/api/inbox", testWorkspaceID)
+	memberReq.Header.Set("X-User-ID", regularMember)
+	testutil.Call(t, inboxWorkspaceHandler(testHandler.ListInbox), memberReq).Want(http.StatusOK).JSON(&memberItems)
+	for _, item := range memberItems {
+		if item.ID == memberInboxID && item.PendingApprovalID != nil {
+			t.Fatalf("non-approver member must not see pending_approval_id projection, got %s", *item.PendingApprovalID)
+		}
+	}
+
+	// Regular member's unified actionable inbox must NOT count the approval they cannot decide.
+	var memberActionable unifiedActionableInboxHTTPResponse
+	testutil.Call(t, testHandler.GetUnifiedActionableInbox, inboxAccountRequest(regularMember, "/api/me/inbox/actionable")).Want(http.StatusOK).JSON(&memberActionable)
+	for _, item := range memberActionable.Items {
+		if item.AttentionReason == "approval" {
+			t.Fatalf("non-approver member must not receive actionable approval item: %+v", item)
+		}
+	}
+
+	// Authorized approver (workspace owner / agent owner) receives and sees pending_approval_id.
+	var ownerSawApproval bool
+	for _, item := range listTestInboxItems(t) {
+		if item.Type == "agent_approval_required" && item.PendingApprovalID != nil && *item.PendingApprovalID == linked.ID {
+			ownerSawApproval = true
+			break
+		}
+	}
+	if !ownerSawApproval {
+		t.Fatalf("expected authorized owner to receive pending_approval_id=%s", linked.ID)
+	}
+
+	// Issue-less approval repeated delivery must deduplicate to exactly 1 inbox row per recipient.
+	var issueless AgentApprovalResponse
+	createIssuelessReq := asAgent(newRequest(http.MethodPost, "/api/agent-approvals", map[string]any{
+		"risk_class": "secret_access",
+		"summary":    "Rotate key twice test",
+	}), agentID, taskID)
+	testutil.Call(t, testHandler.CreateAgentApproval, createIssuelessReq).Want(http.StatusCreated).JSON(&issueless)
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(ctx, `DELETE FROM agent_approval_request WHERE id = $1`, issueless.ID)
+	})
+
+	approvalRow, err := testHandler.Queries.GetAgentApprovalRequest(ctx, parseUUID(issueless.ID))
+	if err != nil {
+		t.Fatalf("load issueless approval: %v", err)
+	}
+	// Replay delivery twice to ensure deterministic UUIDv5 + inbox_critical_source deduplicates cleanly.
+	testHandler.deliverAgentApprovalInbox(ctx, parseUUID(testWorkspaceID), approvalRow, nil, "agent", agentID)
+	testHandler.deliverAgentApprovalInbox(ctx, parseUUID(testWorkspaceID), approvalRow, nil, "agent", agentID)
+
+	if count := dbfx.Count(t,
+		`SELECT COUNT(*) FROM inbox_item WHERE workspace_id = $1 AND recipient_id = $2 AND type = 'agent_approval_required' AND details->>'approval_id' = $3`,
+		testWorkspaceID, testUserID, issueless.ID); count != 1 {
+		t.Fatalf("expected exactly 1 deduplicated issue-less approval inbox item, got %d", count)
 	}
 }

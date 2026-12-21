@@ -71,6 +71,7 @@ WITH representatives AS MATERIALIZED (
 ),
 evaluated AS (
     SELECT r.workspace_id,
+           r.issue_id,
            r.effective_read,
            CASE
                WHEN r.issue_id IS NULL AND pending_approval.id IS NOT NULL THEN 'approval'
@@ -137,14 +138,22 @@ evaluated AS (
         WHERE r.issue_id IS NOT NULL
           AND atq.issue_id = r.issue_id
           AND atq.branch_adoption_state = 'candidate'
-          AND atq.status NOT IN ('queued', 'dispatched', 'waiting_local_directory')
+          AND atq.status = 'completed'
           AND atq.fork_root_task_id IS NOT NULL
     ) pending_fork ON TRUE
     LEFT JOIN LATERAL (
         SELECT aar.id
         FROM agent_approval_request aar
+        JOIN agent a
+          ON a.id = aar.agent_id
+         AND a.workspace_id = aar.workspace_id
+        JOIN member approver_m
+          ON approver_m.workspace_id = aar.workspace_id
+         AND approver_m.user_id = r.recipient_id
         WHERE aar.workspace_id = r.workspace_id
           AND aar.status = 'pending'
+          AND r.recipient_type = 'member'
+          AND (approver_m.role IN ('owner', 'admin') OR a.owner_id = r.recipient_id)
           AND (
               (r.issue_id IS NOT NULL AND aar.issue_id = r.issue_id)
               OR (
@@ -166,7 +175,11 @@ SELECT COUNT(*) FILTER (WHERE NOT effective_read)::bigint AS all_workspaces_unre
            WHERE $1::uuid IS NOT NULL
              AND workspace_id = $1::uuid
              AND attention_reason <> ''
-       )::bigint AS current_workspace_action_required_count
+       )::bigint AS current_workspace_action_required_count,
+       COALESCE(
+           ARRAY_AGG(DISTINCT issue_id) FILTER (WHERE attention_reason <> '' AND issue_id IS NOT NULL),
+           '{}'::uuid[]
+       )::uuid[] AS action_required_issue_ids
 FROM evaluated
 `
 
@@ -176,20 +189,29 @@ type CountAccountWorkspaceInboxSummaryParams struct {
 }
 
 type CountAccountWorkspaceInboxSummaryRow struct {
-	AllWorkspacesUnreadCount            int64 `json:"all_workspaces_unread_count"`
-	AllWorkspacesActionRequiredCount    int64 `json:"all_workspaces_action_required_count"`
-	CurrentWorkspaceActionRequiredCount int64 `json:"current_workspace_action_required_count"`
+	AllWorkspacesUnreadCount            int64         `json:"all_workspaces_unread_count"`
+	AllWorkspacesActionRequiredCount    int64         `json:"all_workspaces_action_required_count"`
+	CurrentWorkspaceActionRequiredCount int64         `json:"current_workspace_action_required_count"`
+	ActionRequiredIssueIds              []pgtype.UUID `json:"action_required_issue_ids"`
 }
 
 func (q *Queries) CountAccountWorkspaceInboxSummary(ctx context.Context, arg CountAccountWorkspaceInboxSummaryParams) (CountAccountWorkspaceInboxSummaryRow, error) {
 	row := q.db.QueryRow(ctx, countAccountWorkspaceInboxSummary, arg.WorkspaceID, arg.ViewerID)
 	var i CountAccountWorkspaceInboxSummaryRow
-	err := row.Scan(&i.AllWorkspacesUnreadCount, &i.AllWorkspacesActionRequiredCount, &i.CurrentWorkspaceActionRequiredCount)
+	err := row.Scan(
+		&i.AllWorkspacesUnreadCount,
+		&i.AllWorkspacesActionRequiredCount,
+		&i.CurrentWorkspaceActionRequiredCount,
+		&i.ActionRequiredIssueIds,
+	)
 	return i, err
 }
 
 const countActionRequiredCollaborationNotifications = `-- name: CountActionRequiredCollaborationNotifications :one
-SELECT COUNT(DISTINCT n.issue_id)::bigint
+SELECT COUNT(DISTINCT n.issue_id)::bigint AS total_count,
+       COUNT(DISTINCT n.issue_id) FILTER (
+           WHERE NOT (n.issue_id = ANY(COALESCE($1::uuid[], '{}'::uuid[])))
+       )::bigint AS exclusive_count
 FROM collaboration_notification n
 JOIN issue i ON i.id = n.issue_id
 LEFT JOIN inbox_snooze s
@@ -198,7 +220,7 @@ LEFT JOIN inbox_snooze s
  AND s.recipient_id = n.recipient_user_id
  AND s.group_kind = 'issue'
  AND s.group_id = n.issue_id
-WHERE n.recipient_user_id = $1::uuid
+WHERE n.recipient_user_id = $2::uuid
   AND n.archived_at IS NULL
   AND n.kind IN (
       'ai_failed',
@@ -228,11 +250,21 @@ WHERE n.recipient_user_id = $1::uuid
   )
 `
 
-func (q *Queries) CountActionRequiredCollaborationNotifications(ctx context.Context, recipientID pgtype.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, countActionRequiredCollaborationNotifications, recipientID)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
+type CountActionRequiredCollaborationNotificationsParams struct {
+	ExcludeIssueIds []pgtype.UUID `json:"exclude_issue_ids"`
+	RecipientID     pgtype.UUID   `json:"recipient_id"`
+}
+
+type CountActionRequiredCollaborationNotificationsRow struct {
+	TotalCount     int64 `json:"total_count"`
+	ExclusiveCount int64 `json:"exclusive_count"`
+}
+
+func (q *Queries) CountActionRequiredCollaborationNotifications(ctx context.Context, arg CountActionRequiredCollaborationNotificationsParams) (CountActionRequiredCollaborationNotificationsRow, error) {
+	row := q.db.QueryRow(ctx, countActionRequiredCollaborationNotifications, arg.ExcludeIssueIds, arg.RecipientID)
+	var i CountActionRequiredCollaborationNotificationsRow
+	err := row.Scan(&i.TotalCount, &i.ExclusiveCount)
+	return i, err
 }
 
 const listAccountActionableCollaborationNotifications = `-- name: ListAccountActionableCollaborationNotifications :many
@@ -563,7 +595,7 @@ evaluated AS (
         WHERE i.issue_id IS NOT NULL
           AND atq.issue_id = i.issue_id
           AND atq.branch_adoption_state = 'candidate'
-          AND atq.status NOT IN ('queued', 'dispatched', 'waiting_local_directory')
+          AND atq.status = 'completed'
           AND atq.fork_root_task_id IS NOT NULL
     ) pending_fork ON TRUE
     LEFT JOIN LATERAL (
@@ -571,8 +603,16 @@ evaluated AS (
                aar.risk_class,
                aar.summary
         FROM agent_approval_request aar
+        JOIN agent a
+          ON a.id = aar.agent_id
+         AND a.workspace_id = aar.workspace_id
+        JOIN member approver_m
+          ON approver_m.workspace_id = aar.workspace_id
+         AND approver_m.user_id = i.recipient_id
         WHERE aar.workspace_id = i.workspace_id
           AND aar.status = 'pending'
+          AND i.recipient_type = 'member'
+          AND (approver_m.role IN ('owner', 'admin') OR a.owner_id = i.recipient_id)
           AND (
               (i.issue_id IS NOT NULL AND aar.issue_id = i.issue_id)
               OR (
