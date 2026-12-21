@@ -14,12 +14,19 @@ import type { StorageAdapter } from "../types/storage";
 
 vi.mock("../auth", () => ({ useAuthStore: { getState: () => ({ user: { id: "00000000-0000-4000-8000-000000000001" } }) } }));
 const saved = vi.hoisted(() => new Map<string, string>());
-vi.mock("../platform/storage", () => ({ defaultStorage: {
-  keys: () => [...saved.keys()], getItem: (key: string) => saved.get(key) ?? null,
-  setItem: (key: string, value: string) => saved.set(key, value), removeItem: (key: string) => saved.delete(key),
-} }));
+const sessionSaved = vi.hoisted(() => new Map<string, string>());
+vi.mock("../platform/storage", () => ({
+  defaultStorage: {
+    keys: () => [...saved.keys()], getItem: (key: string) => saved.get(key) ?? null,
+    setItem: (key: string, value: string) => saved.set(key, value), removeItem: (key: string) => saved.delete(key),
+  },
+  defaultSessionStorage: {
+    keys: () => [...sessionSaved.keys()], getItem: (key: string) => sessionSaved.get(key) ?? null,
+    setItem: (key: string, value: string) => sessionSaved.set(key, value), removeItem: (key: string) => sessionSaved.delete(key),
+  },
+}));
 const cleanups: (() => void)[] = [];
-afterEach(() => { cleanups.splice(0).forEach((dispose) => dispose()); saved.clear(); vi.restoreAllMocks(); });
+afterEach(() => { cleanups.splice(0).forEach((dispose) => dispose()); saved.clear(); sessionSaved.clear(); vi.restoreAllMocks(); });
 function setup() {
   const api = new ApiClient("https://server.example"); setApiInstance(api);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });

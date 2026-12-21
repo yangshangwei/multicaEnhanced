@@ -223,7 +223,7 @@ describe("clearClientSessionData", () => {
     window.sessionStorage.clear();
     window.sessionStorage.setItem("unrelated_session_key", "keep");
     const scope = {
-      apiScope: '["https://server.test",1,0]',
+      server: "https://server.test",
       userId: "11111111-1111-4111-8111-111111111111",
     };
     const issueId = "22222222-2222-4222-8222-222222222222";

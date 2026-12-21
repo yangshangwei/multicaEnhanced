@@ -28,8 +28,8 @@ export function KnowledgeReview({ scope, candidateId, issue, active = true, canP
   const query = useCollaborationKnowledgeCandidate(scope, candidateId, active);
   const denied = isCollaborationDenied(query.error);
   useEffect(() => {
-    if (denied) clearReviewDraft({ apiScope: scope.apiScope, userId: scope.userId }, candidateId);
-  }, [denied, scope.apiScope, scope.userId, candidateId]);
+    if (denied) clearReviewDraft({ server: scope.server, userId: scope.userId }, candidateId);
+  }, [denied, scope.server, scope.userId, candidateId]);
   const candidate = query.data?.value.candidate;
   const loadFailed = query.error !== null || !query.isFetching;
   const actorLabel = (userId: string | null) => userId === null ? t(($) => $.knowledge.system) : issue?.creator.user_id === userId && issue.creator.name.trim() ? issue.creator.name
@@ -120,9 +120,9 @@ function KnowledgeDecision({ scope, candidateId, candidate, decisionTuple, isFet
   const reasonFocused = useRef(false);
 
   useEffect(() => {
-    const hydrated = hydrateReviewDraft({ apiScope: scope.apiScope, userId: scope.userId }, candidateId);
+    const hydrated = hydrateReviewDraft({ server: scope.server, userId: scope.userId }, candidateId);
     if (hydrated && hydrated.reason.trim().length > 0) setRestoredNotice(true);
-  }, [scope.apiScope, scope.userId, candidateId]);
+  }, [scope.server, scope.userId, candidateId]);
 
   // Reset exact-version confirmation whenever the reviewed tuple changes, while keeping the human-authored reason draft.
   if (decisionTuple !== null && trackedTuple !== null && decisionTuple !== trackedTuple) {

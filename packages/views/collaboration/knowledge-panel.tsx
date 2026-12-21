@@ -79,8 +79,8 @@ function KnowledgeCollection({ scope, issue, target, destination, isScopeResume 
   }, [destination?.knowledgeCandidateId, navigationKey, isScopeResume]);
   const issueId = issue?.id;
   useEffect(() => {
-    if (issueId) hydrateProposalDraft({ apiScope: scope.apiScope, userId: scope.userId }, issueId, defaultModeKey);
-  }, [scope.apiScope, scope.userId, issueId, defaultModeKey]);
+    if (issueId) hydrateProposalDraft({ server: scope.server, userId: scope.userId }, issueId, defaultModeKey);
+  }, [scope.server, scope.userId, issueId, defaultModeKey]);
   // These are client-generated identities only, never a second server projection.
   let pending: KnowledgeOperationIdentity[] = [], storageError = false;
   try { pending = readPendingKnowledgeOperations(scope); } catch { storageError = true; }
@@ -94,11 +94,11 @@ function KnowledgeCollection({ scope, issue, target, destination, isScopeResume 
   const current = query.data;
   const visibleItems = current?.value.items.filter((candidate) => !issue || filter === "all" || candidate.state === filter) ?? [];
   useEffect(() => {
-    const draftScope = { apiScope: scope.apiScope, userId: scope.userId };
+    const draftScope = { server: scope.server, userId: scope.userId };
     for (const item of current?.value.items ?? []) {
       hydrateReviewDraft(draftScope, item.candidate_id);
     }
-  }, [scope.apiScope, scope.userId, current?.value.items]);
+  }, [scope.server, scope.userId, current?.value.items]);
   const loadFailed = query.error !== null || !query.isFetching;
   const recoveryAttention = pending.length > 0 || storageError || cleanupFailed || feedback?.failed === true;
   const panelAttention = recoveryAttention || query.isError || !current && loadFailed;

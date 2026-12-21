@@ -1,5 +1,5 @@
 import type { CollaborationActivityEntry } from "@multica/core/collaboration";
-import { accountPath, type AccountDestination } from "@multica/core/paths";
+import { accountPath, clearAccountTargetAnchors, type AccountDestination } from "@multica/core/paths";
 import { Avatar, AvatarFallback, AvatarImage } from "@multica/ui/components/ui/avatar";
 import { cn } from "@multica/ui/lib/utils";
 import { ArrowRight, ArrowUpRight, ArrowRightLeft, Check, CircleDot, CircleHelp, CornerUpLeft, FilePenLine, GitBranch, History, MessageSquare, MessageSquareCheck, RotateCcw, Send, Smile, UserRound, X, type LucideIcon } from "lucide-react";
@@ -63,7 +63,7 @@ export function CollaborationActivityEvent({ item, time, fullTime, destination }
         <span className="min-w-0 font-medium text-foreground [overflow-wrap:anywhere]">{item.actor?.name || t(($) => $.detail.unknownAuthor)}</span>
         <span className={cn("text-muted-foreground", item.kind === "completed" && "font-medium text-success-foreground")}>{t(($) => $.activity.kinds[item.kind])}</span>
         {item.details_available && item.emoji && <span>{item.emoji}</span>}
-        {item.comment_id && <AppLink className="inline-flex min-h-6 max-w-full items-center gap-1 rounded-sm text-caption text-foreground underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring pointer-coarse:min-h-11 @md/activity:ml-auto" href={accountPath({ ...destination, runId: null, submissionId: null, informationHandoffId: null, anchor: undefined, memoryVersion: null, commentId: item.comment_id })}>
+        {item.comment_id && <AppLink className="inline-flex min-h-6 max-w-full items-center gap-1 rounded-sm text-caption text-foreground underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring pointer-coarse:min-h-11 @md/activity:ml-auto" href={accountPath({ ...clearAccountTargetAnchors(destination), commentId: item.comment_id })}>
           {t(($) => $.activity.openComment)}<ArrowUpRight aria-hidden="true" className="size-3 shrink-0" />
         </AppLink>}
       </div>

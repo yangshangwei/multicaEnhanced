@@ -18,14 +18,21 @@ const actor = "00000000-0000-4000-8000-000000000001";
 const issueId = "00000000-0000-4000-8000-000000000002";
 const requestId = "00000000-0000-4000-8000-000000000003";
 const stored = vi.hoisted(() => new Map<string, string>());
+const sessionStored = vi.hoisted(() => new Map<string, string>());
 vi.mock("../auth", () => ({ useAuthStore: { getState: () => ({ user: { id: "00000000-0000-4000-8000-000000000001" } }) } }));
-vi.mock("../platform/storage", () => ({ defaultStorage: {
-  keys: () => [...stored.keys()], getItem: (key: string) => stored.get(key) ?? null,
-  setItem: (key: string, value: string) => stored.set(key, value), removeItem: (key: string) => stored.delete(key),
-} }));
+vi.mock("../platform/storage", () => ({
+  defaultStorage: {
+    keys: () => [...stored.keys()], getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => stored.set(key, value), removeItem: (key: string) => stored.delete(key),
+  },
+  defaultSessionStorage: {
+    keys: () => [...sessionStored.keys()], getItem: (key: string) => sessionStored.get(key) ?? null,
+    setItem: (key: string, value: string) => sessionStored.set(key, value), removeItem: (key: string) => sessionStored.delete(key),
+  },
+}));
 
 const cleanups: (() => void)[] = [];
-afterEach(() => { cleanups.splice(0).reverse().forEach((dispose) => dispose()); stored.clear(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanups.splice(0).reverse().forEach((dispose) => dispose()); stored.clear(); sessionStored.clear(); vi.unstubAllGlobals(); });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const change = (event_seq: string) => ({ issue_id: issueId, event_seq, collaboration_revision: "2", authority_epoch: "2" });
 const receipt = { status: 201, code: "comment_created", protocol_version: 2, issue_id: issueId, comment_id: requestId, comment_revision: "1", event_id: requestId, event_seq: "3", targets: [] };

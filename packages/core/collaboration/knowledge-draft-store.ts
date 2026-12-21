@@ -11,7 +11,9 @@ import type { KnowledgeSourceSelection } from "./knowledge-sources";
 
 export const KNOWLEDGE_DRAFT_STORAGE_PREFIX = "multica_knowledge_draft:";
 
-export type KnowledgeDraftScope = Pick<CollaborationScope, "apiScope" | "userId">;
+// Key drafts by durable (server, userId) rather than ephemeral in-process apiScope
+// so drafts survive same-tab reloads even when ApiClient epochs reset.
+export type KnowledgeDraftScope = Pick<CollaborationScope, "server" | "userId">;
 export type KnowledgeProposalVerification = "unverified" | "observed" | "verified";
 export type KnowledgeProposalEvidenceKind = "test" | "commit";
 export type KnowledgeProposalSurface =
@@ -82,7 +84,7 @@ const PersistedKnowledgeReviewDraftSchema = z.strictObject({
 });
 
 function scopeKey(scope: KnowledgeDraftScope): string {
-  return JSON.stringify([scope.apiScope, scope.userId]);
+  return JSON.stringify([scope.server, scope.userId.toLowerCase()]);
 }
 
 function storageKey(draftKey: string): string {
@@ -207,6 +209,15 @@ export interface CollaborationKnowledgeDraftState {
   clearReviewDraft: (
     scope: KnowledgeDraftScope,
     candidateId: string,
+    storage?: StorageAdapter,
+  ) => void;
+  clearIssueProposalDrafts: (
+    scope: KnowledgeDraftScope,
+    issueId: string,
+    storage?: StorageAdapter,
+  ) => void;
+  retainScope: (
+    scope: KnowledgeDraftScope,
     storage?: StorageAdapter,
   ) => void;
   hasProposalDraft: (
@@ -368,6 +379,83 @@ export const useCollaborationKnowledgeDraftStore =
       safeRemoveStorage(storage, storageKey(key));
     },
 
+    clearIssueProposalDrafts(
+      scope,
+      issueId,
+      storage = defaultSessionStorage,
+    ) {
+      const prefix = `${scopeKey(scope)}:proposal:${issueId.toLowerCase()}:`;
+      const keysToRemove = new Set<string>();
+      set((state) => {
+        let changed = false;
+        const next = { ...state.proposalDrafts };
+        for (const key of Object.keys(state.proposalDrafts)) {
+          if (key.startsWith(prefix)) {
+            delete next[key];
+            keysToRemove.add(storageKey(key));
+            changed = true;
+          }
+        }
+        return changed ? { proposalDrafts: next } : state;
+      });
+      const storagePrefix = storageKey(prefix);
+      try {
+        for (const key of storage.keys?.() ?? []) {
+          if (key.startsWith(storagePrefix)) {
+            keysToRemove.add(key);
+          }
+        }
+      } catch {
+        // Ignore storage enumeration errors.
+      }
+      for (const key of keysToRemove) {
+        safeRemoveStorage(storage, key);
+      }
+    },
+
+    retainScope(scope, storage = defaultSessionStorage) {
+      const keepPrefix = `${scopeKey(scope)}:`;
+      const keysToRemove = new Set<string>();
+      set((state) => {
+        let changed = false;
+        const nextProposal = { ...state.proposalDrafts };
+        for (const key of Object.keys(state.proposalDrafts)) {
+          if (!key.startsWith(keepPrefix)) {
+            delete nextProposal[key];
+            keysToRemove.add(storageKey(key));
+            changed = true;
+          }
+        }
+        const nextReview = { ...state.reviewDrafts };
+        for (const key of Object.keys(state.reviewDrafts)) {
+          if (!key.startsWith(keepPrefix)) {
+            delete nextReview[key];
+            keysToRemove.add(storageKey(key));
+            changed = true;
+          }
+        }
+        return changed
+          ? { proposalDrafts: nextProposal, reviewDrafts: nextReview }
+          : state;
+      });
+      const keepStoragePrefix = storageKey(keepPrefix);
+      try {
+        for (const key of storage.keys?.() ?? []) {
+          if (
+            key.startsWith(KNOWLEDGE_DRAFT_STORAGE_PREFIX) &&
+            !key.startsWith(keepStoragePrefix)
+          ) {
+            keysToRemove.add(key);
+          }
+        }
+      } catch {
+        // Ignore storage enumeration errors.
+      }
+      for (const key of keysToRemove) {
+        safeRemoveStorage(storage, key);
+      }
+    },
+
     hasProposalDraft(scope, issueId, modeKey) {
       const key = proposalDraftKey(scope, issueId, modeKey);
       return isProposalDraftNonEmpty(get().proposalDrafts[key]);
@@ -380,15 +468,23 @@ export const useCollaborationKnowledgeDraftStore =
     },
 
     clearAll(storage = defaultSessionStorage) {
+      const current = get();
+      const knownStorageKeys = new Set<string>([
+        ...Object.keys(current.proposalDrafts).map(storageKey),
+        ...Object.keys(current.reviewDrafts).map(storageKey),
+      ]);
       set({ proposalDrafts: {}, reviewDrafts: {} });
       try {
         for (const key of storage.keys?.() ?? []) {
           if (key.startsWith(KNOWLEDGE_DRAFT_STORAGE_PREFIX)) {
-            storage.removeItem(key);
+            knownStorageKeys.add(key);
           }
         }
       } catch {
-        // Ignore storage enumeration or removal errors.
+        // Ignore storage enumeration errors.
+      }
+      for (const key of knownStorageKeys) {
+        safeRemoveStorage(storage, key);
       }
     },
   }));
@@ -475,6 +571,23 @@ export function hasReviewDraft(
   return useCollaborationKnowledgeDraftStore
     .getState()
     .hasReviewDraft(scope, candidateId);
+}
+
+export function clearIssueKnowledgeProposalDrafts(
+  scope: KnowledgeDraftScope,
+  issueId: string,
+  storage?: StorageAdapter,
+): void {
+  useCollaborationKnowledgeDraftStore
+    .getState()
+    .clearIssueProposalDrafts(scope, issueId, storage);
+}
+
+export function retainCollaborationKnowledgeDraftScope(
+  scope: KnowledgeDraftScope,
+  storage?: StorageAdapter,
+): void {
+  useCollaborationKnowledgeDraftStore.getState().retainScope(scope, storage);
 }
 
 export function clearCollaborationKnowledgeDrafts(

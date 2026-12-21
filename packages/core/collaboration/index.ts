@@ -77,6 +77,8 @@ export {
   hydrateReviewDraft,
   clearProposalDraft,
   clearReviewDraft,
+  clearIssueKnowledgeProposalDrafts,
+  retainCollaborationKnowledgeDraftScope,
   hasProposalDraft,
   hasReviewDraft,
   clearCollaborationKnowledgeDrafts,

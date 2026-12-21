@@ -194,3 +194,16 @@ it("retains stage, repair, edited-field and unavailable-event evidence in the de
   expect(within(rows[2]!).getByText("New title")).toBeVisible();
   expect(within(rows[3]!).getByText("Detailed records are unavailable for this event.")).toBeVisible();
 });
+
+it("clears knowledgeCandidateId anchor when linking to a comment from a #knowledge-<uuid> deep-link", async () => {
+  setApiInstance(new ApiClient("https://server.example"));
+  const candidateId = "00000000-0000-4000-8000-000000000099";
+  const commentId = "00000000-0000-4000-8000-000000000088";
+  const items = [activityEvent(1, { kind: "comment_created", comment_id: commentId })];
+  vi.stubGlobal("fetch", withHumanDeliveryContract(vi.fn(async () => new Response(JSON.stringify({ issue_id: id, items, next_cursor: null })))));
+  renderWithI18n(<QueryClientProvider client={client}><NavigationProvider value={{ pathname: "/account", searchParams: new URLSearchParams(), hash: "", push: vi.fn(), replace: vi.fn(), back: vi.fn(), getShareableUrl: path => path }}>
+    <CollaborationActivity scope={collaborationScope(id)} destination={{ view: "participating", issueId: id, commentId: null, knowledgeCandidateId: candidateId }} />
+  </NavigationProvider></QueryClientProvider>);
+  const link = await screen.findByRole("link", { name: "Open comment" });
+  expect(link).toHaveAttribute("href", `/account?view=participating&issue=${id}#comment-${commentId}`);
+});

@@ -4,6 +4,7 @@ import type { StorageAdapter } from "../types/storage";
 import {
   KNOWLEDGE_DRAFT_STORAGE_PREFIX,
   clearCollaborationKnowledgeDrafts,
+  clearIssueKnowledgeProposalDrafts,
   clearProposalDraft,
   clearReviewDraft,
   hasProposalDraft,
@@ -12,6 +13,7 @@ import {
   hydrateReviewDraft,
   knowledgeProposalModeKey,
   proposalDraftKey,
+  retainCollaborationKnowledgeDraftScope,
   reviewDraftKey,
   setProposalDraft,
   setReviewDraft,
@@ -54,15 +56,15 @@ function makeThrowingStorage(): StorageAdapter {
 }
 
 const scopeA: KnowledgeDraftScope = {
-  apiScope: '["https://alpha.example",1,0]',
+  server: "https://alpha.example",
   userId: "11111111-1111-4111-8111-111111111111",
 };
 const scopeB: KnowledgeDraftScope = {
-  apiScope: '["https://alpha.example",1,0]',
+  server: "https://alpha.example",
   userId: "22222222-2222-4222-8222-222222222222",
 };
 const scopeOtherServer: KnowledgeDraftScope = {
-  apiScope: '["https://beta.example",1,0]',
+  server: "https://beta.example",
   userId: scopeA.userId,
 };
 
@@ -348,5 +350,118 @@ describe("knowledge-draft-store", () => {
       unrelated_session_key: "preserve-me",
       multica_knowledge_request_other: "preserve-recovery",
     });
+  });
+
+  it("survives page reload even when in-process apiScope epochs change and normalizes userId case", () => {
+    const storage = makeStorage();
+    const beforeReload = {
+      server: "https://alpha.example",
+      apiScope: '["https://alpha.example",1,"0:2"]',
+      userId: scopeA.userId.toUpperCase(),
+    };
+    const afterReload = {
+      server: "https://alpha.example",
+      apiScope: '["https://alpha.example",9,"0:0"]',
+      userId: scopeA.userId.toLowerCase(),
+    };
+
+    setProposalDraft(
+      beforeReload,
+      issueId,
+      defaultMode,
+      {
+        summary: "Reload-safe summary",
+        content: "Reload-safe body",
+        expiry: "",
+        evidence: "",
+        verification: "observed",
+        evidenceKind: "test",
+        surfaces: ["issue"],
+      },
+      storage,
+    );
+    setReviewDraft(beforeReload, candidateA, "Reload-safe reason", storage);
+
+    // Simulate full page reload: clear in-memory Zustand state, keep sessionStorage.
+    useCollaborationKnowledgeDraftStore.setState({
+      proposalDrafts: {},
+      reviewDrafts: {},
+    });
+
+    const restoredProposal = hydrateProposalDraft(
+      afterReload,
+      issueId,
+      defaultMode,
+      storage,
+    );
+    const restoredReview = hydrateReviewDraft(afterReload, candidateA, storage);
+    expect(restoredProposal?.summary).toBe("Reload-safe summary");
+    expect(restoredProposal?.restoredFromSession).toBe(true);
+    expect(restoredReview?.reason).toBe("Reload-safe reason");
+    expect(restoredReview?.restoredFromSession).toBe(true);
+  });
+
+  it("clears issue proposal drafts on access revocation and retains only current scope on scope switch", () => {
+    const storage = makeStorage();
+    const supersedeMode = knowledgeProposalModeKey(candidateA, null);
+    setProposalDraft(
+      scopeA,
+      issueId,
+      defaultMode,
+      {
+        summary: "Default draft",
+        content: "Body",
+        expiry: "",
+        evidence: "",
+        verification: "unverified",
+        evidenceKind: "test",
+        surfaces: ["issue"],
+      },
+      storage,
+    );
+    setProposalDraft(
+      scopeA,
+      issueId,
+      supersedeMode,
+      {
+        summary: "Supersede draft",
+        content: "Body 2",
+        expiry: "",
+        evidence: "",
+        verification: "unverified",
+        evidenceKind: "test",
+        surfaces: ["issue"],
+      },
+      storage,
+    );
+    setProposalDraft(
+      scopeB,
+      issueId,
+      defaultMode,
+      {
+        summary: "Other user draft",
+        content: "Body B",
+        expiry: "",
+        evidence: "",
+        verification: "unverified",
+        evidenceKind: "test",
+        surfaces: ["issue"],
+      },
+      storage,
+    );
+    setReviewDraft(scopeA, candidateA, "Keep A review", storage);
+    setReviewDraft(scopeOtherServer, candidateB, "Drop other server review", storage);
+
+    clearIssueKnowledgeProposalDrafts(scopeA, issueId, storage);
+    expect(hasProposalDraft(scopeA, issueId, defaultMode)).toBe(false);
+    expect(hasProposalDraft(scopeA, issueId, supersedeMode)).toBe(false);
+    expect(hasProposalDraft(scopeB, issueId, defaultMode)).toBe(true);
+    expect(hasReviewDraft(scopeA, candidateA)).toBe(true);
+
+    retainCollaborationKnowledgeDraftScope(scopeA, storage);
+    expect(hasReviewDraft(scopeA, candidateA)).toBe(true);
+    expect(hasProposalDraft(scopeB, issueId, defaultMode)).toBe(false);
+    expect(hasReviewDraft(scopeOtherServer, candidateB)).toBe(false);
+    expect(Object.keys(storage.snapshot())).toHaveLength(1);
   });
 });

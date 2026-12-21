@@ -3,6 +3,10 @@ import { ApiError, getApi } from "../api";
 import { useAuthStore } from "../auth";
 import type { AccountView } from "../paths/account";
 import { clearCollaborationDrafts, retainCollaborationDraftScope } from "./draft";
+import {
+  clearIssueKnowledgeProposalDrafts,
+  retainCollaborationKnowledgeDraftScope,
+} from "./knowledge-draft-store";
 
 export interface CollaborationScope { server: string; apiScope: string; userId: string }
 const instances = new WeakMap<object, number>();
@@ -64,6 +68,7 @@ export function clearCollaborationAccess(client: QueryClient, scope: Collaborati
   current.denialError = denied();
   state(client, scope, null).epoch += 1;
   clearCollaborationDrafts(undefined, { ...scope, issueId });
+  clearIssueKnowledgeProposalDrafts(scope, issueId);
   const predicate = (entry: { queryKey: QueryKey }) => (ownedKey(entry.queryKey, scope) &&
     (entry.queryKey[3] !== "issue" || entry.queryKey[4] === issueId.toLowerCase())) ||
     (entry.queryKey[0] === "inbox-entry" || entry.queryKey[0] === "inbox-actionable") && entry.queryKey[1] === scope.apiScope && entry.queryKey[2] === scope.userId;
@@ -133,6 +138,7 @@ export async function protectCollaborationRead<T>(
 /** Session changes remove both cached data and retained mutation variables. */
 export function retainCollaborationScope(client: QueryClient, scope: CollaborationScope): void {
   retainCollaborationDraftScope(scope);
+  retainCollaborationKnowledgeDraftScope(scope);
   const stale = (key: QueryKey | undefined) => key?.[0] === "collaboration" && !ownedKey(key, scope) ||
     (key?.[0] === "inbox-entry" || key?.[0] === "inbox-actionable") && (key[1] !== scope.apiScope || key[2] !== scope.userId);
   const predicate = (entry: { queryKey: QueryKey }) => stale(entry.queryKey);

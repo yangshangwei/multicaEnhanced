@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { accountPath, parseAccountPath, accountRouteKey } from "./account";
+import { accountPath, parseAccountPath, accountRouteKey, clearAccountTargetAnchors } from "./account";
 
 const issueId = "00000000-0000-4000-8000-000000000001";
 const commentId = "00000000-0000-4000-8000-000000000002";
@@ -232,6 +232,11 @@ describe("account destinations", () => {
     ]) {
       expect(() => accountPath({ issueId, knowledgeCandidateId: runId, ...conflict })).toThrow(TypeError);
     }
+
+    const parsedCandidate = parseAccountPath(candidatePath)!;
+    expect(accountPath({ ...clearAccountTargetAnchors(parsedCandidate), commentId })).toBe(
+      `/account?view=participating&issue=${issueId}#comment-${commentId}`,
+    );
   });
 
   it("retains the limited administration destination as its own account-tab view", () => {

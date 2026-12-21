@@ -307,6 +307,21 @@ export function accountRouteKey(path: string): string | null {
     : accountPath({ view: parsed.view, issueId: parsed.issueId, administration: parsed.administration });
 }
 
+export function clearAccountTargetAnchors<T extends Partial<AccountDestination>>(
+  destination: T,
+): T {
+  return {
+    ...destination,
+    runId: null,
+    submissionId: null,
+    informationHandoffId: null,
+    commentId: null,
+    anchor: undefined,
+    memoryVersion: null,
+    knowledgeCandidateId: null,
+  };
+}
+
 export function inboxPath(input: Omit<Partial<AccountInboxDestination>, "view"> = {}): string {
   return accountPath({ ...input, view: "inbox" });
 }

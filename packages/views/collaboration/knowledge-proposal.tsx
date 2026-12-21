@@ -81,9 +81,9 @@ export function KnowledgeProposalForm({ scope, issue, active = true, view, refre
   const [building, setBuilding] = useState(false), [error, setError] = useState<string | null>(null);
   const submitting = useRef(false);
   useEffect(() => {
-    const hydrated = hydrateProposalDraft({ apiScope: scope.apiScope, userId: scope.userId }, issue.id, modeKey);
+    const hydrated = hydrateProposalDraft({ server: scope.server, userId: scope.userId }, issue.id, modeKey);
     if (hydrated && isProposalDraftNonEmpty(hydrated)) setRestoredNotice(true);
-  }, [scope.apiScope, scope.userId, issue.id, modeKey]);
+  }, [scope.server, scope.userId, issue.id, modeKey]);
   const summary = storedDraft?.summary ?? "";
   const content = storedDraft?.content ?? "";
   const expiry = storedDraft?.expiry ?? "";
