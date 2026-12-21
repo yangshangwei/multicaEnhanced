@@ -2367,6 +2367,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/active-task", h.GetActiveTaskForIssue)
 					r.With(handler.RequireHumanActor).Get("/tasks/{taskId}/knowledge-preparation", h.GetTaskKnowledgePreparation)
 					r.Post("/tasks/{taskId}/cancel", h.CancelTask)
+					r.Post("/tasks/{taskId}/fork", h.ForkTask)
+					r.Post("/tasks/{taskId}/adopt-branch", h.AdoptTaskBranch)
 					r.Post("/rerun", h.RerunIssue)
 					r.Post("/quick-actions/{quickActionId}/run", h.RunQuickAction)
 					r.Post("/quick-actions/{quickActionId}/render", h.RenderQuickAction)

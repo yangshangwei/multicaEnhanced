@@ -43,6 +43,7 @@ export type WSEventType =
   | "task:failed"
   | "task:message"
   | "task:code_review_updated"
+  | "task:branch_adopted"
   | "task:cancelled"
   | "inbox:new"
   | "inbox:updated"
@@ -393,6 +394,13 @@ export interface TaskCancelledPayload {
   status: string;
 }
 
+export interface TaskBranchAdoptedPayload {
+  task_id: string;
+  agent_id: string;
+  issue_id: string;
+  status: string;
+}
+
 export interface ReactionAddedPayload {
   reaction: Reaction;
   issue_id: string;
@@ -610,6 +618,7 @@ export interface WSEventPayloadMap {
   "task:failed": TaskFailedPayload;
   "task:message": TaskMessagePayload;
   "task:code_review_updated": TaskCodeReviewUpdatedPayload;
+  "task:branch_adopted": TaskBranchAdoptedPayload;
   "task:cancelled": TaskCancelledPayload;
   "task:progress": unknown;
   "inbox:new": InboxNewPayload;

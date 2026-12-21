@@ -1930,6 +1930,7 @@ const TaskAttributionSchema = z.object({
   delegated_from_task_id: z.string().optional(),
   retry_of_task_id: z.string().optional(),
   rerun_of_task_id: z.string().optional(),
+  forked_from_task_id: z.string().optional(),
 }).loose();
 
 const OptionalStringArraySchema = z.preprocess(
@@ -1994,9 +1995,32 @@ export const AgentTaskSchema = z.object({
   // `.catch(undefined)` collapses a bad array to "no usage recorded", which
   // the UI already renders as an em dash.
   usage: z.array(TaskUsageSchema).optional().catch(undefined),
+  // Fork lineage and control-plane branch adoption metadata (Phase 1).
+  // Every field degrades independently so older backends or malformed partial
+  // fields never erase the task row.
+  forked_from_task_id: z.string().optional().catch(undefined),
+  forked_from_checkpoint_id: z.string().optional().catch(undefined),
+  fork_root_task_id: z.string().optional().catch(undefined),
+  fork_branch_label: z.string().optional().catch(undefined),
+  steering_prompt: z.string().optional().catch(undefined),
+  fork_base_commit: z.string().optional().catch(undefined),
+  fork_base_branch: z.string().optional().catch(undefined),
+  branch_adoption_state: z.string().optional().catch(undefined),
+  adopted_at: z.string().nullable().optional().catch(undefined),
 }).loose();
 
 export const AgentTaskListSchema = z.array(AgentTaskSchema);
+
+export const ForkTaskResponseSchema = z.object({
+  task: AgentTaskSchema,
+  source_task: AgentTaskSchema.optional().catch(undefined),
+  cancelled_task_id: z.string().optional().catch(undefined),
+}).loose();
+
+export const AdoptBranchResponseSchema = z.object({
+  adopted_task: AgentTaskSchema,
+  archived_task_ids: z.array(z.string()).default([]).catch([]),
+}).loose();
 
 // Task cancellation (`POST /api/tasks/:id/cancel`) is consumed directly by
 // chat recovery. Its optional message payload must be well-formed before the

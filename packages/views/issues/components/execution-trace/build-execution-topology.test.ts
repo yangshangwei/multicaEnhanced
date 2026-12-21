@@ -335,4 +335,65 @@ describe("buildExecutionTopology & computeHighlightedTopology", () => {
       { id: "t-9", runNumber: 2, isLatestForIssue: false },
     ]);
   });
+
+  it("emits fork lineage edges, tracks archivedCount, and highlights fork chains", () => {
+    const issue: TopologyIssueMeta = {
+      id: "issue-fork",
+      identifier: "MUL-412",
+      title: "Idempotent payment callback",
+    };
+
+    const tasks: AgentTask[] = [
+      makeTask({
+        id: "t-root",
+        issue_id: issue.id,
+        agent_id: "a1",
+        runtime_id: "rt1",
+        status: "failed",
+        fork_root_task_id: "t-root",
+        branch_adoption_state: "archived",
+        created_at: "2026-12-21T08:00:00Z",
+      }),
+      makeTask({
+        id: "t-fork-1",
+        issue_id: issue.id,
+        agent_id: "a1",
+        runtime_id: "rt1",
+        status: "completed",
+        forked_from_task_id: "t-root",
+        fork_root_task_id: "t-root",
+        fork_branch_label: "Fork #1",
+        steering_prompt: "Use internal/redislock.AcquireWithTTL",
+        branch_adoption_state: "adopted",
+        created_at: "2026-12-21T08:05:00Z",
+      }),
+    ];
+
+    const graph = buildExecutionTopology({
+      scope: "issue",
+      tasks,
+      summaries: [],
+      agents: [makeAgent("a1", "Backend Coder")],
+      runtimes: [makeRuntime("rt1", "Local", "MacBook", "local")],
+      issuesById: new Map([[issue.id, issue]]),
+      currentIssueId: issue.id,
+      parentIssue: issue,
+    });
+
+    expect(graph.hasForkBranches).toBe(true);
+    expect(graph.archivedCount).toBe(1);
+    const forkEdge = graph.edges.find((e) => e.kind === "fork");
+    expect(forkEdge).toMatchObject({
+      id: "fork:t-root->t-fork-1",
+      fromKind: "task",
+      fromId: "t-root",
+      toKind: "task",
+      toId: "t-fork-1",
+    });
+
+    const hl = computeHighlightedTopology(graph, { kind: "task", id: "t-fork-1" });
+    expect(hl.taskIds.has("t-fork-1")).toBe(true);
+    expect(hl.taskIds.has("t-root")).toBe(true);
+    expect(hl.edgeIds.has("fork:t-root->t-fork-1")).toBe(true);
+  });
 });

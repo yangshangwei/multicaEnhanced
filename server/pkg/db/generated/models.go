@@ -355,6 +355,16 @@ type AgentTaskQueue struct {
 	KnowledgeContextVersion   pgtype.Int4        `json:"-"`
 	KnowledgeDelivery         []byte             `json:"-"`
 	FailureDiagnostic         []byte             `json:"-"`
+	ForkedFromTaskID          pgtype.UUID        `json:"forked_from_task_id"`
+	ForkedFromCheckpointID    pgtype.UUID        `json:"forked_from_checkpoint_id"`
+	ForkRootTaskID            pgtype.UUID        `json:"fork_root_task_id"`
+	ForkBranchLabel           string             `json:"fork_branch_label"`
+	SteeringPrompt            string             `json:"steering_prompt"`
+	ForkBaseCommit            string             `json:"fork_base_commit"`
+	ForkBaseBranch            string             `json:"fork_base_branch"`
+	BranchAdoptionState       string             `json:"branch_adoption_state"`
+	AdoptedAt                 pgtype.Timestamptz `json:"adopted_at"`
+	AdoptedByUserID           pgtype.UUID        `json:"adopted_by_user_id"`
 }
 
 type AgentToLabel struct {

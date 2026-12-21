@@ -219,6 +219,18 @@ type Task struct {
 	// means the claim carries no attempt and nothing is reported for it.
 	BudgetAttemptID string `json:"budget_attempt_id,omitempty"`
 
+	// Fork lineage and control-plane continuation fields (Phase 1).
+	ForkedFromTaskID       string `json:"forked_from_task_id,omitempty"`
+	ForkedFromCheckpointID string `json:"forked_from_checkpoint_id,omitempty"`
+	ForkRootTaskID         string `json:"fork_root_task_id,omitempty"`
+	ForkBranchLabel        string `json:"fork_branch_label,omitempty"`
+	SteeringPrompt         string `json:"steering_prompt,omitempty"`
+	ForkBaseCommit         string `json:"fork_base_commit,omitempty"`
+	ForkBaseBranch         string `json:"fork_base_branch,omitempty"`
+	ForkContextSummary     string `json:"fork_context_summary,omitempty"`
+	ForkSessionMode        string `json:"fork_session_mode,omitempty"`
+	AdoptedBranchName      string `json:"adopted_branch_name,omitempty"`
+
 	// droppedPriorSessionID records that this daemon's own reachability gate
 	// cleared PriorSessionID. Unexported, so no claim response can set it; the
 	// knowledge path reports it to the server as resume_unavailable.

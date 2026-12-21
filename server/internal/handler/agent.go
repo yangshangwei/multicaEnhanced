@@ -572,6 +572,21 @@ type AgentTaskResponse struct {
 	// the usage of the execution against it; any other daemon ignores the
 	// field. Absent means the claim got no attempt.
 	BudgetAttemptID string `json:"budget_attempt_id,omitempty"`
+	// Fork lineage and control-plane branch adoption metadata (Phase 1).
+	// All fields use omitempty so older desktop clients and daemons ignore them safely.
+	ForkedFromTaskID       string  `json:"forked_from_task_id,omitempty"`
+	ForkedFromCheckpointID string  `json:"forked_from_checkpoint_id,omitempty"`
+	ForkRootTaskID         string  `json:"fork_root_task_id,omitempty"`
+	ForkBranchLabel        string  `json:"fork_branch_label,omitempty"`
+	SteeringPrompt         string  `json:"steering_prompt,omitempty"`
+	ForkBaseCommit         string  `json:"fork_base_commit,omitempty"`
+	ForkBaseBranch         string  `json:"fork_base_branch,omitempty"`
+	BranchAdoptionState    string  `json:"branch_adoption_state,omitempty"`
+	AdoptedAt              *string `json:"adopted_at,omitempty"`
+	// Claim-only fork execution payload (mirrors internal/daemon/types.go).
+	ForkContextSummary string `json:"fork_context_summary,omitempty"`
+	ForkSessionMode    string `json:"fork_session_mode,omitempty"`
+	AdoptedBranchName  string `json:"adopted_branch_name,omitempty"`
 }
 
 // TaskAttribution is the wire shape of a run's accountable-human provenance
@@ -597,6 +612,7 @@ type TaskAttribution struct {
 	DelegatedFromTaskID string        `json:"delegated_from_task_id,omitempty"`
 	RetryOfTaskID       string        `json:"retry_of_task_id,omitempty"`
 	RerunOfTaskID       string        `json:"rerun_of_task_id,omitempty"`
+	ForkedFromTaskID    string        `json:"forked_from_task_id,omitempty"`
 }
 
 // AttributionUser is a departed-member-safe user ref, resolved from the global user
@@ -627,6 +643,7 @@ func taskAttributionBase(t db.AgentTaskQueue) *TaskAttribution {
 		DelegatedFromTaskID: uuidToString(t.DelegatedFromTaskID),
 		RetryOfTaskID:       uuidToString(t.RetryOfTaskID),
 		RerunOfTaskID:       uuidToString(t.RerunOfTaskID),
+		ForkedFromTaskID:    uuidToString(t.ForkedFromTaskID),
 	}
 	if t.AccountableUserID.Valid {
 		attr.Initiator = &AttributionUser{ID: uuidToString(t.AccountableUserID)}
@@ -852,7 +869,16 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 		Kind:           computeTaskKind(t),
 		// Attribution labels + evidence + lineage + raw user ids (pure). Names are
 		// hydrated separately on user-facing surfaces (MUL-4302 §9).
-		Attribution: taskAttributionBase(t),
+		Attribution:            taskAttributionBase(t),
+		ForkedFromTaskID:       uuidToString(t.ForkedFromTaskID),
+		ForkedFromCheckpointID: uuidToString(t.ForkedFromCheckpointID),
+		ForkRootTaskID:         uuidToString(t.ForkRootTaskID),
+		ForkBranchLabel:        t.ForkBranchLabel,
+		SteeringPrompt:         t.SteeringPrompt,
+		ForkBaseCommit:         t.ForkBaseCommit,
+		ForkBaseBranch:         t.ForkBaseBranch,
+		BranchAdoptionState:    t.BranchAdoptionState,
+		AdoptedAt:              timestampToPtr(t.AdoptedAt),
 	}
 }
 

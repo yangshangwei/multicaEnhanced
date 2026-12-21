@@ -854,6 +854,9 @@ func buildClaudeArgs(opts ExecOptions, logger *slog.Logger) []string {
 	// turn. Verified against Claude Code 2.1.220 (MUL-5392).
 	if opts.ResumeSessionID != "" {
 		args = append(args, "--resume", opts.ResumeSessionID)
+		if opts.ForkSession {
+			args = append(args, "--fork-session")
+		}
 	}
 	blockedArgs := claudeBlockedArgs
 	if opts.ClaudeSettingsPath != "" {

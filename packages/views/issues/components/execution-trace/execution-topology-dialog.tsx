@@ -12,6 +12,7 @@ import {
   ExternalLink,
   FolderGit2,
   GitBranch,
+  GitFork,
   Laptop,
   Loader2,
   MessageSquare,
@@ -37,6 +38,7 @@ import {
   agentTaskSnapshotOptions,
   issueExecutionSummariesOptions,
 } from "@multica/core/agents/queries";
+import { useAdoptBranchMutation } from "@multica/core/agents";
 import {
   childIssuesOptions,
   issueKeys,
@@ -70,6 +72,8 @@ import {
   type TopologyScope,
   type TopologyTaskNode,
 } from "./build-execution-topology";
+import { BranchComparePanel } from "./branch-compare-panel";
+import { ForkRetryDrawer, isTaskAdoptable } from "./fork-retry-drawer";
 
 interface ExecutionTopologyDialogProps {
   open: boolean;
@@ -93,7 +97,7 @@ interface ComputedCurve {
   y2: number;
   midX: number;
   midY: number;
-  kind: "left" | "right";
+  kind: "left" | "right" | "fork";
   active: boolean;
   highlighted: boolean;
 }
@@ -317,8 +321,13 @@ export function ExecutionTopologyDialog({
   const paths = useWorkspacePaths();
 
   const [scope, setScope] = useState<TopologyScope>(defaultScope);
+  const [viewMode, setViewMode] = useState<"graph" | "compare">("graph");
+  const [showArchived, setShowArchived] = useState(true);
   useEffect(() => {
-    if (open) setScope(defaultScope);
+    if (open) {
+      setScope(defaultScope);
+      setViewMode("graph");
+    }
   }, [open, defaultScope]);
 
   // 1s live timer while dialog is open and any task is active.
@@ -327,6 +336,8 @@ export function ExecutionTopologyDialog({
   const [transcriptTask, setTranscriptTask] = useState<AgentTask | null>(null);
   const [stopTask, setStopTask] = useState<AgentTask | null>(null);
   const [stopping, setStopping] = useState(false);
+  const [forkSourceTask, setForkSourceTask] = useState<AgentTask | null>(null);
+  const adoptMutation = useAdoptBranchMutation(workspaceId);
 
   const { data: snapshotTasks = [] } = useQuery({
     ...agentTaskSnapshotOptions(workspaceId),
@@ -456,22 +467,34 @@ export function ExecutionTopologyDialog({
     return () => clearInterval(id);
   }, [open, graph.activeTaskCount]);
 
-  // Keep a valid default selection (first active/current task) when opening or switching scope.
+  // Keep a valid default selection (first visible active/current task) when
+  // opening, switching scope, or toggling archived branch visibility.
+  const visibleTasks = useMemo(
+    () =>
+      showArchived
+        ? graph.tasks
+        : graph.tasks.filter((n) => n.branchAdoptionState !== "archived"),
+    [graph.tasks, showArchived],
+  );
+
   const effectiveSelection = useMemo<TopologyNodeSelection | null>(() => {
     if (selection) {
       if (
-        (selection.kind === "task" && graph.tasks.some((n) => n.id === selection.id)) ||
+        (selection.kind === "task" && visibleTasks.some((n) => n.id === selection.id)) ||
         (selection.kind === "origin" && graph.origins.some((n) => n.id === selection.id)) ||
         (selection.kind === "runtime" && graph.runtimes.some((n) => n.id === selection.id))
       ) {
         return selection;
       }
     }
+    if (visibleTasks.length > 0) {
+      return { kind: "task", id: visibleTasks[0]!.id };
+    }
     if (graph.tasks.length > 0) {
       return { kind: "task", id: graph.tasks[0]!.id };
     }
     return null;
-  }, [selection, graph]);
+  }, [selection, visibleTasks, graph]);
 
   const highlight = useMemo(
     () => computeHighlightedTopology(graph, effectiveSelection),
@@ -509,6 +532,30 @@ export function ExecutionTopologyDialog({
       const fRect = fromEl.getBoundingClientRect();
       const tRect = toEl.getBoundingClientRect();
 
+      if (edge.kind === "fork") {
+        // Loop smoothly on the left gutter of the task column between source & forked task.
+        const x1 = fRect.left - cRect.left + scrollLeft;
+        const y1 = fRect.top - cRect.top + scrollTop + fRect.height / 2;
+        const x2 = tRect.left - cRect.left + scrollLeft;
+        const y2 = tRect.top - cRect.top + scrollTop + tRect.height / 2;
+        const arcX = Math.min(x1, x2) - 24;
+        const d = `M ${x1} ${y1} C ${arcX} ${y1}, ${arcX} ${y2}, ${x2} ${y2}`;
+        nextCurves.push({
+          id: edge.id,
+          d,
+          x1,
+          y1,
+          x2,
+          y2,
+          midX: arcX,
+          midY: (y1 + y2) / 2,
+          kind: "fork",
+          active: edge.active,
+          highlighted: highlight.edgeIds.has(edge.id),
+        });
+        continue;
+      }
+
       const x1 = fRect.right - cRect.left + scrollLeft;
       const y1 = fRect.top - cRect.top + scrollTop + fRect.height / 2;
       const x2 = tRect.left - cRect.left + scrollLeft;
@@ -539,7 +586,7 @@ export function ExecutionTopologyDialog({
   }, [graph.edges, highlight.edgeIds]);
 
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open || viewMode !== "graph") return;
     const raf = requestAnimationFrame(recomputeCurves);
     const canvas = canvasRef.current;
     if (!canvas || typeof ResizeObserver === "undefined") {
@@ -551,7 +598,7 @@ export function ExecutionTopologyDialog({
       cancelAnimationFrame(raf);
       observer.disconnect();
     };
-  }, [open, recomputeCurves, graph]);
+  }, [open, viewMode, showArchived, recomputeCurves, graph]);
 
   const selectedTaskNode: TopologyTaskNode | null = useMemo(() => {
     if (!effectiveSelection) return null;
@@ -662,6 +709,7 @@ export function ExecutionTopologyDialog({
                     aria-selected={scope === "workspace"}
                     onClick={() => {
                       setScope("workspace");
+                      setViewMode("graph");
                       setSelection(null);
                     }}
                     className={cn(
@@ -674,6 +722,53 @@ export function ExecutionTopologyDialog({
                     {t(($) => $.execution_trace.topology_scope_workspace)}
                   </button>
                 </div>
+              )}
+
+              {scope === "issue" &&
+                issue &&
+                (graph.hasForkBranches || effectiveIssueTasks.length >= 2) && (
+                  <div className="inline-flex rounded-lg border border-border bg-muted/50 p-0.5 text-micro">
+                    <button
+                      type="button"
+                      onClick={() => setViewMode("graph")}
+                      className={cn(
+                        "rounded-md px-2.5 py-1 font-medium transition-colors",
+                        viewMode === "graph"
+                          ? "bg-background text-foreground shadow-2xs"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {t(($) => $.execution_trace.topology_view_graph)}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode("compare")}
+                      className={cn(
+                        "rounded-md px-2.5 py-1 font-medium transition-colors",
+                        viewMode === "compare"
+                          ? "bg-background text-foreground shadow-2xs"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {t(($) => $.execution_trace.topology_view_compare)}
+                    </button>
+                  </div>
+                )}
+
+              {viewMode === "graph" && graph.archivedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowArchived((prev) => !prev)}
+                  className="inline-flex h-7 items-center rounded-md border border-border bg-background px-2 text-micro font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                >
+                  {showArchived
+                    ? t(($) => $.execution_trace.topology_hide_archived, {
+                        count: graph.archivedCount,
+                      })
+                    : t(($) => $.execution_trace.topology_show_archived, {
+                        count: graph.archivedCount,
+                      })}
+                </button>
               )}
 
               <span
@@ -716,9 +811,21 @@ export function ExecutionTopologyDialog({
             </div>
           </div>
 
-          {/* Center 3-column dot-grid topology canvas */}
+          {/* Center 3-column dot-grid topology canvas OR Branch Compare panel */}
           <div className="flex-1 min-h-0 overflow-hidden bg-muted/20 p-4">
-            {graph.tasks.length === 0 ? (
+            {viewMode === "compare" && scope === "issue" && issue ? (
+              <div className="h-full overflow-auto rounded-xl border border-border bg-background">
+                <BranchComparePanel
+                  workspaceId={workspaceId}
+                  issueId={issue.id}
+                  tasks={effectiveIssueTasks}
+                  agents={agents}
+                  nowMs={nowMs}
+                  onForkTask={(task) => setForkSourceTask(task)}
+                  onOpenTranscript={(task) => setTranscriptTask(task)}
+                />
+              </div>
+            ) : graph.tasks.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-card/70 p-8 text-center">
                 <Network className="size-7 text-faint-foreground" />
                 <p className="text-body font-medium text-foreground">
@@ -751,7 +858,13 @@ export function ExecutionTopologyDialog({
                           key={curve.id}
                           d={curve.d}
                           fill="none"
-                          stroke={curve.kind === "left" ? "#93c5fd" : "#6ee7b7"}
+                          stroke={
+                            curve.kind === "fork"
+                              ? "#a78bfa"
+                              : curve.kind === "left"
+                                ? "#93c5fd"
+                                : "#6ee7b7"
+                          }
                           strokeOpacity={effectiveSelection ? 0.35 : 0.65}
                           strokeWidth={1.6}
                           strokeDasharray={curve.active ? undefined : "5 4"}
@@ -760,7 +873,12 @@ export function ExecutionTopologyDialog({
                     {curves
                       .filter((c) => c.highlighted)
                       .map((curve) => {
-                        const color = curve.kind === "left" ? "#2563eb" : "#10b981";
+                        const color =
+                          curve.kind === "fork"
+                            ? "#7c3aed"
+                            : curve.kind === "left"
+                              ? "#2563eb"
+                              : "#10b981";
                         return (
                           <g key={curve.id}>
                             <path
@@ -894,6 +1012,10 @@ export function ExecutionTopologyDialog({
                           })
                         : "";
 
+                      if (!showArchived && node.branchAdoptionState === "archived") {
+                        return null;
+                      }
+
                       return (
                         <button
                           key={node.id}
@@ -906,9 +1028,14 @@ export function ExecutionTopologyDialog({
                             "flex flex-col gap-2 rounded-xl border bg-card p-3 text-left shadow-2xs transition-all",
                             isSelected
                               ? "border-info bg-info/5 ring-2 ring-info/25"
-                              : isHighlighted
-                                ? "border-info/55"
-                                : "border-border opacity-70 hover:opacity-100",
+                              : node.branchAdoptionState === "adopted"
+                                ? "border-success/55 bg-success/5"
+                                : isHighlighted
+                                  ? "border-info/55"
+                                  : "border-border opacity-70 hover:opacity-100",
+                            node.branchAdoptionState === "archived" &&
+                              !isSelected &&
+                              "opacity-55 hover:opacity-90",
                           )}
                         >
                           <div className="flex items-center justify-between gap-2">
@@ -925,7 +1052,23 @@ export function ExecutionTopologyDialog({
                               </span>
                             </div>
                             <div className="flex shrink-0 items-center gap-1">
-                              {node.runNumber !== null && (
+                              {node.forkBranchLabel && (
+                                <span className="inline-flex items-center gap-0.5 rounded-full border border-info/35 bg-info/10 px-1.5 py-0.5 font-mono text-micro font-medium text-info">
+                                  <GitFork className="size-2.5" aria-hidden="true" />
+                                  {node.forkBranchLabel}
+                                </span>
+                              )}
+                              {node.branchAdoptionState === "adopted" && (
+                                <span className="rounded-full border border-success/35 bg-success/10 px-1.5 py-0.5 text-micro font-semibold text-success">
+                                  {t(($) => $.execution_trace.adopt_badge_adopted)}
+                                </span>
+                              )}
+                              {node.branchAdoptionState === "archived" && (
+                                <span className="rounded-full border border-border bg-muted px-1.5 py-0.5 text-micro font-medium text-muted-foreground">
+                                  {t(($) => $.execution_trace.adopt_badge_archived)}
+                                </span>
+                              )}
+                              {node.runNumber !== null && !node.forkBranchLabel && (
                                 <span className="rounded-full border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-micro font-medium tabular-nums text-muted-foreground">
                                   #{node.runNumber}
                                 </span>
@@ -938,6 +1081,19 @@ export function ExecutionTopologyDialog({
                               <TaskStatusBadge node={node} t={t} />
                             </div>
                           </div>
+
+                          {node.steeringPrompt && (
+                            <div
+                              title={node.steeringPrompt}
+                              className="flex items-center gap-1 truncate rounded-md border border-dashed border-info/35 bg-info/5 px-2 py-1 text-micro text-foreground"
+                            >
+                              <Sparkles
+                                className="size-3 shrink-0 text-info"
+                                aria-hidden="true"
+                              />
+                              <span className="truncate">{node.steeringPrompt}</span>
+                            </div>
+                          )}
 
                           {/* Built-in stage progress / squad role dots */}
                           <div className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-muted/35 px-2 py-1 text-micro">
@@ -1152,6 +1308,54 @@ export function ExecutionTopologyDialog({
                         <ExternalLink className="size-3" />
                       </AppLink>
                     )}
+                  {selectedTaskNode.issueId && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setForkSourceTask(selectedTaskNode.task)}
+                      className="h-7 gap-1 px-2.5 text-micro"
+                    >
+                      <GitFork className="size-3" />
+                      {t(($) => $.execution_trace.fork_action)}
+                    </Button>
+                  )}
+                  {selectedTaskNode.issueId &&
+                    (graph.hasForkBranches ||
+                      Boolean(selectedTaskNode.branchName)) &&
+                    isTaskAdoptable(selectedTaskNode.task) && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={adoptMutation.isPending}
+                        onClick={async () => {
+                          try {
+                            await adoptMutation.mutateAsync({
+                              issueId: selectedTaskNode.issueId,
+                              taskId: selectedTaskNode.id,
+                            });
+                            toast.success(
+                              t(($) => $.execution_trace.adopt_success_toast),
+                            );
+                          } catch (err) {
+                            toast.error(
+                              err instanceof Error
+                                ? err.message
+                                : t(($) => $.execution_trace.adopt_failed_toast),
+                            );
+                          }
+                        }}
+                        className="h-7 gap-1 border-success/40 px-2.5 text-micro text-success hover:bg-success/10 hover:text-success"
+                      >
+                        {adoptMutation.isPending ? (
+                          <Loader2 className="size-3 animate-spin" />
+                        ) : (
+                          <Check className="size-3" />
+                        )}
+                        {t(($) => $.execution_trace.adopt_action)}
+                      </Button>
+                    )}
                   {selectedTaskNode.isActive && (
                     <Button
                       type="button"
@@ -1306,6 +1510,27 @@ export function ExecutionTopologyDialog({
           }}
         />
       )}
+
+      <ForkRetryDrawer
+        open={forkSourceTask !== null}
+        onOpenChange={(isOpen) => {
+          if (!isOpen) setForkSourceTask(null);
+        }}
+        workspaceId={workspaceId}
+        issueId={forkSourceTask?.issue_id || issue?.id || ""}
+        sourceTask={forkSourceTask}
+        sourceLabel={
+          forkSourceTask
+            ? `${agents.find((a) => a.id === forkSourceTask.agent_id)?.name ?? "Agent"}${forkSourceTask.fork_branch_label ? ` · ${forkSourceTask.fork_branch_label}` : ""}`
+            : undefined
+        }
+        agents={agents}
+        issueTasks={effectiveIssueTasks}
+        onForked={(created) => {
+          setSelection({ kind: "task", id: created.id });
+          setViewMode("graph");
+        }}
+      />
 
       <TerminateTaskConfirmDialog
         open={stopTask !== null}

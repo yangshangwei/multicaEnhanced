@@ -1314,11 +1314,13 @@ WITH retired_sessions AS (
 ), latest_per_session AS (
     SELECT DISTINCT ON (t.session_id)
         t.session_id, t.work_dir, t.runtime_id, t.status, t.failure_reason, t.error,
+        t.branch_adoption_state, t.adopted_at,
         COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at) AS terminal_at
     FROM agent_task_queue t
     WHERE t.agent_id = $1 AND t.issue_id = $2
       AND t.session_id IS NOT NULL
       AND t.status IN ('completed', 'failed', 'cancelled')
+      AND t.branch_adoption_state <> 'archived'
     ORDER BY t.session_id, COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at) DESC
 )
 SELECT session_id, work_dir, runtime_id FROM latest_per_session
@@ -1357,7 +1359,11 @@ WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
     (SELECT at FROM resume_overflow_at) IS NULL
     OR terminal_at > (SELECT at FROM resume_overflow_at)
   )
-ORDER BY terminal_at DESC
+ORDER BY
+    CASE WHEN branch_adoption_state = 'candidate' THEN 1 ELSE 0 END ASC,
+    GREATEST(terminal_at, COALESCE(adopted_at, terminal_at)) DESC,
+    CASE WHEN branch_adoption_state = 'adopted' THEN 0 ELSE 1 END ASC,
+    terminal_at DESC
 LIMIT 1;
 
 -- name: GetLatestTaskRolloutMissing :one

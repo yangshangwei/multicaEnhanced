@@ -49,3 +49,10 @@ export {
   type TopologyTaskNode,
 } from "./build-execution-topology";
 export { ExecutionTopologyDialog } from "./execution-topology-dialog";
+export {
+  ForkRetryDrawer,
+  isTaskAdoptable,
+  type ForkCheckpointMeta,
+  type ForkRetryDrawerProps,
+} from "./fork-retry-drawer";
+export { BranchComparePanel } from "./branch-compare-panel";

@@ -216,6 +216,9 @@ import type {
   SendChatMessageResponse,
   StartMikaOnboardingResponse,
   CancelTaskResponse,
+  ForkTaskRequest,
+  ForkTaskResponse,
+  AdoptBranchResponse,
   Project,
   CreateProjectRequest,
   ConfigureProjectSquadRequest,
@@ -444,6 +447,8 @@ import {
   AgentTaskListSchema,
   AttachmentResponseSchema,
   CancelTaskResponseSchema,
+  ForkTaskResponseSchema,
+  AdoptBranchResponseSchema,
   ChatDraftRestoresResponseSchema,
   ChatMessageListSchema,
   ChatMessagesPageSchema,
@@ -5694,6 +5699,53 @@ export class ApiClient {
       method: "POST",
       body: JSON.stringify(taskId ? { task_id: taskId } : {}),
     });
+  }
+
+  async forkTask(
+    issueId: string,
+    taskId: string,
+    body: ForkTaskRequest,
+    options?: { workspaceId?: string; signal?: AbortSignal },
+  ): Promise<ForkTaskResponse> {
+    const raw = await this.fetch<unknown>(
+      `/api/issues/${encodeURIComponent(issueId)}/tasks/${encodeURIComponent(taskId)}/fork`,
+      {
+        ...workspaceRequestInit(options),
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    );
+    const parsed = parseWithFallback<ForkTaskResponse | null>(
+      raw,
+      ForkTaskResponseSchema,
+      null,
+      { endpoint: "POST /api/issues/:id/tasks/:taskId/fork" },
+    );
+    if (!parsed) throw new Error("Invalid fork task response");
+    return parsed;
+  }
+
+  async adoptTaskBranch(
+    issueId: string,
+    taskId: string,
+    options?: { workspaceId?: string; signal?: AbortSignal },
+  ): Promise<AdoptBranchResponse> {
+    const raw = await this.fetch<unknown>(
+      `/api/issues/${encodeURIComponent(issueId)}/tasks/${encodeURIComponent(taskId)}/adopt-branch`,
+      {
+        ...workspaceRequestInit(options),
+        method: "POST",
+        body: JSON.stringify({}),
+      },
+    );
+    const parsed = parseWithFallback<AdoptBranchResponse | null>(
+      raw,
+      AdoptBranchResponseSchema,
+      null,
+      { endpoint: "POST /api/issues/:id/tasks/:taskId/adopt-branch" },
+    );
+    if (!parsed) throw new Error("Invalid adopt branch response");
+    return parsed;
   }
 
   async retrySourceContextQuickCreate(taskId: string, options?: { workspaceId?: string; signal?: AbortSignal }): Promise<AgentTask> {

@@ -13,6 +13,7 @@ import {
   ExternalLink,
   GitBranch,
   GitCommitHorizontal,
+  GitFork,
   Laptop,
   Loader2,
   MessageSquare,
@@ -62,6 +63,7 @@ import {
 } from "./build-execution-trace";
 import { useStageLabel } from "./issue-execution-banner";
 import { SquadRelayTrack } from "./squad-relay-track";
+import { ForkRetryDrawer } from "./fork-retry-drawer";
 import type { LiveExecutionTraceState } from "./use-live-execution-trace";
 
 interface ExecutionTracePanelProps {
@@ -729,6 +731,7 @@ export function ExecutionTracePanel({
   const [confirmStopOpen, setConfirmStopOpen] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [retryingTaskId, setRetryingTaskId] = useState<string | null>(null);
+  const [forkSourceTask, setForkSourceTask] = useState<AgentTask | null>(null);
 
   const triggerText = useTriggerText(
     focusTask ??
@@ -856,6 +859,10 @@ export function ExecutionTracePanel({
             runtime={focusRuntime}
             selectedTaskId={focusTask.id}
             onSelectTask={(taskId) => onSelectTask(taskId)}
+            onForkTask={(taskId) => {
+              const target = tasks.find((item) => item.id === taskId) ?? focusTask;
+              setForkSourceTask(target);
+            }}
             onInterveneLead={onPrefillComment ? handleIntervene : undefined}
             onOpenTopology={onOpenTopology}
           />
@@ -1106,6 +1113,16 @@ export function ExecutionTracePanel({
 
           <div className="flex flex-wrap items-center gap-1.5">
             <CodeReviewButton task={focusTask} workspaceId={workspaceId} compact />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setForkSourceTask(focusTask)}
+              className="h-7 gap-1 px-2 text-micro"
+            >
+              <GitFork className="size-3" />
+              {t(($) => $.execution_trace.fork_action)}
+            </Button>
             {onPrefillComment && (
               <Button
                 type="button"
@@ -1192,6 +1209,26 @@ export function ExecutionTracePanel({
             setTranscriptOpen(open);
             if (!open) setTranscriptSeq(null);
           }}
+        />
+      )}
+
+      {forkSourceTask && (
+        <ForkRetryDrawer
+          open
+          onOpenChange={(isOpen) => {
+            if (!isOpen) setForkSourceTask(null);
+          }}
+          workspaceId={workspaceId}
+          issueId={issueId}
+          sourceTask={forkSourceTask}
+          sourceLabel={
+            focusAgent && forkSourceTask.id === focusTask.id
+              ? focusAgent.name
+              : undefined
+          }
+          agents={[]}
+          issueTasks={tasks}
+          onForked={(created) => onSelectTask(created.id)}
         />
       )}
 

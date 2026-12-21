@@ -51,6 +51,11 @@ export interface TopologyTaskNode {
   isStalled: boolean;
   branchName?: string;
   relativeWorkDir?: string;
+  forkedFromTaskId?: string;
+  forkRootTaskId?: string;
+  forkBranchLabel?: string;
+  steeringPrompt?: string;
+  branchAdoptionState?: string;
 }
 
 export interface TopologyRuntimeNode {
@@ -71,6 +76,8 @@ export interface TopologyEdge {
   toKind: "task" | "runtime";
   toId: string;
   active: boolean;
+  /** Distinguishes standard origin/runtime flow edges from task->task fork lineage edges. */
+  kind?: "flow" | "fork";
 }
 
 export interface ExecutionTopologyGraph {
@@ -82,6 +89,10 @@ export interface ExecutionTopologyGraph {
   totalDurationMs: number;
   /** True only when the graph mixes current-issue runs with other issues/runs. */
   showCurrentIssueBadge: boolean;
+  /** True when at least one visible task participates in a fork lineage or adoption state. */
+  hasForkBranches: boolean;
+  /** Number of visible tasks currently archived after another branch was adopted. */
+  archivedCount: number;
 }
 
 export interface TopologyIssueMeta {
@@ -373,6 +384,11 @@ export function buildExecutionTopology({
       isStalled: task.status === "running" && silentMs >= DEFAULT_STALL_THRESHOLD_MS,
       branchName: task.branch_name,
       relativeWorkDir: task.relative_work_dir,
+      forkedFromTaskId: task.forked_from_task_id || undefined,
+      forkRootTaskId: task.fork_root_task_id || undefined,
+      forkBranchLabel: task.fork_branch_label || undefined,
+      steeringPrompt: task.steering_prompt || undefined,
+      branchAdoptionState: task.branch_adoption_state || undefined,
     });
 
     edges.push(
@@ -383,6 +399,7 @@ export function buildExecutionTopology({
         toKind: "task",
         toId: task.id,
         active,
+        kind: "flow",
       },
       {
         id: `e:${task.id}->${runtimeId}`,
@@ -391,8 +408,25 @@ export function buildExecutionTopology({
         toKind: "runtime",
         toId: runtimeId,
         active,
+        kind: "flow",
       },
     );
+  }
+
+  // Add task -> task fork provenance edges when both endpoints are visible.
+  const visibleTaskIds = new Set(taskNodes.map((n) => n.id));
+  for (const node of taskNodes) {
+    if (node.forkedFromTaskId && visibleTaskIds.has(node.forkedFromTaskId)) {
+      edges.push({
+        id: `fork:${node.forkedFromTaskId}->${node.id}`,
+        fromKind: "task",
+        fromId: node.forkedFromTaskId,
+        toKind: "task",
+        toId: node.id,
+        active: node.isActive,
+        kind: "fork",
+      });
+    }
   }
 
   for (const [rtId, node] of runtimeNodesMap) {
@@ -409,6 +443,16 @@ export function buildExecutionTopology({
     taskNodes.some((node) => node.isCurrent) &&
     taskNodes.some((node) => !node.isCurrent);
 
+  const hasForkBranches = taskNodes.some(
+    (node) =>
+      Boolean(node.forkedFromTaskId) ||
+      Boolean(node.forkRootTaskId) ||
+      Boolean(node.branchAdoptionState),
+  );
+  const archivedCount = taskNodes.filter(
+    (node) => node.branchAdoptionState === "archived",
+  ).length;
+
   return {
     origins: [...originMap.values()],
     tasks: taskNodes,
@@ -417,6 +461,8 @@ export function buildExecutionTopology({
     activeTaskCount,
     totalDurationMs,
     showCurrentIssueBadge,
+    hasForkBranches,
+    archivedCount,
   };
 }
 
@@ -461,12 +507,28 @@ export function computeHighlightedTopology(
     runtimeIds.add(t.runtimeId);
   }
 
+  // Highlight direct fork parent / children when a task node is selected.
+  if (selection.kind === "task") {
+    for (const edge of graph.edges) {
+      if (edge.kind !== "fork") continue;
+      if (edge.fromId === selection.id) {
+        taskIds.add(edge.toId);
+      } else if (edge.toId === selection.id) {
+        taskIds.add(edge.fromId);
+      }
+    }
+  }
+
   for (const edge of graph.edges) {
     if (
+      (edge.kind === "fork" &&
+        taskIds.has(edge.fromId) &&
+        taskIds.has(edge.toId)) ||
       (edge.fromKind === "origin" &&
         originIds.has(edge.fromId) &&
         taskIds.has(edge.toId)) ||
       (edge.fromKind === "task" &&
+        edge.toKind === "runtime" &&
         taskIds.has(edge.fromId) &&
         runtimeIds.has(edge.toId))
     ) {

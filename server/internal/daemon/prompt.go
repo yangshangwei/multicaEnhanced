@@ -234,6 +234,9 @@ func BuildPrompt(task Task, provider string, options ...PromptOption) string {
 	if opts.knowledgeContext != "" {
 		body += "\n\n" + opts.knowledgeContext
 	}
+	if forkBlock := buildForkPromptBlock(task); forkBlock != "" {
+		body += "\n\n" + forkBlock
+	}
 	if target := task.DeliveryVerificationTarget; target.Valid() {
 		body += fmt.Sprintf("\n\n## Delivery verification target\nsource_task_id=%s\nresource_id=%s\nbase_commit=%s\ncommit=%s\ntree=%s\n"+
 			"Use the pinned worktree without changing it. Post one multica-delivery block in a comment on this issue following the Delivery verification target section of multica-working-on-issues.\n",
@@ -850,4 +853,46 @@ func taskIsSquadLeader(task Task) bool {
 		return task.Agent != nil && strings.Contains(task.Agent.Instructions, squadBriefingMarker)
 	}
 	return task.IsLeaderTask || task.SquadID != ""
+}
+
+// buildForkPromptBlock renders the L2 Fork Context Pack and high-priority
+// human steering instruction for forked execution branches.
+func buildForkPromptBlock(task Task) string {
+	if task.ForkedFromTaskID == "" && strings.TrimSpace(task.SteeringPrompt) == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("## Fork Checkpoint Context\n\n")
+	b.WriteString("This execution is a forked branch")
+	if task.ForkBranchLabel != "" {
+		fmt.Fprintf(&b, " (%s)", task.ForkBranchLabel)
+	}
+	if task.ForkedFromTaskID != "" {
+		fmt.Fprintf(&b, " derived from task `%s`", task.ForkedFromTaskID)
+	}
+	b.WriteString(". The original branch and history are preserved read-only; work exclusively in this forked branch and do not repeat already-completed exploration unnecessarily.\n")
+	if task.ForkBaseBranch != "" || task.ForkBaseCommit != "" {
+		b.WriteString("- Git baseline: ")
+		switch {
+		case task.ForkBaseBranch != "" && task.ForkBaseCommit != "":
+			fmt.Fprintf(&b, "branch `%s` at commit `%s`\n", task.ForkBaseBranch, task.ForkBaseCommit)
+		case task.ForkBaseCommit != "":
+			fmt.Fprintf(&b, "commit `%s`\n", task.ForkBaseCommit)
+		default:
+			fmt.Fprintf(&b, "branch `%s`\n", task.ForkBaseBranch)
+		}
+	}
+	if summary := strings.TrimSpace(task.ForkContextSummary); summary != "" {
+		b.WriteString("\n### Prior Execution Summary (Up to Fork Point)\n\n")
+		b.WriteString(summary)
+		b.WriteString("\n")
+	}
+	if steering := strings.TrimSpace(task.SteeringPrompt); steering != "" {
+		b.WriteString("\n## Human Steering Instruction (Authoritative)\n\n")
+		b.WriteString("Follow this human correction instruction as the authoritative direction for this branch, overriding any conflicting approach taken in the original run:\n\n")
+		b.WriteString("> ")
+		b.WriteString(strings.ReplaceAll(steering, "\n", "\n> "))
+		b.WriteString("\n")
+	}
+	return strings.TrimRight(b.String(), "\n")
 }

@@ -117,7 +117,19 @@ type LocalWorktreeParams struct {
 	// pinned to, so it must deliver onto its own branch even when that branch
 	// is task-scoped and records no state.
 	CandidateRequired bool
+	// ForkBaseCommit and ForkBaseBranch seed a forked execution branch at an
+	// immutable historical point on a fresh `multica/fork/...` branch without
+	// mutating the source branch or replaying unrelated local WIP.
+	ForkBaseCommit string
+	ForkBaseBranch string
+	// AdoptedBranchName is the control-plane adopted branch for this issue.
+	// Ordinary follow-up turns prefer continuing it when present locally.
+	AdoptedBranchName string
 }
+
+// ErrForkBaselineMissing is returned when a forked task references a commit or
+// branch that does not exist in the local git repository.
+var ErrForkBaselineMissing = errors.New("execenv: fork baseline commit or branch not found locally")
 
 // owner is the identity a branch created for this task is recorded under.
 func (p LocalWorktreeParams) owner() branchOwner {
@@ -378,6 +390,10 @@ func PrepareLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) (*Loc
 			"git_root", gitRoot, "output", out, "error", pruneErr)
 	}
 	pruneOrphanedStateRefs(gitRoot, logger)
+
+	if strings.TrimSpace(params.ForkBaseCommit) != "" || strings.TrimSpace(params.ForkBaseBranch) != "" {
+		return prepareForkWorktree(gitRoot, worktreePath, rel, params, logger)
+	}
 
 	headSHA, err := runGitTrimmed(gitRoot, "rev-parse", "--verify", "HEAD")
 	if err != nil {
@@ -1353,6 +1369,29 @@ func (p taskBranchPlan) altName(taskID string) string {
 func resolveTaskBranch(gitRoot string, params LocalWorktreeParams, headSHA string, logger *slog.Logger) taskBranchPlan {
 	agentSegment := sanitizeName(params.AgentName)
 	taskScoped := taskBranchPlan{name: fmt.Sprintf("agent/%s/%s", agentSegment, taskKey(params.TaskID)), base: headSHA}
+
+	// Control-plane adoption anchor (D3): when the issue has an adopted branch
+	// that exists locally and has not already been merged into HEAD, prefer
+	// continuing directly on it rather than falling back to an archived branch.
+	if adopted := strings.TrimSpace(params.AdoptedBranchName); adopted != "" && !strings.HasPrefix(adopted, "-") {
+		if tip, err := runGitTrimmed(gitRoot, "rev-parse", "--verify", "--quiet", "--end-of-options", "refs/heads/"+adopted); err == nil && tip != "" {
+			if _, mergedErr := runGit(gitRoot, "merge-base", "--is-ancestor", "refs/heads/"+adopted, "HEAD"); mergedErr != nil {
+				priorState := headSHA
+				if mb, mbErr := runGitTrimmed(gitRoot, "merge-base", "HEAD", tip); mbErr == nil && mb != "" {
+					priorState = mb
+				}
+				return taskBranchPlan{
+					name:           adopted,
+					base:           tip,
+					continues:      true,
+					conversational: true,
+					priorState:     priorState,
+					tracksState:    false,
+					owner:          params.owner(),
+				}
+			}
+		}
+	}
 
 	owner := params.owner()
 	if params.ConversationKey == "" || !owner.valid() {

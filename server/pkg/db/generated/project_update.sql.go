@@ -605,7 +605,7 @@ func (q *Queries) LockProjectUpdateEvidenceChat(ctx context.Context, arg LockPro
 }
 
 const lockProjectUpdateEvidenceExecution = `-- name: LockProjectUpdateEvidenceExecution :one
-SELECT t.id, t.agent_id, t.issue_id, t.status, t.priority, t.dispatched_at, t.started_at, t.completed_at, t.result, t.error, t.created_at, t.context, t.runtime_id, t.session_id, t.work_dir, t.trigger_comment_id, t.chat_session_id, t.autopilot_run_id, t.attempt, t.max_attempts, t.parent_task_id, t.failure_reason, t.trigger_summary, t.force_fresh_session, t.is_leader_task, t.wait_reason, t.initiator_user_id, t.handoff_note, t.prepare_lease_expires_at, t.squad_id, t.runtime_mcp_overlay, t.escalation_for_task_id, t.fire_at, t.originator_user_id, t.runtime_connected_apps, t.coalesced_comment_ids, t.delivered_comment_ids, t.chat_input_task_id, t.chat_finalize_deferred_at, t.originator_source, t.delegated_from_task_id, t.retry_of_task_id, t.rerun_of_task_id, t.rule_version_id, t.trigger_evidence_kind, t.trigger_evidence_ref_id, t.accountable_user_id, t.session_rollout_missing, t.retired_session_id, t.quick_actions_disabled, t.regenerate_quick_actions_for, t.branch_name, t.durable_work_dir, t.channel_context_revision, t.submitted_installation_id, t.execution_installation_id, t.execution_binding_id, t.execution_binding_epoch, t.state_version, t.execution_admission_version, t.claim_generation, t.queued_at, t.queued_at_source, t.knowledge_context_version, t.knowledge_delivery, t.failure_diagnostic FROM agent_task_queue t JOIN agent a ON a.id=t.agent_id
+SELECT t.id, t.agent_id, t.issue_id, t.status, t.priority, t.dispatched_at, t.started_at, t.completed_at, t.result, t.error, t.created_at, t.context, t.runtime_id, t.session_id, t.work_dir, t.trigger_comment_id, t.chat_session_id, t.autopilot_run_id, t.attempt, t.max_attempts, t.parent_task_id, t.failure_reason, t.trigger_summary, t.force_fresh_session, t.is_leader_task, t.wait_reason, t.initiator_user_id, t.handoff_note, t.prepare_lease_expires_at, t.squad_id, t.runtime_mcp_overlay, t.escalation_for_task_id, t.fire_at, t.originator_user_id, t.runtime_connected_apps, t.coalesced_comment_ids, t.delivered_comment_ids, t.chat_input_task_id, t.chat_finalize_deferred_at, t.originator_source, t.delegated_from_task_id, t.retry_of_task_id, t.rerun_of_task_id, t.rule_version_id, t.trigger_evidence_kind, t.trigger_evidence_ref_id, t.accountable_user_id, t.session_rollout_missing, t.retired_session_id, t.quick_actions_disabled, t.regenerate_quick_actions_for, t.branch_name, t.durable_work_dir, t.channel_context_revision, t.submitted_installation_id, t.execution_installation_id, t.execution_binding_id, t.execution_binding_epoch, t.state_version, t.execution_admission_version, t.claim_generation, t.queued_at, t.queued_at_source, t.knowledge_context_version, t.knowledge_delivery, t.failure_diagnostic, t.forked_from_task_id, t.forked_from_checkpoint_id, t.fork_root_task_id, t.fork_branch_label, t.steering_prompt, t.fork_base_commit, t.fork_base_branch, t.branch_adoption_state, t.adopted_at, t.adopted_by_user_id FROM agent_task_queue t JOIN agent a ON a.id=t.agent_id
 WHERE t.id=$1 AND a.workspace_id=$2 FOR SHARE OF t NOWAIT
 `
 
@@ -684,6 +684,16 @@ func (q *Queries) LockProjectUpdateEvidenceExecution(ctx context.Context, arg Lo
 		&i.KnowledgeContextVersion,
 		&i.KnowledgeDelivery,
 		&i.FailureDiagnostic,
+		&i.ForkedFromTaskID,
+		&i.ForkedFromCheckpointID,
+		&i.ForkRootTaskID,
+		&i.ForkBranchLabel,
+		&i.SteeringPrompt,
+		&i.ForkBaseCommit,
+		&i.ForkBaseBranch,
+		&i.BranchAdoptionState,
+		&i.AdoptedAt,
+		&i.AdoptedByUserID,
 	)
 	return i, err
 }

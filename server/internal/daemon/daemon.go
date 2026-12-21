@@ -5438,6 +5438,9 @@ func taskRunFailureReason(err error) string {
 	if errors.Is(err, execenv.ErrOpenclawCLITimeout) {
 		return taskfailure.ReasonRuntimeCLITimeout.String()
 	}
+	if errors.Is(err, execenv.ErrForkBaselineMissing) {
+		return "fork_baseline_missing"
+	}
 	return taskfailure.Classify(err.Error()).String()
 }
 
@@ -7008,6 +7011,20 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	skills = task.Agent.Skills
 	instructions = task.Agent.Instructions
 
+	// Resolve native session fork eligibility BEFORE building taskCtx or running
+	// resume-reachability gates. Only Claude supports non-destructive
+	// `--resume <id> --fork-session`; other providers run cleanly via L2
+	// ForkContextSummary + SteeringPrompt without touching the source session
+	// or injecting a false PriorSessionResumeUnavailable notice.
+	forkSession := false
+	if task.ForkedFromTaskID != "" {
+		if task.ForkSessionMode == "native_fork" && provider == "claude" && task.PriorSessionID != "" {
+			forkSession = true
+		} else {
+			task.PriorSessionID = ""
+		}
+	}
+
 	// Prepare isolated execution environment.
 	// Repos are passed as metadata only — the agent checks them out on demand
 	// via `multica repo checkout <url>`.
@@ -7410,7 +7427,13 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			Task:                  taskCtx,
 		}
 		if localAssignment.UsesWorktree() {
-			prepParams.LocalWorktree = &execenv.LocalWorktreeParams{LocalPath: localAssignment.AbsPath, CandidateRequired: task.DeliveryCandidateRequired}
+			prepParams.LocalWorktree = &execenv.LocalWorktreeParams{
+				LocalPath:         localAssignment.AbsPath,
+				CandidateRequired: task.DeliveryCandidateRequired,
+				ForkBaseCommit:    task.ForkBaseCommit,
+				ForkBaseBranch:    task.ForkBaseBranch,
+				AdoptedBranchName: task.AdoptedBranchName,
+			}
 			if target := task.DeliveryVerificationTarget; target != nil {
 				prepParams.LocalWorktree.Verification = &target.Candidate
 			}
@@ -7689,7 +7712,17 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	cancelPrepare()
 	_ = d.client.ReportProgress(ctx, task.ID, fmt.Sprintf("Launching %s", provider), 1, 2)
 
-	resumeReachable := gateResumeToReachableSession(&task, &taskCtx, provider, env.WorkDir, sessionHomeReachable(provider, env, envReused), taskLog)
+	var resumeReachable bool
+	if forkSession {
+		// A forked branch deliberately runs in an isolated new worktree/dir so it
+		// does not share PriorWorkDir with the source task. Keep PriorSessionID
+		// intact for Claude `--fork-session`; if Claude cannot load the source
+		// session in the new cwd, the retry path below degrades cleanly to L2
+		// ForkContextSummary without retiring the source session.
+		resumeReachable = true
+	} else {
+		resumeReachable = gateResumeToReachableSession(&task, &taskCtx, provider, env.WorkDir, sessionHomeReachable(provider, env, envReused), taskLog)
+	}
 	// A reused workdir is necessary but not sufficient for a Codex resume: the
 	// prior thread's rollout must actually be present in this task's CODEX_HOME
 	// sessions (MUL-4424 isolates them). Drop the resume before the brief is
@@ -7947,6 +7980,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		HandshakeTimeout:           d.cfg.CodexHandshakeTimeout,
 		ThreadHandshakeTimeout:     d.cfg.CodexThreadHandshakeTimeout,
 		ResumeSessionID:            task.PriorSessionID,
+		ForkSession:                forkSession,
 		// Post-gate intent: PriorSessionID here already reflects the pre-flight
 		// resume gates (a dropped resume is surfaced via the prompt instead). If it
 		// survived to here, the backend must disclose the loss when the live
@@ -7958,7 +7992,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// only the daemon knows — hence handing the backend finished text rather
 		// than a flag. Empty when the prompt already carries the notice, so a turn
 		// can never pay for it twice (MUL-5722).
-		ResumeExpected:         task.PriorSessionID != "",
+		ResumeExpected:         task.PriorSessionID != "" && !forkSession,
 		ResumeContinuityNotice: backendResumeContinuityNotice(task),
 		ExtraArgs:              extraArgs,
 		CustomArgs:             customArgs,
@@ -8064,7 +8098,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		firstResult := result
 		firstUsage := result.Usage
 		firstTools := tools
-		if !result.ResumeRejectedTransient {
+		// Never retire the source task's session ID when a non-destructive fork
+		// falls back from L1 (`--fork-session`) to L2 (`ForkContextSummary`).
+		if !result.ResumeRejectedTransient && task.ForkedFromTaskID == "" {
 			retiredSessionID = task.PriorSessionID
 		}
 		taskLog.Warn("session resume failed, retrying with fresh session", "error", result.Error)
@@ -8088,8 +8124,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// task and taskCtx are local (runTask takes task by value), so these
 		// mutations only affect the retry.
 		execOpts.ResumeSessionID = ""
+		execOpts.ForkSession = false
 		task.PriorSessionID = ""
-		task.PriorSessionResumeUnavailable = true
+		if task.ForkedFromTaskID == "" {
+			task.PriorSessionResumeUnavailable = true
+		}
 		execOpts.ResumeContinuityNotice = ""
 		taskCtx.PriorSessionResumed = false
 		if freshBrief, briefErr := execenv.InjectRuntimeConfig(env.WorkDir, provider, taskCtx); briefErr != nil {
@@ -8313,7 +8352,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			// NEXT task off that thread rather than replaying the overflow
 			// forever (MUL-5722).
 			failureReason, _ = classifyResumeUnsafeTransport(provider, errMsg)
-			if failureReason != "" && retiredSessionID == "" && task.PriorSessionID != "" {
+			if failureReason != "" && retiredSessionID == "" && task.PriorSessionID != "" && task.ForkedFromTaskID == "" {
 				// Name the thread explicitly. The failure happens before the
 				// turn starts, so the backend has no session id to report and
 				// this row lands with session_id NULL — which means neither

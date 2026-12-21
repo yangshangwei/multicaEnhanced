@@ -22,3 +22,4 @@ export * from "./mcp-support";
 export * from "./openclaw-runtime-config";
 export * from "./runtime-binding";
 export * from "./autonomy";
+export * from "./use-task-fork-mutations";

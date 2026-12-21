@@ -2830,8 +2830,27 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			resp.TriggerCommentContent = "The newest triggering comment is no longer available. Address every earlier comment included below."
 		}
 
-		// Resolve the prior agent session / workdir to resume.
-		if task.RerunOfTaskID.Valid {
+		// Resolve the prior agent session / workdir to resume, or fork context.
+		if task.ForkedFromTaskID.Valid {
+			// Forked execution branch: always synthesize the redacted L2 context
+			// pack from the source task's timeline so every provider and cross-agent
+			// fork works reliably. Eligible same-agent/same-runtime completed tasks
+			// also carry PriorSessionID with ForkSessionMode="native_fork" so
+			// providers with non-destructive session fork (e.g. Claude --fork-session)
+			// can fast-path and degrade to L2 on rejection.
+			resp.ForkContextSummary = h.TaskService.BuildForkContextSummary(r.Context(), task.ForkedFromTaskID, pgtype.Int4{})
+			resp.ForkSessionMode = service.ForkSessionModeContextRebuild
+			if src, err := h.Queries.GetAgentTask(r.Context(), task.ForkedFromTaskID); err == nil &&
+				src.IssueID.Valid && src.IssueID == task.IssueID &&
+				!task.ForkedFromCheckpointID.Valid &&
+				src.AgentID == task.AgentID && src.RuntimeID == task.RuntimeID &&
+				src.Status == "completed" &&
+				!service.ResumeUnsafeFailure(src.FailureReason.String, src.Error.String) &&
+				src.SessionID.Valid && !src.SessionRolloutMissing {
+				resp.PriorSessionID = src.SessionID.String
+				resp.ForkSessionMode = service.ForkSessionModeNativeFork
+			}
+		} else if task.RerunOfTaskID.Valid {
 			// Manual retry: resume precisely from the source task the user
 			// clicked, NOT the most-recent (agent, issue) row — a parallel task
 			// on the same issue must never hijack the resume (MUL-4869). The
@@ -2907,6 +2926,15 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				IssueID: task.IssueID,
 			}); err == nil && missing {
 				resp.PriorSessionResumeUnavailable = true
+			}
+		}
+		// Control-plane branch adoption anchor (D3): when an issue has an
+		// adopted branch, hand its git branch name to the daemon for every
+		// non-fork, non-rerun follow-up (including comment triggers, code-review
+		// revision loops, and squad handoffs that may set ForceFreshSession).
+		if !task.ForkedFromTaskID.Valid && !task.RerunOfTaskID.Valid {
+			if adopted, err := h.Queries.GetAdoptedTaskBranchForIssue(r.Context(), task.IssueID); err == nil && adopted.BranchName.Valid && adopted.BranchName.String != "" {
+				resp.AdoptedBranchName = adopted.BranchName.String
 			}
 		}
 	}

@@ -6,6 +6,7 @@ import {
   Check,
   CircleDashed,
   Cloud,
+  GitFork,
   Laptop,
   MessageSquarePlus,
   Network,
@@ -36,6 +37,7 @@ interface SquadRelayTrackProps {
   runtime: AgentRuntime | null;
   selectedTaskId: string | null;
   onSelectTask: (taskId: string) => void;
+  onForkTask?: (taskId: string) => void;
   onInterveneLead?: () => void;
   onOpenTopology?: () => void;
 }
@@ -162,6 +164,7 @@ export function SquadRelayTrack({
   runtime,
   selectedTaskId,
   onSelectTask,
+  onForkTask,
   onInterveneLead,
   onOpenTopology,
 }: SquadRelayTrackProps) {
@@ -213,6 +216,17 @@ export function SquadRelayTrack({
               )}
               <span>{runtimeLabel}</span>
             </span>
+          )}
+          {onForkTask && selectedTaskId && (
+            <button
+              type="button"
+              onClick={() => onForkTask(selectedTaskId)}
+              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 text-micro font-medium text-muted-foreground transition-colors hover:border-info/40 hover:bg-info/10 hover:text-info"
+              title={t(($) => $.execution_trace.fork_action)}
+            >
+              <GitFork className="size-3" />
+              <span>{t(($) => $.execution_trace.fork_action)}</span>
+            </button>
           )}
           {onOpenTopology && (
             <button

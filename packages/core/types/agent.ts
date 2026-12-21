@@ -349,6 +349,28 @@ export interface TaskAttribution {
   delegated_from_task_id?: string;
   retry_of_task_id?: string;
   rerun_of_task_id?: string;
+  forked_from_task_id?: string;
+}
+
+export type BranchAdoptionState = "" | "candidate" | "adopted" | "archived";
+
+export type ForkActiveRunPolicy = "cancel_and_fork" | "queue_behind";
+
+export interface ForkTaskRequest {
+  steering_prompt: string;
+  target_agent_id?: string;
+  active_run_policy?: ForkActiveRunPolicy;
+}
+
+export interface ForkTaskResponse {
+  task: AgentTask;
+  source_task?: AgentTask;
+  cancelled_task_id?: string;
+}
+
+export interface AdoptBranchResponse {
+  adopted_task: AgentTask;
+  archived_task_ids: string[];
 }
 
 export interface AgentTask {
@@ -500,6 +522,24 @@ export interface AgentTask {
    * reporting was not free, we just don't know what it cost.
    */
   usage?: TaskUsage[];
+  /** Non-empty when this run was forked from an earlier task node. */
+  forked_from_task_id?: string;
+  /** Reserved for Phase 2 in-task checkpoint fork provenance. */
+  forked_from_checkpoint_id?: string;
+  /** Root task ID anchoring the fork tree on this issue. */
+  fork_root_task_id?: string;
+  /** Monotonic human-readable label (e.g. "Fork #1"). */
+  fork_branch_label?: string;
+  /** Human steering instruction injected when forking this branch. */
+  steering_prompt?: string;
+  /** Git commit SHA seeding the forked worktree. */
+  fork_base_commit?: string;
+  /** Source Git branch fallback seeding the forked worktree. */
+  fork_base_branch?: string;
+  /** Control-plane branch adoption state for candidate comparison/adoption. */
+  branch_adoption_state?: BranchAdoptionState | (string & {});
+  /** Timestamp when this branch was adopted as the issue's primary deliverable. */
+  adopted_at?: string | null;
 }
 
 /**
