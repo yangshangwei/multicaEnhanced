@@ -4005,13 +4005,14 @@ func (d *Daemon) handleHeartbeatActions(ctx context.Context, runtimeID string, r
 	if resp == nil {
 		return
 	}
-	if resp.PendingUpdate != nil || resp.PendingModelList != nil || resp.PendingLocalSkills != nil || resp.PendingLocalSkillImport != nil {
+	if resp.PendingUpdate != nil || resp.PendingModelList != nil || resp.PendingLocalSkills != nil || resp.PendingLocalSkillImport != nil || len(resp.PendingGitPushes) > 0 {
 		d.logger.Debug("heartbeat: pending actions",
 			"runtime_id", runtimeID,
 			"update", resp.PendingUpdate != nil,
 			"model_list", resp.PendingModelList != nil,
 			"local_skills", resp.PendingLocalSkills != nil,
 			"local_skill_import", resp.PendingLocalSkillImport != nil,
+			"git_pushes", len(resp.PendingGitPushes),
 		)
 	}
 	if resp.PendingUpdate != nil {
@@ -4038,6 +4039,31 @@ func (d *Daemon) handleHeartbeatActions(ctx context.Context, runtimeID string, r
 		if rt := d.findRuntime(runtimeID); rt != nil {
 			go d.handleLocalSkillImport(ctx, *rt, *resp.PendingLocalSkillImport)
 		}
+	}
+	if len(resp.PendingGitPushes) > 0 {
+		for _, pushReq := range resp.PendingGitPushes {
+			go d.handleGitPush(ctx, runtimeID, pushReq)
+		}
+	}
+}
+
+func (d *Daemon) handleGitPush(ctx context.Context, runtimeID string, req PendingGitPush) {
+	res := execenv.PushLocalBranch(ctx, req.LocalPath, req.RepoPath, req.BranchName, req.RemoteName)
+	payload := protocol.DaemonGitPushResultPayload{
+		Status:       "completed",
+		HeadSHA:      res.HeadSHA,
+		RemoteURL:    res.RemoteURL,
+		ErrorCode:    res.ErrorCode,
+		ErrorMessage: res.ErrorMessage,
+	}
+	if res.ErrorCode != "" {
+		payload.Status = "failed"
+	}
+	reportCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := d.client.ReportGitPushResult(reportCtx, runtimeID, req.ID, payload); err != nil {
+		d.logger.Warn("git push: failed to report result",
+			"runtime_id", runtimeID, "request_id", req.ID, "branch", req.BranchName, "error", err)
 	}
 }
 
@@ -7533,7 +7559,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// (both in_place and worktree modes; github_repo is out of Phase 1 scope).
 	var reviewTracker *codeReviewTracker
 	if localAssignment != nil && env.RootDir != "" {
-		reviewTracker = startCodeReviewTracker(ctx, d.client, task.ID, env, provider, taskLog)
+		reviewTracker = startCodeReviewTracker(ctx, d.client, task.ID, env, provider, task.CodeReviewContext, taskLog)
 	}
 	var cpTracker *checkpointTracker
 	if d.client != nil {

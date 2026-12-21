@@ -1756,6 +1756,27 @@ type DaemonConnection struct {
 	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
 }
 
+type DaemonGitPushRequest struct {
+	ID           pgtype.UUID        `json:"id"`
+	WorkspaceID  pgtype.UUID        `json:"workspace_id"`
+	DaemonID     string             `json:"daemon_id"`
+	RuntimeID    pgtype.UUID        `json:"runtime_id"`
+	TaskID       pgtype.UUID        `json:"task_id"`
+	LocalPath    string             `json:"local_path"`
+	RepoPath     string             `json:"repo_path"`
+	BranchName   string             `json:"branch_name"`
+	RemoteName   string             `json:"remote_name"`
+	Status       string             `json:"status"`
+	HeadSha      string             `json:"head_sha"`
+	RemoteUrl    string             `json:"remote_url"`
+	ErrorCode    string             `json:"error_code"`
+	ErrorMessage string             `json:"error_message"`
+	RequestedBy  pgtype.UUID        `json:"requested_by"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+	CompletedAt  pgtype.Timestamptz `json:"completed_at"`
+}
+
 type DaemonToken struct {
 	ID                       pgtype.UUID        `json:"id"`
 	TokenHash                string             `json:"token_hash"`
@@ -3267,33 +3288,48 @@ type TaskCheckpoint struct {
 }
 
 type TaskCodeReview struct {
-	ID                     pgtype.UUID        `json:"id"`
-	WorkspaceID            pgtype.UUID        `json:"workspace_id"`
-	TaskID                 pgtype.UUID        `json:"task_id"`
-	IssueID                pgtype.UUID        `json:"issue_id"`
-	ExecutionMode          string             `json:"execution_mode"`
-	GitBranch              string             `json:"git_branch"`
-	RelativeWorkDir        string             `json:"relative_work_dir"`
-	BaseTreeOid            string             `json:"base_tree_oid"`
-	CurrentTreeOid         string             `json:"current_tree_oid"`
-	AttributionMode        string             `json:"attribution_mode"`
-	ConcurrentEditDetected bool               `json:"concurrent_edit_detected"`
-	IsFinal                bool               `json:"is_final"`
-	UnavailableReason      string             `json:"unavailable_reason"`
-	TotalFiles             int32              `json:"total_files"`
-	TotalAdditions         int32              `json:"total_additions"`
-	TotalDeletions         int32              `json:"total_deletions"`
-	Truncated              bool               `json:"truncated"`
-	SnapshotSeq            int32              `json:"snapshot_seq"`
-	CapturedAt             pgtype.Timestamptz `json:"captured_at"`
-	CreatedAt              pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt              pgtype.Timestamptz `json:"updated_at"`
-	Repos                  []byte             `json:"repos"`
-	ReviewStatus           string             `json:"review_status"`
-	ReviewedBy             pgtype.UUID        `json:"reviewed_by"`
-	ReviewedAt             pgtype.Timestamptz `json:"reviewed_at"`
-	ReviewSummary          string             `json:"review_summary"`
-	ReviewIssueCommentID   pgtype.UUID        `json:"review_issue_comment_id"`
+	ID                       pgtype.UUID        `json:"id"`
+	WorkspaceID              pgtype.UUID        `json:"workspace_id"`
+	TaskID                   pgtype.UUID        `json:"task_id"`
+	IssueID                  pgtype.UUID        `json:"issue_id"`
+	ExecutionMode            string             `json:"execution_mode"`
+	GitBranch                string             `json:"git_branch"`
+	RelativeWorkDir          string             `json:"relative_work_dir"`
+	BaseTreeOid              string             `json:"base_tree_oid"`
+	CurrentTreeOid           string             `json:"current_tree_oid"`
+	AttributionMode          string             `json:"attribution_mode"`
+	ConcurrentEditDetected   bool               `json:"concurrent_edit_detected"`
+	IsFinal                  bool               `json:"is_final"`
+	UnavailableReason        string             `json:"unavailable_reason"`
+	TotalFiles               int32              `json:"total_files"`
+	TotalAdditions           int32              `json:"total_additions"`
+	TotalDeletions           int32              `json:"total_deletions"`
+	Truncated                bool               `json:"truncated"`
+	SnapshotSeq              int32              `json:"snapshot_seq"`
+	CapturedAt               pgtype.Timestamptz `json:"captured_at"`
+	CreatedAt                pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt                pgtype.Timestamptz `json:"updated_at"`
+	Repos                    []byte             `json:"repos"`
+	ReviewStatus             string             `json:"review_status"`
+	ReviewedBy               pgtype.UUID        `json:"reviewed_by"`
+	ReviewedAt               pgtype.Timestamptz `json:"reviewed_at"`
+	ReviewSummary            string             `json:"review_summary"`
+	ReviewIssueCommentID     pgtype.UUID        `json:"review_issue_comment_id"`
+	PreviousReviewedTaskID   pgtype.UUID        `json:"previous_reviewed_task_id"`
+	PreviousReviewedTreeOid  string             `json:"previous_reviewed_tree_oid"`
+	BranchBaseTreeOid        string             `json:"branch_base_tree_oid"`
+	InterdiffAvailable       bool               `json:"interdiff_available"`
+	InterdiffTotalFiles      int32              `json:"interdiff_total_files"`
+	InterdiffTotalAdditions  int32              `json:"interdiff_total_additions"`
+	InterdiffTotalDeletions  int32              `json:"interdiff_total_deletions"`
+	InterdiffTruncated       bool               `json:"interdiff_truncated"`
+	CumulativeAvailable      bool               `json:"cumulative_available"`
+	CumulativeTotalFiles     int32              `json:"cumulative_total_files"`
+	CumulativeTotalAdditions int32              `json:"cumulative_total_additions"`
+	CumulativeTotalDeletions int32              `json:"cumulative_total_deletions"`
+	CumulativeTruncated      bool               `json:"cumulative_truncated"`
+	RemoteUrl                string             `json:"remote_url"`
+	BaseBranch               string             `json:"base_branch"`
 }
 
 type TaskCodeReviewComment struct {
@@ -3335,6 +3371,7 @@ type TaskCodeReviewFile struct {
 	SortOrder   int32       `json:"sort_order"`
 	RepoPath    string      `json:"repo_path"`
 	GitBranch   string      `json:"git_branch"`
+	DiffScope   string      `json:"diff_scope"`
 }
 
 type TaskCodeReviewSubmission struct {

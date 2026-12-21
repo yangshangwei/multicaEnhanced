@@ -98,6 +98,7 @@ INSERT INTO task_code_review_file (
     review_id,
     workspace_id,
     task_id,
+    diff_scope,
     repo_path,
     git_branch,
     path,
@@ -110,9 +111,9 @@ INSERT INTO task_code_review_file (
     patch,
     sort_order
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16
 )
-RETURNING id, review_id, workspace_id, task_id, path, old_path, status, additions, deletions, is_binary, truncated, patch, sort_order, repo_path, git_branch
+RETURNING id, review_id, workspace_id, task_id, path, old_path, status, additions, deletions, is_binary, truncated, patch, sort_order, repo_path, git_branch, diff_scope
 `
 
 type CreateTaskCodeReviewFileParams struct {
@@ -120,6 +121,7 @@ type CreateTaskCodeReviewFileParams struct {
 	ReviewID    pgtype.UUID `json:"review_id"`
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 	TaskID      pgtype.UUID `json:"task_id"`
+	DiffScope   string      `json:"diff_scope"`
 	RepoPath    string      `json:"repo_path"`
 	GitBranch   string      `json:"git_branch"`
 	Path        string      `json:"path"`
@@ -139,6 +141,7 @@ func (q *Queries) CreateTaskCodeReviewFile(ctx context.Context, arg CreateTaskCo
 		arg.ReviewID,
 		arg.WorkspaceID,
 		arg.TaskID,
+		arg.DiffScope,
 		arg.RepoPath,
 		arg.GitBranch,
 		arg.Path,
@@ -168,6 +171,7 @@ func (q *Queries) CreateTaskCodeReviewFile(ctx context.Context, arg CreateTaskCo
 		&i.SortOrder,
 		&i.RepoPath,
 		&i.GitBranch,
+		&i.DiffScope,
 	)
 	return i, err
 }
@@ -307,6 +311,74 @@ func (q *Queries) DeleteTaskCodeReviewsByWorkspace(ctx context.Context, workspac
 	return err
 }
 
+const getFirstTaskCodeReviewForIssue = `-- name: GetFirstTaskCodeReviewForIssue :one
+SELECT r.id, r.workspace_id, r.task_id, r.issue_id, r.execution_mode, r.git_branch, r.relative_work_dir, r.base_tree_oid, r.current_tree_oid, r.attribution_mode, r.concurrent_edit_detected, r.is_final, r.unavailable_reason, r.total_files, r.total_additions, r.total_deletions, r.truncated, r.snapshot_seq, r.captured_at, r.created_at, r.updated_at, r.repos, r.review_status, r.reviewed_by, r.reviewed_at, r.review_summary, r.review_issue_comment_id, r.previous_reviewed_task_id, r.previous_reviewed_tree_oid, r.branch_base_tree_oid, r.interdiff_available, r.interdiff_total_files, r.interdiff_total_additions, r.interdiff_total_deletions, r.interdiff_truncated, r.cumulative_available, r.cumulative_total_files, r.cumulative_total_additions, r.cumulative_total_deletions, r.cumulative_truncated, r.remote_url, r.base_branch
+FROM task_code_review r
+WHERE r.workspace_id = $1
+  AND r.issue_id = $2
+  AND r.task_id <> $3
+  AND r.unavailable_reason = ''
+  AND r.base_tree_oid <> ''
+ORDER BY r.captured_at ASC, r.created_at ASC, r.id ASC
+LIMIT 1
+`
+
+type GetFirstTaskCodeReviewForIssueParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	TaskID      pgtype.UUID `json:"task_id"`
+}
+
+func (q *Queries) GetFirstTaskCodeReviewForIssue(ctx context.Context, arg GetFirstTaskCodeReviewForIssueParams) (TaskCodeReview, error) {
+	row := q.db.QueryRow(ctx, getFirstTaskCodeReviewForIssue, arg.WorkspaceID, arg.IssueID, arg.TaskID)
+	var i TaskCodeReview
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.TaskID,
+		&i.IssueID,
+		&i.ExecutionMode,
+		&i.GitBranch,
+		&i.RelativeWorkDir,
+		&i.BaseTreeOid,
+		&i.CurrentTreeOid,
+		&i.AttributionMode,
+		&i.ConcurrentEditDetected,
+		&i.IsFinal,
+		&i.UnavailableReason,
+		&i.TotalFiles,
+		&i.TotalAdditions,
+		&i.TotalDeletions,
+		&i.Truncated,
+		&i.SnapshotSeq,
+		&i.CapturedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Repos,
+		&i.ReviewStatus,
+		&i.ReviewedBy,
+		&i.ReviewedAt,
+		&i.ReviewSummary,
+		&i.ReviewIssueCommentID,
+		&i.PreviousReviewedTaskID,
+		&i.PreviousReviewedTreeOid,
+		&i.BranchBaseTreeOid,
+		&i.InterdiffAvailable,
+		&i.InterdiffTotalFiles,
+		&i.InterdiffTotalAdditions,
+		&i.InterdiffTotalDeletions,
+		&i.InterdiffTruncated,
+		&i.CumulativeAvailable,
+		&i.CumulativeTotalFiles,
+		&i.CumulativeTotalAdditions,
+		&i.CumulativeTotalDeletions,
+		&i.CumulativeTruncated,
+		&i.RemoteUrl,
+		&i.BaseBranch,
+	)
+	return i, err
+}
+
 const getIssueSourceSelection = `-- name: GetIssueSourceSelection :one
 SELECT review.task_id, resource.id AS resource_id, f.repo_path, f.path,
        CASE WHEN review.execution_mode = 'worktree' THEN f.git_branch ELSE '' END::text AS ref
@@ -317,7 +389,7 @@ JOIN project_resource resource ON resource.project_id = $1
     AND resource.workspace_id = review.workspace_id AND resource.resource_type = 'local_directory'
     AND resource.resource_ref->>'daemon_id' = runtime.daemon_id
 JOIN task_code_review_file f ON f.review_id = review.id AND f.workspace_id = review.workspace_id
-    AND f.task_id = review.task_id
+    AND f.task_id = review.task_id AND f.diff_scope = 'round'
 WHERE review.workspace_id = $2 AND review.issue_id = $3
     AND review.unavailable_reason = '' AND f.status <> 'deleted' AND NOT f.is_binary
     AND resource.resource_ref->>'local_path' = COALESCE(NULLIF(
@@ -356,8 +428,153 @@ func (q *Queries) GetIssueSourceSelection(ctx context.Context, arg GetIssueSourc
 	return i, err
 }
 
+const getLatestReviewedTaskCodeReviewBeforeForIssue = `-- name: GetLatestReviewedTaskCodeReviewBeforeForIssue :one
+SELECT r.id, r.workspace_id, r.task_id, r.issue_id, r.execution_mode, r.git_branch, r.relative_work_dir, r.base_tree_oid, r.current_tree_oid, r.attribution_mode, r.concurrent_edit_detected, r.is_final, r.unavailable_reason, r.total_files, r.total_additions, r.total_deletions, r.truncated, r.snapshot_seq, r.captured_at, r.created_at, r.updated_at, r.repos, r.review_status, r.reviewed_by, r.reviewed_at, r.review_summary, r.review_issue_comment_id, r.previous_reviewed_task_id, r.previous_reviewed_tree_oid, r.branch_base_tree_oid, r.interdiff_available, r.interdiff_total_files, r.interdiff_total_additions, r.interdiff_total_deletions, r.interdiff_truncated, r.cumulative_available, r.cumulative_total_files, r.cumulative_total_additions, r.cumulative_total_deletions, r.cumulative_truncated, r.remote_url, r.base_branch
+FROM task_code_review r
+WHERE r.workspace_id = $1
+  AND r.issue_id = $2
+  AND r.task_id <> $3
+  AND r.unavailable_reason = ''
+  AND r.current_tree_oid <> ''
+  AND r.captured_at < $4
+  AND (r.review_status IN ('approved', 'changes_requested') OR r.reviewed_at IS NOT NULL)
+ORDER BY COALESCE(r.reviewed_at, r.captured_at) DESC, r.captured_at DESC, r.id DESC
+LIMIT 1
+`
+
+type GetLatestReviewedTaskCodeReviewBeforeForIssueParams struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+	TaskID      pgtype.UUID        `json:"task_id"`
+	CapturedAt  pgtype.Timestamptz `json:"captured_at"`
+}
+
+func (q *Queries) GetLatestReviewedTaskCodeReviewBeforeForIssue(ctx context.Context, arg GetLatestReviewedTaskCodeReviewBeforeForIssueParams) (TaskCodeReview, error) {
+	row := q.db.QueryRow(ctx, getLatestReviewedTaskCodeReviewBeforeForIssue,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.TaskID,
+		arg.CapturedAt,
+	)
+	var i TaskCodeReview
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.TaskID,
+		&i.IssueID,
+		&i.ExecutionMode,
+		&i.GitBranch,
+		&i.RelativeWorkDir,
+		&i.BaseTreeOid,
+		&i.CurrentTreeOid,
+		&i.AttributionMode,
+		&i.ConcurrentEditDetected,
+		&i.IsFinal,
+		&i.UnavailableReason,
+		&i.TotalFiles,
+		&i.TotalAdditions,
+		&i.TotalDeletions,
+		&i.Truncated,
+		&i.SnapshotSeq,
+		&i.CapturedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Repos,
+		&i.ReviewStatus,
+		&i.ReviewedBy,
+		&i.ReviewedAt,
+		&i.ReviewSummary,
+		&i.ReviewIssueCommentID,
+		&i.PreviousReviewedTaskID,
+		&i.PreviousReviewedTreeOid,
+		&i.BranchBaseTreeOid,
+		&i.InterdiffAvailable,
+		&i.InterdiffTotalFiles,
+		&i.InterdiffTotalAdditions,
+		&i.InterdiffTotalDeletions,
+		&i.InterdiffTruncated,
+		&i.CumulativeAvailable,
+		&i.CumulativeTotalFiles,
+		&i.CumulativeTotalAdditions,
+		&i.CumulativeTotalDeletions,
+		&i.CumulativeTruncated,
+		&i.RemoteUrl,
+		&i.BaseBranch,
+	)
+	return i, err
+}
+
+const getLatestReviewedTaskCodeReviewForIssue = `-- name: GetLatestReviewedTaskCodeReviewForIssue :one
+SELECT r.id, r.workspace_id, r.task_id, r.issue_id, r.execution_mode, r.git_branch, r.relative_work_dir, r.base_tree_oid, r.current_tree_oid, r.attribution_mode, r.concurrent_edit_detected, r.is_final, r.unavailable_reason, r.total_files, r.total_additions, r.total_deletions, r.truncated, r.snapshot_seq, r.captured_at, r.created_at, r.updated_at, r.repos, r.review_status, r.reviewed_by, r.reviewed_at, r.review_summary, r.review_issue_comment_id, r.previous_reviewed_task_id, r.previous_reviewed_tree_oid, r.branch_base_tree_oid, r.interdiff_available, r.interdiff_total_files, r.interdiff_total_additions, r.interdiff_total_deletions, r.interdiff_truncated, r.cumulative_available, r.cumulative_total_files, r.cumulative_total_additions, r.cumulative_total_deletions, r.cumulative_truncated, r.remote_url, r.base_branch
+FROM task_code_review r
+WHERE r.workspace_id = $1
+  AND r.issue_id = $2
+  AND r.task_id <> $3
+  AND r.unavailable_reason = ''
+  AND r.current_tree_oid <> ''
+  AND (r.review_status IN ('approved', 'changes_requested') OR r.reviewed_at IS NOT NULL)
+ORDER BY COALESCE(r.reviewed_at, r.captured_at) DESC, r.captured_at DESC, r.id DESC
+LIMIT 1
+`
+
+type GetLatestReviewedTaskCodeReviewForIssueParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	TaskID      pgtype.UUID `json:"task_id"`
+}
+
+func (q *Queries) GetLatestReviewedTaskCodeReviewForIssue(ctx context.Context, arg GetLatestReviewedTaskCodeReviewForIssueParams) (TaskCodeReview, error) {
+	row := q.db.QueryRow(ctx, getLatestReviewedTaskCodeReviewForIssue, arg.WorkspaceID, arg.IssueID, arg.TaskID)
+	var i TaskCodeReview
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.TaskID,
+		&i.IssueID,
+		&i.ExecutionMode,
+		&i.GitBranch,
+		&i.RelativeWorkDir,
+		&i.BaseTreeOid,
+		&i.CurrentTreeOid,
+		&i.AttributionMode,
+		&i.ConcurrentEditDetected,
+		&i.IsFinal,
+		&i.UnavailableReason,
+		&i.TotalFiles,
+		&i.TotalAdditions,
+		&i.TotalDeletions,
+		&i.Truncated,
+		&i.SnapshotSeq,
+		&i.CapturedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Repos,
+		&i.ReviewStatus,
+		&i.ReviewedBy,
+		&i.ReviewedAt,
+		&i.ReviewSummary,
+		&i.ReviewIssueCommentID,
+		&i.PreviousReviewedTaskID,
+		&i.PreviousReviewedTreeOid,
+		&i.BranchBaseTreeOid,
+		&i.InterdiffAvailable,
+		&i.InterdiffTotalFiles,
+		&i.InterdiffTotalAdditions,
+		&i.InterdiffTotalDeletions,
+		&i.InterdiffTruncated,
+		&i.CumulativeAvailable,
+		&i.CumulativeTotalFiles,
+		&i.CumulativeTotalAdditions,
+		&i.CumulativeTotalDeletions,
+		&i.CumulativeTruncated,
+		&i.RemoteUrl,
+		&i.BaseBranch,
+	)
+	return i, err
+}
+
 const getTaskCodeReviewByTaskAndWorkspace = `-- name: GetTaskCodeReviewByTaskAndWorkspace :one
-SELECT id, workspace_id, task_id, issue_id, execution_mode, git_branch, relative_work_dir, base_tree_oid, current_tree_oid, attribution_mode, concurrent_edit_detected, is_final, unavailable_reason, total_files, total_additions, total_deletions, truncated, snapshot_seq, captured_at, created_at, updated_at, repos, review_status, reviewed_by, reviewed_at, review_summary, review_issue_comment_id FROM task_code_review
+SELECT id, workspace_id, task_id, issue_id, execution_mode, git_branch, relative_work_dir, base_tree_oid, current_tree_oid, attribution_mode, concurrent_edit_detected, is_final, unavailable_reason, total_files, total_additions, total_deletions, truncated, snapshot_seq, captured_at, created_at, updated_at, repos, review_status, reviewed_by, reviewed_at, review_summary, review_issue_comment_id, previous_reviewed_task_id, previous_reviewed_tree_oid, branch_base_tree_oid, interdiff_available, interdiff_total_files, interdiff_total_additions, interdiff_total_deletions, interdiff_truncated, cumulative_available, cumulative_total_files, cumulative_total_additions, cumulative_total_deletions, cumulative_truncated, remote_url, base_branch FROM task_code_review
 WHERE task_id = $1 AND workspace_id = $2
 `
 
@@ -397,12 +614,27 @@ func (q *Queries) GetTaskCodeReviewByTaskAndWorkspace(ctx context.Context, arg G
 		&i.ReviewedAt,
 		&i.ReviewSummary,
 		&i.ReviewIssueCommentID,
+		&i.PreviousReviewedTaskID,
+		&i.PreviousReviewedTreeOid,
+		&i.BranchBaseTreeOid,
+		&i.InterdiffAvailable,
+		&i.InterdiffTotalFiles,
+		&i.InterdiffTotalAdditions,
+		&i.InterdiffTotalDeletions,
+		&i.InterdiffTruncated,
+		&i.CumulativeAvailable,
+		&i.CumulativeTotalFiles,
+		&i.CumulativeTotalAdditions,
+		&i.CumulativeTotalDeletions,
+		&i.CumulativeTruncated,
+		&i.RemoteUrl,
+		&i.BaseBranch,
 	)
 	return i, err
 }
 
 const getTaskCodeReviewByTaskID = `-- name: GetTaskCodeReviewByTaskID :one
-SELECT id, workspace_id, task_id, issue_id, execution_mode, git_branch, relative_work_dir, base_tree_oid, current_tree_oid, attribution_mode, concurrent_edit_detected, is_final, unavailable_reason, total_files, total_additions, total_deletions, truncated, snapshot_seq, captured_at, created_at, updated_at, repos, review_status, reviewed_by, reviewed_at, review_summary, review_issue_comment_id FROM task_code_review
+SELECT id, workspace_id, task_id, issue_id, execution_mode, git_branch, relative_work_dir, base_tree_oid, current_tree_oid, attribution_mode, concurrent_edit_detected, is_final, unavailable_reason, total_files, total_additions, total_deletions, truncated, snapshot_seq, captured_at, created_at, updated_at, repos, review_status, reviewed_by, reviewed_at, review_summary, review_issue_comment_id, previous_reviewed_task_id, previous_reviewed_tree_oid, branch_base_tree_oid, interdiff_available, interdiff_total_files, interdiff_total_additions, interdiff_total_deletions, interdiff_truncated, cumulative_available, cumulative_total_files, cumulative_total_additions, cumulative_total_deletions, cumulative_truncated, remote_url, base_branch FROM task_code_review
 WHERE task_id = $1
 `
 
@@ -437,6 +669,21 @@ func (q *Queries) GetTaskCodeReviewByTaskID(ctx context.Context, taskID pgtype.U
 		&i.ReviewedAt,
 		&i.ReviewSummary,
 		&i.ReviewIssueCommentID,
+		&i.PreviousReviewedTaskID,
+		&i.PreviousReviewedTreeOid,
+		&i.BranchBaseTreeOid,
+		&i.InterdiffAvailable,
+		&i.InterdiffTotalFiles,
+		&i.InterdiffTotalAdditions,
+		&i.InterdiffTotalDeletions,
+		&i.InterdiffTruncated,
+		&i.CumulativeAvailable,
+		&i.CumulativeTotalFiles,
+		&i.CumulativeTotalAdditions,
+		&i.CumulativeTotalDeletions,
+		&i.CumulativeTruncated,
+		&i.RemoteUrl,
+		&i.BaseBranch,
 	)
 	return i, err
 }
@@ -481,7 +728,7 @@ func (q *Queries) GetTaskCodeReviewCommentByID(ctx context.Context, arg GetTaskC
 }
 
 const getTaskCodeReviewFileByID = `-- name: GetTaskCodeReviewFileByID :one
-SELECT id, review_id, workspace_id, task_id, path, old_path, status, additions, deletions, is_binary, truncated, patch, sort_order, repo_path, git_branch FROM task_code_review_file
+SELECT id, review_id, workspace_id, task_id, path, old_path, status, additions, deletions, is_binary, truncated, patch, sort_order, repo_path, git_branch, diff_scope FROM task_code_review_file
 WHERE id = $1 AND task_id = $2 AND workspace_id = $3
 `
 
@@ -510,12 +757,13 @@ func (q *Queries) GetTaskCodeReviewFileByID(ctx context.Context, arg GetTaskCode
 		&i.SortOrder,
 		&i.RepoPath,
 		&i.GitBranch,
+		&i.DiffScope,
 	)
 	return i, err
 }
 
 const getTaskCodeReviewForUpdate = `-- name: GetTaskCodeReviewForUpdate :one
-SELECT id, workspace_id, task_id, issue_id, execution_mode, git_branch, relative_work_dir, base_tree_oid, current_tree_oid, attribution_mode, concurrent_edit_detected, is_final, unavailable_reason, total_files, total_additions, total_deletions, truncated, snapshot_seq, captured_at, created_at, updated_at, repos, review_status, reviewed_by, reviewed_at, review_summary, review_issue_comment_id FROM task_code_review
+SELECT id, workspace_id, task_id, issue_id, execution_mode, git_branch, relative_work_dir, base_tree_oid, current_tree_oid, attribution_mode, concurrent_edit_detected, is_final, unavailable_reason, total_files, total_additions, total_deletions, truncated, snapshot_seq, captured_at, created_at, updated_at, repos, review_status, reviewed_by, reviewed_at, review_summary, review_issue_comment_id, previous_reviewed_task_id, previous_reviewed_tree_oid, branch_base_tree_oid, interdiff_available, interdiff_total_files, interdiff_total_additions, interdiff_total_deletions, interdiff_truncated, cumulative_available, cumulative_total_files, cumulative_total_additions, cumulative_total_deletions, cumulative_truncated, remote_url, base_branch FROM task_code_review
 WHERE task_id = $1
 FOR UPDATE
 `
@@ -551,8 +799,128 @@ func (q *Queries) GetTaskCodeReviewForUpdate(ctx context.Context, taskID pgtype.
 		&i.ReviewedAt,
 		&i.ReviewSummary,
 		&i.ReviewIssueCommentID,
+		&i.PreviousReviewedTaskID,
+		&i.PreviousReviewedTreeOid,
+		&i.BranchBaseTreeOid,
+		&i.InterdiffAvailable,
+		&i.InterdiffTotalFiles,
+		&i.InterdiffTotalAdditions,
+		&i.InterdiffTotalDeletions,
+		&i.InterdiffTruncated,
+		&i.CumulativeAvailable,
+		&i.CumulativeTotalFiles,
+		&i.CumulativeTotalAdditions,
+		&i.CumulativeTotalDeletions,
+		&i.CumulativeTruncated,
+		&i.RemoteUrl,
+		&i.BaseBranch,
 	)
 	return i, err
+}
+
+const listOpenTaskCodeReviewCommentsByIssue = `-- name: ListOpenTaskCodeReviewCommentsByIssue :many
+SELECT
+    c.id,
+    c.review_id,
+    c.workspace_id,
+    c.task_id,
+    c.issue_id,
+    c.repo_path,
+    c.file_path,
+    c.side,
+    c.line_number,
+    c.hunk_header,
+    c.code_excerpt,
+    c.author_id,
+    COALESCE(u.name, '')::text AS author_name,
+    COALESCE(u.avatar_url, '')::text AS author_avatar_url,
+    c.content,
+    c.status,
+    c.resolved_by,
+    c.resolved_at,
+    c.dispatched_at,
+    c.dispatched_issue_comment_id,
+    c.created_at,
+    c.updated_at
+FROM task_code_review_comment c
+LEFT JOIN "user" u ON u.id = c.author_id
+WHERE c.workspace_id = $1
+  AND c.issue_id = $2
+  AND c.status = 'open'
+ORDER BY c.created_at ASC, c.id ASC
+`
+
+type ListOpenTaskCodeReviewCommentsByIssueParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+type ListOpenTaskCodeReviewCommentsByIssueRow struct {
+	ID                       pgtype.UUID        `json:"id"`
+	ReviewID                 pgtype.UUID        `json:"review_id"`
+	WorkspaceID              pgtype.UUID        `json:"workspace_id"`
+	TaskID                   pgtype.UUID        `json:"task_id"`
+	IssueID                  pgtype.UUID        `json:"issue_id"`
+	RepoPath                 string             `json:"repo_path"`
+	FilePath                 string             `json:"file_path"`
+	Side                     string             `json:"side"`
+	LineNumber               int32              `json:"line_number"`
+	HunkHeader               string             `json:"hunk_header"`
+	CodeExcerpt              string             `json:"code_excerpt"`
+	AuthorID                 pgtype.UUID        `json:"author_id"`
+	AuthorName               string             `json:"author_name"`
+	AuthorAvatarUrl          string             `json:"author_avatar_url"`
+	Content                  string             `json:"content"`
+	Status                   string             `json:"status"`
+	ResolvedBy               pgtype.UUID        `json:"resolved_by"`
+	ResolvedAt               pgtype.Timestamptz `json:"resolved_at"`
+	DispatchedAt             pgtype.Timestamptz `json:"dispatched_at"`
+	DispatchedIssueCommentID pgtype.UUID        `json:"dispatched_issue_comment_id"`
+	CreatedAt                pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt                pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) ListOpenTaskCodeReviewCommentsByIssue(ctx context.Context, arg ListOpenTaskCodeReviewCommentsByIssueParams) ([]ListOpenTaskCodeReviewCommentsByIssueRow, error) {
+	rows, err := q.db.Query(ctx, listOpenTaskCodeReviewCommentsByIssue, arg.WorkspaceID, arg.IssueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOpenTaskCodeReviewCommentsByIssueRow{}
+	for rows.Next() {
+		var i ListOpenTaskCodeReviewCommentsByIssueRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ReviewID,
+			&i.WorkspaceID,
+			&i.TaskID,
+			&i.IssueID,
+			&i.RepoPath,
+			&i.FilePath,
+			&i.Side,
+			&i.LineNumber,
+			&i.HunkHeader,
+			&i.CodeExcerpt,
+			&i.AuthorID,
+			&i.AuthorName,
+			&i.AuthorAvatarUrl,
+			&i.Content,
+			&i.Status,
+			&i.ResolvedBy,
+			&i.ResolvedAt,
+			&i.DispatchedAt,
+			&i.DispatchedIssueCommentID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listTaskCodeReviewCommentsByTask = `-- name: ListTaskCodeReviewCommentsByTask :many
@@ -664,6 +1032,7 @@ SELECT
     review_id,
     workspace_id,
     task_id,
+    diff_scope,
     repo_path,
     git_branch,
     path,
@@ -675,7 +1044,7 @@ SELECT
     truncated,
     sort_order
 FROM task_code_review_file
-WHERE review_id = $1
+WHERE review_id = $1 AND diff_scope = 'round'
 ORDER BY sort_order ASC, repo_path ASC, path ASC
 `
 
@@ -684,6 +1053,7 @@ type ListTaskCodeReviewFileSummariesRow struct {
 	ReviewID    pgtype.UUID `json:"review_id"`
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 	TaskID      pgtype.UUID `json:"task_id"`
+	DiffScope   string      `json:"diff_scope"`
 	RepoPath    string      `json:"repo_path"`
 	GitBranch   string      `json:"git_branch"`
 	Path        string      `json:"path"`
@@ -710,6 +1080,7 @@ func (q *Queries) ListTaskCodeReviewFileSummaries(ctx context.Context, reviewID 
 			&i.ReviewID,
 			&i.WorkspaceID,
 			&i.TaskID,
+			&i.DiffScope,
 			&i.RepoPath,
 			&i.GitBranch,
 			&i.Path,
@@ -720,6 +1091,166 @@ func (q *Queries) ListTaskCodeReviewFileSummaries(ctx context.Context, reviewID 
 			&i.IsBinary,
 			&i.Truncated,
 			&i.SortOrder,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTaskCodeReviewFileSummariesByScope = `-- name: ListTaskCodeReviewFileSummariesByScope :many
+SELECT
+    id,
+    review_id,
+    workspace_id,
+    task_id,
+    diff_scope,
+    repo_path,
+    git_branch,
+    path,
+    old_path,
+    status,
+    additions,
+    deletions,
+    is_binary,
+    truncated,
+    sort_order
+FROM task_code_review_file
+WHERE review_id = $1 AND diff_scope = $2
+ORDER BY sort_order ASC, repo_path ASC, path ASC
+`
+
+type ListTaskCodeReviewFileSummariesByScopeParams struct {
+	ReviewID  pgtype.UUID `json:"review_id"`
+	DiffScope string      `json:"diff_scope"`
+}
+
+type ListTaskCodeReviewFileSummariesByScopeRow struct {
+	ID          pgtype.UUID `json:"id"`
+	ReviewID    pgtype.UUID `json:"review_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	TaskID      pgtype.UUID `json:"task_id"`
+	DiffScope   string      `json:"diff_scope"`
+	RepoPath    string      `json:"repo_path"`
+	GitBranch   string      `json:"git_branch"`
+	Path        string      `json:"path"`
+	OldPath     string      `json:"old_path"`
+	Status      string      `json:"status"`
+	Additions   int32       `json:"additions"`
+	Deletions   int32       `json:"deletions"`
+	IsBinary    bool        `json:"is_binary"`
+	Truncated   bool        `json:"truncated"`
+	SortOrder   int32       `json:"sort_order"`
+}
+
+func (q *Queries) ListTaskCodeReviewFileSummariesByScope(ctx context.Context, arg ListTaskCodeReviewFileSummariesByScopeParams) ([]ListTaskCodeReviewFileSummariesByScopeRow, error) {
+	rows, err := q.db.Query(ctx, listTaskCodeReviewFileSummariesByScope, arg.ReviewID, arg.DiffScope)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTaskCodeReviewFileSummariesByScopeRow{}
+	for rows.Next() {
+		var i ListTaskCodeReviewFileSummariesByScopeRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ReviewID,
+			&i.WorkspaceID,
+			&i.TaskID,
+			&i.DiffScope,
+			&i.RepoPath,
+			&i.GitBranch,
+			&i.Path,
+			&i.OldPath,
+			&i.Status,
+			&i.Additions,
+			&i.Deletions,
+			&i.IsBinary,
+			&i.Truncated,
+			&i.SortOrder,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTaskCodeReviewSubmissionsByIssue = `-- name: ListTaskCodeReviewSubmissionsByIssue :many
+SELECT
+    s.id,
+    s.review_id,
+    s.workspace_id,
+    s.task_id,
+    s.issue_id,
+    s.reviewer_id,
+    COALESCE(u.name, '')::text AS reviewer_name,
+    COALESCE(u.avatar_url, '')::text AS reviewer_avatar_url,
+    s.verdict,
+    s.summary,
+    s.comment_count,
+    s.issue_comment_id,
+    s.dispatch_requested,
+    s.created_at
+FROM task_code_review_submission s
+LEFT JOIN "user" u ON u.id = s.reviewer_id
+WHERE s.workspace_id = $1 AND s.issue_id = $2
+ORDER BY s.created_at DESC, s.id DESC
+`
+
+type ListTaskCodeReviewSubmissionsByIssueParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+type ListTaskCodeReviewSubmissionsByIssueRow struct {
+	ID                pgtype.UUID        `json:"id"`
+	ReviewID          pgtype.UUID        `json:"review_id"`
+	WorkspaceID       pgtype.UUID        `json:"workspace_id"`
+	TaskID            pgtype.UUID        `json:"task_id"`
+	IssueID           pgtype.UUID        `json:"issue_id"`
+	ReviewerID        pgtype.UUID        `json:"reviewer_id"`
+	ReviewerName      string             `json:"reviewer_name"`
+	ReviewerAvatarUrl string             `json:"reviewer_avatar_url"`
+	Verdict           string             `json:"verdict"`
+	Summary           string             `json:"summary"`
+	CommentCount      int32              `json:"comment_count"`
+	IssueCommentID    pgtype.UUID        `json:"issue_comment_id"`
+	DispatchRequested bool               `json:"dispatch_requested"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) ListTaskCodeReviewSubmissionsByIssue(ctx context.Context, arg ListTaskCodeReviewSubmissionsByIssueParams) ([]ListTaskCodeReviewSubmissionsByIssueRow, error) {
+	rows, err := q.db.Query(ctx, listTaskCodeReviewSubmissionsByIssue, arg.WorkspaceID, arg.IssueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTaskCodeReviewSubmissionsByIssueRow{}
+	for rows.Next() {
+		var i ListTaskCodeReviewSubmissionsByIssueRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ReviewID,
+			&i.WorkspaceID,
+			&i.TaskID,
+			&i.IssueID,
+			&i.ReviewerID,
+			&i.ReviewerName,
+			&i.ReviewerAvatarUrl,
+			&i.Verdict,
+			&i.Summary,
+			&i.CommentCount,
+			&i.IssueCommentID,
+			&i.DispatchRequested,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -799,6 +1330,157 @@ func (q *Queries) ListTaskCodeReviewSubmissionsByTask(ctx context.Context, arg L
 			&i.IssueCommentID,
 			&i.DispatchRequested,
 			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTaskCodeReviewsByIssue = `-- name: ListTaskCodeReviewsByIssue :many
+SELECT
+    r.id, r.workspace_id, r.task_id, r.issue_id, r.execution_mode, r.git_branch, r.relative_work_dir, r.base_tree_oid, r.current_tree_oid, r.attribution_mode, r.concurrent_edit_detected, r.is_final, r.unavailable_reason, r.total_files, r.total_additions, r.total_deletions, r.truncated, r.snapshot_seq, r.captured_at, r.created_at, r.updated_at, r.repos, r.review_status, r.reviewed_by, r.reviewed_at, r.review_summary, r.review_issue_comment_id, r.previous_reviewed_task_id, r.previous_reviewed_tree_oid, r.branch_base_tree_oid, r.interdiff_available, r.interdiff_total_files, r.interdiff_total_additions, r.interdiff_total_deletions, r.interdiff_truncated, r.cumulative_available, r.cumulative_total_files, r.cumulative_total_additions, r.cumulative_total_deletions, r.cumulative_truncated, r.remote_url, r.base_branch,
+    COALESCE(t.status, '')::text AS task_status,
+    t.trigger_comment_id,
+    COALESCE(t.coalesced_comment_ids, '{}'::uuid[]) AS coalesced_comment_ids,
+    COALESCE(t.delivered_comment_ids, '{}'::uuid[]) AS delivered_comment_ids,
+    (
+        SELECT COUNT(*)::int
+        FROM task_code_review_comment c
+        WHERE c.workspace_id = r.workspace_id
+          AND c.task_id = r.task_id
+          AND c.status = 'open'
+    ) AS open_comment_count,
+    (
+        SELECT COUNT(*)::int
+        FROM task_code_review_comment c
+        WHERE c.workspace_id = r.workspace_id
+          AND c.task_id = r.task_id
+    ) AS total_comment_count
+FROM task_code_review r
+LEFT JOIN agent_task_queue t ON t.id = r.task_id
+WHERE r.workspace_id = $1 AND r.issue_id = $2
+ORDER BY r.captured_at ASC, r.created_at ASC, r.id ASC
+`
+
+type ListTaskCodeReviewsByIssueParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+type ListTaskCodeReviewsByIssueRow struct {
+	ID                       pgtype.UUID        `json:"id"`
+	WorkspaceID              pgtype.UUID        `json:"workspace_id"`
+	TaskID                   pgtype.UUID        `json:"task_id"`
+	IssueID                  pgtype.UUID        `json:"issue_id"`
+	ExecutionMode            string             `json:"execution_mode"`
+	GitBranch                string             `json:"git_branch"`
+	RelativeWorkDir          string             `json:"relative_work_dir"`
+	BaseTreeOid              string             `json:"base_tree_oid"`
+	CurrentTreeOid           string             `json:"current_tree_oid"`
+	AttributionMode          string             `json:"attribution_mode"`
+	ConcurrentEditDetected   bool               `json:"concurrent_edit_detected"`
+	IsFinal                  bool               `json:"is_final"`
+	UnavailableReason        string             `json:"unavailable_reason"`
+	TotalFiles               int32              `json:"total_files"`
+	TotalAdditions           int32              `json:"total_additions"`
+	TotalDeletions           int32              `json:"total_deletions"`
+	Truncated                bool               `json:"truncated"`
+	SnapshotSeq              int32              `json:"snapshot_seq"`
+	CapturedAt               pgtype.Timestamptz `json:"captured_at"`
+	CreatedAt                pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt                pgtype.Timestamptz `json:"updated_at"`
+	Repos                    []byte             `json:"repos"`
+	ReviewStatus             string             `json:"review_status"`
+	ReviewedBy               pgtype.UUID        `json:"reviewed_by"`
+	ReviewedAt               pgtype.Timestamptz `json:"reviewed_at"`
+	ReviewSummary            string             `json:"review_summary"`
+	ReviewIssueCommentID     pgtype.UUID        `json:"review_issue_comment_id"`
+	PreviousReviewedTaskID   pgtype.UUID        `json:"previous_reviewed_task_id"`
+	PreviousReviewedTreeOid  string             `json:"previous_reviewed_tree_oid"`
+	BranchBaseTreeOid        string             `json:"branch_base_tree_oid"`
+	InterdiffAvailable       bool               `json:"interdiff_available"`
+	InterdiffTotalFiles      int32              `json:"interdiff_total_files"`
+	InterdiffTotalAdditions  int32              `json:"interdiff_total_additions"`
+	InterdiffTotalDeletions  int32              `json:"interdiff_total_deletions"`
+	InterdiffTruncated       bool               `json:"interdiff_truncated"`
+	CumulativeAvailable      bool               `json:"cumulative_available"`
+	CumulativeTotalFiles     int32              `json:"cumulative_total_files"`
+	CumulativeTotalAdditions int32              `json:"cumulative_total_additions"`
+	CumulativeTotalDeletions int32              `json:"cumulative_total_deletions"`
+	CumulativeTruncated      bool               `json:"cumulative_truncated"`
+	RemoteUrl                string             `json:"remote_url"`
+	BaseBranch               string             `json:"base_branch"`
+	TaskStatus               string             `json:"task_status"`
+	TriggerCommentID         pgtype.UUID        `json:"trigger_comment_id"`
+	CoalescedCommentIds      []pgtype.UUID      `json:"coalesced_comment_ids"`
+	DeliveredCommentIds      []pgtype.UUID      `json:"delivered_comment_ids"`
+	OpenCommentCount         int32              `json:"open_comment_count"`
+	TotalCommentCount        int32              `json:"total_comment_count"`
+}
+
+func (q *Queries) ListTaskCodeReviewsByIssue(ctx context.Context, arg ListTaskCodeReviewsByIssueParams) ([]ListTaskCodeReviewsByIssueRow, error) {
+	rows, err := q.db.Query(ctx, listTaskCodeReviewsByIssue, arg.WorkspaceID, arg.IssueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTaskCodeReviewsByIssueRow{}
+	for rows.Next() {
+		var i ListTaskCodeReviewsByIssueRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.TaskID,
+			&i.IssueID,
+			&i.ExecutionMode,
+			&i.GitBranch,
+			&i.RelativeWorkDir,
+			&i.BaseTreeOid,
+			&i.CurrentTreeOid,
+			&i.AttributionMode,
+			&i.ConcurrentEditDetected,
+			&i.IsFinal,
+			&i.UnavailableReason,
+			&i.TotalFiles,
+			&i.TotalAdditions,
+			&i.TotalDeletions,
+			&i.Truncated,
+			&i.SnapshotSeq,
+			&i.CapturedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Repos,
+			&i.ReviewStatus,
+			&i.ReviewedBy,
+			&i.ReviewedAt,
+			&i.ReviewSummary,
+			&i.ReviewIssueCommentID,
+			&i.PreviousReviewedTaskID,
+			&i.PreviousReviewedTreeOid,
+			&i.BranchBaseTreeOid,
+			&i.InterdiffAvailable,
+			&i.InterdiffTotalFiles,
+			&i.InterdiffTotalAdditions,
+			&i.InterdiffTotalDeletions,
+			&i.InterdiffTruncated,
+			&i.CumulativeAvailable,
+			&i.CumulativeTotalFiles,
+			&i.CumulativeTotalAdditions,
+			&i.CumulativeTotalDeletions,
+			&i.CumulativeTruncated,
+			&i.RemoteUrl,
+			&i.BaseBranch,
+			&i.TaskStatus,
+			&i.TriggerCommentID,
+			&i.CoalescedCommentIds,
+			&i.DeliveredCommentIds,
+			&i.OpenCommentCount,
+			&i.TotalCommentCount,
 		); err != nil {
 			return nil, err
 		}
@@ -973,7 +1655,7 @@ SET review_status = $3,
     review_summary = $6,
     updated_at = now()
 WHERE task_id = $1 AND workspace_id = $2
-RETURNING id, workspace_id, task_id, issue_id, execution_mode, git_branch, relative_work_dir, base_tree_oid, current_tree_oid, attribution_mode, concurrent_edit_detected, is_final, unavailable_reason, total_files, total_additions, total_deletions, truncated, snapshot_seq, captured_at, created_at, updated_at, repos, review_status, reviewed_by, reviewed_at, review_summary, review_issue_comment_id
+RETURNING id, workspace_id, task_id, issue_id, execution_mode, git_branch, relative_work_dir, base_tree_oid, current_tree_oid, attribution_mode, concurrent_edit_detected, is_final, unavailable_reason, total_files, total_additions, total_deletions, truncated, snapshot_seq, captured_at, created_at, updated_at, repos, review_status, reviewed_by, reviewed_at, review_summary, review_issue_comment_id, previous_reviewed_task_id, previous_reviewed_tree_oid, branch_base_tree_oid, interdiff_available, interdiff_total_files, interdiff_total_additions, interdiff_total_deletions, interdiff_truncated, cumulative_available, cumulative_total_files, cumulative_total_additions, cumulative_total_deletions, cumulative_truncated, remote_url, base_branch
 `
 
 type UpdateTaskCodeReviewVerdictParams struct {
@@ -1023,6 +1705,21 @@ func (q *Queries) UpdateTaskCodeReviewVerdict(ctx context.Context, arg UpdateTas
 		&i.ReviewedAt,
 		&i.ReviewSummary,
 		&i.ReviewIssueCommentID,
+		&i.PreviousReviewedTaskID,
+		&i.PreviousReviewedTreeOid,
+		&i.BranchBaseTreeOid,
+		&i.InterdiffAvailable,
+		&i.InterdiffTotalFiles,
+		&i.InterdiffTotalAdditions,
+		&i.InterdiffTotalDeletions,
+		&i.InterdiffTruncated,
+		&i.CumulativeAvailable,
+		&i.CumulativeTotalFiles,
+		&i.CumulativeTotalAdditions,
+		&i.CumulativeTotalDeletions,
+		&i.CumulativeTruncated,
+		&i.RemoteUrl,
+		&i.BaseBranch,
 	)
 	return i, err
 }
@@ -1049,11 +1746,28 @@ INSERT INTO task_code_review (
     snapshot_seq,
     captured_at,
     repos,
+    previous_reviewed_task_id,
+    previous_reviewed_tree_oid,
+    branch_base_tree_oid,
+    interdiff_available,
+    interdiff_total_files,
+    interdiff_total_additions,
+    interdiff_total_deletions,
+    interdiff_truncated,
+    cumulative_available,
+    cumulative_total_files,
+    cumulative_total_additions,
+    cumulative_total_deletions,
+    cumulative_truncated,
+    remote_url,
+    base_branch,
     created_at,
     updated_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-    $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, now(), now()
+    $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
+    $21, $22, $23, $24, $25, $26, $27, $28, $29, $30,
+    $31, $32, $33, $34, $35, now(), now()
 )
 ON CONFLICT (task_id) DO UPDATE SET
     issue_id = EXCLUDED.issue_id,
@@ -1073,31 +1787,61 @@ ON CONFLICT (task_id) DO UPDATE SET
     snapshot_seq = EXCLUDED.snapshot_seq,
     captured_at = EXCLUDED.captured_at,
     repos = EXCLUDED.repos,
+    previous_reviewed_task_id = EXCLUDED.previous_reviewed_task_id,
+    previous_reviewed_tree_oid = EXCLUDED.previous_reviewed_tree_oid,
+    branch_base_tree_oid = EXCLUDED.branch_base_tree_oid,
+    interdiff_available = EXCLUDED.interdiff_available,
+    interdiff_total_files = EXCLUDED.interdiff_total_files,
+    interdiff_total_additions = EXCLUDED.interdiff_total_additions,
+    interdiff_total_deletions = EXCLUDED.interdiff_total_deletions,
+    interdiff_truncated = EXCLUDED.interdiff_truncated,
+    cumulative_available = EXCLUDED.cumulative_available,
+    cumulative_total_files = EXCLUDED.cumulative_total_files,
+    cumulative_total_additions = EXCLUDED.cumulative_total_additions,
+    cumulative_total_deletions = EXCLUDED.cumulative_total_deletions,
+    cumulative_truncated = EXCLUDED.cumulative_truncated,
+    remote_url = EXCLUDED.remote_url,
+    base_branch = EXCLUDED.base_branch,
     updated_at = now()
-RETURNING id, workspace_id, task_id, issue_id, execution_mode, git_branch, relative_work_dir, base_tree_oid, current_tree_oid, attribution_mode, concurrent_edit_detected, is_final, unavailable_reason, total_files, total_additions, total_deletions, truncated, snapshot_seq, captured_at, created_at, updated_at, repos, review_status, reviewed_by, reviewed_at, review_summary, review_issue_comment_id
+RETURNING id, workspace_id, task_id, issue_id, execution_mode, git_branch, relative_work_dir, base_tree_oid, current_tree_oid, attribution_mode, concurrent_edit_detected, is_final, unavailable_reason, total_files, total_additions, total_deletions, truncated, snapshot_seq, captured_at, created_at, updated_at, repos, review_status, reviewed_by, reviewed_at, review_summary, review_issue_comment_id, previous_reviewed_task_id, previous_reviewed_tree_oid, branch_base_tree_oid, interdiff_available, interdiff_total_files, interdiff_total_additions, interdiff_total_deletions, interdiff_truncated, cumulative_available, cumulative_total_files, cumulative_total_additions, cumulative_total_deletions, cumulative_truncated, remote_url, base_branch
 `
 
 type UpsertTaskCodeReviewParams struct {
-	ID                     pgtype.UUID        `json:"id"`
-	WorkspaceID            pgtype.UUID        `json:"workspace_id"`
-	TaskID                 pgtype.UUID        `json:"task_id"`
-	IssueID                pgtype.UUID        `json:"issue_id"`
-	ExecutionMode          string             `json:"execution_mode"`
-	GitBranch              string             `json:"git_branch"`
-	RelativeWorkDir        string             `json:"relative_work_dir"`
-	BaseTreeOid            string             `json:"base_tree_oid"`
-	CurrentTreeOid         string             `json:"current_tree_oid"`
-	AttributionMode        string             `json:"attribution_mode"`
-	ConcurrentEditDetected bool               `json:"concurrent_edit_detected"`
-	IsFinal                bool               `json:"is_final"`
-	UnavailableReason      string             `json:"unavailable_reason"`
-	TotalFiles             int32              `json:"total_files"`
-	TotalAdditions         int32              `json:"total_additions"`
-	TotalDeletions         int32              `json:"total_deletions"`
-	Truncated              bool               `json:"truncated"`
-	SnapshotSeq            int32              `json:"snapshot_seq"`
-	CapturedAt             pgtype.Timestamptz `json:"captured_at"`
-	Repos                  []byte             `json:"repos"`
+	ID                       pgtype.UUID        `json:"id"`
+	WorkspaceID              pgtype.UUID        `json:"workspace_id"`
+	TaskID                   pgtype.UUID        `json:"task_id"`
+	IssueID                  pgtype.UUID        `json:"issue_id"`
+	ExecutionMode            string             `json:"execution_mode"`
+	GitBranch                string             `json:"git_branch"`
+	RelativeWorkDir          string             `json:"relative_work_dir"`
+	BaseTreeOid              string             `json:"base_tree_oid"`
+	CurrentTreeOid           string             `json:"current_tree_oid"`
+	AttributionMode          string             `json:"attribution_mode"`
+	ConcurrentEditDetected   bool               `json:"concurrent_edit_detected"`
+	IsFinal                  bool               `json:"is_final"`
+	UnavailableReason        string             `json:"unavailable_reason"`
+	TotalFiles               int32              `json:"total_files"`
+	TotalAdditions           int32              `json:"total_additions"`
+	TotalDeletions           int32              `json:"total_deletions"`
+	Truncated                bool               `json:"truncated"`
+	SnapshotSeq              int32              `json:"snapshot_seq"`
+	CapturedAt               pgtype.Timestamptz `json:"captured_at"`
+	Repos                    []byte             `json:"repos"`
+	PreviousReviewedTaskID   pgtype.UUID        `json:"previous_reviewed_task_id"`
+	PreviousReviewedTreeOid  string             `json:"previous_reviewed_tree_oid"`
+	BranchBaseTreeOid        string             `json:"branch_base_tree_oid"`
+	InterdiffAvailable       bool               `json:"interdiff_available"`
+	InterdiffTotalFiles      int32              `json:"interdiff_total_files"`
+	InterdiffTotalAdditions  int32              `json:"interdiff_total_additions"`
+	InterdiffTotalDeletions  int32              `json:"interdiff_total_deletions"`
+	InterdiffTruncated       bool               `json:"interdiff_truncated"`
+	CumulativeAvailable      bool               `json:"cumulative_available"`
+	CumulativeTotalFiles     int32              `json:"cumulative_total_files"`
+	CumulativeTotalAdditions int32              `json:"cumulative_total_additions"`
+	CumulativeTotalDeletions int32              `json:"cumulative_total_deletions"`
+	CumulativeTruncated      bool               `json:"cumulative_truncated"`
+	RemoteUrl                string             `json:"remote_url"`
+	BaseBranch               string             `json:"base_branch"`
 }
 
 func (q *Queries) UpsertTaskCodeReview(ctx context.Context, arg UpsertTaskCodeReviewParams) (TaskCodeReview, error) {
@@ -1122,6 +1866,21 @@ func (q *Queries) UpsertTaskCodeReview(ctx context.Context, arg UpsertTaskCodeRe
 		arg.SnapshotSeq,
 		arg.CapturedAt,
 		arg.Repos,
+		arg.PreviousReviewedTaskID,
+		arg.PreviousReviewedTreeOid,
+		arg.BranchBaseTreeOid,
+		arg.InterdiffAvailable,
+		arg.InterdiffTotalFiles,
+		arg.InterdiffTotalAdditions,
+		arg.InterdiffTotalDeletions,
+		arg.InterdiffTruncated,
+		arg.CumulativeAvailable,
+		arg.CumulativeTotalFiles,
+		arg.CumulativeTotalAdditions,
+		arg.CumulativeTotalDeletions,
+		arg.CumulativeTruncated,
+		arg.RemoteUrl,
+		arg.BaseBranch,
 	)
 	var i TaskCodeReview
 	err := row.Scan(
@@ -1152,6 +1911,21 @@ func (q *Queries) UpsertTaskCodeReview(ctx context.Context, arg UpsertTaskCodeRe
 		&i.ReviewedAt,
 		&i.ReviewSummary,
 		&i.ReviewIssueCommentID,
+		&i.PreviousReviewedTaskID,
+		&i.PreviousReviewedTreeOid,
+		&i.BranchBaseTreeOid,
+		&i.InterdiffAvailable,
+		&i.InterdiffTotalFiles,
+		&i.InterdiffTotalAdditions,
+		&i.InterdiffTotalDeletions,
+		&i.InterdiffTruncated,
+		&i.CumulativeAvailable,
+		&i.CumulativeTotalFiles,
+		&i.CumulativeTotalAdditions,
+		&i.CumulativeTotalDeletions,
+		&i.CumulativeTruncated,
+		&i.RemoteUrl,
+		&i.BaseBranch,
 	)
 	return i, err
 }

@@ -1589,6 +1589,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/runtimes/{runtimeId}/models/{requestId}/result", h.ReportModelListResult)
 		r.Post("/runtimes/{runtimeId}/local-skills/{requestId}/result", h.ReportLocalSkillListResult)
 		r.Post("/runtimes/{runtimeId}/local-skills/import/{requestId}/result", h.ReportLocalSkillImportResult)
+		r.Post("/runtimes/{runtimeId}/git-push/{requestId}/complete", h.CompleteDaemonGitPush)
 
 		r.Get("/tasks/{taskId}/status", h.GetTaskStatus)
 		r.Post("/tasks/{taskId}/start", h.StartTask)
@@ -2394,6 +2395,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Post("/quick-actions/{quickActionId}/run", h.RunQuickAction)
 					r.Post("/quick-actions/{quickActionId}/render", h.RenderQuickAction)
 					r.Get("/task-runs", h.ListTasksByIssue)
+					r.Get("/code-review-rounds", h.ListIssueCodeReviewRounds)
 					r.Get("/source-selection", h.GetIssueSourceSelection)
 					r.Get("/usage", h.GetIssueUsage)
 					r.Post("/reactions", h.AddIssueReaction)
@@ -2421,6 +2423,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.With(handler.RequireHumanActor).Patch("/api/tasks/{taskId}/code-review/comments/{commentId}", h.UpdateTaskCodeReviewComment)
 			r.With(handler.RequireHumanActor).Delete("/api/tasks/{taskId}/code-review/comments/{commentId}", h.DeleteTaskCodeReviewComment)
 			r.With(handler.RequireHumanActor).Post("/api/tasks/{taskId}/code-review/submit", h.SubmitTaskCodeReview)
+			r.Get("/api/tasks/{taskId}/code-review/pr-context", h.GetTaskCodeReviewPRContext)
+			r.With(handler.RequireHumanActor).Post("/api/tasks/{taskId}/code-review/pull-request", h.CreateOrUpdateTaskCodeReviewPR)
 			r.With(handler.RequireHumanActor).Get("/api/tasks/{taskId}/failure-diagnostic", h.GetTaskFailureDiagnostic)
 			r.With(handler.RequireHumanActor).Post("/api/tasks/{taskId}/retry-source-context", h.RetrySourceContextQuickCreate)
 

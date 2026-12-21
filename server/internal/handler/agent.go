@@ -595,9 +595,10 @@ type AgentTaskResponse struct {
 	BranchAdoptionState    string  `json:"branch_adoption_state,omitempty"`
 	AdoptedAt              *string `json:"adopted_at,omitempty"`
 	// Claim-only fork execution payload (mirrors internal/daemon/types.go).
-	ForkContextSummary string `json:"fork_context_summary,omitempty"`
-	ForkSessionMode    string `json:"fork_session_mode,omitempty"`
-	AdoptedBranchName  string `json:"adopted_branch_name,omitempty"`
+	ForkContextSummary string                          `json:"fork_context_summary,omitempty"`
+	ForkSessionMode    string                          `json:"fork_session_mode,omitempty"`
+	AdoptedBranchName  string                          `json:"adopted_branch_name,omitempty"`
+	CodeReviewContext  *protocol.TaskCodeReviewContext `json:"code_review_context,omitempty"`
 }
 
 // TaskAttribution is the wire shape of a run's accountable-human provenance

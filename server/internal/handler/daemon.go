@@ -1303,6 +1303,9 @@ func (h *Handler) DaemonHeartbeat(w http.ResponseWriter, r *http.Request) {
 	if len(ack.PendingLocalSkillImports) > 0 {
 		resp["pending_local_skill_imports"] = ack.PendingLocalSkillImports
 	}
+	if len(ack.PendingGitPushes) > 0 {
+		resp["pending_git_pushes"] = ack.PendingGitPushes
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -1553,6 +1556,27 @@ func (h *Handler) processHeartbeat(ctx context.Context, rt db.AgentRuntime, supp
 		} else {
 			slog.Warn("local skill import HasPending failed", "error", probeErr, "runtime_id", runtimeID)
 		}
+	}
+
+	// Claim any pending controlled git push requests for this runtime.
+	if pushRows, pushErr := h.Queries.ClaimPendingDaemonGitPushRequests(ctx, db.ClaimPendingDaemonGitPushRequestsParams{
+		RuntimeID: rt.ID,
+		Limit:     4,
+	}); pushErr != nil {
+		slog.Warn("daemon git push claim failed", "error", pushErr, "runtime_id", runtimeID)
+	} else if len(pushRows) > 0 {
+		pushes := make([]protocol.DaemonHeartbeatPendingGitPush, 0, len(pushRows))
+		for _, row := range pushRows {
+			pushes = append(pushes, protocol.DaemonHeartbeatPendingGitPush{
+				ID:         uuidToString(row.ID),
+				TaskID:     uuidToString(row.TaskID),
+				LocalPath:  row.LocalPath,
+				RepoPath:   row.RepoPath,
+				BranchName: row.BranchName,
+				RemoteName: row.RemoteName,
+			})
+		}
+		ack.PendingGitPushes = pushes
 	}
 
 	return ack, m, nil
@@ -2954,6 +2978,12 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			if adopted, err := h.Queries.GetAdoptedTaskBranchForIssue(r.Context(), task.IssueID); err == nil && adopted.BranchName.Valid && adopted.BranchName.String != "" {
 				resp.AdoptedBranchName = adopted.BranchName.String
 			}
+		}
+		// Multi-round code review anchors: hand the latest reviewed tree OID and
+		// earliest branch base tree OID to the daemon so it can compute exact
+		// interdiff and cumulative diffs against the local Git ODB.
+		if !task.ForkedFromTaskID.Valid {
+			resp.CodeReviewContext = h.buildTaskCodeReviewContext(r.Context(), issue.WorkspaceID, task.IssueID, task.ID)
 		}
 	}
 

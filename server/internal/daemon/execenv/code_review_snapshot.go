@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -81,6 +82,8 @@ type CodeReviewRepoBaseline struct {
 	GitRoot     string
 	RelSubdir   string
 	GitBranch   string
+	RemoteURL   string
+	BaseBranch  string
 	HeadSHA     string
 	BaseTreeOID string
 	sidecars    []string
@@ -90,14 +93,48 @@ type CodeReviewRepoBaseline struct {
 // task execution — supporting both a single Git repository and a parent directory
 // containing multiple independent Git repositories.
 type CodeReviewBaseline struct {
-	Provider          string
-	RelativeWorkDir   string
-	ExecutionMode     string
-	AttributionMode   string
-	GitBranch         string
-	BaseTreeOID       string
-	Repos             []CodeReviewRepoBaseline
-	UnavailableReason string
+	Provider                  string
+	RelativeWorkDir           string
+	ExecutionMode             string
+	AttributionMode           string
+	GitBranch                 string
+	RemoteURL                 string
+	BaseBranch                string
+	BaseTreeOID               string
+	Repos                     []CodeReviewRepoBaseline
+	UnavailableReason         string
+	PreviousReviewedTaskID    string
+	PreviousReviewedTreeOID   string
+	PreviousReviewedRepoTrees map[string]string
+	BranchBaseTreeOID         string
+	BranchBaseRepoTrees       map[string]string
+}
+
+// ApplyCodeReviewContext attaches server-provided multi-round review anchors
+// onto an already-captured baseline.
+func (b *CodeReviewBaseline) ApplyCodeReviewContext(ctx *protocol.TaskCodeReviewContext) {
+	if b == nil || ctx == nil {
+		return
+	}
+	b.PreviousReviewedTaskID = strings.TrimSpace(ctx.PreviousReviewedTaskID)
+	b.PreviousReviewedTreeOID = strings.TrimSpace(ctx.PreviousReviewedTreeOID)
+	if len(ctx.PreviousReviewedRepoTrees) > 0 {
+		b.PreviousReviewedRepoTrees = make(map[string]string, len(ctx.PreviousReviewedRepoTrees))
+		for k, v := range ctx.PreviousReviewedRepoTrees {
+			if trimmed := strings.TrimSpace(v); trimmed != "" {
+				b.PreviousReviewedRepoTrees[strings.TrimSpace(k)] = trimmed
+			}
+		}
+	}
+	b.BranchBaseTreeOID = strings.TrimSpace(ctx.BranchBaseTreeOID)
+	if len(ctx.BranchBaseRepoTrees) > 0 {
+		b.BranchBaseRepoTrees = make(map[string]string, len(ctx.BranchBaseRepoTrees))
+		for k, v := range ctx.BranchBaseRepoTrees {
+			if trimmed := strings.TrimSpace(v); trimmed != "" {
+				b.BranchBaseRepoTrees[strings.TrimSpace(k)] = trimmed
+			}
+		}
+	}
 }
 
 // CaptureCodeReviewBaseline records the pre-execution baseline for a
@@ -159,6 +196,8 @@ func CaptureCodeReviewBaseline(
 			ExecutionMode:   executionMode,
 			AttributionMode: attributionMode,
 			GitBranch:       repoBase.GitBranch,
+			RemoteURL:       repoBase.RemoteURL,
+			BaseBranch:      repoBase.BaseBranch,
 			BaseTreeOID:     repoBase.BaseTreeOID,
 			Repos:           []CodeReviewRepoBaseline{repoBase},
 		}, nil
@@ -192,8 +231,12 @@ func CaptureCodeReviewBaseline(
 	}
 
 	topBranch := ""
+	topRemote := ""
+	topBaseBranch := ""
 	if len(repos) == 1 {
 		topBranch = repos[0].GitBranch
+		topRemote = repos[0].RemoteURL
+		topBaseBranch = repos[0].BaseBranch
 	}
 
 	return &CodeReviewBaseline{
@@ -201,6 +244,8 @@ func CaptureCodeReviewBaseline(
 		ExecutionMode:   executionMode,
 		AttributionMode: attributionMode,
 		GitBranch:       topBranch,
+		RemoteURL:       topRemote,
+		BaseBranch:      topBaseBranch,
 		BaseTreeOID:     compositeBaselineTreeDigest(repos),
 		Repos:           repos,
 	}, nil
@@ -301,15 +346,109 @@ func captureSingleRepoBaseline(
 		baseTreeOID = treeOID
 	}
 
+	remoteURL := readSanitizedOriginRemoteURL(gitRoot)
+	baseBranch := readOriginDefaultBranch(gitRoot)
+
 	return CodeReviewRepoBaseline{
 		RepoPath:    repoPath,
 		GitRoot:     gitRoot,
 		RelSubdir:   relSubdir,
 		GitBranch:   branch,
+		RemoteURL:   remoteURL,
+		BaseBranch:  baseBranch,
 		HeadSHA:     headSHA,
 		BaseTreeOID: baseTreeOID,
 		sidecars:    sidecars,
 	}, nil
+}
+
+// SanitizeGitRemoteURL strips embedded credentials (userinfo / tokens) from a
+// Git remote URL while preserving standard HTTPS and SCP-style SSH repository
+// addresses. Returns empty string for empty or malformed values.
+func SanitizeGitRemoteURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if !strings.Contains(trimmed, "://") {
+		// SCP-style SSH URL: [user[:pass]@]host:owner/repo.git
+		// Find the host:path colon AFTER any '@' userinfo separator so a
+		// password inside user:pass@host:path is not mistaken for host:path.
+		searchFrom := 0
+		if atIdx := strings.Index(trimmed, "@"); atIdx >= 0 {
+			searchFrom = atIdx + 1
+		}
+		relColon := strings.Index(trimmed[searchFrom:], ":")
+		if relColon < 0 {
+			return trimmed
+		}
+		colonIdx := searchFrom + relColon
+		if colonIdx <= 0 || colonIdx == len(trimmed)-1 {
+			return trimmed
+		}
+		hostPart := trimmed[:colonIdx]
+		pathPart := trimmed[colonIdx+1:]
+		if atIdx := strings.LastIndex(hostPart, "@"); atIdx >= 0 {
+			userPart := hostPart[:atIdx]
+			hostOnly := hostPart[atIdx+1:]
+			// Strip any password/token after ':' inside userinfo, keep plain username like "git".
+			if pwIdx := strings.Index(userPart, ":"); pwIdx >= 0 {
+				userPart = userPart[:pwIdx]
+			}
+			if userPart == "" {
+				return hostOnly + ":" + pathPart
+			}
+			return userPart + "@" + hostOnly + ":" + pathPart
+		}
+		return trimmed
+	}
+
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		// Never retain HTTP(S) userinfo (often embeds PAT/oauth2 tokens).
+		u.User = nil
+	case "ssh":
+		if u.User != nil {
+			if uname := u.User.Username(); uname != "" {
+				u.User = url.User(uname)
+			} else {
+				u.User = nil
+			}
+		}
+	case "git":
+		u.User = nil
+	default:
+		u.User = nil
+	}
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String()
+}
+
+func readSanitizedOriginRemoteURL(gitRoot string) string {
+	raw, err := runGitTrimmedTimeout(gitRoot, nil, "remote", "get-url", "origin")
+	if err != nil || raw == "" {
+		return ""
+	}
+	return SanitizeGitRemoteURL(raw)
+}
+
+func readOriginDefaultBranch(gitRoot string) string {
+	if sym, err := runGitTrimmedTimeout(gitRoot, nil, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil && sym != "" {
+		if stripped := strings.TrimPrefix(sym, "origin/"); stripped != "" && stripped != sym {
+			return stripped
+		}
+	}
+	for _, candidate := range []string{"main", "master"} {
+		if _, err := runGitTrimmedTimeout(gitRoot, nil, "rev-parse", "--verify", "refs/remotes/origin/"+candidate); err == nil {
+			return candidate
+		}
+	}
+	return ""
 }
 
 func readGitBranchLabel(gitRoot string) string {
@@ -496,6 +635,8 @@ func ComputeCodeReviewReport(
 	report := &protocol.TaskCodeReviewReport{
 		ExecutionMode:   baseline.ExecutionMode,
 		GitBranch:       baseline.GitBranch,
+		RemoteURL:       baseline.RemoteURL,
+		BaseBranch:      baseline.BaseBranch,
 		RelativeWorkDir: baseline.RelativeWorkDir,
 		BaseTreeOID:     baseline.BaseTreeOID,
 		AttributionMode: baseline.AttributionMode,
@@ -508,6 +649,8 @@ func ComputeCodeReviewReport(
 
 	totalPatchBytes := 0
 	isSingleRepo := len(baseline.Repos) == 1
+	repoCurrentTrees := make(map[string]string, len(baseline.Repos))
+	repoCurrentBranches := make(map[string]string, len(baseline.Repos))
 
 	for _, repoBase := range baseline.Repos {
 		currentTreeOID := ""
@@ -547,6 +690,8 @@ func ComputeCodeReviewReport(
 		repoSummary := protocol.TaskCodeReviewRepoSummary{
 			RepoPath:               repoBase.RepoPath,
 			GitBranch:              currentBranch,
+			RemoteURL:              repoBase.RemoteURL,
+			BaseBranch:             repoBase.BaseBranch,
 			BaseTreeOID:            repoBase.BaseTreeOID,
 			CurrentTreeOID:         currentTreeOID,
 			ConcurrentEditDetected: repoConcurrent,
@@ -555,6 +700,8 @@ func ComputeCodeReviewReport(
 		if isSingleRepo {
 			report.GitBranch = currentBranch
 		}
+		repoCurrentTrees[repoBase.RepoPath] = currentTreeOID
+		repoCurrentBranches[repoBase.RepoPath] = currentBranch
 
 		if repoBase.BaseTreeOID != currentTreeOID {
 			rawFiles, err := diffTreeRawEntries(repoBase.GitRoot, repoBase.BaseTreeOID, currentTreeOID, repoBase.RelSubdir)
@@ -636,7 +783,259 @@ func ComputeCodeReviewReport(
 	}
 
 	report.CurrentTreeOID = compositeCurrentTreeDigest(report.Repos)
+	report.PreviousReviewedTaskID = baseline.PreviousReviewedTaskID
+	report.PreviousReviewedTreeOID = baseline.PreviousReviewedTreeOID
+	report.BranchBaseTreeOID = baseline.BranchBaseTreeOID
+
+	// Compute multi-round interdiff (since last reviewed round) and cumulative
+	// branch diff against local Git tree objects when anchors are available.
+	var interdiffTargets map[string]string
+	var interdiffHasTargets bool
+	if baseline.PreviousReviewedTreeOID != "" || len(baseline.PreviousReviewedRepoTrees) > 0 {
+		interdiffTargets, interdiffHasTargets = resolveScopeTargetTrees(
+			baseline.Repos,
+			baseline.PreviousReviewedTreeOID,
+			baseline.PreviousReviewedRepoTrees,
+		)
+		if interdiffHasTargets {
+			files, totalFiles, totalAdd, totalDel, trunc, avail, identical := computeAlternateScopeDiff(
+				baseline.Repos,
+				repoCurrentTrees,
+				repoCurrentBranches,
+				interdiffTargets,
+				limits,
+				logger,
+			)
+			if avail {
+				report.InterdiffAvailable = true
+				if identical {
+					report.InterdiffTotalFiles = report.TotalFiles
+					report.InterdiffTotalAdditions = report.TotalAdditions
+					report.InterdiffTotalDeletions = report.TotalDeletions
+					report.InterdiffTruncated = report.Truncated
+				} else {
+					report.InterdiffTotalFiles = totalFiles
+					report.InterdiffTotalAdditions = totalAdd
+					report.InterdiffTotalDeletions = totalDel
+					report.InterdiffTruncated = trunc
+					report.InterdiffFiles = files
+				}
+			}
+		}
+	}
+
+	if baseline.BranchBaseTreeOID != "" || len(baseline.BranchBaseRepoTrees) > 0 {
+		if cumTargets, ok := resolveScopeTargetTrees(
+			baseline.Repos,
+			baseline.BranchBaseTreeOID,
+			baseline.BranchBaseRepoTrees,
+		); ok {
+			if interdiffHasTargets && report.InterdiffAvailable && mapsEqualString(cumTargets, interdiffTargets) {
+				report.CumulativeAvailable = true
+				report.CumulativeTotalFiles = report.InterdiffTotalFiles
+				report.CumulativeTotalAdditions = report.InterdiffTotalAdditions
+				report.CumulativeTotalDeletions = report.InterdiffTotalDeletions
+				report.CumulativeTruncated = report.InterdiffTruncated
+				if len(report.InterdiffFiles) > 0 {
+					report.CumulativeFiles = append([]protocol.TaskCodeReviewFileReport(nil), report.InterdiffFiles...)
+				}
+			} else {
+				files, totalFiles, totalAdd, totalDel, trunc, avail, identical := computeAlternateScopeDiff(
+					baseline.Repos,
+					repoCurrentTrees,
+					repoCurrentBranches,
+					cumTargets,
+					limits,
+					logger,
+				)
+				if avail {
+					report.CumulativeAvailable = true
+					if identical {
+						report.CumulativeTotalFiles = report.TotalFiles
+						report.CumulativeTotalAdditions = report.TotalAdditions
+						report.CumulativeTotalDeletions = report.TotalDeletions
+						report.CumulativeTruncated = report.Truncated
+					} else {
+						report.CumulativeTotalFiles = totalFiles
+						report.CumulativeTotalAdditions = totalAdd
+						report.CumulativeTotalDeletions = totalDel
+						report.CumulativeTruncated = trunc
+						report.CumulativeFiles = files
+					}
+				}
+			}
+		}
+	}
+
 	return report, nil
+}
+
+func resolveScopeTargetTrees(
+	repos []CodeReviewRepoBaseline,
+	topOID string,
+	repoMap map[string]string,
+) (map[string]string, bool) {
+	if len(repos) == 0 {
+		return nil, false
+	}
+	resolved := make(map[string]string, len(repos))
+	for _, r := range repos {
+		oid := ""
+		if repoMap != nil {
+			oid = strings.TrimSpace(repoMap[r.RepoPath])
+		}
+		if oid == "" && len(repos) == 1 && r.RepoPath == "" {
+			oid = strings.TrimSpace(topOID)
+		}
+		if oid == "" {
+			return nil, false
+		}
+		resolved[r.RepoPath] = oid
+	}
+	return resolved, true
+}
+
+func mapsEqualString(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if bv, ok := b[k]; !ok || bv != v {
+			return false
+		}
+	}
+	return true
+}
+
+func gitTreeExists(gitRoot, treeOID string) bool {
+	if strings.TrimSpace(treeOID) == "" {
+		return false
+	}
+	_, err := runGitBytesTimeout(gitRoot, nil, "cat-file", "-e", treeOID+"^{tree}")
+	return err == nil
+}
+
+func computeAlternateScopeDiff(
+	repos []CodeReviewRepoBaseline,
+	repoCurrentTrees map[string]string,
+	repoCurrentBranches map[string]string,
+	targetTrees map[string]string,
+	limits CodeReviewDiffLimits,
+	logger *slog.Logger,
+) (
+	files []protocol.TaskCodeReviewFileReport,
+	totalFiles int,
+	totalAdditions int,
+	totalDeletions int,
+	truncated bool,
+	available bool,
+	identicalToRound bool,
+) {
+	allIdentical := true
+	for _, repoBase := range repos {
+		targetTree := targetTrees[repoBase.RepoPath]
+		if targetTree == "" {
+			return nil, 0, 0, 0, false, false, false
+		}
+		if targetTree != repoBase.BaseTreeOID {
+			allIdentical = false
+		}
+	}
+	if allIdentical {
+		return nil, 0, 0, 0, false, true, true
+	}
+
+	// Verify every required historical tree object is still present in local Git ODB.
+	for _, repoBase := range repos {
+		targetTree := targetTrees[repoBase.RepoPath]
+		if !gitTreeExists(repoBase.GitRoot, targetTree) {
+			if logger != nil {
+				logger.Debug("code_review: historical tree pruned or missing; scope unavailable",
+					"repo_path", repoBase.RepoPath, "tree_oid", targetTree)
+			}
+			return nil, 0, 0, 0, false, false, false
+		}
+	}
+
+	files = []protocol.TaskCodeReviewFileReport{}
+	totalPatchBytes := 0
+
+	for _, repoBase := range repos {
+		targetTree := targetTrees[repoBase.RepoPath]
+		currentTree, ok := repoCurrentTrees[repoBase.RepoPath]
+		if !ok || currentTree == "" || targetTree == currentTree {
+			continue
+		}
+		currentBranch := repoCurrentBranches[repoBase.RepoPath]
+		if currentBranch == "" {
+			currentBranch = repoBase.GitBranch
+		}
+
+		rawFiles, err := diffTreeRawEntries(repoBase.GitRoot, targetTree, currentTree, repoBase.RelSubdir)
+		if err != nil {
+			if logger != nil {
+				logger.Warn("code_review: alternate scope raw diff failed", "repo_path", repoBase.RepoPath, "error", err)
+			}
+			return nil, 0, 0, 0, false, false, false
+		}
+		if len(rawFiles) == 0 {
+			continue
+		}
+		numstats, err := diffTreeNumstat(repoBase.GitRoot, targetTree, currentTree, repoBase.RelSubdir)
+		if err != nil {
+			if logger != nil {
+				logger.Warn("code_review: alternate scope numstat failed", "repo_path", repoBase.RepoPath, "error", err)
+			}
+			return nil, 0, 0, 0, false, false, false
+		}
+
+		sort.Slice(rawFiles, func(i, j int) bool {
+			return rawFiles[i].path < rawFiles[j].path
+		})
+
+		totalFiles += len(rawFiles)
+		for _, entry := range rawFiles {
+			ns := numstats[entry.path]
+			totalAdditions += ns.additions
+			totalDeletions += ns.deletions
+
+			if len(files) >= limits.MaxFiles {
+				truncated = true
+				continue
+			}
+
+			f := protocol.TaskCodeReviewFileReport{
+				RepoPath:  repoBase.RepoPath,
+				GitBranch: currentBranch,
+				Path:      entry.path,
+				OldPath:   entry.oldPath,
+				Status:    entry.status,
+				Additions: ns.additions,
+				Deletions: ns.deletions,
+				IsBinary:  ns.isBinary,
+			}
+			if !f.IsBinary {
+				if totalPatchBytes >= limits.MaxTotalPatchBytes {
+					f.Truncated = true
+					truncated = true
+				} else {
+					patch, patchErr := diffSingleFilePatch(repoBase.GitRoot, targetTree, currentTree, entry.oldPath, entry.path)
+					if patchErr == nil {
+						if len(patch) > limits.MaxFilePatchBytes || totalPatchBytes+len(patch) > limits.MaxTotalPatchBytes {
+							f.Truncated = true
+							truncated = true
+						} else {
+							f.Patch = patch
+							totalPatchBytes += len(patch)
+						}
+					}
+				}
+			}
+			files = append(files, f)
+		}
+	}
+
+	return files, totalFiles, totalAdditions, totalDeletions, truncated, true, false
 }
 
 type rawDiffEntry struct {

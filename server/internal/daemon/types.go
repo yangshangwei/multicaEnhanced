@@ -239,8 +239,9 @@ type Task struct {
 	ForkBaseCommit         string `json:"fork_base_commit,omitempty"`
 	ForkBaseBranch         string `json:"fork_base_branch,omitempty"`
 	ForkContextSummary     string `json:"fork_context_summary,omitempty"`
-	ForkSessionMode        string `json:"fork_session_mode,omitempty"`
-	AdoptedBranchName      string `json:"adopted_branch_name,omitempty"`
+	ForkSessionMode        string                          `json:"fork_session_mode,omitempty"`
+	AdoptedBranchName      string                          `json:"adopted_branch_name,omitempty"`
+	CodeReviewContext      *protocol.TaskCodeReviewContext `json:"code_review_context,omitempty"`
 
 	// droppedPriorSessionID records that this daemon's own reachability gate
 	// cleared PriorSessionID. Unexported, so no claim response can set it; the

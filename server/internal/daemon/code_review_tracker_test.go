@@ -142,7 +142,7 @@ func TestCodeReviewTracker_WorktreeWithoutCandidate(t *testing.T) {
 			}
 			env := &execenv.Environment{WorkDir: wt.WorkDir, RootDir: envRoot, LocalWorktree: wt}
 			reporter := &fakeCodeReviewReporter{}
-			tracker := startCodeReviewTracker(t.Context(), reporter, "task", env, "claude", nil)
+			tracker := startCodeReviewTracker(t.Context(), reporter, "task", env, "claude", nil, nil)
 			if tracker == nil {
 				t.Fatal("missing tracker")
 			}
@@ -206,6 +206,7 @@ func TestCodeReviewTracker_InPlaceLifecyclePublishesInitialAndFinal(t *testing.T
 		"task-1",
 		&execenv.Environment{WorkDir: repo, RootDir: envRoot},
 		"claude",
+		nil,
 		nil,
 	)
 	if tracker == nil {

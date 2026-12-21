@@ -49,6 +49,7 @@ func startCodeReviewTracker(
 	taskID string,
 	env *execenv.Environment,
 	provider string,
+	reviewCtx *protocol.TaskCodeReviewContext,
 	logger *slog.Logger,
 ) *codeReviewTracker {
 	if reporter == nil || taskID == "" || env.WorkDir == "" || env.RootDir == "" {
@@ -75,6 +76,7 @@ func startCodeReviewTracker(
 	}
 
 	baseline.Provider = provider
+	baseline.ApplyCodeReviewContext(reviewCtx)
 	watchCtx, cancel := context.WithCancel(parentCtx)
 	t := &codeReviewTracker{
 		taskID:   taskID,

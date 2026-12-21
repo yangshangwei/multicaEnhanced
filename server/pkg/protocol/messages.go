@@ -137,6 +137,7 @@ const (
 	PendingWorkKindModelList        = "model_list"
 	PendingWorkKindLocalSkills      = "local_skills"
 	PendingWorkKindLocalSkillImport = "local_skill_import"
+	PendingWorkKindGitPush          = "git_push"
 )
 
 // PendingWorkPayload is sent from server to daemon as a wakeup hint when a
@@ -398,6 +399,30 @@ type DaemonHeartbeatAckPayload struct {
 	// that don't know this field silently ignore it (standard JSON behavior)
 	// and fall back to the singular PendingLocalSkillImport above.
 	PendingLocalSkillImports []DaemonHeartbeatPendingLocalSkillImport `json:"pending_local_skill_imports,omitempty"`
+	// PendingGitPushes carries on-demand controlled git push requests triggered
+	// when a user creates/updates a PR or MR from a local worktree branch.
+	PendingGitPushes []DaemonHeartbeatPendingGitPush `json:"pending_git_pushes,omitempty"`
+}
+
+// DaemonHeartbeatPendingGitPush describes one controlled git push request
+// dispatched to the daemon owning a task's local_directory checkout.
+type DaemonHeartbeatPendingGitPush struct {
+	ID         string `json:"id"`
+	TaskID     string `json:"task_id"`
+	LocalPath  string `json:"local_path"`
+	RepoPath   string `json:"repo_path,omitempty"`
+	BranchName string `json:"branch_name"`
+	RemoteName string `json:"remote_name,omitempty"`
+}
+
+// DaemonGitPushResultPayload is sent by the daemon to complete or fail a
+// pending git push request.
+type DaemonGitPushResultPayload struct {
+	Status       string `json:"status"` // "completed" | "failed"
+	HeadSHA      string `json:"head_sha,omitempty"`
+	RemoteURL    string `json:"remote_url,omitempty"`
+	ErrorCode    string `json:"error_code,omitempty"`
+	ErrorMessage string `json:"error_message,omitempty"`
 }
 
 // HeartbeatStatusRuntimeGone is the ack Status used when the runtime row no

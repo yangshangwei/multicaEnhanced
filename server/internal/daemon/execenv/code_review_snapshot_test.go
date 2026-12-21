@@ -356,3 +356,99 @@ func TestCodeReviewSnapshot_MultiRepoParentDirectory(t *testing.T) {
 		t.Fatalf("untouched repo common should have no changed files")
 	}
 }
+
+func TestCodeReviewSnapshot_MultiRoundInterdiffAndCumulativeScopes(t *testing.T) {
+	repo := initTestGitRepo(t)
+	envRoot := t.TempDir()
+
+	// Round 1: initial edit (base -> round1).
+	base1, err := CaptureCodeReviewBaseline(repo, envRoot, protocol.CodeReviewExecutionModeInPlace, "", "", nil)
+	if err != nil {
+		t.Fatalf("round 1 baseline failed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "round1.txt"), []byte("r1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r1, err := ComputeCodeReviewReport(base1, envRoot, 1, true, "", DefaultCodeReviewDiffLimits(), nil)
+	if err != nil {
+		t.Fatalf("round 1 report failed: %v", err)
+	}
+	if r1.TotalFiles != 1 || r1.BaseTreeOID == r1.CurrentTreeOID {
+		t.Fatalf("unexpected round 1 report: %+v", r1)
+	}
+
+	// Round 2 (adjacent to reviewed round 1): base2 == r1.CurrentTreeOID.
+	base2, err := CaptureCodeReviewBaseline(repo, envRoot, protocol.CodeReviewExecutionModeInPlace, "", "", nil)
+	if err != nil {
+		t.Fatalf("round 2 baseline failed: %v", err)
+	}
+	base2.ApplyCodeReviewContext(&protocol.TaskCodeReviewContext{
+		PreviousReviewedTaskID:  "task-r1",
+		PreviousReviewedTreeOID: r1.CurrentTreeOID,
+		BranchBaseTreeOID:       r1.BaseTreeOID,
+	})
+	if err := os.WriteFile(filepath.Join(repo, "round2.txt"), []byte("r2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r2, err := ComputeCodeReviewReport(base2, envRoot, 1, true, "", DefaultCodeReviewDiffLimits(), nil)
+	if err != nil {
+		t.Fatalf("round 2 report failed: %v", err)
+	}
+	if !r2.InterdiffAvailable || r2.InterdiffTotalFiles != 1 || len(r2.InterdiffFiles) != 0 {
+		t.Fatalf("expected adjacent interdiff to reuse round files without duplicating: avail=%v total=%d files=%d",
+			r2.InterdiffAvailable, r2.InterdiffTotalFiles, len(r2.InterdiffFiles))
+	}
+	if !r2.CumulativeAvailable || r2.CumulativeTotalFiles != 2 || len(r2.CumulativeFiles) != 2 {
+		t.Fatalf("expected cumulative diff across round1+round2 (2 files), got avail=%v total=%d files=%+v",
+			r2.CumulativeAvailable, r2.CumulativeTotalFiles, r2.CumulativeFiles)
+	}
+
+	// Round 3 (non-adjacent to reviewed round 1 — round 2 was not reviewed):
+	// interdiff must cover round2 + round3 (2 files), cumulative covers all 3 files.
+	base3, err := CaptureCodeReviewBaseline(repo, envRoot, protocol.CodeReviewExecutionModeInPlace, "", "", nil)
+	if err != nil {
+		t.Fatalf("round 3 baseline failed: %v", err)
+	}
+	base3.ApplyCodeReviewContext(&protocol.TaskCodeReviewContext{
+		PreviousReviewedTaskID:  "task-r1",
+		PreviousReviewedTreeOID: r1.CurrentTreeOID,
+		BranchBaseTreeOID:       r1.BaseTreeOID,
+	})
+	if err := os.WriteFile(filepath.Join(repo, "round3.txt"), []byte("r3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r3, err := ComputeCodeReviewReport(base3, envRoot, 1, true, "", DefaultCodeReviewDiffLimits(), nil)
+	if err != nil {
+		t.Fatalf("round 3 report failed: %v", err)
+	}
+	if r3.TotalFiles != 1 {
+		t.Fatalf("expected round 3 incremental diff of 1 file, got %d", r3.TotalFiles)
+	}
+	if !r3.InterdiffAvailable || r3.InterdiffTotalFiles != 2 || len(r3.InterdiffFiles) != 2 {
+		t.Fatalf("expected multi-round interdiff of 2 files, got avail=%v total=%d files=%+v",
+			r3.InterdiffAvailable, r3.InterdiffTotalFiles, r3.InterdiffFiles)
+	}
+	if !r3.CumulativeAvailable || r3.CumulativeTotalFiles != 3 || len(r3.CumulativeFiles) != 3 {
+		t.Fatalf("expected cumulative diff of 3 files, got avail=%v total=%d files=%+v",
+			r3.CumulativeAvailable, r3.CumulativeTotalFiles, r3.CumulativeFiles)
+	}
+
+	// Graceful fallback when historical tree OID is missing/pruned from local ODB.
+	baseMissing, err := CaptureCodeReviewBaseline(repo, envRoot, protocol.CodeReviewExecutionModeInPlace, "", "", nil)
+	if err != nil {
+		t.Fatalf("missing-tree baseline failed: %v", err)
+	}
+	baseMissing.ApplyCodeReviewContext(&protocol.TaskCodeReviewContext{
+		PreviousReviewedTaskID:  "task-pruned",
+		PreviousReviewedTreeOID: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+		BranchBaseTreeOID:       "cafebabecafebabecafebabecafebabecafebabe",
+	})
+	rMissing, err := ComputeCodeReviewReport(baseMissing, envRoot, 1, true, "", DefaultCodeReviewDiffLimits(), nil)
+	if err != nil {
+		t.Fatalf("missing historical tree must not fail snapshot: %v", err)
+	}
+	if rMissing.InterdiffAvailable || rMissing.CumulativeAvailable {
+		t.Fatalf("expected unavailable scopes for missing trees, got interdiff=%v cumulative=%v",
+			rMissing.InterdiffAvailable, rMissing.CumulativeAvailable)
+	}
+}
