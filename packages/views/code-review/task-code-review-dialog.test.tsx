@@ -1218,4 +1218,306 @@ describe("TaskCodeReviewDialog", () => {
       );
     });
   });
+
+  it("keeps submit review enabled when interdiff scope has zero files but round/cumulative changes exist", async () => {
+    listIssueCodeReviewRounds.mockResolvedValue({
+      issue_id: "issue-1",
+      rounds: [
+        {
+          round_number: 2,
+          task_id: "task-empty-interdiff",
+          task_status: "completed",
+          available: true,
+          execution_mode: "worktree",
+          git_branch: "feat/no-new-diff",
+          is_final: true,
+          review_status: "pending",
+          total_files: 2,
+          total_additions: 12,
+          total_deletions: 3,
+          interdiff_available: true,
+          interdiff_continuity: "exact_adjacent",
+          interdiff_total_files: 0,
+          interdiff_total_additions: 0,
+          interdiff_total_deletions: 0,
+          cumulative_available: true,
+          cumulative_total_files: 2,
+          cumulative_total_additions: 12,
+          cumulative_total_deletions: 3,
+          open_comment_count: 0,
+          total_comment_count: 0,
+          submissions: [],
+        },
+      ],
+      open_comments: [],
+    });
+
+    getTaskCodeReview.mockResolvedValue({
+      available: true,
+      task_id: "task-empty-interdiff",
+      issue_id: "issue-1",
+      execution_mode: "worktree",
+      git_branch: "feat/no-new-diff",
+      attribution_mode: "isolated_worktree",
+      concurrent_edit_detected: false,
+      is_final: true,
+      diff_scope: "interdiff",
+      total_files: 0,
+      total_additions: 0,
+      total_deletions: 0,
+      round_total_files: 2,
+      interdiff_available: true,
+      interdiff_total_files: 0,
+      cumulative_available: true,
+      cumulative_total_files: 2,
+      truncated: false,
+      snapshot_seq: 1,
+      review_status: "pending",
+      repos: [],
+      files: [],
+      comments: [],
+      submissions: [],
+    });
+
+    renderWithQuery(
+      <TaskCodeReviewDialog
+        task={{ ...baseTask, id: "task-empty-interdiff", status: "completed" }}
+        workspaceId="ws-1"
+        open
+        onOpenChange={() => {}}
+      />,
+    );
+
+    const submitTrigger = await screen.findByTestId("code-review-submit-trigger");
+    expect(submitTrigger).toBeEnabled();
+  });
+
+  it("preserves user-edited PR title and body when refreshing PR context", async () => {
+    getTaskCodeReview.mockResolvedValue({
+      available: true,
+      task_id: "task-pr-dirty",
+      issue_id: "issue-1",
+      execution_mode: "worktree",
+      git_branch: "agent/dirty-guard",
+      remote_url: "https://github.com/acme/web.git",
+      base_branch: "main",
+      attribution_mode: "isolated_worktree",
+      concurrent_edit_detected: false,
+      is_final: true,
+      total_files: 1,
+      total_additions: 3,
+      total_deletions: 0,
+      truncated: false,
+      snapshot_seq: 1,
+      repos: [],
+      files: [
+        {
+          id: "f-dirty",
+          path: "src/a.ts",
+          status: "modified",
+          additions: 3,
+          deletions: 0,
+          is_binary: false,
+          truncated: false,
+        },
+      ],
+      comments: [],
+      submissions: [],
+    });
+    getTaskCodeReviewFileDiff.mockResolvedValue({
+      id: "f-dirty",
+      path: "src/a.ts",
+      status: "modified",
+      additions: 3,
+      deletions: 0,
+      is_binary: false,
+      truncated: false,
+      patch: "@@ -1,1 +1,2 @@\n+export const a = 1;\n",
+    });
+
+    getTaskCodeReviewPRContext
+      .mockResolvedValueOnce({
+        provider: "github",
+        remote_url: "https://github.com/acme/web.git",
+        repo_label: "acme/web",
+        branch_name: "agent/dirty-guard",
+        base_branch: "main",
+        default_branch: "main",
+        branches: ["main", "develop"],
+        branch_pushed: false,
+        can_push_from_daemon: true,
+        credentials_configured: true,
+        suggested_title: "Initial suggested title",
+        suggested_body: "Initial suggested body",
+      })
+      .mockResolvedValueOnce({
+        provider: "github",
+        remote_url: "https://github.com/acme/web.git",
+        repo_label: "acme/web",
+        branch_name: "agent/dirty-guard",
+        base_branch: "main",
+        default_branch: "main",
+        branches: ["main", "develop"],
+        branch_pushed: true,
+        can_push_from_daemon: true,
+        credentials_configured: true,
+        suggested_title: "Refreshed server title",
+        suggested_body: "Refreshed server body",
+      });
+
+    const user = userEvent.setup();
+    renderWithQuery(
+      <TaskCodeReviewDialog
+        task={{ ...baseTask, id: "task-pr-dirty", status: "completed", branch_name: "agent/dirty-guard" }}
+        workspaceId="ws-1"
+        open
+        onOpenChange={() => {}}
+      />,
+    );
+
+    await user.click(await screen.findByTestId("code-review-pr-trigger"));
+    const titleInput = await screen.findByTestId("code-review-pr-title-input");
+    const bodyInput = screen.getByTestId("code-review-pr-body-input");
+    expect(titleInput).toHaveValue("Initial suggested title");
+
+    await user.clear(titleInput);
+    await user.type(titleInput, "My custom PR title");
+    await user.clear(bodyInput);
+    await user.type(bodyInput, "My custom PR description");
+
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByTestId("code-review-pr-pushed-badge");
+
+    // Edited fields remain intact while untouched pushBranch updates to false.
+    expect(titleInput).toHaveValue("My custom PR title");
+    expect(bodyInput).toHaveValue("My custom PR description");
+    expect(screen.getByTestId("code-review-pr-push-checkbox")).not.toBeChecked();
+  });
+
+  it("blocks dismissal while PR submission is pending and offers one-click Switch to Update on 409 pr_already_exists", async () => {
+    getTaskCodeReview.mockResolvedValue({
+      available: true,
+      task_id: "task-pr-409",
+      issue_id: "issue-1",
+      execution_mode: "worktree",
+      git_branch: "agent/conflict-pr",
+      remote_url: "https://github.com/acme/web.git",
+      base_branch: "main",
+      attribution_mode: "isolated_worktree",
+      concurrent_edit_detected: false,
+      is_final: true,
+      total_files: 1,
+      total_additions: 2,
+      total_deletions: 0,
+      truncated: false,
+      snapshot_seq: 1,
+      repos: [],
+      files: [
+        {
+          id: "f-409",
+          path: "src/b.ts",
+          status: "modified",
+          additions: 2,
+          deletions: 0,
+          is_binary: false,
+          truncated: false,
+        },
+      ],
+      comments: [],
+      submissions: [],
+    });
+    getTaskCodeReviewFileDiff.mockResolvedValue({
+      id: "f-409",
+      path: "src/b.ts",
+      status: "modified",
+      additions: 2,
+      deletions: 0,
+      is_binary: false,
+      truncated: false,
+      patch: "@@ -1,1 +1,2 @@\n+export const b = 2;\n",
+    });
+    getTaskCodeReviewPRContext.mockResolvedValue({
+      provider: "github",
+      remote_url: "https://github.com/acme/web.git",
+      repo_label: "acme/web",
+      branch_name: "agent/conflict-pr",
+      base_branch: "main",
+      default_branch: "main",
+      branches: ["main"],
+      branch_pushed: true,
+      can_push_from_daemon: true,
+      credentials_configured: true,
+      suggested_title: "Handle PR conflict",
+      suggested_body: "Body text",
+    });
+
+    let rejectFirst!: (reason: unknown) => void;
+    createOrUpdateTaskCodeReviewPR
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectFirst = reject;
+          }),
+      )
+      .mockResolvedValueOnce({
+        action: "updated",
+        pushed: false,
+        head_sha: "def5678",
+        pull_request: {
+          provider: "github",
+          number: 88,
+          title: "Handle PR conflict",
+          state: "open",
+          draft: false,
+          html_url: "https://github.com/acme/web/pull/88",
+          base_branch: "main",
+          head_branch: "agent/conflict-pr",
+        },
+      });
+
+    const user = userEvent.setup();
+    renderWithQuery(
+      <TaskCodeReviewDialog
+        task={{ ...baseTask, id: "task-pr-409", status: "completed", branch_name: "agent/conflict-pr" }}
+        workspaceId="ws-1"
+        open
+        onOpenChange={() => {}}
+      />,
+    );
+
+    await user.click(await screen.findByTestId("code-review-pr-trigger"));
+    await screen.findByTestId("code-review-pr-dialog");
+
+    await user.click(screen.getByTestId("code-review-pr-submit"));
+
+    // While pending: Cancel is disabled and Escape cannot close the PR dialog.
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    });
+    await user.keyboard("{Escape}");
+    expect(screen.getByTestId("code-review-pr-dialog")).toBeInTheDocument();
+
+    // Reject with 409 pr_already_exists -> shows recovery banner.
+    rejectFirst(
+      Object.assign(new Error("pull request already exists"), {
+        status: 409,
+        body: { code: "pr_already_exists", error: "pull request already exists" },
+      }),
+    );
+
+    const switchBtn = await screen.findByTestId("code-review-pr-switch-update-retry");
+    expect(screen.getByTestId("code-review-pr-conflict-alert")).toBeInTheDocument();
+
+    await user.click(switchBtn);
+    await waitFor(() => {
+      expect(createOrUpdateTaskCodeReviewPR).toHaveBeenLastCalledWith(
+        "task-pr-409",
+        expect.objectContaining({
+          update_existing: true,
+          title: "Handle PR conflict",
+        }),
+        { workspaceId: "ws-1" },
+      );
+    });
+  });
 });

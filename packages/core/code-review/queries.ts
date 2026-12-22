@@ -239,6 +239,7 @@ export function taskCodeReviewPRContextOptions(
         repoPath: repoPath || undefined,
       }),
     staleTime: 5_000,
+    refetchOnWindowFocus: false,
   });
 }
 

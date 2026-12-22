@@ -1359,6 +1359,8 @@
     "pr_created_toast": "已创建 {{kind}} {{ref}}。",
     "pr_updated_toast": "已更新 {{kind}} {{ref}}。",
     "pr_failed_toast": "创建或更新 PR / MR 失败。",
+    "pr_already_exists_hint": "该分支已存在对应的 {{kind}}，可直接切换为更新模式并重试，已编辑内容会保留。",
+    "pr_switch_to_update_retry": "切换为更新并重试",
     "pr_reason_remote_url_missing": "本次执行未采集到 Git 远端地址，请确认本地仓库已配置 origin remote。",
     "pr_reason_github_app_not_configured": "服务端尚未配置 GitHub App 集成。",
     "pr_reason_github_installation_missing": "当前工作区尚未为该仓库所属组织安装 GitHub App。",

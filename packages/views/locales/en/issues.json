@@ -1390,6 +1390,8 @@
     "pr_created_toast": "Created {{kind}} {{ref}}.",
     "pr_updated_toast": "Updated {{kind}} {{ref}}.",
     "pr_failed_toast": "Failed to create or update PR / MR.",
+    "pr_already_exists_hint": "A {{kind}} already exists for this branch. You can switch to update mode and retry without losing your edits.",
+    "pr_switch_to_update_retry": "Switch to Update & Retry",
     "pr_reason_remote_url_missing": "No Git remote URL was captured for this execution. Make sure the repository has an origin remote configured.",
     "pr_reason_github_app_not_configured": "GitHub App integration is not configured on this server.",
     "pr_reason_github_installation_missing": "This workspace does not have a GitHub App installation for the repository owner.",

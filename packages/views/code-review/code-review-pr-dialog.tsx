@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -56,6 +56,20 @@ function extractErrorMessage(err: unknown, fallback: string): string {
   return fallback;
 }
 
+function isPRAlreadyExistsConflict(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const status = "status" in err ? (err as { status?: unknown }).status : undefined;
+  const directCode = "code" in err ? (err as { code?: unknown }).code : undefined;
+  const body = "body" in err ? (err as { body?: unknown }).body : undefined;
+  const bodyCode =
+    body && typeof body === "object" && "code" in body
+      ? (body as { code?: unknown }).code
+      : undefined;
+  return status === 409 && (directCode === "pr_already_exists" || bodyCode === "pr_already_exists");
+}
+
+type PRFormField = "baseBranch" | "title" | "body" | "draft" | "pushBranch";
+
 export function CodeReviewPRDialog({
   open,
   onOpenChange,
@@ -86,12 +100,16 @@ export function CodeReviewPRDialog({
   const [draft, setDraft] = useState(false);
   const [pushBranch, setPushBranch] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [conflictAlreadyExists, setConflictAlreadyExists] = useState(false);
   const [initializedKey, setInitializedKey] = useState("");
+  const dirtyFieldsRef = useRef<Set<PRFormField>>(new Set());
 
   useEffect(() => {
     if (!open) return;
+    dirtyFieldsRef.current.clear();
     setSelectedRepoPath(defaultRepoPath);
     setSubmitError(null);
+    setConflictAlreadyExists(false);
     setInitializedKey("");
   }, [open, taskId, defaultRepoPath]);
 
@@ -112,7 +130,8 @@ export function CodeReviewPRDialog({
     issueId,
   );
 
-  // Sync form defaults once per (taskId, repoPath, existing_pr number) load.
+  // Sync form defaults per (taskId, repoPath, existing_pr number) load without
+  // overwriting any fields the user has already edited.
   useEffect(() => {
     if (!open || !prContext) return;
     const key = [
@@ -127,6 +146,7 @@ export function CodeReviewPRDialog({
     if (initializedKey === key) return;
 
     const existing = prContext.existing_pr;
+    const dirty = dirtyFieldsRef.current;
     const nextBase =
       existing?.base_branch ||
       prContext.base_branch ||
@@ -134,15 +154,28 @@ export function CodeReviewPRDialog({
       prContext.branches[0] ||
       "main";
 
-    setBaseBranch(nextBase);
-    setTitle(existing?.title || prContext.suggested_title || "");
-    setBody(
-      existing?.body && existing.body.trim().length > 0
-        ? existing.body
-        : prContext.suggested_body || "",
-    );
-    setDraft(existing?.draft ?? false);
-    setPushBranch(!prContext.branch_pushed && prContext.can_push_from_daemon);
+    if (!dirty.has("baseBranch")) {
+      setBaseBranch(nextBase);
+    }
+    if (!dirty.has("title")) {
+      setTitle(existing?.title || prContext.suggested_title || "");
+    }
+    if (!dirty.has("body")) {
+      setBody(
+        existing?.body && existing.body.trim().length > 0
+          ? existing.body
+          : prContext.suggested_body || "",
+      );
+    }
+    if (!dirty.has("draft")) {
+      setDraft(existing?.draft ?? false);
+    }
+    if (!dirty.has("pushBranch")) {
+      setPushBranch(!prContext.branch_pushed && prContext.can_push_from_daemon);
+    }
+    if (existing) {
+      setConflictAlreadyExists(false);
+    }
     setSubmitError(null);
     setInitializedKey(key);
   }, [open, taskId, selectedRepoPath, prContext, initializedKey]);
@@ -234,16 +267,17 @@ export function CodeReviewPRDialog({
 
   const handleInsertReviewSummary = () => {
     if (!reviewSnippet || summaryAlreadyIncluded) return;
+    dirtyFieldsRef.current.add("body");
     setBody((prev) => {
       const trimmed = prev.trimEnd();
       return trimmed ? `${trimmed}\n\n${reviewSnippet}` : reviewSnippet;
     });
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitPR = async (forceUpdateExisting = false) => {
     if (!canSubmit || !prContext) return;
     setSubmitError(null);
+    setConflictAlreadyExists(false);
     try {
       const result = await createOrUpdatePR.mutateAsync({
         repo_path: selectedRepoPath || prContext.repo_path || undefined,
@@ -253,7 +287,7 @@ export function CodeReviewPRDialog({
         body: body.trim(),
         draft: existingPR ? existingPR.draft : draft,
         push_branch: pushBranch && prContext.can_push_from_daemon,
-        update_existing: Boolean(existingPR),
+        update_existing: forceUpdateExisting || Boolean(existingPR),
       });
       const createdKind = formatPRKind(result.pull_request.provider);
       const createdRef = formatPRRef(
@@ -286,6 +320,14 @@ export function CodeReviewPRDialog({
       });
       onOpenChange(false);
     } catch (err) {
+      if (isPRAlreadyExistsConflict(err)) {
+        setConflictAlreadyExists(true);
+        setSubmitError(null);
+        // Refresh context in the background so existing_pr metadata updates
+        // without clobbering any dirty user fields.
+        void refetch();
+        return;
+      }
       const msg = extractErrorMessage(
         err,
         t(($) => $.code_review.pr_failed_toast),
@@ -293,6 +335,22 @@ export function CodeReviewPRDialog({
       setSubmitError(msg);
       toast.error(msg);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitPR(false);
+  };
+
+  const handleDialogOpenChange = (
+    nextOpen: boolean,
+    eventDetails?: { cancel?: () => void },
+  ) => {
+    if (!nextOpen && createOrUpdatePR.isPending) {
+      eventDetails?.cancel?.();
+      return;
+    }
+    onOpenChange(nextOpen);
   };
 
   const submitLabel = (() => {
@@ -318,11 +376,16 @@ export function CodeReviewPRDialog({
   })();
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={handleDialogOpenChange}
+      disablePointerDismissal={createOrUpdatePR.isPending}
+    >
       <DialogContent
         data-testid="code-review-pr-dialog"
         className="sm:max-w-xl"
         showMaximizeButton={false}
+        showCloseButton={!createOrUpdatePR.isPending}
       >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-body font-semibold">
@@ -351,7 +414,9 @@ export function CodeReviewPRDialog({
               data-testid="code-review-pr-repo-select"
               value={selectedRepoPath}
               onChange={(e) => {
+                dirtyFieldsRef.current.clear();
                 setSelectedRepoPath(e.target.value);
+                setConflictAlreadyExists(false);
                 setInitializedKey("");
               }}
               className="h-8 w-full rounded-md border border-border bg-background px-2.5 text-caption text-foreground focus:border-brand focus:outline-none"
@@ -432,7 +497,7 @@ export function CodeReviewPRDialog({
                   type="button"
                   variant="ghost"
                   size="sm"
-                  disabled={refreshingContext}
+                  disabled={refreshingContext || createOrUpdatePR.isPending}
                   onClick={() => {
                     setInitializedKey("");
                     void refetch();
@@ -495,7 +560,10 @@ export function CodeReviewPRDialog({
                       aria-label={t(($) => $.code_review.pr_base_branch_aria)}
                       value={baseBranch}
                       disabled={isContextBlocked}
-                      onChange={(e) => setBaseBranch(e.target.value)}
+                      onChange={(e) => {
+                        dirtyFieldsRef.current.add("baseBranch");
+                        setBaseBranch(e.target.value);
+                      }}
                       className="h-6 rounded border border-border bg-card px-2 font-mono text-micro text-foreground focus:border-brand focus:outline-none"
                     >
                       {branchOptions.map((branch) => (
@@ -531,7 +599,10 @@ export function CodeReviewPRDialog({
                       type="checkbox"
                       data-testid="code-review-pr-push-checkbox"
                       checked={pushBranch}
-                      onChange={(e) => setPushBranch(e.target.checked)}
+                      onChange={(e) => {
+                        dirtyFieldsRef.current.add("pushBranch");
+                        setPushBranch(e.target.checked);
+                      }}
                       className="mt-0.5 size-3.5 rounded border-border accent-brand"
                     />
                     <span>
@@ -569,6 +640,7 @@ export function CodeReviewPRDialog({
                 value={title}
                 disabled={isContextBlocked}
                 onChange={(e) => {
+                  dirtyFieldsRef.current.add("title");
                   setTitle(e.target.value);
                   setSubmitError(null);
                 }}
@@ -612,6 +684,7 @@ export function CodeReviewPRDialog({
                 value={body}
                 disabled={isContextBlocked}
                 onChange={(e) => {
+                  dirtyFieldsRef.current.add("body");
                   setBody(e.target.value);
                   setSubmitError(null);
                 }}
@@ -627,11 +700,40 @@ export function CodeReviewPRDialog({
                   type="checkbox"
                   data-testid="code-review-pr-draft-checkbox"
                   checked={draft}
-                  onChange={(e) => setDraft(e.target.checked)}
+                  onChange={(e) => {
+                    dirtyFieldsRef.current.add("draft");
+                    setDraft(e.target.checked);
+                  }}
                   className="size-3.5 rounded border-border accent-brand"
                 />
                 <span>{t(($) => $.code_review.pr_draft_label)}</span>
               </label>
+            )}
+
+            {/* 409 pr_already_exists recovery banner */}
+            {conflictAlreadyExists && (
+              <div
+                data-testid="code-review-pr-conflict-alert"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-caption text-warning-foreground"
+              >
+                <div className="flex min-w-0 flex-1 items-start gap-2">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                  <span>
+                    {t(($) => $.code_review.pr_already_exists_hint, { kind })}
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  data-testid="code-review-pr-switch-update-retry"
+                  disabled={!canSubmit}
+                  onClick={() => void submitPR(true)}
+                  className="shrink-0"
+                >
+                  {t(($) => $.code_review.pr_switch_to_update_retry)}
+                </Button>
+              </div>
             )}
 
             {/* Submit error banner */}

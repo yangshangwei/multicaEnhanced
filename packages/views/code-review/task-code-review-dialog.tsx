@@ -276,7 +276,15 @@ export function TaskCodeReviewDialog({
     review?.attribution_mode === "in_place_window_net_diff" ||
     review?.execution_mode === "in_place";
   const isWorktree = review?.execution_mode === "worktree";
-  const canSubmitReview = review?.available === true && files.length > 0;
+  const hasReviewableFiles =
+    files.length > 0 ||
+    (review?.total_files ?? 0) > 0 ||
+    (review?.round_total_files ?? 0) > 0 ||
+    (review?.interdiff_total_files ?? 0) > 0 ||
+    (review?.cumulative_total_files ?? 0) > 0 ||
+    (activeRoundMeta?.total_files ?? 0) > 0 ||
+    (activeRoundMeta?.cumulative_total_files ?? 0) > 0;
+  const canSubmitReview = review?.available === true && hasReviewableFiles;
 
   const handleCreateInlineComment = async (input: InlineCommentCreateInput) => {
     if (!activeFile) return;
