@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Check, FileCode2, GitFork, ShieldAlert, X } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
@@ -16,6 +16,7 @@ import {
   type InboxItem,
 } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
+import { Input } from "@multica/ui/components/ui/input";
 import { cn } from "@multica/ui/lib/utils";
 import { RiskBadge, StatusBadge } from "../../agents/approvals";
 import { TaskCodeReviewDialog } from "../../code-review/task-code-review-dialog";
@@ -52,6 +53,27 @@ function buildFallbackReviewTask(item: InboxItem, taskId: string): AgentTask {
   };
 }
 
+function readErrorStatus(error: unknown): number | undefined {
+  if (error && typeof error === "object" && "status" in error && typeof (error as { status?: unknown }).status === "number") {
+    return (error as { status: number }).status;
+  }
+  return undefined;
+}
+
+function readErrorMessage(error: unknown): string | undefined {
+  if (error instanceof Error && error.message.trim().length > 0) {
+    return error.message.trim();
+  }
+  return undefined;
+}
+
+function refreshApprovalState(qc: QueryClient, workspaceId: string) {
+  void qc.invalidateQueries({ queryKey: ["agent-approvals", workspaceId] });
+  void qc.invalidateQueries({ queryKey: ["inbox", workspaceId] });
+  void qc.invalidateQueries({ queryKey: ["inbox-entry"] });
+  void qc.invalidateQueries({ queryKey: ["inbox-actionable"] });
+}
+
 /**
  * Sticky decision bar mounted above `IssueDetail` inside Inbox when the
  * selected item has one or more active live HITL gates:
@@ -66,11 +88,19 @@ export function InboxDecisionBanner({
   workspaceId,
 }: InboxDecisionBannerProps) {
   const { t } = useT("inbox");
+  const qc = useQueryClient();
   const decideApproval = useDecideAgentApproval(workspaceId);
   const [forkDialogOpen, setForkDialogOpen] = useState(false);
   const [reviewDialogOpen, setReviewDialogOpen] = useState(false);
+  const [rejecting, setRejecting] = useState(false);
+  const [rejectNote, setRejectNote] = useState("");
 
   const approvalId = item.pending_approval_id ?? null;
+
+  useEffect(() => {
+    setRejecting(false);
+    setRejectNote("");
+  }, [approvalId]);
   const forkCandidateCount = item.pending_fork_candidate_count ?? 0;
   const hasForkGate = forkCandidateCount > 0 && Boolean(item.issue_id);
   const codeReviewTaskId = item.pending_code_review_task_id ?? null;
@@ -91,17 +121,36 @@ export function InboxDecisionBanner({
       buildFallbackReviewTask(item, codeReviewTaskId))
     : null;
 
-  const handleApprovalDecision = async (decision: "approve" | "reject") => {
+  const handleApprovalDecision = async (decision: "approve" | "reject", note?: string) => {
     if (!approvalId || decideApproval.isPending) return;
+    const trimmedNote = note?.trim();
     try {
-      await decideApproval.mutateAsync({ id: approvalId, decision });
+      await decideApproval.mutateAsync({
+        id: approvalId,
+        decision,
+        ...(trimmedNote ? { note: trimmedNote } : {}),
+      });
+      setRejecting(false);
+      setRejectNote("");
       toast.success(
         decision === "approve"
           ? t(($) => $.decision_banner.approved_toast)
           : t(($) => $.decision_banner.rejected_toast),
       );
-    } catch {
-      toast.error(t(($) => $.decision_banner.decide_failed));
+    } catch (error) {
+      const status = readErrorStatus(error);
+      if (status === 409) {
+        setRejecting(false);
+        setRejectNote("");
+        refreshApprovalState(qc, workspaceId);
+        toast.info(t(($) => $.decision_banner.already_decided));
+        return;
+      }
+      if (status === 403) {
+        toast.error(t(($) => $.decision_banner.forbidden));
+        return;
+      }
+      toast.error(readErrorMessage(error) || t(($) => $.decision_banner.decide_failed));
     }
   };
 
@@ -139,26 +188,74 @@ export function InboxDecisionBanner({
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={decideApproval.isPending}
-                onClick={() => void handleApprovalDecision("reject")}
-              >
-                <X className="size-3.5" aria-hidden="true" />
-                {t(($) => $.decision_banner.reject)}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="destructive"
-                disabled={decideApproval.isPending}
-                onClick={() => void handleApprovalDecision("approve")}
-              >
-                <Check className="size-3.5" aria-hidden="true" />
-                {t(($) => $.decision_banner.approve)}
-              </Button>
+              {rejecting ? (
+                <form
+                  className="flex flex-wrap items-center gap-1.5"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void handleApprovalDecision("reject", rejectNote);
+                  }}
+                >
+                  <Input
+                    value={rejectNote}
+                    onChange={(event) => setRejectNote(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") {
+                        setRejecting(false);
+                        setRejectNote("");
+                      }
+                    }}
+                    placeholder={t(($) => $.decision_banner.reject_note_placeholder)}
+                    aria-label={t(($) => $.decision_banner.reject_note_placeholder)}
+                    disabled={decideApproval.isPending}
+                    className="h-8 w-48 text-caption sm:w-64"
+                    autoFocus
+                  />
+                  <Button
+                    type="submit"
+                    size="sm"
+                    variant="destructive"
+                    disabled={decideApproval.isPending}
+                  >
+                    {t(($) => $.decision_banner.confirm_reject)}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={decideApproval.isPending}
+                    onClick={() => {
+                      setRejecting(false);
+                      setRejectNote("");
+                    }}
+                  >
+                    {t(($) => $.decision_banner.cancel)}
+                  </Button>
+                </form>
+              ) : (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={decideApproval.isPending}
+                    onClick={() => setRejecting(true)}
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                    {t(($) => $.decision_banner.reject)}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="destructive"
+                    disabled={decideApproval.isPending}
+                    onClick={() => void handleApprovalDecision("approve")}
+                  >
+                    <Check className="size-3.5" aria-hidden="true" />
+                    {t(($) => $.decision_banner.approve)}
+                  </Button>
+                </>
+              )}
             </div>
           </div>
         )}
@@ -284,9 +381,17 @@ export function InboxApprovalDetail({
   workspaceId: string;
 }) {
   const { t } = useT("inbox");
+  const qc = useQueryClient();
   const decideApproval = useDecideAgentApproval(workspaceId);
+  const [rejecting, setRejecting] = useState(false);
+  const [rejectNote, setRejectNote] = useState("");
   const approvalId =
     item.pending_approval_id ?? item.details?.approval_id ?? "";
+
+  useEffect(() => {
+    setRejecting(false);
+    setRejectNote("");
+  }, [approvalId]);
 
   const { data: approval } = useQuery({
     ...agentApprovalDetailOptions(workspaceId, approvalId),
@@ -307,17 +412,36 @@ export function InboxApprovalDetail({
     ? isApprovalPending(approval.status)
     : Boolean(item.pending_approval_id);
 
-  const handleDecision = async (decision: "approve" | "reject") => {
+  const handleDecision = async (decision: "approve" | "reject", note?: string) => {
     if (!approvalId || decideApproval.isPending) return;
+    const trimmedNote = note?.trim();
     try {
-      await decideApproval.mutateAsync({ id: approvalId, decision });
+      await decideApproval.mutateAsync({
+        id: approvalId,
+        decision,
+        ...(trimmedNote ? { note: trimmedNote } : {}),
+      });
+      setRejecting(false);
+      setRejectNote("");
       toast.success(
         decision === "approve"
           ? t(($) => $.decision_banner.approved_toast)
           : t(($) => $.decision_banner.rejected_toast),
       );
-    } catch {
-      toast.error(t(($) => $.decision_banner.decide_failed));
+    } catch (error) {
+      const status = readErrorStatus(error);
+      if (status === 409) {
+        setRejecting(false);
+        setRejectNote("");
+        refreshApprovalState(qc, workspaceId);
+        toast.info(t(($) => $.decision_banner.already_decided));
+        return;
+      }
+      if (status === 403) {
+        toast.error(t(($) => $.decision_banner.forbidden));
+        return;
+      }
+      toast.error(readErrorMessage(error) || t(($) => $.decision_banner.decide_failed));
     }
   };
 
@@ -362,28 +486,74 @@ export function InboxApprovalDetail({
       )}
 
       {canDecide ? (
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            size="sm"
-            variant="destructive"
-            disabled={decideApproval.isPending}
-            onClick={() => void handleDecision("approve")}
+        rejecting ? (
+          <form
+            className="mt-4 flex flex-wrap items-center gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void handleDecision("reject", rejectNote);
+            }}
           >
-            <Check className="size-3.5" aria-hidden="true" />
-            {t(($) => $.decision_banner.approve)}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={decideApproval.isPending}
-            onClick={() => void handleDecision("reject")}
-          >
-            <X className="size-3.5" aria-hidden="true" />
-            {t(($) => $.decision_banner.reject)}
-          </Button>
-        </div>
+            <Input
+              value={rejectNote}
+              onChange={(event) => setRejectNote(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  setRejecting(false);
+                  setRejectNote("");
+                }
+              }}
+              placeholder={t(($) => $.decision_banner.reject_note_placeholder)}
+              aria-label={t(($) => $.decision_banner.reject_note_placeholder)}
+              disabled={decideApproval.isPending}
+              className="h-8 max-w-sm flex-1 text-caption"
+              autoFocus
+            />
+            <Button
+              type="submit"
+              size="sm"
+              variant="destructive"
+              disabled={decideApproval.isPending}
+            >
+              {t(($) => $.decision_banner.confirm_reject)}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={decideApproval.isPending}
+              onClick={() => {
+                setRejecting(false);
+                setRejectNote("");
+              }}
+            >
+              {t(($) => $.decision_banner.cancel)}
+            </Button>
+          </form>
+        ) : (
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              disabled={decideApproval.isPending}
+              onClick={() => void handleDecision("approve")}
+            >
+              <Check className="size-3.5" aria-hidden="true" />
+              {t(($) => $.decision_banner.approve)}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={decideApproval.isPending}
+              onClick={() => setRejecting(true)}
+            >
+              <X className="size-3.5" aria-hidden="true" />
+              {t(($) => $.decision_banner.reject)}
+            </Button>
+          </div>
+        )
       ) : (
         <p className="mt-3 text-caption text-muted-foreground">
           {t(($) => $.decision_banner.approval_resolved)}

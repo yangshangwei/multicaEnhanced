@@ -25,7 +25,10 @@ vi.mock("@multica/core/api", async (importOriginal) => ({
   getApi: () => mocks,
   api: { listInbox: mocks.listInbox, listArchivedInbox: mocks.listArchivedInbox, listSnoozedInbox: mocks.listSnoozedInbox },
 }));
-vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "workspace-1" }));
+vi.mock("@multica/core/hooks", () => ({
+  useWorkspaceId: () => "workspace-1",
+  useOptionalWorkspaceId: () => "workspace-1",
+}));
 vi.mock("@multica/core/paths", () => ({
   useWorkspacePaths: () => ({
     inbox: () => "/acme/inbox",

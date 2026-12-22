@@ -397,6 +397,7 @@ export interface TaskCancelledPayload {
 }
 
 export interface TaskBranchAdoptedPayload {
+  workspace_id?: string;
   task_id: string;
   agent_id: string;
   issue_id: string;
@@ -624,8 +625,10 @@ export interface WSEventPayloadMap {
   "task:cancelled": TaskCancelledPayload;
   "approval:updated": {
     approval_id?: string;
+    agent_id?: string;
     issue_id?: string | null;
     status?: string;
+    risk_class?: string;
     workspace_id?: string;
   };
   "task:progress": unknown;

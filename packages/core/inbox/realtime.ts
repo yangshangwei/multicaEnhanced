@@ -1,9 +1,12 @@
 import { useEffect } from "react";
 import { useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { agentApprovalKeys } from "../agent-approvals/queries";
 import { ApiError } from "../api";
 import { useAuthStore } from "../auth";
 import { promotePendingChatTask, removePendingChatTask } from "../chat/pending";
 import { chatKeys, isTaskMessageTimelineHeld, mergeTaskMessagesBySeq } from "../chat/queries";
+import { codeReviewKeys } from "../code-review/queries";
+import { inboxKeys } from "./queries";
 import { useOptionalWS } from "../realtime/provider";
 import {
   applyChatCancelFinalizedToCache,
@@ -22,7 +25,9 @@ import type {
   ChatPendingTask,
   ChatQuickActionsPayload,
   ChatSessionCreatedPayload,
+  IssueUpdatedPayload,
   TaskCancelledPayload,
+  TaskCodeReviewUpdatedPayload,
   TaskCompletedPayload,
   TaskDispatchPayload,
   TaskFailedPayload,
@@ -34,6 +39,10 @@ import type {
 } from "../types";
 
 const TASK_MESSAGE_FLUSH_MS = 100;
+const WORKSPACE_REFRESH_DEBOUNCE_MS = 120;
+
+const DIRECTORY_QUERY_ROOTS = new Set(["members", "agents", "properties", "chat"]);
+const TASK_QUERY_ROOTS = new Set(["issues", "agent-task-snapshot", "tasks", "triage"]);
 
 function belongsToWorkspace(key: QueryKey, workspaceId: string): boolean {
   return key[1] === workspaceId || key.length > 2 && key.at(-1) === workspaceId;
@@ -62,21 +71,143 @@ export function useWorkspaceInboxRealtime(workspaceId: string | null): void {
   const authenticated = transport?.onAuthenticated;
   useEffect(() => {
     if (!workspaceId || !subscribe || !subscribeScope || !authenticated) return;
-    const refresh = () => {
-      void client.invalidateQueries({ predicate: (query) => belongsToWorkspace(query.queryKey, workspaceId) });
+    const debounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
+    const scheduleDebounced = (bucket: string, fn: () => void) => {
+      const existing = debounceTimers.get(bucket);
+      if (existing) clearTimeout(existing);
+      debounceTimers.set(
+        bucket,
+        setTimeout(() => {
+          debounceTimers.delete(bucket);
+          fn();
+        }, WORKSPACE_REFRESH_DEBOUNCE_MS),
+      );
+    };
+
+    const invalidateInboxProjections = () => {
+      void client.invalidateQueries({ queryKey: inboxKeys.all(workspaceId) });
+      void client.invalidateQueries({ queryKey: inboxKeys.unreadSummary() });
       void client.invalidateQueries({ queryKey: ["inbox-entry"] });
       void client.invalidateQueries({ queryKey: ["inbox-actionable"] });
     };
-    const unsubscribe = [subscribeScope("workspace", workspaceId), authenticated(refresh)];
-    const events: WSEventType[] = [
-      "issue:updated", "issue:deleted", "issue_attachments:changed", "issue_labels:changed",
-      "issue_metadata:changed", "issue_properties:changed", "task:queued", "task:dispatch",
-      "task:running", "task:waiting_local_directory", "task:completed", "task:failed", "task:cancelled",
-      "task:code_review_updated", "task:branch_adopted", "approval:updated",
-      "member:added", "member:updated", "member:removed", "agent:status",
-      "agent:created", "agent:archived", "agent:restored", "property:created", "property:updated",
+
+    const refreshAll = () => {
+      scheduleDebounced("all", () => {
+        void client.invalidateQueries({ predicate: (query) => belongsToWorkspace(query.queryKey, workspaceId) });
+        void client.invalidateQueries({ queryKey: ["inbox-entry"] });
+        void client.invalidateQueries({ queryKey: ["inbox-actionable"] });
+      });
+    };
+
+    const invalidateIssueDomain = (includeInbox: boolean) => {
+      scheduleDebounced("issues", () => {
+        void client.invalidateQueries({
+          predicate: (query) => {
+            if (!belongsToWorkspace(query.queryKey, workspaceId)) return false;
+            const root = typeof query.queryKey[0] === "string" ? query.queryKey[0] : "";
+            return !DIRECTORY_QUERY_ROOTS.has(root);
+          },
+        });
+      });
+      if (includeInbox) {
+        scheduleDebounced("inbox", invalidateInboxProjections);
+      }
+    };
+
+    const invalidateTaskDomain = (includeInbox: boolean) => {
+      scheduleDebounced("tasks", () => {
+        void client.invalidateQueries({
+          predicate: (query) => {
+            if (!belongsToWorkspace(query.queryKey, workspaceId)) return false;
+            const root = typeof query.queryKey[0] === "string" ? query.queryKey[0] : "";
+            return TASK_QUERY_ROOTS.has(root);
+          },
+        });
+      });
+      if (includeInbox) {
+        scheduleDebounced("inbox", invalidateInboxProjections);
+      }
+    };
+
+    const invalidateDirectoryDomain = (root: "members" | "agents" | "properties") => {
+      scheduleDebounced(`dir:${root}`, () => {
+        void client.invalidateQueries({
+          predicate: (query) =>
+            belongsToWorkspace(query.queryKey, workspaceId) && query.queryKey[0] === root,
+        });
+      });
+    };
+
+    const unsubscribe = [subscribeScope("workspace", workspaceId), authenticated(refreshAll)];
+
+    // Issue domain events
+    unsubscribe.push(subscribe("issue:updated", (p) => {
+      const payload = p as IssueUpdatedPayload | undefined;
+      invalidateIssueDomain(Boolean(payload?.status_changed));
+    }));
+    unsubscribe.push(subscribe("issue:deleted", () => invalidateIssueDomain(true)));
+    const issueMetaEvents: WSEventType[] = [
+      "issue_attachments:changed",
+      "issue_labels:changed",
+      "issue_metadata:changed",
+      "issue_properties:changed",
     ];
-    for (const event of events) unsubscribe.push(subscribe(event, refresh));
+    for (const event of issueMetaEvents) {
+      unsubscribe.push(subscribe(event, () => invalidateIssueDomain(false)));
+    }
+
+    // Task lifecycle events (non-terminal updates do not churn actionable inbox)
+    const nonTerminalTaskEvents: WSEventType[] = [
+      "task:queued",
+      "task:dispatch",
+      "task:running",
+      "task:waiting_local_directory",
+    ];
+    for (const event of nonTerminalTaskEvents) {
+      unsubscribe.push(subscribe(event, () => invalidateTaskDomain(false)));
+    }
+    const terminalTaskEvents: WSEventType[] = [
+      "task:completed",
+      "task:failed",
+      "task:cancelled",
+    ];
+    for (const event of terminalTaskEvents) {
+      unsubscribe.push(subscribe(event, () => invalidateTaskDomain(true)));
+    }
+
+    // HITL gate events
+    unsubscribe.push(subscribe("task:code_review_updated", (p) => {
+      const payload = p as Partial<TaskCodeReviewUpdatedPayload> | undefined;
+      if (payload?.task_id) {
+        void client.invalidateQueries({ queryKey: codeReviewKeys.taskRoot(workspaceId, payload.task_id) });
+      }
+      if (payload?.issue_id) {
+        void client.invalidateQueries({ queryKey: codeReviewKeys.issueRounds(workspaceId, payload.issue_id) });
+      }
+      if (payload?.is_final || payload?.review_status !== undefined) {
+        scheduleDebounced("inbox", invalidateInboxProjections);
+      }
+    }));
+    unsubscribe.push(subscribe("task:branch_adopted", () => {
+      invalidateTaskDomain(true);
+    }));
+    unsubscribe.push(subscribe("approval:updated", () => {
+      scheduleDebounced("approvals", () => {
+        void client.invalidateQueries({ queryKey: agentApprovalKeys.all(workspaceId) });
+      });
+      scheduleDebounced("inbox", invalidateInboxProjections);
+    }));
+
+    // Directory metadata events — never churn inbox projections
+    for (const event of ["member:added", "member:updated", "member:removed"] as WSEventType[]) {
+      unsubscribe.push(subscribe(event, () => invalidateDirectoryDomain("members")));
+    }
+    for (const event of ["agent:status", "agent:created", "agent:archived", "agent:restored"] as WSEventType[]) {
+      unsubscribe.push(subscribe(event, () => invalidateDirectoryDomain("agents")));
+    }
+    for (const event of ["property:created", "property:updated"] as WSEventType[]) {
+      unsubscribe.push(subscribe(event, () => invalidateDirectoryDomain("properties")));
+    }
 
     // Floating chat realtime sync scoped explicitly to this workspace panel.
     const taskMessageBatches = new Map<string, TaskMessagePayload[]>();
@@ -231,6 +362,8 @@ export function useWorkspaceInboxRealtime(workspaceId: string | null): void {
       if (payload && typeof payload === "object" && "workspace_id" in payload && payload.workspace_id === workspaceId) denyInboxWorkspace(client, workspaceId);
     }));
     return () => {
+      for (const timer of debounceTimers.values()) clearTimeout(timer);
+      debounceTimers.clear();
       if (taskMessageFlushTimer) clearTimeout(taskMessageFlushTimer);
       if (aggregateRefreshTimer) clearTimeout(aggregateRefreshTimer);
       taskMessageBatches.clear();

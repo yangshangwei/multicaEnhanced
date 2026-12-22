@@ -1,19 +1,28 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDefaultLayout } from "react-resizable-panels";
-import { AlertCircle, ArrowLeft, CheckCircle2, Pin, RefreshCw } from "lucide-react";
+import { AlertCircle, Archive, ArrowLeft, CheckCircle2, Clock, Pin, RefreshCw } from "lucide-react";
+import { toast } from "sonner";
 import { ApiError } from "@multica/core/api";
-import { useCollaborationScope, type CollaborationScope } from "@multica/core/collaboration";
+import {
+  useCollaborationNotificationPreference,
+  useCollaborationScope,
+  useUpdateCollaborationIssueNotifications,
+  type CollaborationScope,
+} from "@multica/core/collaboration";
 import {
   accountActionableInboxOptions,
+  useArchiveInbox,
+  useMarkInboxRead,
+  useSnoozeInboxItem,
   useWorkspaceInboxRealtime,
   type UnifiedActionableCollaborationItem,
   type UnifiedActionableItem,
   type UnifiedActionableWorkspaceItem,
 } from "@multica/core/inbox";
-import { WorkspaceScopeProvider, type AccountInboxDestination } from "@multica/core/paths";
+import { inboxPath, WorkspaceScopeProvider, type AccountInboxDestination } from "@multica/core/paths";
 import { useCollaborationRealtime } from "@multica/core/realtime";
 import { ErrorBoundary } from "@multica/ui/components/common/error-boundary";
 import { Button } from "@multica/ui/components/ui/button";
@@ -29,6 +38,7 @@ import { CollaborationDetail } from "../../collaboration/collaboration-detail";
 import { useT } from "../../i18n";
 import { IssueDetail } from "../../issues/components";
 import { ModalRegistry } from "../../modals/registry";
+import { useNavigation } from "../../navigation";
 import { SelectionActionHost } from "../../selection-actions/selection-action-host";
 import {
   hasActiveInboxDecisionGate,
@@ -37,6 +47,7 @@ import {
 } from "./inbox-decision-banner";
 import { getInboxDisplayTitle } from "./inbox-display";
 import { useTimeAgo } from "./inbox-list-item";
+import { InboxSnoozePicker, type SnoozePickerTarget } from "./inbox-snooze-picker";
 
 export interface UnifiedActionableViewProps {
   destination: AccountInboxDestination;
@@ -78,6 +89,44 @@ function isActionableUnread(entry: UnifiedActionableItem): boolean {
   return entry.source === "workspace"
     ? !entry.item.read
     : entry.unread_count > 0 || entry.notification.read_at === null;
+}
+
+function buildActionableEntryPath(entry: UnifiedActionableItem): string {
+  if (entry.source === "workspace") {
+    return inboxPath({
+      source: "actionable",
+      workspaceId: entry.workspace_id,
+      itemId: entry.item.id,
+    });
+  }
+  return inboxPath({
+    source: "actionable",
+    notificationId: entry.notification.id,
+    issueId: entry.notification.can_open ? entry.notification.issue_id : null,
+  });
+}
+
+function destinationMatchesEntry(
+  destination: AccountInboxDestination,
+  entry: UnifiedActionableItem,
+): boolean {
+  if (entry.source === "workspace") {
+    return (
+      destination.itemId === entry.item.id &&
+      (!destination.workspaceId || destination.workspaceId === entry.workspace_id)
+    );
+  }
+  return destination.notificationId === entry.notification.id;
+}
+
+function canSnoozeActionableEntry(entry: UnifiedActionableItem): boolean {
+  if (entry.source === "workspace") return true;
+  return Boolean(entry.notification.can_open && entry.notification.issue_id);
+}
+
+function canArchiveActionableEntry(entry: UnifiedActionableItem): boolean {
+  if (entry.source === "workspace") return true;
+  return Boolean(entry.notification.issue_id);
 }
 
 function buildCollaborationDestination(
@@ -132,10 +181,17 @@ export function UnifiedActionableView({
   const timeAgo = useTimeAgo();
   const scope = useCollaborationScope();
   const client = useQueryClient();
+  const navigation = useNavigation();
   const isCompact = useIsCompact();
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
     id: "multica_inbox_actionable_split_v1",
   });
+
+  const markInboxRead = useMarkInboxRead();
+  const archiveInbox = useArchiveInbox();
+  const snoozeInboxItem = useSnoozeInboxItem("");
+  const updateCollabNotifications = useUpdateCollaborationIssueNotifications(scope);
+  const collabPreference = useCollaborationNotificationPreference(scope);
 
   const query = useQuery({
     ...accountActionableInboxOptions(client, scope),
@@ -152,7 +208,47 @@ export function UnifiedActionableView({
   const items = useMemo(() => query.data?.items ?? [], [query.data?.items]);
 
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [compactShowDetail, setCompactShowDetail] = useState(false);
+  const [compactShowDetail, setCompactShowDetail] = useState(
+    () => Boolean(destination.itemId || destination.notificationId),
+  );
+  const [snoozeState, setSnoozeState] = useState<{
+    entry: UnifiedActionableItem;
+    anchor: HTMLElement | null;
+  } | null>(null);
+  const [archivingKey, setArchivingKey] = useState<string | null>(null);
+  const autoReadAttemptedRef = useRef<Set<string>>(new Set());
+
+  // Keep local selection in sync with URL navigation (deep links, browser back/forward).
+  useEffect(() => {
+    if (destination.itemId) {
+      const byItem = items.find(
+        (entry): entry is UnifiedActionableWorkspaceItem =>
+          entry.source === "workspace" &&
+          entry.item.id === destination.itemId &&
+          (!destination.workspaceId || entry.workspace_id === destination.workspaceId),
+      );
+      if (byItem) {
+        setSelectedKey(actionableItemKey(byItem));
+        if (isCompact) setCompactShowDetail(true);
+      }
+      return;
+    }
+    if (destination.notificationId) {
+      const byNotif = items.find(
+        (entry): entry is UnifiedActionableCollaborationItem =>
+          entry.source === "collaboration" &&
+          entry.notification.id === destination.notificationId,
+      );
+      if (byNotif) {
+        setSelectedKey(actionableItemKey(byNotif));
+        if (isCompact) setCompactShowDetail(true);
+      }
+      return;
+    }
+    if (isCompact) {
+      setCompactShowDetail(false);
+    }
+  }, [destination.itemId, destination.workspaceId, destination.notificationId, items, isCompact]);
 
   const selected: UnifiedActionableItem | null = useMemo(() => {
     if (items.length === 0) return null;
@@ -181,6 +277,35 @@ export function UnifiedActionableView({
   }, [items, selectedKey, destination.itemId, destination.workspaceId, destination.notificationId, isCompact]);
 
   const activeKey = selected ? actionableItemKey(selected) : null;
+
+  // Replace stale URL deep-link params when the referenced actionable item
+  // disappears (archived, snoozed, or gate resolved).
+  useEffect(() => {
+    if (query.isPending || query.isError) return;
+    const hasRouteSelection = Boolean(destination.itemId || destination.notificationId);
+    if (!hasRouteSelection) return;
+    if (selected && destinationMatchesEntry(destination, selected)) return;
+    const fallbackPath = selected && !isCompact
+      ? buildActionableEntryPath(selected)
+      : inboxPath({ source: "actionable" });
+    navigation.replace(fallbackPath);
+  }, [query.isPending, query.isError, destination, selected, isCompact, navigation]);
+
+  // Automatically mark the active actionable entry as read on view.
+  useEffect(() => {
+    if (!selected) return;
+    if (isCompact && !compactShowDetail) return;
+    if (!isActionableUnread(selected)) return;
+    const key = actionableItemKey(selected);
+    if (autoReadAttemptedRef.current.has(key)) return;
+    autoReadAttemptedRef.current.add(key);
+
+    if (selected.source === "workspace") {
+      markInboxRead.mutate({ id: selected.item.id, workspaceId: selected.workspace_id });
+    } else if (selected.notification.issue_id) {
+      updateCollabNotifications.mutate({ issueId: selected.notification.issue_id, action: "read" });
+    }
+  }, [selected, isCompact, compactShowDetail, markInboxRead, updateCollabNotifications]);
 
   const sections = useMemo(() => {
     const pinned: UnifiedActionableItem[] = [];
@@ -227,6 +352,72 @@ export function UnifiedActionableView({
   function handleSelect(entry: UnifiedActionableItem) {
     setSelectedKey(actionableItemKey(entry));
     if (isCompact) setCompactShowDetail(true);
+    if (!destinationMatchesEntry(destination, entry)) {
+      navigation.push(buildActionableEntryPath(entry));
+    }
+  }
+
+  async function handleArchive(entry: UnifiedActionableItem) {
+    if (!canArchiveActionableEntry(entry)) return;
+    const key = actionableItemKey(entry);
+    if (archivingKey === key) return;
+    setArchivingKey(key);
+    try {
+      if (entry.source === "workspace") {
+        await archiveInbox.mutateAsync({ id: entry.item.id, workspaceId: entry.workspace_id });
+      } else if (entry.notification.issue_id) {
+        await updateCollabNotifications.mutateAsync({
+          issueId: entry.notification.issue_id,
+          action: "archive",
+        });
+      }
+      toast.success(t(($) => $.toasts.archived));
+    } catch {
+      toast.error(t(($) => $.errors.archive_failed));
+    } finally {
+      setArchivingKey((current) => (current === key ? null : current));
+    }
+  }
+
+  const snoozePickerTarget: SnoozePickerTarget | null = useMemo(() => {
+    if (!snoozeState) return null;
+    const { entry, anchor } = snoozeState;
+    if (entry.source === "workspace") {
+      return {
+        key: actionableItemKey(entry),
+        snoozedUntil: entry.item.snoozed_until,
+        snoozeNote: entry.item.snooze_note,
+        anchor,
+      };
+    }
+    return {
+      key: actionableItemKey(entry),
+      snoozedUntil: entry.notification.snoozed_until ?? null,
+      snoozeNote: entry.notification.snooze_note ?? null,
+      anchor,
+    };
+  }, [snoozeState]);
+
+  async function handleSnoozeSave(until: string, note?: string) {
+    if (!snoozeState) return;
+    const { entry } = snoozeState;
+    if (entry.source === "workspace") {
+      await snoozeInboxItem.mutateAsync({
+        id: entry.item.id,
+        workspaceId: entry.workspace_id,
+        snoozedUntil: until,
+        expectedRevision: entry.item.snooze_revision ?? 0,
+        ...(note !== undefined ? { note } : {}),
+      });
+    } else if (entry.notification.can_open && entry.notification.issue_id) {
+      await collabPreference.mutateAsync({
+        issueId: entry.notification.issue_id,
+        action: "snooze",
+        snoozedUntil: until,
+        expectedRevision: entry.notification.snooze_revision ?? 0,
+        ...(note !== undefined ? { note } : {}),
+      });
+    }
   }
 
   const refreshHandle = {
@@ -299,60 +490,109 @@ export function UnifiedActionableView({
                       : (entry.notification.issue_title ?? t(($) => $.actionable.source_collaboration));
                   const reasonLabel = getReasonLabel(entry);
 
+                  const allowArchive = canArchiveActionableEntry(entry);
+                  const allowSnooze = canSnoozeActionableEntry(entry);
+                  const isArchiving = archivingKey === key;
+
                   return (
-                    <button
+                    <div
                       key={key}
-                      type="button"
                       role="listitem"
                       data-active={isActive ? "" : undefined}
                       data-actionable-source={entry.source}
                       data-attention-kind={entry.attention_kind}
-                      aria-current={isActive ? "true" : undefined}
-                      onClick={() => handleSelect(entry)}
                       className={cn(
-                        "group flex w-full flex-col gap-1.5 rounded-md px-2.5 py-2 text-left transition-colors",
-                        "hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
-                        "data-active:bg-accent data-active:font-medium data-active:text-accent-foreground data-active:hover:bg-accent",
+                        "group relative flex w-full items-stretch rounded-md transition-colors",
+                        "hover:bg-surface-hover",
+                        "data-active:bg-accent data-active:text-accent-foreground data-active:hover:bg-accent",
                       )}
                     >
-                      <div className="flex min-w-0 items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-1.5">
-                          {unread && (
-                            <span
-                              aria-hidden
-                              className="size-1.5 shrink-0 rounded-full bg-brand"
-                            />
-                          )}
-                          <span className="max-w-[140px] truncate rounded bg-muted px-1.5 py-0.5 text-micro font-medium text-muted-foreground">
-                            {sourceLabel}
-                          </span>
-                          <span
-                            className={cn(
-                              "shrink-0 rounded px-1.5 py-0.5 text-micro font-medium",
-                              isBlocking
-                                ? "bg-destructive/12 text-destructive"
-                                : isDecision
-                                  ? "bg-brand/12 text-brand"
-                                  : "bg-muted text-muted-foreground",
-                            )}
-                          >
-                            {reasonLabel}
-                          </span>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1 text-micro text-muted-foreground">
-                          {entry.pinned_at && <Pin aria-hidden className="size-3" />}
-                          <span className="tabular-nums">{timeAgo(entry.attention_at)}</span>
-                        </div>
-                      </div>
-                      <p
+                      <button
+                        type="button"
+                        aria-current={isActive ? "true" : undefined}
+                        onClick={() => handleSelect(entry)}
                         className={cn(
-                          "line-clamp-2 text-body leading-snug text-foreground",
-                          (unread || isActive) && "font-medium",
+                          "flex min-w-0 flex-1 flex-col gap-1.5 rounded-md px-2.5 py-2 text-left",
+                          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
                         )}
                       >
-                        {title}
-                      </p>
-                    </button>
+                        <div className="flex min-w-0 items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            {unread && (
+                              <span
+                                aria-hidden
+                                className="size-1.5 shrink-0 rounded-full bg-brand"
+                              />
+                            )}
+                            <span className="max-w-[140px] truncate rounded bg-muted px-1.5 py-0.5 text-micro font-medium text-muted-foreground">
+                              {sourceLabel}
+                            </span>
+                            <span
+                              className={cn(
+                                "shrink-0 rounded px-1.5 py-0.5 text-micro font-medium",
+                                isBlocking
+                                  ? "bg-destructive/12 text-destructive"
+                                  : isDecision
+                                    ? "bg-brand/12 text-brand"
+                                    : "bg-muted text-muted-foreground",
+                              )}
+                            >
+                              {reasonLabel}
+                            </span>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1 text-micro text-muted-foreground group-hover:opacity-0 group-focus-within:opacity-0">
+                            {entry.pinned_at && <Pin aria-hidden className="size-3" />}
+                            <span className="tabular-nums">{timeAgo(entry.attention_at)}</span>
+                          </div>
+                        </div>
+                        <p
+                          className={cn(
+                            "line-clamp-2 text-body leading-snug text-foreground",
+                            (unread || isActive) && "font-medium",
+                          )}
+                        >
+                          {title}
+                        </p>
+                      </button>
+                      {(allowArchive || allowSnooze) && (
+                        <div className="pointer-events-none absolute right-1.5 top-1.5 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
+                          {allowSnooze && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              aria-label={t(($) => $.snooze.action)}
+                              title={t(($) => $.snooze.action)}
+                              disabled={snoozeInboxItem.isPending || collabPreference.isPending}
+                              className="size-6 bg-background/85 text-muted-foreground hover:text-foreground"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                setSnoozeState({ entry, anchor: event.currentTarget });
+                              }}
+                            >
+                              <Clock className="size-3.5" aria-hidden="true" />
+                            </Button>
+                          )}
+                          {allowArchive && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              aria-label={t(($) => $.context_menu.archive)}
+                              title={t(($) => $.context_menu.archive)}
+                              disabled={isArchiving}
+                              className="size-6 bg-background/85 text-muted-foreground hover:text-foreground"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                void handleArchive(entry);
+                              }}
+                            >
+                              <Archive className="size-3.5" aria-hidden="true" />
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   );
                 })}
               </div>
@@ -371,7 +611,10 @@ export function UnifiedActionableView({
             variant="ghost"
             size="sm"
             className="gap-1.5 text-muted-foreground"
-            onClick={() => setCompactShowDetail(false)}
+            onClick={() => {
+              setCompactShowDetail(false);
+              navigation.replace(inboxPath({ source: "actionable" }));
+            }}
           >
             <ArrowLeft aria-hidden className="size-4" />
             {t(($) => $.page.back)}
@@ -462,34 +705,50 @@ export function UnifiedActionableView({
     </div>
   );
 
+  const snoozePicker = (
+    <InboxSnoozePicker
+      target={snoozePickerTarget}
+      busy={snoozeInboxItem.isPending || collabPreference.isPending}
+      onClose={() => setSnoozeState(null)}
+      onSave={handleSnoozeSave}
+      onRefresh={async () => {
+        await query.refetch();
+      }}
+    />
+  );
+
   if (isCompact) {
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {compactShowDetail && selected ? detailPane : listPane}
+        {snoozePicker}
       </div>
     );
   }
 
   return (
-    <ResizablePanelGroup
-      orientation="horizontal"
-      defaultLayout={defaultLayout}
-      onLayoutChanged={onLayoutChanged}
-      className="min-h-0 flex-1"
-    >
-      <ResizablePanel
-        id="actionable-list"
-        defaultSize={340}
-        minSize={260}
-        maxSize={500}
-        groupResizeBehavior="preserve-pixel-size"
+    <>
+      <ResizablePanelGroup
+        orientation="horizontal"
+        defaultLayout={defaultLayout}
+        onLayoutChanged={onLayoutChanged}
+        className="min-h-0 flex-1"
       >
-        {listPane}
-      </ResizablePanel>
-      <ResizableHandle />
-      <ResizablePanel id="actionable-detail" minSize="40%">
-        {detailPane}
-      </ResizablePanel>
-    </ResizablePanelGroup>
+        <ResizablePanel
+          id="actionable-list"
+          defaultSize={340}
+          minSize={260}
+          maxSize={500}
+          groupResizeBehavior="preserve-pixel-size"
+        >
+          {listPane}
+        </ResizablePanel>
+        <ResizableHandle />
+        <ResizablePanel id="actionable-detail" minSize="40%">
+          {detailPane}
+        </ResizablePanel>
+      </ResizablePanelGroup>
+      {snoozePicker}
+    </>
   );
 }

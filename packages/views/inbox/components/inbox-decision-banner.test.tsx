@@ -1,9 +1,18 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 import type { InboxItem } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 import { InboxApprovalDetail, InboxDecisionBanner } from "./inbox-decision-banner";
+
+vi.mock("sonner", () => ({
+  toast: {
+    success: vi.fn(),
+    error: vi.fn(),
+    info: vi.fn(),
+  },
+}));
 
 const mockDecideMutateAsync = vi.fn();
 const mockGetAgentApproval = vi.fn();
@@ -144,7 +153,7 @@ describe("InboxDecisionBanner", () => {
     expect(screen.getByText("-12")).toBeInTheDocument();
   });
 
-  it("executes inline Approve and Reject decisions for pending approvals", async () => {
+  it("executes inline Approve and Reject (with optional note) decisions for pending approvals", async () => {
     renderWithQuery(
       <InboxDecisionBanner
         item={makeItem({
@@ -164,12 +173,45 @@ describe("InboxDecisionBanner", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    const noteInput = screen.getByLabelText("Reason for rejecting (optional)");
+    fireEvent.change(noteInput, { target: { value: "Wait for maintenance window" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm reject" }));
     await waitFor(() =>
       expect(mockDecideMutateAsync).toHaveBeenCalledWith({
         id: "approval-1",
         decision: "reject",
+        note: "Wait for maintenance window",
       }),
     );
+  });
+
+  it("handles 409 already decided by refreshing queries and 403 forbidden with explicit toast", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <InboxDecisionBanner
+          item={makeItem({
+            pending_approval_id: "approval-1",
+            pending_approval_summary: "Deploy hotfix",
+          })}
+          workspaceId="ws-1"
+        />
+      </QueryClientProvider>,
+    );
+
+    mockDecideMutateAsync.mockRejectedValueOnce(Object.assign(new Error("conflict"), { status: 409 }));
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => {
+      expect(toast.info).toHaveBeenCalledWith("This approval request has already been decided.");
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["inbox-actionable"] });
+    });
+
+    mockDecideMutateAsync.mockRejectedValueOnce(Object.assign(new Error("forbidden"), { status: 403 }));
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith("You do not have permission to decide this approval.");
+    });
   });
 
   it("opens ExecutionTopologyDialog in compare mode for pending fork candidates", () => {

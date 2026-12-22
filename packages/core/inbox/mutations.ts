@@ -3,8 +3,22 @@ import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { ApiError } from "../api/client";
 import { inboxKeys, isInboxItemSnoozed } from "./queries";
-import { useWorkspaceId } from "../hooks";
+import { useOptionalWorkspaceId, useWorkspaceId } from "../hooks";
 import type { InboxItem, InboxSnoozeReceipt } from "../types";
+
+export type InboxItemActionInput = string | { id: string; workspaceId?: string };
+
+function resolveInboxItemAction(
+  input: InboxItemActionInput,
+  fallbackWorkspaceId?: string,
+): { id: string; workspaceId: string } {
+  const id = typeof input === "string" ? input : input.id;
+  const workspaceId = (typeof input === "string" ? undefined : input.workspaceId) ?? fallbackWorkspaceId ?? "";
+  if (!workspaceId) {
+    throw new Error("inbox mutation: workspaceId is required outside a workspace route");
+  }
+  return { id, workspaceId };
+}
 
 export interface SetInboxPinInput {
   id: string;
@@ -62,33 +76,42 @@ export function useSetInboxPin(wsId: string) {
 
 export function useMarkInboxRead() {
   const qc = useQueryClient();
-  const wsId = useWorkspaceId();
+  const contextWsId = useOptionalWorkspaceId();
   return useSessionMutation({
-    mutationKey: ["useMarkInboxRead", wsId],
-    mutationFn: (id: string) => api.markInboxRead(id, { workspaceId: wsId }),
-    onMutate: async (id, session) => {
-      await qc.cancelQueries({ queryKey: inboxKeys.all(wsId) });
+    mutationKey: ["useMarkInboxRead", contextWsId ?? "account"],
+    mutationFn: (input: InboxItemActionInput) => {
+      const { id, workspaceId } = resolveInboxItemAction(input, contextWsId);
+      return api.markInboxRead(id, { workspaceId });
+    },
+    onMutate: async (input, session) => {
+      const { id, workspaceId } = resolveInboxItemAction(input, contextWsId);
+      await qc.cancelQueries({ queryKey: inboxKeys.all(workspaceId) });
       assertMutationSession(session);
-      const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
-      const prevArchived = qc.getQueryData<InboxItem[]>(inboxKeys.archived(wsId));
-      const prevSnoozed = qc.getQueryData<InboxItem[]>(inboxKeys.snoozed(wsId));
+      const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(workspaceId));
+      const prevArchived = qc.getQueryData<InboxItem[]>(inboxKeys.archived(workspaceId));
+      const prevSnoozed = qc.getQueryData<InboxItem[]>(inboxKeys.snoozed(workspaceId));
       const markRead = (old: InboxItem[] | undefined) =>
         old?.map((item) => (item.id === id ? { ...item, read: true } : item));
-      qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), markRead);
+      qc.setQueryData<InboxItem[]>(inboxKeys.list(workspaceId), markRead);
       // Opening a notification from the archived sub-view marks it read too —
       // patch that cache as well, or its unread dot would sit there until the
       // next refetch.
-      qc.setQueryData<InboxItem[]>(inboxKeys.archived(wsId), markRead);
-      qc.setQueryData<InboxItem[]>(inboxKeys.snoozed(wsId), markRead);
-      return { prev, prevArchived, prevSnoozed, workspaceId: wsId };
+      qc.setQueryData<InboxItem[]>(inboxKeys.archived(workspaceId), markRead);
+      qc.setQueryData<InboxItem[]>(inboxKeys.snoozed(workspaceId), markRead);
+      return { prev, prevArchived, prevSnoozed, workspaceId };
     },
-    onError: (_err, _id, ctx) => {
-      if (ctx?.prev) qc.setQueryData(inboxKeys.list(ctx?.workspaceId ?? wsId), ctx.prev);
-      if (ctx?.prevArchived) qc.setQueryData(inboxKeys.archived(ctx?.workspaceId ?? wsId), ctx.prevArchived);
-      if (ctx?.prevSnoozed) qc.setQueryData(inboxKeys.snoozed(ctx?.workspaceId ?? wsId), ctx.prevSnoozed);
+    onError: (_err, _input, ctx) => {
+      const workspaceId = ctx?.workspaceId ?? contextWsId;
+      if (!workspaceId) return;
+      if (ctx?.prev) qc.setQueryData(inboxKeys.list(workspaceId), ctx.prev);
+      if (ctx?.prevArchived) qc.setQueryData(inboxKeys.archived(workspaceId), ctx.prevArchived);
+      if (ctx?.prevSnoozed) qc.setQueryData(inboxKeys.snoozed(workspaceId), ctx.prevSnoozed);
     },
     onSettled: (_data, _error, _input, context) => {
-      qc.invalidateQueries({ queryKey: inboxKeys.all(context?.workspaceId ?? wsId) });
+      const workspaceId = context?.workspaceId ?? contextWsId;
+      if (workspaceId) {
+        qc.invalidateQueries({ queryKey: inboxKeys.all(workspaceId) });
+      }
       qc.invalidateQueries({ queryKey: inboxKeys.unreadSummary() });
       qc.invalidateQueries({ queryKey: ["inbox-entry"] });
       qc.invalidateQueries({ queryKey: ["inbox-actionable"] });
@@ -160,32 +183,40 @@ export function useMarkInboxUnread() {
 
 export function useArchiveInbox() {
   const qc = useQueryClient();
-  const wsId = useWorkspaceId();
+  const contextWsId = useOptionalWorkspaceId();
   return useSessionMutation({
-    mutationKey: ["useArchiveInbox", wsId],
-    mutationFn: (id: string) => api.archiveInbox(id, { workspaceId: wsId }),
-    onMutate: async (id, session) => {
-      await qc.cancelQueries({ queryKey: inboxKeys.list(wsId) });
+    mutationKey: ["useArchiveInbox", contextWsId ?? "account"],
+    mutationFn: (input: InboxItemActionInput) => {
+      const { id, workspaceId } = resolveInboxItemAction(input, contextWsId);
+      return api.archiveInbox(id, { workspaceId });
+    },
+    onMutate: async (input, session) => {
+      const { id, workspaceId } = resolveInboxItemAction(input, contextWsId);
+      await qc.cancelQueries({ queryKey: inboxKeys.list(workspaceId) });
       assertMutationSession(session);
-      const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
+      const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(workspaceId));
       // Archive all items for the same issue (same behavior as store)
       const target = prev?.find((i) => i.id === id);
       const issueId = target?.issue_id;
-      qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), (old) =>
+      qc.setQueryData<InboxItem[]>(inboxKeys.list(workspaceId), (old) =>
         old?.map((item) =>
           item.id === id || (issueId && item.issue_id === issueId)
             ? { ...item, archived: true }
             : item,
         ),
       );
-      return { prev, workspaceId: wsId };
+      return { prev, workspaceId };
     },
-    onError: (_err, _id, ctx) => {
-      if (ctx?.prev) qc.setQueryData(inboxKeys.list(ctx?.workspaceId ?? wsId), ctx.prev);
+    onError: (_err, _input, ctx) => {
+      const workspaceId = ctx?.workspaceId ?? contextWsId;
+      if (workspaceId && ctx?.prev) qc.setQueryData(inboxKeys.list(workspaceId), ctx.prev);
     },
-    onSettled: () => {
+    onSettled: (_data, _error, _input, ctx) => {
+      const workspaceId = ctx?.workspaceId ?? contextWsId;
       // Both lists: the item just moved from the main inbox into the archive.
-      qc.invalidateQueries({ queryKey: inboxKeys.all(wsId) });
+      if (workspaceId) {
+        qc.invalidateQueries({ queryKey: inboxKeys.all(workspaceId) });
+      }
       qc.invalidateQueries({ queryKey: inboxKeys.unreadSummary() });
       qc.invalidateQueries({ queryKey: ["inbox-entry"] });
       qc.invalidateQueries({ queryKey: ["inbox-actionable"] });
@@ -287,49 +318,68 @@ export function useInboxBatchArchive(wsId: string) {
   });
 }
 
-function useInboxSnoozeMutation<Variables>(
+function useInboxSnoozeMutation<Variables extends { workspaceId?: string }>(
   wsId: string,
-  mutationFn: (variables: Variables) => Promise<InboxSnoozeReceipt>,
+  mutationFn: (variables: Variables, targetWorkspaceId: string) => Promise<InboxSnoozeReceipt>,
 ) {
   const qc = useQueryClient();
-  const refresh = async () => {
+  const refresh = async (targetWorkspaceId: string) => {
     await Promise.all([
-      qc.invalidateQueries({ queryKey: inboxKeys.all(wsId) }),
+      ...(targetWorkspaceId ? [qc.invalidateQueries({ queryKey: inboxKeys.all(targetWorkspaceId) })] : []),
       qc.invalidateQueries({ queryKey: inboxKeys.unreadSummary() }),
       qc.invalidateQueries({ queryKey: ["inbox-entry"] }),
       qc.invalidateQueries({ queryKey: ["inbox-actionable"] }),
     ]);
   };
   return useSessionMutation({
-    mutationKey: ["useInboxSnoozeMutation", wsId],
-    mutationFn,
+    mutationKey: ["useInboxSnoozeMutation", wsId || "account"],
+    mutationFn: (variables: Variables) => {
+      const targetWorkspaceId = variables.workspaceId ?? wsId;
+      if (!targetWorkspaceId) {
+        throw new Error("inbox snooze mutation: workspaceId is required");
+      }
+      return mutationFn(variables, targetWorkspaceId);
+    },
     retry: false,
-    onSuccess: refresh,
-    onError: async (error) => {
+    onSuccess: (_data, variables) => refresh(variables.workspaceId ?? wsId),
+    onError: async (error, variables) => {
       // Never restore a stale snapshot over another device's committed state.
-      if (error instanceof ApiError && error.status === 409) await refresh();
+      if (error instanceof ApiError && error.status === 409) await refresh(variables.workspaceId ?? wsId);
     },
   });
 }
 
-export function useSnoozeInboxItem(wsId: string) {
-  return useInboxSnoozeMutation(wsId, (input: { id: string; snoozedUntil: string; expectedRevision: number; note?: string }) =>
-    api.snoozeInboxItem(input.id, {
-      snoozed_until: input.snoozedUntil,
-      expected_revision: input.expectedRevision,
-      ...(input.note !== undefined ? { note: input.note } : {}),
-    }, { workspaceId: wsId }),
+export function useSnoozeInboxItem(wsId = "") {
+  return useInboxSnoozeMutation(
+    wsId,
+    (
+      input: { id: string; snoozedUntil: string; expectedRevision: number; note?: string; workspaceId?: string },
+      targetWorkspaceId: string,
+    ) =>
+      api.snoozeInboxItem(
+        input.id,
+        {
+          snoozed_until: input.snoozedUntil,
+          expected_revision: input.expectedRevision,
+          ...(input.note !== undefined ? { note: input.note } : {}),
+        },
+        { workspaceId: targetWorkspaceId },
+      ),
   );
 }
 
-export function useUnsnoozeInboxItem(wsId: string) {
-  return useInboxSnoozeMutation(wsId, (input: { id: string; expectedRevision: number }) =>
-    api.unsnoozeInboxItem(input.id, { expected_revision: input.expectedRevision }, { workspaceId: wsId }),
+export function useUnsnoozeInboxItem(wsId = "") {
+  return useInboxSnoozeMutation(
+    wsId,
+    (input: { id: string; expectedRevision: number; workspaceId?: string }, targetWorkspaceId: string) =>
+      api.unsnoozeInboxItem(input.id, { expected_revision: input.expectedRevision }, { workspaceId: targetWorkspaceId }),
   );
 }
 
-export function useUndoInboxSnooze(wsId: string) {
-  return useInboxSnoozeMutation(wsId, (input: { id: string; undoToken: string }) =>
-    api.undoInboxSnooze(input.id, { undo_token: input.undoToken }, { workspaceId: wsId }),
+export function useUndoInboxSnooze(wsId = "") {
+  return useInboxSnoozeMutation(
+    wsId,
+    (input: { id: string; undoToken: string; workspaceId?: string }, targetWorkspaceId: string) =>
+      api.undoInboxSnooze(input.id, { undo_token: input.undoToken }, { workspaceId: targetWorkspaceId }),
   );
 }

@@ -181,6 +181,8 @@ func (h *Handler) AdoptTaskBranch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.notifyTaskDecisionGateResolved(r.Context(), issue.WorkspaceID, *result.AdoptedTask, &issue, actorType, actorID, "branch_adopted")
+
 	adoptedResp := taskToResponse(*result.AdoptedTask, workspaceID)
 	h.hydrateTaskAttributions(r.Context(), []*TaskAttribution{adoptedResp.Attribution})
 	archivedIDs := make([]string, 0, len(result.ArchivedTasks))

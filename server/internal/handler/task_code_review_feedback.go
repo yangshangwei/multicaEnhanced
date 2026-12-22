@@ -176,6 +176,7 @@ func (h *Handler) lookupUserProfile(ctx context.Context, userID pgtype.UUID) (na
 func (h *Handler) publishCodeReviewUpdated(wsID, actorType, actorID string, review db.TaskCodeReview) {
 	taskID := uuidToString(review.TaskID)
 	h.publishTask(protocol.EventTaskCodeReviewUpdated, wsID, actorType, actorID, taskID, map[string]any{
+		"workspace_id":    wsID,
 		"task_id":         taskID,
 		"issue_id":        uuidToString(review.IssueID),
 		"is_final":        review.IsFinal,
@@ -663,6 +664,7 @@ func (h *Handler) SubmitTaskCodeReview(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.publishCodeReviewUpdated(wsID, "member", uuidToString(member.UserID), updatedReview)
+	h.notifyTaskDecisionGateResolved(ctx, wsUUID, task, nil, "member", uuidToString(member.UserID), "code_review_submitted")
 	h.maybeEnqueuePersonalKnowledgeForCodeReview(member.UserID, wsUUID, task.ID)
 
 	reviewerName, reviewerAvatar := h.lookupUserProfile(ctx, member.UserID)

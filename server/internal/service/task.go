@@ -7224,6 +7224,9 @@ func taskEvent(eventType, workspaceID string, task db.AgentTaskQueue, extra ...m
 		"issue_id": util.UUIDToString(task.IssueID),
 		"status":   task.Status,
 	}
+	if workspaceID != "" {
+		payload["workspace_id"] = workspaceID
+	}
 	e := events.Event{
 		Type:        eventType,
 		WorkspaceID: workspaceID,

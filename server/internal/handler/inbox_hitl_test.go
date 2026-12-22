@@ -147,6 +147,7 @@ func TestAgentApprovalDeliversInboxBroadcastsAndAutoClears(t *testing.T) {
 
 	var mu sync.Mutex
 	var approvalEvents []events.Event
+	var inboxUpdatedEvents []events.Event
 	testHandler.Bus.Subscribe(protocol.EventApprovalUpdated, func(e events.Event) {
 		payload, ok := e.Payload.(map[string]any)
 		if !ok || payload["agent_id"] != agentID {
@@ -154,6 +155,15 @@ func TestAgentApprovalDeliversInboxBroadcastsAndAutoClears(t *testing.T) {
 		}
 		mu.Lock()
 		approvalEvents = append(approvalEvents, e)
+		mu.Unlock()
+	})
+	testHandler.Bus.Subscribe(protocol.EventInboxUpdated, func(e events.Event) {
+		payload, ok := e.Payload.(map[string]any)
+		if !ok || payload["reason"] != "approval_resolved" {
+			return
+		}
+		mu.Lock()
+		inboxUpdatedEvents = append(inboxUpdatedEvents, e)
 		mu.Unlock()
 	})
 
@@ -245,9 +255,27 @@ func TestAgentApprovalDeliversInboxBroadcastsAndAutoClears(t *testing.T) {
 
 	mu.Lock()
 	eventCount := len(approvalEvents)
+	for _, ev := range approvalEvents {
+		payload, _ := ev.Payload.(map[string]any)
+		if payload["workspace_id"] != testWorkspaceID {
+			mu.Unlock()
+			t.Fatalf("approval:updated missing workspace_id=%s, got %v", testWorkspaceID, payload["workspace_id"])
+		}
+	}
+	resolvedNotifications := len(inboxUpdatedEvents)
+	for _, ev := range inboxUpdatedEvents {
+		payload, _ := ev.Payload.(map[string]any)
+		if payload["workspace_id"] != testWorkspaceID || payload["recipient_id"] == "" {
+			mu.Unlock()
+			t.Fatalf("inbox:updated missing workspace_id or recipient_id: %v", payload)
+		}
+	}
 	mu.Unlock()
 	if eventCount < 4 {
 		t.Fatalf("expected at least 4 approval:updated events (2 create + decide + cancel), got %d", eventCount)
+	}
+	if resolvedNotifications < 2 {
+		t.Fatalf("expected at least 2 user-scoped inbox:updated events for decide + cancel, got %d", resolvedNotifications)
 	}
 }
 

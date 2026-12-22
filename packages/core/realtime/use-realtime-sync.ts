@@ -1114,6 +1114,12 @@ export function useRealtimeSync(
         if (issue.status) {
           onInboxIssueStatusChanged(qc, wsId, issue.id, issue.status);
         }
+        if (payload.status_changed) {
+          debouncedRefresh(`inbox-issue-status:${wsId}`, () => {
+            void qc.invalidateQueries({ queryKey: ["inbox-entry"] });
+            void qc.invalidateQueries({ queryKey: ["inbox-actionable"] });
+          });
+        }
       }
     });
 
@@ -1142,6 +1148,10 @@ export function useRealtimeSync(
         invalidateTriageIssue(qc, wsId, issue_id, { deleted: true });
         onIssueDeleted(qc, wsId, issue_id);
         onInboxIssueDeleted(qc, wsId, issue_id);
+        debouncedRefresh(`inbox-issue-deleted:${wsId}`, () => {
+          void qc.invalidateQueries({ queryKey: ["inbox-entry"] });
+          void qc.invalidateQueries({ queryKey: ["inbox-actionable"] });
+        });
       }
     });
 
@@ -1596,16 +1606,24 @@ export function useRealtimeSync(
     };
 
     const invalidateInboxGateProjections = (wsId: string | null | undefined) => {
-      if (wsId) {
-        qc.invalidateQueries({ queryKey: inboxKeys.all(wsId) });
-      }
-      qc.invalidateQueries({ queryKey: inboxKeys.unreadSummary() });
-      qc.invalidateQueries({ queryKey: ["inbox-entry"] });
-      qc.invalidateQueries({ queryKey: ["inbox-actionable"] });
+      debouncedRefresh(`inbox-gates:${wsId ?? "account"}`, () => {
+        if (wsId) {
+          void qc.invalidateQueries({ queryKey: inboxKeys.all(wsId) });
+        }
+        void qc.invalidateQueries({ queryKey: inboxKeys.unreadSummary() });
+        void qc.invalidateQueries({ queryKey: ["inbox-entry"] });
+        void qc.invalidateQueries({ queryKey: ["inbox-actionable"] });
+      });
     };
 
     const unsubTaskCodeReview = ws.on("task:code_review_updated", (p) => {
-      const payload = p as { task_id?: string; issue_id?: string; workspace_id?: string };
+      const payload = p as {
+        task_id?: string;
+        issue_id?: string;
+        workspace_id?: string;
+        is_final?: boolean;
+        review_status?: string;
+      };
       const wsId = payload?.workspace_id || getCurrentWsId();
       if (wsId && payload?.task_id) {
         qc.invalidateQueries({ queryKey: codeReviewKeys.taskRoot(wsId, payload.task_id) });
@@ -1613,7 +1631,9 @@ export function useRealtimeSync(
       if (wsId && payload?.issue_id) {
         qc.invalidateQueries({ queryKey: codeReviewKeys.issueRounds(wsId, payload.issue_id) });
       }
-      invalidateInboxGateProjections(wsId);
+      if (payload?.is_final || payload?.review_status !== undefined) {
+        invalidateInboxGateProjections(wsId);
+      }
     });
 
     const unsubTaskBranchAdopted = ws.on("task:branch_adopted", (p) => {

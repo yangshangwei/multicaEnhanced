@@ -238,6 +238,7 @@ export interface TaskCodeReviewRoundsResponse {
 }
 
 export interface TaskCodeReviewUpdatedPayload {
+  workspace_id?: string;
   task_id: string;
   issue_id?: string;
   is_final: boolean;

@@ -251,6 +251,7 @@ func (h *Handler) ReportTaskCodeReview(w http.ResponseWriter, r *http.Request) {
 
 	issueID := uuidToString(task.IssueID)
 	h.publishTask(protocol.EventTaskCodeReviewUpdated, wsID, "system", "", taskID, map[string]any{
+		"workspace_id":    wsID,
 		"task_id":         taskID,
 		"issue_id":        issueID,
 		"is_final":        saved.IsFinal,

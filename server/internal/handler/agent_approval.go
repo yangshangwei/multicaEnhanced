@@ -214,11 +214,12 @@ func (h *Handler) CreateAgentApproval(w http.ResponseWriter, r *http.Request) {
 		"summary":    created.Summary,
 	})
 	h.publish(protocol.EventApprovalUpdated, workspaceID, actorType, actorID, map[string]any{
-		"approval_id": uuidToString(created.ID),
-		"agent_id":    uuidToString(created.AgentID),
-		"issue_id":    uuidToPtr(created.IssueID),
-		"status":      created.Status,
-		"risk_class":  created.RiskClass,
+		"workspace_id": workspaceID,
+		"approval_id":  uuidToString(created.ID),
+		"agent_id":     uuidToString(created.AgentID),
+		"issue_id":     uuidToPtr(created.IssueID),
+		"status":       created.Status,
+		"risk_class":   created.RiskClass,
 	})
 	h.deliverAgentApprovalInbox(r.Context(), wsUUID, created, issuePtr, actorType, actorID)
 	writeJSON(w, http.StatusCreated, agentApprovalToResponse(created))
@@ -433,13 +434,16 @@ func (h *Handler) DecideAgentApproval(w http.ResponseWriter, r *http.Request) {
 		"decision":   status,
 		"note":       decided.DecisionNote,
 	})
-	h.publish(protocol.EventApprovalUpdated, uuidToString(decided.WorkspaceID), "member", requestUserID(r), map[string]any{
-		"approval_id": uuidToString(decided.ID),
-		"agent_id":    uuidToString(decided.AgentID),
-		"issue_id":    uuidToPtr(decided.IssueID),
-		"status":      decided.Status,
-		"risk_class":  decided.RiskClass,
+	decidedWsID := uuidToString(decided.WorkspaceID)
+	h.publish(protocol.EventApprovalUpdated, decidedWsID, "member", requestUserID(r), map[string]any{
+		"workspace_id": decidedWsID,
+		"approval_id":  uuidToString(decided.ID),
+		"agent_id":     uuidToString(decided.AgentID),
+		"issue_id":     uuidToPtr(decided.IssueID),
+		"status":       decided.Status,
+		"risk_class":   decided.RiskClass,
 	})
+	h.notifyApprovalGateResolved(r.Context(), decided, "member", requestUserID(r))
 	writeJSON(w, http.StatusOK, agentApprovalToResponse(decided))
 }
 
@@ -558,13 +562,16 @@ func (h *Handler) CancelAgentApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to cancel the approval request")
 		return
 	}
-	h.publish(protocol.EventApprovalUpdated, uuidToString(cancelled.WorkspaceID), actorType, actorID, map[string]any{
-		"approval_id": uuidToString(cancelled.ID),
-		"agent_id":    uuidToString(cancelled.AgentID),
-		"issue_id":    uuidToPtr(cancelled.IssueID),
-		"status":      cancelled.Status,
-		"risk_class":  cancelled.RiskClass,
+	cancelledWsID := uuidToString(cancelled.WorkspaceID)
+	h.publish(protocol.EventApprovalUpdated, cancelledWsID, actorType, actorID, map[string]any{
+		"workspace_id": cancelledWsID,
+		"approval_id":  uuidToString(cancelled.ID),
+		"agent_id":     uuidToString(cancelled.AgentID),
+		"issue_id":     uuidToPtr(cancelled.IssueID),
+		"status":       cancelled.Status,
+		"risk_class":   cancelled.RiskClass,
 	})
+	h.notifyApprovalGateResolved(r.Context(), cancelled, actorType, actorID)
 	writeJSON(w, http.StatusOK, agentApprovalToResponse(cancelled))
 }
 

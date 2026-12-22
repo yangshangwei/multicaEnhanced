@@ -12,6 +12,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // Fixed namespace UUID for deterministic issue-less agent approval inbox item IDs
@@ -235,5 +236,85 @@ func (h *Handler) deliverAgentApprovalInbox(
 			continue
 		}
 		h.publishInboxDelivery(delivery, actorType, actorID)
+	}
+}
+
+// notifyApprovalGateResolved sends a user-scoped inbox:updated signal to every
+// member who could see the approval gate so cross-workspace clients and the
+// /account unified inbox drop the resolved gate immediately.
+func (h *Handler) notifyApprovalGateResolved(
+	ctx context.Context,
+	approval db.AgentApprovalRequest,
+	actorType, actorID string,
+) {
+	wsID := uuidToString(approval.WorkspaceID)
+	recipients := ResolveApprovalRecipients(ctx, h.Queries, approval.WorkspaceID, approval, nil, "")
+	seen := make(map[string]bool, len(recipients)+1)
+	for _, recipientID := range recipients {
+		id := uuidToString(recipientID)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		h.publish(protocol.EventInboxUpdated, wsID, actorType, actorID, map[string]any{
+			"recipient_id": id,
+			"workspace_id": wsID,
+			"reason":       "approval_resolved",
+			"approval_id":  uuidToString(approval.ID),
+			"issue_id":     uuidToPtr(approval.IssueID),
+		})
+	}
+	if actorType == "member" && actorID != "" && !seen[actorID] {
+		h.publish(protocol.EventInboxUpdated, wsID, actorType, actorID, map[string]any{
+			"recipient_id": actorID,
+			"workspace_id": wsID,
+			"reason":       "approval_resolved",
+			"approval_id":  uuidToString(approval.ID),
+			"issue_id":     uuidToPtr(approval.IssueID),
+		})
+	}
+}
+
+// notifyTaskDecisionGateResolved sends a user-scoped inbox:updated signal to
+// all task decision recipients (and the acting human) when a code review or
+// fork-branch gate is resolved, ensuring /account and other workspace tabs
+// invalidate actionable inbox projections in real time.
+func (h *Handler) notifyTaskDecisionGateResolved(
+	ctx context.Context,
+	wsID pgtype.UUID,
+	task db.AgentTaskQueue,
+	issue *db.Issue,
+	actorType, actorID, reason string,
+) {
+	wsIDStr := uuidToString(wsID)
+	if issue == nil && task.IssueID.Valid {
+		if loaded, err := h.Queries.GetIssue(ctx, task.IssueID); err == nil {
+			issue = &loaded
+		}
+	}
+	recipients := ResolveTaskDecisionRecipients(ctx, h.Queries, wsID, task, issue)
+	seen := make(map[string]bool, len(recipients)+1)
+	for _, recipientID := range recipients {
+		id := uuidToString(recipientID)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		h.publish(protocol.EventInboxUpdated, wsIDStr, actorType, actorID, map[string]any{
+			"recipient_id": id,
+			"workspace_id": wsIDStr,
+			"reason":       reason,
+			"task_id":      uuidToString(task.ID),
+			"issue_id":     uuidToPtr(task.IssueID),
+		})
+	}
+	if actorType == "member" && actorID != "" && !seen[actorID] {
+		h.publish(protocol.EventInboxUpdated, wsIDStr, actorType, actorID, map[string]any{
+			"recipient_id": actorID,
+			"workspace_id": wsIDStr,
+			"reason":       reason,
+			"task_id":      uuidToString(task.ID),
+			"issue_id":     uuidToPtr(task.IssueID),
+		})
 	}
 }
