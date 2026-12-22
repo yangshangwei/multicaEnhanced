@@ -29,9 +29,9 @@ func cleanRuntimeSkillKey(key string) (string, bool) {
 	return filepath.ToSlash(cleaned), true
 }
 
-func prepareClaudeSkillSettings(envRoot string, disabled []RuntimeSkillRefForEnv, workspaceSkills []SkillContextForEnv) (string, error) {
+func prepareClaudeSkillSettings(envRoot string, disabled []RuntimeSkillRefForEnv, workspaceSkills []SkillContextForEnv, isolateLocal bool) (string, error) {
 	path := filepath.Join(envRoot, claudeRuntimeSkillSettingsFile)
-	if len(disabled) == 0 {
+	if len(disabled) == 0 && !isolateLocal {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return "", err
 		}
@@ -71,17 +71,30 @@ func prepareClaudeSkillSettings(envRoot string, disabled []RuntimeSkillRefForEnv
 		addDeny("Skill(" + invocationName + ")")
 		addDeny("Skill(" + invocationName + " *)")
 	}
-	if len(overrides) == 0 && len(deny) == 0 {
+	if len(overrides) == 0 && len(deny) == 0 && !isolateLocal {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return "", err
 		}
 		return "", nil
 	}
-	payload := map[string]any{
-		"skillOverrides": overrides,
-		"permissions": map[string]any{
+	payload := make(map[string]any, 8)
+	if isolateLocal {
+		// Preserve only connection/auth/model settings from the user's
+		// ~/.claude/settings.json so `--setting-sources project,local` does not
+		// drop custom API endpoints or tokens (e.g. ANTHROPIC_AUTH_TOKEN /
+		// ANTHROPIC_BASE_URL), while still isolating hooks, plugins, MCP, and
+		// statusLine.
+		for k, v := range loadIsolatedClaudeAuthSettings() {
+			payload[k] = v
+		}
+		payload["disableAllHooks"] = true
+		payload["enabledPlugins"] = map[string]any{}
+	}
+	if len(overrides) > 0 || len(deny) > 0 {
+		payload["skillOverrides"] = overrides
+		payload["permissions"] = map[string]any{
 			"deny": deny,
-		},
+		}
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {
@@ -91,6 +104,47 @@ func prepareClaudeSkillSettings(envRoot string, disabled []RuntimeSkillRefForEnv
 		return "", err
 	}
 	return path, nil
+}
+
+// claudeIsolatedAuthSettingsKeys is the strict allowlist of top-level keys
+// copied from ~/.claude/settings.json when local config isolation is enabled.
+// It preserves API credentials, proxy endpoints, and model routing while
+// excluding hooks, enabledPlugins, mcpServers, statusLine, and UI preferences.
+var claudeIsolatedAuthSettingsKeys = []string{
+	"env",
+	"apiKeyHelper",
+	"awsAuthRefresh",
+	"awsCredentialExport",
+	"gcpAuthRefresh",
+	"otelHeadersHelper",
+	"model",
+	"modelSettings",
+}
+
+func loadIsolatedClaudeAuthSettings() map[string]any {
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return nil
+	}
+	return loadIsolatedClaudeAuthSettingsFromPath(filepath.Join(home, ".claude", "settings.json"))
+}
+
+func loadIsolatedClaudeAuthSettingsFromPath(path string) map[string]any {
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) == 0 {
+		return nil
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil || len(raw) == 0 {
+		return nil
+	}
+	out := make(map[string]any)
+	for _, key := range claudeIsolatedAuthSettingsKeys {
+		if val, ok := raw[key]; ok && val != nil {
+			out[key] = val
+		}
+	}
+	return out
 }
 
 func ensureCodexDisabledSkillsConfig(configPath, codexHome string, disabled []RuntimeSkillRefForEnv, workspaceSkills []SkillContextForEnv) error {

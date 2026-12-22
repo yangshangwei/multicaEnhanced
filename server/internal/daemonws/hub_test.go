@@ -356,7 +356,7 @@ func TestRelayNotifierDedupsLocalRedisLoopback(t *testing.T) {
 
 	select {
 	case duplicate := <-client.send:
-		t.Fatalf("expected redis loopback to be deduped, got duplicate %s", duplicate)
+		t.Fatalf("expected redis loopback to be deduped, got duplicate %s", duplicate.data)
 	case <-time.After(20 * time.Millisecond):
 	}
 	if M.WakeupDeliveredHit.Load() != 1 {
@@ -392,7 +392,7 @@ func TestRelayNotifierDedupsRuntimeProfilesChangedLoopback(t *testing.T) {
 
 	select {
 	case duplicate := <-client.send:
-		t.Fatalf("expected redis loopback to be deduped, got duplicate %s", duplicate)
+		t.Fatalf("expected redis loopback to be deduped, got duplicate %s", duplicate.data)
 	case <-time.After(20 * time.Millisecond):
 	}
 	if M.WakeupDeliveredHit.Load() != 0 {
@@ -420,7 +420,7 @@ func TestRelayNotifierDedupsWorkspacesChangedLoopback(t *testing.T) {
 	hub.DeliverDaemonRuntime(relay.scopeID, relay.frame, relay.eventID)
 	select {
 	case duplicate := <-client.send:
-		t.Fatalf("expected redis loopback to be deduped, got duplicate %s", duplicate)
+		t.Fatalf("expected redis loopback to be deduped, got duplicate %s", duplicate.data)
 	case <-time.After(20 * time.Millisecond):
 	}
 }
@@ -616,9 +616,207 @@ func TestHeartbeatRejectsUnauthorizedRuntime(t *testing.T) {
 	}
 }
 
+func TestHeartbeatBatchRoundTrip(t *testing.T) {
+	hub := NewHub()
+	var gotIDs []string
+	var authCalls atomic.Int32
+	hub.SetRuntimeAuthorizer(func(context.Context, ClientIdentity) error {
+		authCalls.Add(1)
+		return nil
+	})
+	hub.SetHeartbeatBatchHandler(func(_ context.Context, _ ClientIdentity, runtimeIDs []string, supportsBatchImport bool) (*protocol.DaemonHeartbeatBatchAckPayload, error) {
+		gotIDs = append([]string(nil), runtimeIDs...)
+		if !supportsBatchImport {
+			t.Errorf("expected supportsBatchImport=true")
+		}
+		acks := make([]protocol.DaemonHeartbeatAckPayload, 0, len(runtimeIDs))
+		for _, id := range runtimeIDs {
+			acks = append(acks, protocol.DaemonHeartbeatAckPayload{
+				RuntimeID:          id,
+				Status:             "ok",
+				ServerCapabilities: []string{protocol.DaemonCapabilityRPCV1, protocol.DaemonCapabilityHeartbeatBatchV1},
+			})
+		}
+		return &protocol.DaemonHeartbeatBatchAckPayload{Acks: acks}, nil
+	})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hub.HandleWebSocket(w, r, ClientIdentity{
+			DaemonID:     "d-1",
+			WorkspaceIDs: []string{"ws-1"},
+			RuntimeIDs:   []string{"rt-1", "rt-2"},
+		})
+	}))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+
+	// Reset counter after upgrade check so we measure only the batch round-trip.
+	authCalls.Store(0)
+
+	frame, err := json.Marshal(protocol.Message{
+		Type: protocol.EventDaemonHeartbeatBatch,
+		Payload: mustMarshalRaw(protocol.DaemonHeartbeatBatchRequestPayload{
+			RuntimeIDs:          []string{"rt-1", "rt-unauth", "rt-2", "rt-1"},
+			SupportsBatchImport: true,
+		}),
+	})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if err := conn.WriteMessage(websocket.TextMessage, frame); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, raw, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatalf("read ack: %v", err)
+	}
+	var msg protocol.Message
+	if err := json.Unmarshal(raw, &msg); err != nil {
+		t.Fatalf("unmarshal msg: %v", err)
+	}
+	if msg.Type != protocol.EventDaemonHeartbeatBatchAck {
+		t.Fatalf("ack type = %q, want %q", msg.Type, protocol.EventDaemonHeartbeatBatchAck)
+	}
+	var ack protocol.DaemonHeartbeatBatchAckPayload
+	if err := json.Unmarshal(msg.Payload, &ack); err != nil {
+		t.Fatalf("unmarshal ack: %v", err)
+	}
+	if len(gotIDs) != 2 || gotIDs[0] != "rt-1" || gotIDs[1] != "rt-2" {
+		t.Fatalf("authorized runtimeIDs = %v, want [rt-1 rt-2]", gotIDs)
+	}
+	if len(ack.Acks) != 2 {
+		t.Fatalf("ack count = %d, want 2", len(ack.Acks))
+	}
+	// Pre-authorized reply skips redundant writePump check, so only 1 read check runs.
+	if got := authCalls.Load(); got != 1 {
+		t.Fatalf("runtime authorizer calls = %d, want 1", got)
+	}
+}
+
+func TestTaskStreamDeltaAndTaskCancelPush(t *testing.T) {
+	hub := NewHub()
+	var authCalls atomic.Int32
+	hub.SetRuntimeAuthorizer(func(context.Context, ClientIdentity) error {
+		authCalls.Add(1)
+		return nil
+	})
+	deltaCh := make(chan protocol.TaskStreamDeltaPayload, 4)
+	hub.SetTaskStreamDeltaHandler(func(_ context.Context, _ ClientIdentity, payload protocol.TaskStreamDeltaPayload) {
+		deltaCh <- payload
+	})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hub.HandleWebSocket(w, r, ClientIdentity{
+			DaemonID:     "d-1",
+			WorkspaceIDs: []string{"ws-1"},
+			RuntimeIDs:   []string{"rt-1"},
+		})
+	}))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+
+	authCalls.Store(0)
+
+	// Send two consecutive stream deltas within the 2s auth throttle window.
+	for _, content := range []string{"Hel", "lo"} {
+		frame, err := json.Marshal(protocol.Message{
+			Type: protocol.EventDaemonTaskStreamDelta,
+			Payload: mustMarshalRaw(protocol.TaskStreamDeltaPayload{
+				TaskID:  "task-1",
+				Seq:     1,
+				Type:    "text",
+				Content: content,
+			}),
+		})
+		if err != nil {
+			t.Fatalf("marshal delta: %v", err)
+		}
+		if err := conn.WriteMessage(websocket.TextMessage, frame); err != nil {
+			t.Fatalf("write delta: %v", err)
+		}
+	}
+
+	var got []string
+	for range 2 {
+		select {
+		case p := <-deltaCh:
+			got = append(got, p.Content)
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for stream delta")
+		}
+	}
+	if len(got) != 2 || got[0] != "Hel" || got[1] != "lo" {
+		t.Fatalf("deltas = %v, want [Hel lo]", got)
+	}
+	if calls := authCalls.Load(); calls != 1 {
+		t.Fatalf("expected 1 throttled auth check for back-to-back deltas, got %d", calls)
+	}
+
+	// Transient retry status delta (seq=0, type="status") must also be forwarded.
+	statusFrame, err := json.Marshal(protocol.Message{
+		Type: protocol.EventDaemonTaskStreamDelta,
+		Payload: mustMarshalRaw(protocol.TaskStreamDeltaPayload{
+			TaskID:  "task-1",
+			Seq:     0,
+			Type:    "status",
+			Content: "HTTP 429 (1/10)",
+		}),
+	})
+	if err != nil {
+		t.Fatalf("marshal status delta: %v", err)
+	}
+	if err := conn.WriteMessage(websocket.TextMessage, statusFrame); err != nil {
+		t.Fatalf("write status delta: %v", err)
+	}
+	select {
+	case p := <-deltaCh:
+		if p.Type != "status" || p.Seq != 0 || p.Content != "HTTP 429 (1/10)" {
+			t.Fatalf("unexpected status delta: %+v", p)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for status stream delta")
+	}
+
+	// Server pushes task cancel hint to daemon.
+	hub.NotifyTaskCancelled("rt-1", "task-1")
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, raw, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatalf("read cancel frame: %v", err)
+	}
+	var msg protocol.Message
+	if err := json.Unmarshal(raw, &msg); err != nil {
+		t.Fatalf("unmarshal cancel frame: %v", err)
+	}
+	if msg.Type != protocol.EventDaemonTaskCancel {
+		t.Fatalf("cancel type = %q, want %q", msg.Type, protocol.EventDaemonTaskCancel)
+	}
+	var cancelPayload protocol.TaskCancelPayload
+	if err := json.Unmarshal(msg.Payload, &cancelPayload); err != nil {
+		t.Fatalf("unmarshal cancel payload: %v", err)
+	}
+	if cancelPayload.RuntimeID != "rt-1" || cancelPayload.TaskID != "task-1" {
+		t.Fatalf("cancel payload = %+v, want rt-1/task-1", cancelPayload)
+	}
+}
+
 func attachDaemonTestClient(hub *Hub, runtimeID string) *client {
 	c := &client{
-		send:     make(chan []byte, 2),
+		send:     make(chan outboundMessage, 2),
 		runtimes: map[string]struct{}{runtimeID: {}},
 	}
 
@@ -632,7 +830,7 @@ func attachDaemonTestClient(hub *Hub, runtimeID string) *client {
 
 func attachDaemonWorkspaceTestClient(hub *Hub, workspaceID string) *client {
 	c := &client{
-		send:     make(chan []byte, 2),
+		send:     make(chan outboundMessage, 2),
 		identity: ClientIdentity{WorkspaceIDs: []string{workspaceID}},
 		runtimes: map[string]struct{}{},
 	}
@@ -647,7 +845,7 @@ func attachDaemonWorkspaceTestClient(hub *Hub, workspaceID string) *client {
 
 func attachDaemonUserTestClient(hub *Hub, userID string) *client {
 	c := &client{
-		send:     make(chan []byte, 2),
+		send:     make(chan outboundMessage, 2),
 		identity: ClientIdentity{UserID: userID},
 		runtimes: map[string]struct{}{},
 	}
@@ -699,7 +897,8 @@ func (p *localFirstDaemonRelayPublisher) PublishWithID(scopeType, scopeID, exclu
 	p.eventID = id
 
 	select {
-	case p.localFrame = <-p.client.send:
+	case msg := <-p.client.send:
+		p.localFrame = msg.data
 	default:
 		p.t.Fatal("expected local fanout to happen before relay publish")
 	}

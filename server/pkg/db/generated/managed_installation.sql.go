@@ -540,6 +540,33 @@ func (q *Queries) GetOwnInstallationBindingHint(ctx context.Context, arg GetOwnI
 	return i, err
 }
 
+const hasAnyInstallationBindingForNamespaces = `-- name: HasAnyInstallationBindingForNamespaces :one
+WITH ns AS (
+    SELECT
+        unnest($1::uuid[]) AS workspace_id,
+        unnest($2::text[]) AS daemon_id
+)
+SELECT EXISTS (
+    SELECT 1
+    FROM ns
+    JOIN installation_daemon_binding b
+      ON b.workspace_id = ns.workspace_id
+     AND b.daemon_id = ns.daemon_id
+)
+`
+
+type HasAnyInstallationBindingForNamespacesParams struct {
+	WorkspaceIds []pgtype.UUID `json:"workspace_ids"`
+	DaemonIds    []string      `json:"daemon_ids"`
+}
+
+func (q *Queries) HasAnyInstallationBindingForNamespaces(ctx context.Context, arg HasAnyInstallationBindingForNamespacesParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasAnyInstallationBindingForNamespaces, arg.WorkspaceIds, arg.DaemonIds)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const listOwnInstallationBindingHints = `-- name: ListOwnInstallationBindingHints :many
 SELECT DISTINCT ON (b.workspace_id,b.daemon_id) b.id,b.workspace_id,b.daemon_id,b.binding_epoch,b.auth_version
 FROM installation_daemon_binding b

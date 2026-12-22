@@ -676,7 +676,11 @@
       "edit_aria": "Edit argument {{index}}",
       "remove_aria": "Remove argument {{index}}",
       "saved_toast": "Custom arguments saved",
-      "save_failed_toast": "Failed to save custom arguments"
+      "save_failed_toast": "Failed to save custom arguments",
+      "local_config_section_label": "Local CLI environment",
+      "local_config_section_description": "Control whether managed tasks inherit global MCP servers, hooks, and plugins from the host CLI.",
+      "inherit_local_config_label": "Inherit local CLI global config (MCP / Hooks / Plugins)",
+      "inherit_local_config_description": "Off by default for faster startup and cleaner context. Turn on only if this agent needs host-level MCP servers or hooks."
     },
     "mcp_config": {
       "managed_title": "Managed by Multica",

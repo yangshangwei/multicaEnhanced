@@ -3415,6 +3415,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
           <IssueExecutionBanner
             trace={liveExecutionTrace}
             onOpenTrace={handleOpenExecutionTrace}
+            tracePanelOpen={desktopSidebarOpen && showTraceTab && activeSidebarTab === "trace"}
           />
         )}
 

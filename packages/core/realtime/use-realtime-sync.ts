@@ -82,6 +82,7 @@ import type { Workspace } from "../types/workspace";
 import {
   chatKeys,
   isTaskMessageTimelineHeld,
+  applyTaskStreamDeltasBySeq,
   mergeTaskMessagesBySeq,
   sortChatSessions,
   QUICK_ACTIONS_PENDING_TIMEOUT_MS,
@@ -121,6 +122,7 @@ import type {
   SubscriberAddedPayload,
   SubscriberRemovedPayload,
   TaskMessagePayload,
+  TaskStreamDeltaPayload,
   TaskQueuedPayload,
   TaskDispatchPayload,
   TaskRunningPayload,
@@ -154,7 +156,7 @@ const chatWsLogger = createLogger("chat.ws");
  * long enough that a run emitting several frames per second costs one merge
  * and one render instead of one per frame.
  */
-const TASK_MESSAGE_FLUSH_MS = 100;
+const TASK_MESSAGE_FLUSH_MS = 40;
 
 const logger = createLogger("realtime-sync");
 
@@ -1509,12 +1511,17 @@ export function useRealtimeSync(
     // The entry can be collected between the two, which is why the flush
     // re-checks rather than trusting the gate — see flushTaskMessages.
     const taskMessageBatches = new Map<string, TaskMessagePayload[]>();
+    const taskStreamDeltaBatches = new Map<string, TaskStreamDeltaPayload[]>();
     let taskMessageFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
     const flushTaskMessages = () => {
       taskMessageFlushTimer = null;
 
-      for (const [taskId, batch] of taskMessageBatches) {
+      const taskIds = new Set<string>([
+        ...taskStreamDeltaBatches.keys(),
+        ...taskMessageBatches.keys(),
+      ]);
+      for (const taskId of taskIds) {
         // Re-check, because holding was last verified up to a window ago and
         // `setQueryData` does NOT postpone garbage collection — query-core arms
         // that timer when the last observer leaves and never again on write.
@@ -1528,11 +1535,23 @@ export function useRealtimeSync(
         if (!isTaskMessageTimelineHeld(qc, taskId)) {
           continue;
         }
+        const deltas = taskStreamDeltaBatches.get(taskId);
+        const batch = taskMessageBatches.get(taskId);
         qc.setQueriesData<TaskMessagePayload[]>(
           { queryKey: chatKeys.taskMessages(taskId) },
-          (old = []) => mergeTaskMessagesBySeq(old, batch),
+          (old = []) => {
+            let next = old;
+            if (deltas && deltas.length > 0) {
+              next = applyTaskStreamDeltasBySeq(next, deltas);
+            }
+            if (batch && batch.length > 0) {
+              next = mergeTaskMessagesBySeq(next, batch);
+            }
+            return next;
+          },
         );
       }
+      taskStreamDeltaBatches.clear();
       taskMessageBatches.clear();
     };
 
@@ -1649,6 +1668,20 @@ export function useRealtimeSync(
         qc.invalidateQueries({ queryKey: agentApprovalKeys.all(wsId) });
       }
       invalidateInboxGateProjections(wsId);
+    });
+
+    const unsubTaskStreamDelta = ws.on("task:stream_delta", (p) => {
+      const payload = p as TaskStreamDeltaPayload;
+      if (!payload?.task_id || !payload.content) return;
+      if (!isTaskMessageTimelineHeld(qc, payload.task_id)) return;
+
+      const batch = taskStreamDeltaBatches.get(payload.task_id);
+      if (batch) batch.push(payload);
+      else taskStreamDeltaBatches.set(payload.task_id, [payload]);
+
+      if (!taskMessageFlushTimer) {
+        taskMessageFlushTimer = setTimeout(flushTaskMessages, TASK_MESSAGE_FLUSH_MS);
+      }
     });
 
     const unsubTaskMessage = ws.on("task:message", (p) => {
@@ -2015,6 +2048,7 @@ export function useRealtimeSync(
       unsubTaskCodeReview();
       unsubTaskBranchAdopted();
       unsubApprovalUpdated();
+      unsubTaskStreamDelta();
       unsubTaskMessage();
       unsubChatMessage();
       unsubChatDone();

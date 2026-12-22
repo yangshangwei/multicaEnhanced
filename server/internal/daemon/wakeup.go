@@ -219,7 +219,7 @@ func (d *Daemon) runTaskWakeupConnectionUsingTransport(ctx context.Context, clie
 	hbDone := make(chan struct{})
 	go func() {
 		defer close(hbDone)
-		d.runWSHeartbeatSender(heartbeatCtx, runtimeIDs, writes)
+		d.runWSHeartbeatSender(heartbeatCtx, runtimeIDs, writes, rpc)
 	}()
 
 	errCh := make(chan error, 1)
@@ -304,8 +304,8 @@ func (d *Daemon) runWSWriter(conn *websocket.Conn, writes <-chan *wsOutbound, do
 // to the writer; if the queue is full the heartbeat is dropped (the
 // freshness window is short enough that one missed beat just means HTTP will
 // pick it up next tick).
-func (d *Daemon) runWSHeartbeatSender(ctx context.Context, runtimeIDs []string, writes chan<- *wsOutbound) {
-	d.sendWSHeartbeats(ctx, runtimeIDs, writes)
+func (d *Daemon) runWSHeartbeatSender(ctx context.Context, runtimeIDs []string, writes chan<- *wsOutbound, rpc *wsRPCClient) {
+	d.sendWSHeartbeats(ctx, runtimeIDs, writes, rpc)
 	interval := d.cfg.HeartbeatInterval
 	if interval <= 0 {
 		interval = 15 * time.Second
@@ -317,12 +317,35 @@ func (d *Daemon) runWSHeartbeatSender(ctx context.Context, runtimeIDs []string, 
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			d.sendWSHeartbeats(ctx, runtimeIDs, writes)
+			d.sendWSHeartbeats(ctx, runtimeIDs, writes, rpc)
 		}
 	}
 }
 
-func (d *Daemon) sendWSHeartbeats(ctx context.Context, runtimeIDs []string, writes chan<- *wsOutbound) {
+func (d *Daemon) sendWSHeartbeats(ctx context.Context, runtimeIDs []string, writes chan<- *wsOutbound, rpc *wsRPCClient) {
+	if len(runtimeIDs) > 1 && rpc != nil && rpc.supportsHeartbeatBatchV1() {
+		if ctx.Err() != nil {
+			return
+		}
+		frame, err := json.Marshal(protocol.Message{
+			Type: protocol.EventDaemonHeartbeatBatch,
+			Payload: marshalRaw(protocol.DaemonHeartbeatBatchRequestPayload{
+				RuntimeIDs:          runtimeIDs,
+				SupportsBatchImport: true,
+			}),
+		})
+		if err != nil {
+			d.logger.Debug("ws heartbeat batch marshal failed", "error", err, "runtimes", len(runtimeIDs))
+			return
+		}
+		select {
+		case writes <- &wsOutbound{data: frame}:
+		case <-ctx.Done():
+		default:
+			d.logger.Debug("ws heartbeat batch dropped: writer backlog", "runtimes", len(runtimeIDs))
+		}
+		return
+	}
 	for _, rid := range runtimeIDs {
 		if ctx.Err() != nil {
 			return
@@ -384,9 +407,11 @@ func (d *Daemon) handleWSHeartbeatAckUsingTransport(ctx context.Context, ack *He
 		return
 	}
 	for _, capability := range ack.ServerCapabilities {
-		if capability == protocol.DaemonCapabilityRPCV1 {
+		switch capability {
+		case protocol.DaemonCapabilityRPCV1:
 			rpc.markRPCV1Supported(wsRPCGeneration)
-			break
+		case protocol.DaemonCapabilityHeartbeatBatchV1:
+			rpc.markHeartbeatBatchV1Supported(wsRPCGeneration)
 		}
 	}
 	d.recordWSHeartbeatAck(ack.RuntimeID)
@@ -432,6 +457,19 @@ func (d *Daemon) readTaskWakeupMessagesUsingTransport(conn *websocket.Conn, task
 				d.logger.Debug("task wakeup received", "runtime_id", payload.RuntimeID, "task_id", payload.TaskID)
 			}
 			signalTaskWakeup(taskWakeups, payload.RuntimeID)
+		case protocol.EventDaemonTaskCancel:
+			var payload protocol.TaskCancelPayload
+			if err := json.Unmarshal(msg.Payload, &payload); err != nil {
+				d.logger.Debug("task cancel websocket invalid payload", "error", err)
+				continue
+			}
+			if !d.managedRuntimeBelongsToWorkspace(workspaceID, payload.RuntimeID) {
+				continue
+			}
+			if payload.TaskID != "" {
+				d.logger.Debug("task cancel hint received", "runtime_id", payload.RuntimeID, "task_id", payload.TaskID)
+				d.signalTaskCancel(payload.TaskID)
+			}
 		case protocol.EventDaemonRuntimeProfilesChanged:
 			var payload protocol.RuntimeProfilesChangedPayload
 			if err := json.Unmarshal(msg.Payload, &payload); err != nil {
@@ -473,6 +511,17 @@ func (d *Daemon) readTaskWakeupMessagesUsingTransport(conn *websocket.Conn, task
 				continue
 			}
 			d.handleWSHeartbeatAckUsingTransport(context.Background(), &ack, rpc, wsRPCGeneration, workspaceID)
+		case protocol.EventDaemonHeartbeatBatchAck:
+			var batch struct {
+				Acks []HeartbeatResponse `json:"acks"`
+			}
+			if err := json.Unmarshal(msg.Payload, &batch); err != nil {
+				d.logger.Debug("ws heartbeat batch ack invalid payload", "error", err)
+				continue
+			}
+			for i := range batch.Acks {
+				d.handleWSHeartbeatAckUsingTransport(context.Background(), &batch.Acks[i], rpc, wsRPCGeneration, workspaceID)
+			}
 		case protocol.EventDaemonRPCResponse:
 			var resp protocol.RPCResponsePayload
 			if err := json.Unmarshal(msg.Payload, &resp); err != nil {

@@ -175,18 +175,22 @@ function ActiveChip({
             <button
               type="button"
               aria-label={label}
-              // While an agent is actively running, the chip wears the
-              // brand border beam — a highlight sweeping around its rounded
-              // edge — so a triggered run is unmistakably "alive" in the
-              // header. Queued-only state stays calm (no beam) to reserve the
-              // motion for work that is genuinely in flight.
+              // Keep active-run signaling quiet and token-driven: a single
+              // Cobalt Signal dot + hairline brand tint instead of a rotating
+              // rainbow border beam (DESIGN.md: Signal-Not-Paint).
               className={cn(
                 "flex h-9 min-w-9 max-w-[11rem] items-center justify-center gap-1.5 rounded-md px-2 text-muted-foreground outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring md:h-7 md:min-w-0 md:justify-start md:px-1.5",
-                anyRunning && "border-beam bg-brand/5",
+                anyRunning && "border border-brand/25 bg-brand/8",
               )}
             />
           }
         >
+          {anyRunning && (
+            <span
+              className="size-1.5 shrink-0 rounded-full bg-brand motion-safe:animate-pulse"
+              aria-hidden="true"
+            />
+          )}
           <AgentAvatarStack
             agentIds={agentIds}
             size="sm"
@@ -196,7 +200,7 @@ function ActiveChip({
           <span
             className={cn(
               "hidden min-w-0 truncate text-caption md:inline",
-              anyRunning ? "text-info" : "text-muted-foreground",
+              anyRunning ? "text-foreground" : "text-muted-foreground",
             )}
           >
             {label}

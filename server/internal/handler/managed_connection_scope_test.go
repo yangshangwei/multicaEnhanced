@@ -88,8 +88,8 @@ func TestManagedConnectionScopeQueryCount(t *testing.T) {
 	if err := f.h.AuthorizeDaemonConnection(ctx, identity); err != nil {
 		t.Fatal(err)
 	}
-	if counter.calls != 11 {
-		t.Fatalf("three-runtime connection authorization used %d queries, want 11", counter.calls)
+	if counter.calls != 9 {
+		t.Fatalf("three-runtime connection authorization used %d queries, want 9", counter.calls)
 	}
 	t.Logf("three-runtime connection authorization query count: %d", counter.calls)
 	counter.calls = 0
@@ -99,8 +99,8 @@ func TestManagedConnectionScopeQueryCount(t *testing.T) {
 	if err := f.h.AuthorizeDaemonConnection(ctx, identity); err != nil {
 		t.Fatal(err)
 	}
-	if counter.calls != 19 {
-		t.Fatalf("three-runtime token and connection authorization used %d queries, want 19", counter.calls)
+	if counter.calls != 17 {
+		t.Fatalf("three-runtime token and connection authorization used %d queries, want 17", counter.calls)
 	}
 	t.Logf("three-runtime token and connection authorization query count: %d", counter.calls)
 }

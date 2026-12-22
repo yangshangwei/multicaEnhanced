@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"errors"
@@ -88,11 +89,19 @@ func (i ClientIdentity) AllowsWorkspace(workspaceID string) bool {
 	return false
 }
 
+type outboundMessage struct {
+	data []byte
+	// preAuthorized marks synchronous replies to an inbound frame that just
+	// passed c.authorized("read") on this connection, skipping a redundant DB
+	// re-check in writePump. Server-initiated pushes always leave this false.
+	preAuthorized bool
+}
+
 type client struct {
 	authorize func() error
 	hub       *Hub
 	conn      *websocket.Conn
-	send      chan []byte
+	send      chan outboundMessage
 	identity  ClientIdentity
 	runtimes  map[string]struct{}
 
@@ -114,19 +123,33 @@ type client struct {
 
 	// rpcSem bounds concurrent RPC handlers for this connection.
 	rpcSem chan struct{}
+
+	// lastStreamAuthNano records the last unix-nano timestamp when a
+	// daemon:task_stream_delta frame passed c.authorized, throttling DB
+	// re-checks on the high-frequency ephemeral stream path without weakening
+	// revocation bounds.
+	lastStreamAuthNano atomic.Int64
 }
 
 // trySend delivers frame to the write pump without blocking and without ever
 // writing to a closed channel (safe against concurrent teardown). Returns false
 // when the buffer is full or the connection is closing.
 func (c *client) trySend(frame []byte) bool {
+	return c.trySendMessage(outboundMessage{data: frame})
+}
+
+func (c *client) trySendPreAuthorized(frame []byte) bool {
+	return c.trySendMessage(outboundMessage{data: frame, preAuthorized: true})
+}
+
+func (c *client) trySendMessage(msg outboundMessage) bool {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
 	if c.sendClosed {
 		return false
 	}
 	select {
-	case c.send <- frame:
+	case c.send <- msg:
 		return true
 	default:
 		return false
@@ -165,6 +188,10 @@ func (c *client) markSeen(eventID string) bool {
 // the ack and is logged at debug level.
 type HeartbeatHandler func(ctx context.Context, identity ClientIdentity, runtimeID string, supportsBatchImport bool) (*protocol.DaemonHeartbeatAckPayload, error)
 
+// HeartbeatBatchHandler processes a daemon:heartbeat_batch frame carrying
+// multiple runtime IDs on the same authenticated connection.
+type HeartbeatBatchHandler func(ctx context.Context, identity ClientIdentity, runtimeIDs []string, supportsBatchImport bool) (*protocol.DaemonHeartbeatBatchAckPayload, error)
+
 // RPCHandler processes a generic daemon:rpc_request (MUL-4257). It dispatches
 // on method (e.g. "tasks.claim"), scoping work to identity (DaemonID +
 // authenticated RuntimeIDs), and returns an HTTP-style status plus a response
@@ -172,6 +199,10 @@ type HeartbeatHandler func(ctx context.Context, identity ClientIdentity, runtime
 // RPC response so it can fall back to HTTP. The handler runs in its own
 // goroutine, so it must not assume it owns the read pump.
 type RPCHandler func(ctx context.Context, identity ClientIdentity, method string, body json.RawMessage) (status int, respBody json.RawMessage, err error)
+
+// TaskStreamDeltaHandler forwards an ephemeral daemon:task_stream_delta frame
+// to browser/desktop WebSocket subscribers without persisting to PostgreSQL.
+type TaskStreamDeltaHandler func(ctx context.Context, identity ClientIdentity, payload protocol.TaskStreamDeltaPayload)
 
 // maxInFlightRPCPerClient bounds concurrent RPC handlers per connection so a
 // single daemon cannot fan out unbounded goroutines / DB work over one socket.
@@ -204,11 +235,15 @@ type Hub struct {
 	byWorkspace map[string]map[*client]bool
 	byUser      map[string]map[*client]bool
 
-	hbMu        sync.RWMutex
-	onHeartbeat HeartbeatHandler
+	hbMu             sync.RWMutex
+	onHeartbeat      HeartbeatHandler
+	onHeartbeatBatch HeartbeatBatchHandler
 
 	rpcMu sync.RWMutex
 	onRPC RPCHandler
+
+	streamMu          sync.RWMutex
+	onTaskStreamDelta TaskStreamDeltaHandler
 
 	kindMu       sync.RWMutex
 	kindRecorder MessageKindRecorder
@@ -305,6 +340,23 @@ func (h *Hub) heartbeatHandler() HeartbeatHandler {
 	return h.onHeartbeat
 }
 
+// SetHeartbeatBatchHandler installs the callback used for
+// daemon:heartbeat_batch frames.
+func (h *Hub) SetHeartbeatBatchHandler(fn HeartbeatBatchHandler) {
+	if h == nil {
+		return
+	}
+	h.hbMu.Lock()
+	h.onHeartbeatBatch = fn
+	h.hbMu.Unlock()
+}
+
+func (h *Hub) heartbeatBatchHandler() HeartbeatBatchHandler {
+	h.hbMu.RLock()
+	defer h.hbMu.RUnlock()
+	return h.onHeartbeatBatch
+}
+
 // SetRPCHandler installs the callback used for daemon:rpc_request frames
 // (MUL-4257). Like SetHeartbeatHandler it is wired after handler construction.
 // A nil handler disables WS RPC — daemons fall back to the HTTP claim endpoint.
@@ -321,6 +373,23 @@ func (h *Hub) rpcHandler() RPCHandler {
 	h.rpcMu.RLock()
 	defer h.rpcMu.RUnlock()
 	return h.onRPC
+}
+
+// SetTaskStreamDeltaHandler installs the callback used for
+// daemon:task_stream_delta frames.
+func (h *Hub) SetTaskStreamDeltaHandler(fn TaskStreamDeltaHandler) {
+	if h == nil {
+		return
+	}
+	h.streamMu.Lock()
+	h.onTaskStreamDelta = fn
+	h.streamMu.Unlock()
+}
+
+func (h *Hub) taskStreamDeltaHandler() TaskStreamDeltaHandler {
+	h.streamMu.RLock()
+	defer h.streamMu.RUnlock()
+	return h.onTaskStreamDelta
 }
 
 // SetMessageKindRecorder installs an optional callback fired exactly once per
@@ -396,7 +465,7 @@ func (h *Hub) HandleWebSocket(w http.ResponseWriter, r *http.Request, identity C
 	c := &client{
 		hub:      h,
 		conn:     conn,
-		send:     make(chan []byte, 16),
+		send:     make(chan outboundMessage, 64),
 		identity: identity,
 		runtimes: runtimes,
 		rpcSem:   make(chan struct{}, maxInFlightRPCPerClient),
@@ -427,6 +496,12 @@ func (h *Hub) NotifyTaskAvailable(runtimeID, taskID string) {
 	h.notifyTaskAvailable(runtimeID, taskID, "")
 }
 
+// NotifyTaskCancelled sends a best-effort cancellation hint to daemons
+// watching runtimeID so an in-flight task is interrupted immediately.
+func (h *Hub) NotifyTaskCancelled(runtimeID, taskID string) {
+	h.notifyTaskCancelled(runtimeID, taskID, "")
+}
+
 // NotifyRuntimeProfilesChanged asks connected daemons in workspaceID to pull
 // runtime profiles after a create, update, disable, or delete.
 func (h *Hub) NotifyRuntimeProfilesChanged(workspaceID, profileID string) {
@@ -452,6 +527,22 @@ func (h *Hub) notifyTaskAvailable(runtimeID, taskID, eventID string) {
 		return
 	}
 	data, err := taskAvailableFrame(runtimeID, taskID)
+	if err != nil {
+		return
+	}
+	delivered, deduped := h.notifyFrame(runtimeID, data, eventID)
+	if delivered {
+		M.WakeupDeliveredHit.Add(1)
+	} else if !deduped {
+		M.WakeupDeliveredMiss.Add(1)
+	}
+}
+
+func (h *Hub) notifyTaskCancelled(runtimeID, taskID, eventID string) {
+	if h == nil || runtimeID == "" || taskID == "" {
+		return
+	}
+	data, err := taskCancelFrame(runtimeID, taskID)
 	if err != nil {
 		return
 	}
@@ -526,6 +617,19 @@ func (h *Hub) DeliverDaemonRuntime(scopeID string, frame []byte, eventID string)
 		} else if !deduped {
 			M.WakeupDeliveredMiss.Add(1)
 		}
+	case protocol.EventDaemonTaskCancel:
+		var payload protocol.TaskCancelPayload
+		if err := json.Unmarshal(msg.Payload, &payload); err != nil || payload.RuntimeID == "" || payload.TaskID == "" {
+			slog.Debug("daemon websocket relay: invalid task_cancel payload", "error", err, "scope_id", scopeID, "event_id", eventID)
+			M.WakeupDeliveredMiss.Add(1)
+			return
+		}
+		delivered, deduped := h.notifyFrame(payload.RuntimeID, frame, eventID)
+		if delivered {
+			M.WakeupDeliveredHit.Add(1)
+		} else if !deduped {
+			M.WakeupDeliveredMiss.Add(1)
+		}
 	case protocol.EventDaemonRuntimeProfilesChanged:
 		var payload protocol.RuntimeProfilesChangedPayload
 		if err := json.Unmarshal(msg.Payload, &payload); err != nil || payload.WorkspaceID == "" {
@@ -575,7 +679,7 @@ func (h *Hub) notifyFrame(runtimeID string, data []byte, eventID string) (delive
 			continue
 		}
 		select {
-		case c.send <- data:
+		case c.send <- outboundMessage{data: data}:
 			delivered = true
 		default:
 			slow = append(slow, c)
@@ -603,7 +707,7 @@ func (h *Hub) notifyWorkspaceFrame(workspaceID string, data []byte, eventID stri
 			continue
 		}
 		select {
-		case c.send <- data:
+		case c.send <- outboundMessage{data: data}:
 			delivered = true
 		default:
 			slow = append(slow, c)
@@ -631,7 +735,7 @@ func (h *Hub) notifyUserFrame(userID string, data []byte, eventID string) (deliv
 			continue
 		}
 		select {
-		case c.send <- data:
+		case c.send <- outboundMessage{data: data}:
 			delivered = true
 		default:
 			slow = append(slow, c)
@@ -653,6 +757,16 @@ func taskAvailableFrame(runtimeID, taskID string) ([]byte, error) {
 	return json.Marshal(protocol.Message{
 		Type: protocol.EventDaemonTaskAvailable,
 		Payload: mustMarshalRaw(protocol.TaskAvailablePayload{
+			RuntimeID: runtimeID,
+			TaskID:    taskID,
+		}),
+	})
+}
+
+func taskCancelFrame(runtimeID, taskID string) ([]byte, error) {
+	return json.Marshal(protocol.Message{
+		Type: protocol.EventDaemonTaskCancel,
+		Payload: mustMarshalRaw(protocol.TaskCancelPayload{
 			RuntimeID: runtimeID,
 			TaskID:    taskID,
 		}),
@@ -835,17 +949,34 @@ func (c *client) readPump() {
 	}
 }
 
+const streamDeltaAuthInterval = 2 * time.Second
+
 func (c *client) handleFrame(raw []byte) {
-	if !c.authorized("read") {
-		return
-	}
 	var msg protocol.Message
 	if err := json.Unmarshal(raw, &msg); err != nil {
+		if !c.authorized("read") {
+			return
+		}
 		slog.Debug("daemon websocket invalid frame", "error", err, "daemon_id", c.identity.DaemonID)
 		if rec := c.hub.messageKindRecorder(); rec != nil {
 			rec.RecordDaemonWSMessageReceived("invalid")
 		}
 		return
+	}
+	if msg.Type == protocol.EventDaemonTaskStreamDelta {
+		now := time.Now().UnixNano()
+		last := c.lastStreamAuthNano.Load()
+		if last == 0 || now-last >= int64(streamDeltaAuthInterval) {
+			if !c.authorized("stream_delta") {
+				return
+			}
+			c.lastStreamAuthNano.Store(now)
+		}
+	} else {
+		if !c.authorized("read") {
+			return
+		}
+		c.lastStreamAuthNano.Store(time.Now().UnixNano())
 	}
 	kind := strings.TrimPrefix(msg.Type, "daemon:")
 	if kind == "" {
@@ -857,12 +988,44 @@ func (c *client) handleFrame(raw []byte) {
 	switch msg.Type {
 	case protocol.EventDaemonHeartbeat:
 		c.handleHeartbeatFrame(msg.Payload)
+	case protocol.EventDaemonHeartbeatBatch:
+		c.handleHeartbeatBatchFrame(msg.Payload)
 	case protocol.EventDaemonRPCRequest:
 		c.handleRPCFrame(msg.Payload)
+	case protocol.EventDaemonTaskStreamDelta:
+		c.handleTaskStreamDeltaFrame(msg.Payload)
 	default:
 		// Unknown app messages are intentionally ignored for forward
 		// compatibility with future daemon → server message types.
 	}
+}
+
+func (c *client) handleTaskStreamDeltaFrame(raw json.RawMessage) {
+	handler := c.hub.taskStreamDeltaHandler()
+	if handler == nil {
+		return
+	}
+	var payload protocol.TaskStreamDeltaPayload
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		slog.Debug("daemon websocket stream delta invalid payload", "error", err, "daemon_id", c.identity.DaemonID)
+		return
+	}
+	if payload.TaskID == "" || payload.Content == "" {
+		return
+	}
+	switch payload.Type {
+	case "text", "thinking":
+		if payload.Seq <= 0 {
+			return
+		}
+	case "status":
+		if payload.Seq != 0 || len(payload.Content) > 512 {
+			return
+		}
+	default:
+		return
+	}
+	handler(c.ctx, c.identity, payload)
 }
 
 // handleRPCFrame processes a generic daemon:rpc_request (MUL-4257): it runs the
@@ -907,9 +1070,6 @@ func (c *client) handleRPCFrame(raw json.RawMessage) {
 			hctx, cancel = context.WithTimeout(c.ctx, time.Duration(req.TimeoutMs)*time.Millisecond)
 			defer cancel()
 		}
-		if !c.authorized("rpc") {
-			return
-		}
 		status, body, err := handler(hctx, c.identity, req.Method, req.Body)
 		if err != nil {
 			if status < 400 {
@@ -936,7 +1096,7 @@ func (c *client) sendRPCResponse(requestID string, status int, body json.RawMess
 		slog.Debug("daemon websocket rpc response marshal failed", "error", err)
 		return
 	}
-	if !c.trySend(frame) {
+	if !c.trySendPreAuthorized(frame) {
 		// Send buffer full or connection closing — drop the response; the
 		// daemon's per-request timeout fires and it falls back to HTTP.
 		slog.Debug("daemon websocket rpc response dropped",
@@ -998,11 +1158,76 @@ func (c *client) handleHeartbeatFrame(raw json.RawMessage) {
 		slog.Debug("daemon websocket heartbeat ack marshal failed", "error", err)
 		return
 	}
-	if !c.trySend(frame) {
+	if !c.trySendPreAuthorized(frame) {
 		// Send buffer full or connection closing — drop; HTTP heartbeat resumes.
 		slog.Debug("daemon websocket heartbeat ack dropped",
 			"daemon_id", c.identity.DaemonID,
 			"runtime_id", payload.RuntimeID)
+	}
+}
+
+// handleHeartbeatBatchFrame processes an inbound daemon:heartbeat_batch frame,
+// validates that every runtime_id belongs to this connection's authenticated
+// runtime set, and writes back a single daemon:heartbeat_batch_ack.
+func (c *client) handleHeartbeatBatchFrame(raw json.RawMessage) {
+	handler := c.hub.heartbeatBatchHandler()
+	if handler == nil {
+		return
+	}
+
+	var payload protocol.DaemonHeartbeatBatchRequestPayload
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		slog.Debug("daemon websocket heartbeat batch invalid payload", "error", err, "daemon_id", c.identity.DaemonID)
+		return
+	}
+	if len(payload.RuntimeIDs) == 0 {
+		return
+	}
+	authorizedIDs := make([]string, 0, len(payload.RuntimeIDs))
+	seen := make(map[string]struct{}, len(payload.RuntimeIDs))
+	for _, rid := range payload.RuntimeIDs {
+		if rid == "" {
+			continue
+		}
+		if _, dup := seen[rid]; dup {
+			continue
+		}
+		if _, ok := c.runtimes[rid]; !ok {
+			slog.Warn("daemon websocket heartbeat batch for unauthorized runtime",
+				"daemon_id", c.identity.DaemonID,
+				"runtime_id", rid)
+			continue
+		}
+		seen[rid] = struct{}{}
+		authorizedIDs = append(authorizedIDs, rid)
+	}
+	if len(authorizedIDs) == 0 {
+		return
+	}
+
+	ack, err := handler(c.ctx, c.identity, authorizedIDs, payload.SupportsBatchImport)
+	if err != nil {
+		slog.Warn("daemon websocket heartbeat batch handler failed",
+			"error", err,
+			"daemon_id", c.identity.DaemonID,
+			"runtimes", len(authorizedIDs))
+		return
+	}
+	if ack == nil {
+		return
+	}
+	frame, err := json.Marshal(protocol.Message{
+		Type:    protocol.EventDaemonHeartbeatBatchAck,
+		Payload: mustMarshalRaw(ack),
+	})
+	if err != nil {
+		slog.Debug("daemon websocket heartbeat batch ack marshal failed", "error", err)
+		return
+	}
+	if !c.trySendPreAuthorized(frame) {
+		slog.Debug("daemon websocket heartbeat batch ack dropped",
+			"daemon_id", c.identity.DaemonID,
+			"runtimes", len(authorizedIDs))
 	}
 }
 
@@ -1021,10 +1246,10 @@ func (c *client) writePump() {
 				c.conn.WriteMessage(websocket.CloseMessage, []byte{})
 				return
 			}
-			if !c.authorized("write") {
+			if !message.preAuthorized && !c.authorized("write") {
 				return
 			}
-			if err := c.conn.WriteMessage(websocket.TextMessage, message); err != nil {
+			if err := c.conn.WriteMessage(websocket.TextMessage, message.data); err != nil {
 				c.logConnectionFailure("write", err)
 				return
 			}

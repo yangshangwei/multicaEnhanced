@@ -1,6 +1,6 @@
 import { infiniteQueryOptions, queryOptions, type QueryClient } from "@tanstack/react-query";
 import { api } from "../api";
-import type { TaskMessagePayload } from "../types/events";
+import type { TaskMessagePayload, TaskStreamDeltaPayload } from "../types/events";
 import type {
   ChatQuickActionsFailureState,
   ChatQuickActionsPendingState,
@@ -238,10 +238,92 @@ export function mergeTaskMessagesBySeq(
   incoming: readonly TaskMessagePayload[],
 ): TaskMessagePayload[] {
   if (incoming.length === 0) return existing as TaskMessagePayload[];
-  const knownSeqs = new Set(existing.map((m) => m.seq));
-  const fresh = incoming.filter((m) => !knownSeqs.has(m.seq));
-  if (fresh.length === 0) return existing as TaskMessagePayload[];
-  return [...existing, ...fresh].sort((a, b) => a.seq - b.seq);
+  const bySeq = new Map(existing.map((m) => [m.seq, m]));
+  let changed = false;
+  // Once any persisted message lands, clear any ephemeral seq=0 retry status.
+  const transientStatus = bySeq.get(0);
+  if (transientStatus && transientStatus.type === "status" && transientStatus._streaming) {
+    bySeq.delete(0);
+    changed = true;
+  }
+  for (const msg of incoming) {
+    const prev = bySeq.get(msg.seq);
+    if (!prev || prev._streaming) {
+      bySeq.set(msg.seq, msg);
+      changed = true;
+    }
+  }
+  if (!changed) return existing as TaskMessagePayload[];
+  return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+}
+
+/**
+ * Append ephemeral `task:stream_delta` chunks into the timeline cache in place.
+ *
+ * Deltas are anchored by `seq` to the eventual persisted `task:message` row:
+ * - If an authoritative (non-streaming) row already exists for `seq`, late
+ *   deltas for that `seq` are ignored so persisted data is never mutated.
+ * - If a `_streaming` draft already exists for `seq`, the delta content is
+ *   appended to it.
+ * - Otherwise a new `_streaming` draft row is inserted in `seq` order.
+ */
+export function applyTaskStreamDeltasBySeq(
+  existing: readonly TaskMessagePayload[],
+  deltas: readonly TaskStreamDeltaPayload[],
+): TaskMessagePayload[] {
+  if (deltas.length === 0) return existing as TaskMessagePayload[];
+  const bySeq = new Map(existing.map((m) => [m.seq, m]));
+  let changed = false;
+  for (const delta of deltas) {
+    if (!delta.content) continue;
+    if (delta.type === "status") {
+      const prev = bySeq.get(delta.seq);
+      if (prev && !prev._streaming) continue;
+      if (prev && prev.type === "status" && prev.content === delta.content) continue;
+      bySeq.set(delta.seq, {
+        task_id: delta.task_id,
+        issue_id: delta.issue_id ?? "",
+        seq: delta.seq,
+        type: "status",
+        content: delta.content,
+        created_at: delta.created_at,
+        _streaming: true,
+      });
+      changed = true;
+      continue;
+    }
+    // Real model output resumed: clear any transient upstream retry status.
+    const transientStatus = bySeq.get(0);
+    if (transientStatus && transientStatus.type === "status" && transientStatus._streaming) {
+      bySeq.delete(0);
+      changed = true;
+    }
+    const prev = bySeq.get(delta.seq);
+    if (prev) {
+      if (!prev._streaming) {
+        // Authoritative persisted message already landed for this seq.
+        continue;
+      }
+      bySeq.set(delta.seq, {
+        ...prev,
+        content: (prev.content ?? "") + delta.content,
+      });
+      changed = true;
+    } else {
+      bySeq.set(delta.seq, {
+        task_id: delta.task_id,
+        issue_id: delta.issue_id ?? "",
+        seq: delta.seq,
+        type: delta.type,
+        content: delta.content,
+        created_at: delta.created_at,
+        _streaming: true,
+      });
+      changed = true;
+    }
+  }
+  if (!changed) return existing as TaskMessagePayload[];
+  return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
 }
 
 /**

@@ -83,12 +83,12 @@ interface ExecutionTracePanelProps {
 }
 
 const ROLE_SLICE_BG = [
-  "bg-violet-500",
-  "bg-blue-500",
-  "bg-cyan-500",
-  "bg-amber-500",
-  "bg-emerald-500",
-  "bg-slate-500",
+  "bg-chart-1",
+  "bg-chart-2",
+  "bg-chart-3",
+  "bg-chart-4",
+  "bg-chart-5",
+  "bg-muted-foreground",
 ] as const;
 
 function formatCompactDuration(ms: number): string {
@@ -122,7 +122,7 @@ function StepItemRow({
     >
       <div className="flex min-w-0 flex-[1_1_10rem] items-center gap-1.5">
         {item.status === "running" ? (
-          <span className="size-1.5 shrink-0 rounded-full bg-info animate-pulse" />
+          <span className="size-1.5 shrink-0 rounded-full bg-info motion-safe:animate-pulse" />
         ) : item.status === "error" ? (
           <CircleAlert className="size-3 shrink-0 text-destructive" />
         ) : (
@@ -132,7 +132,7 @@ function StepItemRow({
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
         {item.durationMs !== undefined && item.durationMs > 0 && (
-          <span className="font-mono text-micro tabular-nums opacity-75">
+          <span className="font-mono text-micro tabular-nums text-muted-foreground">
             {formatCompactDuration(item.durationMs)}
           </span>
         )}
@@ -224,11 +224,11 @@ function StageCard({
       className={cn(
         "rounded-lg border transition-colors",
         stage.status === "active"
-          ? "border-info/50 border-l-2 border-l-info bg-info/5"
+          ? "border-info/45 bg-info/5"
           : stage.status === "failed"
             ? "border-destructive/50 bg-destructive/5"
             : stage.status === "pending"
-              ? "border-dashed border-border/70 bg-muted/20 opacity-70"
+              ? "border-dashed border-border/70 bg-muted/20"
               : "border-border bg-card",
       )}
     >
@@ -249,7 +249,7 @@ function StageCard({
               </span>
             ) : stage.status === "active" ? (
               <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-info/15">
-                <span className="size-2 rounded-full bg-info animate-pulse" />
+                <span className="size-2 rounded-full bg-info motion-safe:animate-pulse" />
               </span>
             ) : stage.status === "failed" ? (
               <XCircle className="size-4 shrink-0 text-destructive" />
@@ -447,7 +447,7 @@ function StallWarningCard({
               duration: formatCompactDuration(stall.silentMs),
             })}
           </div>
-          <div className="mt-0.5 leading-snug opacity-90">
+          <div className="mt-0.5 leading-snug text-warning-foreground">
             {t(($) => $.execution_trace.stall_description)}
           </div>
         </div>
@@ -521,7 +521,7 @@ function SquadTurnRow({
       className={cn(
         "rounded-lg border transition-colors",
         isFocused
-          ? "border-info/55 border-l-2 border-l-info bg-info/5 shadow-2xs"
+          ? "border-info/45 bg-info/5"
           : turn.status === "returned"
             ? "border-warning/50 bg-warning/5"
             : turn.status === "failed"
@@ -743,7 +743,7 @@ function SquadTimeBreakdown({
               )}
             />
             <span>{slice.label}</span>
-            <span className="shrink-0 font-mono tabular-nums opacity-80">
+            <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
               {formatCompactDuration(slice.durationMs)}
             </span>
           </span>
@@ -952,7 +952,7 @@ export function ExecutionTracePanel({
                       })}
                     </span>
                     {skipped.reason && (
-                      <div className="mt-0.5 text-micro opacity-85">
+                      <div className="mt-0.5 text-micro text-muted-foreground">
                         {skipped.reason}
                       </div>
                     )}
@@ -1022,7 +1022,7 @@ export function ExecutionTracePanel({
                   {focusAgent?.name ?? t(($) => $.execution_trace.agent_fallback)}
                 </span>
                 {focusAgent?.model && (
-                  <span className="opacity-75">· {focusAgent.model}</span>
+                  <span className="text-muted-foreground">· {focusAgent.model}</span>
                 )}
               </span>
               {(runtimeLabel || focusTask.branch_name) && (
@@ -1154,7 +1154,7 @@ export function ExecutionTracePanel({
               </span>
             )}
             {focusTask.relative_work_dir && (
-              <span className="opacity-80">
+              <span className="text-muted-foreground">
                 {focusTask.relative_work_dir}
               </span>
             )}

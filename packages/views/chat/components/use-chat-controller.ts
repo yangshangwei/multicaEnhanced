@@ -39,9 +39,11 @@ import { selectionChatSessionOptions } from "@multica/core/chat/selection-querie
 import { sendSelectionQuestion } from "@multica/core/chat/selection-send";
 import { isSelectionScopeCurrent, selectionSourceAccessOptions, useSelectionActionStore, type SelectionOperation } from "@multica/core/selection-actions";
 import { upsertChatMessageToCaches } from "@multica/core/chat/message-cache";
+import { removeChatMessageFromCaches } from "@multica/core/realtime";
 import {
   enqueuePendingChatTask,
   hideQueuedChatMessages,
+  removePendingChatTask,
 } from "@multica/core/chat/pending";
 import { useChatDraftRestore } from "./use-chat-draft-restore";
 import { useChatTaskActions } from "./use-chat-task-actions";
@@ -280,6 +282,7 @@ export function useChatController(opts?: { isActive?: boolean; selectionOperatio
   const { restoreDraftRequest, enqueueLocalRestore, handleRestoreDraftApplied } =
     useChatDraftRestore(activeSessionId, isActive && appForeground);
   const {
+    stoppingTaskId,
     cancelChatTask,
     handleEditQueuedTask,
     handleRemoveQueuedTask,
@@ -599,21 +602,61 @@ export function useChatController(opts?: { isActive?: boolean; selectionOperatio
           return false;
         }
 
-        // Await-then-render: the composer keeps the user's text and attachments
-        // in place (editor locked, button spinning via `submitting`) until the
-        // server accepts the send. Nothing is written into the caches, and the
-        // draft is never cleared, before the roundtrip settles — a slow send never
-        // reads as "posted but the box is still full", and a rejected one keeps
-        // the draft for retry (ChatInput never cleared it).
+        // Zero-latency optimistic rendering for follow-ups in an already-open
+        // idle session: paint the user message bubble, clear the composer, and
+        // show the assistant status pill on the same frame as pressing Enter.
+        // On failure, roll back the optimistic rows and restore the draft.
+        const optimisticEnabled = !isNewSession && !pendingTaskId;
+        let optimisticMessageId: string | null = null;
+        let optimisticTaskId: string | null = null;
+        if (optimisticEnabled) {
+          const nonce = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+          optimisticMessageId = `optimistic-msg:${nonce}`;
+          optimisticTaskId = `optimistic-task:${nonce}`;
+          const nowIso = new Date().toISOString();
+          upsertChatMessageToCaches(
+            qc,
+            sessionId,
+            {
+              id: optimisticMessageId,
+              chat_session_id: sessionId,
+              role: "user",
+              content: finalContent,
+              task_id: optimisticTaskId,
+              created_at: nowIso,
+              attachments: draftAttachments,
+            },
+            { seedIfMissing: true },
+          );
+          qc.setQueryData<ChatPendingTask>(chatKeys.pendingTask(sessionId), (old) =>
+            enqueuePendingChatTask(old, {
+              task_id: optimisticTaskId!,
+              status: "queued",
+              created_at: nowIso,
+              message_id: optimisticMessageId!,
+              content: finalContent,
+            }),
+          );
+          commitInput?.({ extraDraftKeys: [sessionId], clearEditor: true });
+        }
 
         try {
           result = await api.sendChatMessage(sessionId, finalContent, attachmentIds, { workspaceId: wsId });
         } catch (err) {
+          if (optimisticMessageId && optimisticTaskId) {
+            removeChatMessageFromCaches(qc, sessionId, optimisticMessageId);
+            qc.setQueryData<ChatPendingTask>(
+              chatKeys.pendingTask(sessionId),
+              (old) => removePendingChatTask(old, optimisticTaskId!),
+            );
+            enqueueLocalRestore({
+              id: optimisticMessageId,
+              content: finalContent,
+              attachments: draftAttachments,
+              sessionId,
+            });
+          }
           apiLogger.error("sendChatMessage.error", { sessionId, err });
-          // Invoke permission can be revoked mid-session; the send is refused with
-          // a structured 403 before anything persists (MUL-4525). Surface the
-          // specific cause so the user knows it is a permission change, not a
-          // transient failure they should retry.
           const reason = dispatchReasonCode(err);
           toast.error(
             reason === "invocation_not_allowed"
@@ -624,6 +667,13 @@ export function useChatController(opts?: { isActive?: boolean; selectionOperatio
           );
           return false;
         }
+        if (optimisticMessageId && optimisticTaskId) {
+          removeChatMessageFromCaches(qc, sessionId, optimisticMessageId);
+          qc.setQueryData<ChatPendingTask>(
+            chatKeys.pendingTask(sessionId),
+            (old) => removePendingChatTask(old, optimisticTaskId!),
+          );
+        }
       }
       apiLogger.info("sendChatMessage.success", {
         sessionId,
@@ -631,13 +681,6 @@ export function useChatController(opts?: { isActive?: boolean; selectionOperatio
         taskId: result.task_id,
       });
 
-      // Render the accepted message from the server response. Prime the message
-      // caches BEFORE publishing the session so the first useQuery read after
-      // activeSessionId flips hits data synchronously (no new-chat skeleton
-      // flash), and seed the pending task with the server's real id and
-      // created_at so the StatusPill mounts anchored to the true clock and the
-      // stale-session self-heal exempts this just-created session until the
-      // sessions-list refetch includes it.
       const sent: ChatMessage = {
         id: result.message_id,
         chat_session_id: sessionId,
@@ -647,10 +690,6 @@ export function useChatController(opts?: { isActive?: boolean; selectionOperatio
         created_at: result.created_at,
         attachments: draftAttachments,
       };
-      // Single door into the message caches (MUL-5711): idempotent by id, so
-      // this row and the chat:message echo of the same send converge in either
-      // arrival order, and this richer row (it carries the draft attachments)
-      // is never downgraded by the echo, which has no attachments field.
       upsertChatMessageToCaches(qc, sessionId, sent, { seedIfMissing: true });
       seedAcceptedPendingTask(qc, sessionId, {
         task_id: result.task_id,
@@ -660,16 +699,14 @@ export function useChatController(opts?: { isActive?: boolean; selectionOperatio
         supports_queue: result.supports_queue,
         queued: result.queued,
       });
-      // Cache primed → publish the new active session, but only if the user
-      // hasn't navigated away mid-send. See isStillOnComposeTarget. commitInput
-      // clears the sent draft, and scrubs the shared editor only when the user
-      // is still on the session they sent from.
       const live = useChatStore.getState();
       const stillOnSourceSession = selection ? isSelectionScopeCurrent(selection.scope) : isStillOnComposeTarget(live.activeSessionId, activeSessionId);
       if (stillOnSourceSession && !selection) {
         setActiveSession(sessionId);
       }
-      commitInput?.({ extraDraftKeys: selection ? [] : [sessionId], clearEditor: stillOnSourceSession });
+      if (selection || isNewSession || pendingTaskId) {
+        commitInput?.({ extraDraftKeys: selection ? [] : [sessionId], clearEditor: stillOnSourceSession });
+      }
       if (selection) useSelectionActionStore.getState().finishSubmission(selection.id, selection.scope, {
         status: "saved", sessionId, messageId: result.message_id, taskId: result.task_id, execution: result.queued ? "queued" : "accepted",
       });
@@ -710,6 +747,7 @@ export function useChatController(opts?: { isActive?: boolean; selectionOperatio
       isAgentRuntimeBound,
       ensureSession,
       cancelChatTask,
+      enqueueLocalRestore,
       qc,
       setActiveSession,
       t,
@@ -902,6 +940,7 @@ export function useChatController(opts?: { isActive?: boolean; selectionOperatio
     refetchMessages,
     pendingTask,
     pendingTaskId,
+    isStopping: stoppingTaskId !== null && stoppingTaskId === pendingTaskId,
     showSkeleton,
     hasMessages,
     firstItemIndex,

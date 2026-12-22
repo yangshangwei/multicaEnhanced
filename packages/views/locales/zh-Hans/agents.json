@@ -663,7 +663,11 @@
       "edit_aria": "编辑参数 {{index}}",
       "remove_aria": "移除参数 {{index}}",
       "saved_toast": "已保存自定义参数",
-      "save_failed_toast": "保存自定义参数失败"
+      "save_failed_toast": "保存自定义参数失败",
+      "local_config_section_label": "本机 CLI 环境隔离",
+      "local_config_section_description": "控制托管任务是否继承本机 CLI 的全局 MCP、Hooks 与插件。",
+      "inherit_local_config_label": "继承本机 CLI 全局配置（MCP / Hooks / 插件）",
+      "inherit_local_config_description": "默认关闭以显著加快启动并减少无关上下文；仅当该智能体明确需要本机全局 MCP 或 Hooks 时再开启。"
     },
     "mcp_config": {
       "managed_title": "由 Multica 管理",

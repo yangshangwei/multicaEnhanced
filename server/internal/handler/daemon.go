@@ -14,12 +14,14 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/daemonws"
@@ -1349,6 +1351,110 @@ func (h *Handler) HandleDaemonWSHeartbeat(ctx context.Context, identity daemonws
 	return ack, err
 }
 
+// HandleDaemonWSHeartbeatBatch processes a batched WebSocket heartbeat for
+// multiple runtimes belonging to the same authenticated connection. It loads
+// all runtime rows and validates unmanaged installation bindings in O(1) DB
+// round trips instead of repeating per-runtime point lookups.
+func (h *Handler) HandleDaemonWSHeartbeatBatch(ctx context.Context, identity daemonws.ClientIdentity, runtimeIDs []string, supportsBatchImport bool) (*protocol.DaemonHeartbeatBatchAckPayload, error) {
+	if len(runtimeIDs) == 0 {
+		return &protocol.DaemonHeartbeatBatchAckPayload{}, nil
+	}
+
+	var managedBinding db.InstallationDaemonBinding
+	if source, hasSource := auth.PasswordSessionFromContext(ctx); hasSource && source.BindingID != "" {
+		workspace, err := util.ParseUUID(source.WorkspaceID)
+		if err != nil {
+			return nil, daemonws.ErrRuntimeScope
+		}
+		if managedBinding, err = service.ValidateManagedNamespace(ctx, h.Queries, workspace, source.DaemonID); err != nil {
+			return nil, err
+		}
+	}
+
+	orderedUUIDs := make([]pgtype.UUID, 0, len(runtimeIDs))
+	uuidToRaw := make(map[pgtype.UUID]string, len(runtimeIDs))
+	for _, rawID := range runtimeIDs {
+		uid, err := util.ParseUUID(rawID)
+		if err != nil {
+			return nil, fmt.Errorf("invalid runtime_id: %w", err)
+		}
+		if _, seen := uuidToRaw[uid]; seen {
+			continue
+		}
+		uuidToRaw[uid] = rawID
+		orderedUUIDs = append(orderedUUIDs, uid)
+	}
+
+	runtimes, err := h.Queries.GetAgentRuntimes(ctx, orderedUUIDs)
+	if err != nil {
+		h.Metrics.RecordAgentRuntimeLookup(obsmetrics.RuntimeLookupSourceHeartbeatWS, obsmetrics.RuntimeLookupResultError)
+		return nil, fmt.Errorf("get agent runtimes: %w", err)
+	}
+	h.Metrics.RecordAgentRuntimeLookup(obsmetrics.RuntimeLookupSourceHeartbeatWS, obsmetrics.RuntimeLookupResultOK)
+
+	byID := make(map[pgtype.UUID]db.AgentRuntime, len(runtimes))
+	type namespaceKey struct {
+		workspace pgtype.UUID
+		daemon    string
+	}
+	seenNS := make(map[namespaceKey]struct{})
+	var nsWorkspaces []pgtype.UUID
+	var nsDaemons []string
+
+	for _, rt := range runtimes {
+		if !identity.AllowsWorkspace(uuidToString(rt.WorkspaceID)) {
+			return nil, fmt.Errorf("runtime not in connection workspace")
+		}
+		if managedBinding.ID.Valid {
+			if rt.OwnerID != managedBinding.PrincipalUserID || rt.WorkspaceID != managedBinding.WorkspaceID || rt.DaemonID.String != managedBinding.DaemonID {
+				return nil, service.ErrManagedRuntimeSource
+			}
+		} else if rt.DaemonID.Valid && rt.DaemonID.String != "" {
+			key := namespaceKey{workspace: rt.WorkspaceID, daemon: rt.DaemonID.String}
+			if _, ok := seenNS[key]; !ok {
+				seenNS[key] = struct{}{}
+				nsWorkspaces = append(nsWorkspaces, rt.WorkspaceID)
+				nsDaemons = append(nsDaemons, rt.DaemonID.String)
+			}
+		}
+		byID[rt.ID] = rt
+	}
+
+	if !managedBinding.ID.Valid && len(nsWorkspaces) > 0 {
+		hasBinding, err := h.Queries.HasAnyInstallationBindingForNamespaces(ctx, db.HasAnyInstallationBindingForNamespacesParams{
+			WorkspaceIds: nsWorkspaces,
+			DaemonIds:    nsDaemons,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if hasBinding {
+			return nil, service.ErrManagedRuntimeSource
+		}
+	}
+
+	acks := make([]protocol.DaemonHeartbeatAckPayload, 0, len(orderedUUIDs))
+	for _, uid := range orderedUUIDs {
+		rt, ok := byID[uid]
+		if !ok {
+			acks = append(acks, protocol.DaemonHeartbeatAckPayload{
+				RuntimeID:   uuidToRaw[uid],
+				Status:      protocol.HeartbeatStatusRuntimeGone,
+				RuntimeGone: true,
+			})
+			continue
+		}
+		ack, _, err := h.processHeartbeat(ctx, rt, supportsBatchImport)
+		if err != nil {
+			return nil, err
+		}
+		if ack != nil {
+			acks = append(acks, *ack)
+		}
+	}
+	return &protocol.DaemonHeartbeatBatchAckPayload{Acks: acks}, nil
+}
+
 // recordHeartbeat marks the runtime as alive. When LivenessStore is available
 // (Redis configured and reachable) it writes a TTL'd liveness key and skips
 // the DB row write on most beats — the DB is only updated on the
@@ -1422,7 +1528,7 @@ func (h *Handler) processHeartbeat(ctx context.Context, rt db.AgentRuntime, supp
 	ack := &protocol.DaemonHeartbeatAckPayload{
 		RuntimeID:          runtimeID,
 		Status:             "ok",
-		ServerCapabilities: []string{protocol.DaemonCapabilityRPCV1},
+		ServerCapabilities: []string{protocol.DaemonCapabilityRPCV1, protocol.DaemonCapabilityHeartbeatBatchV1},
 	}
 
 	probeUpdateCtx, cancelProbeUpdate := context.WithTimeout(ctx, heartbeatHasPendingTimeout)
@@ -2264,6 +2370,33 @@ func claimResponseAgentIdentityMatches(resp AgentTaskResponse) bool {
 	return resp.AgentID != "" && resp.Agent != nil && resp.Agent.ID == resp.AgentID
 }
 
+func (h *Handler) supportsParallelReads() bool {
+	if h == nil || h.DB == nil {
+		return false
+	}
+	_, ok := h.DB.(*pgxpool.Pool)
+	return ok
+}
+
+func runParallel(parallel bool, fns ...func()) {
+	if !parallel || len(fns) <= 1 {
+		for _, fn := range fns {
+			fn()
+		}
+		return
+	}
+	var wg sync.WaitGroup
+	wg.Add(len(fns))
+	for _, fn := range fns {
+		f := fn
+		go func() {
+			defer wg.Done()
+			f()
+		}()
+	}
+	wg.Wait()
+}
+
 // buildClaimedTaskResponse assembles the full daemon claim payload for a
 // single already-claimed task and computes the exact comment ids embedded in
 // it (deliveredCommentIDs). Shared by the per-runtime handler
@@ -2396,6 +2529,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		knowledge = nil
 	}
 	useSkillRefs := requestHasClientCapability(r, protocol.DaemonCapabilitySkillBundlesV1)
+	parallelReads := h.supportsParallelReads()
+	var resolvedWorkspace *db.Workspace
 	var customEnv map[string]string
 	if agent.CustomEnv != nil {
 		if err := json.Unmarshal(agent.CustomEnv, &customEnv); err != nil {
@@ -2412,20 +2547,61 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	if agent.McpConfig != nil {
 		mcpConfig = json.RawMessage(agent.McpConfig)
 	}
-	// Fold in the workspace MCP servers this agent has been explicitly
-	// given (GH #6062). Only bound AND enabled servers are read, so a
-	// workspace library entry nobody added reaches nothing. Read on every
-	// claim, exactly like the agent column, so an admin's edit or a toggle
-	// lands on the agent's next task with nothing to restart. Errors —
-	// including a failed read — leave the agent config untouched: a broken
-	// shared entry must never take away servers the agent runs with today.
-	if bound, err := h.Queries.ListEnabledAgentMcpServers(r.Context(), agent.ID); err != nil {
-		capabilityToolError = err
+	// Fold in the workspace MCP servers, agent skills, and owner/initiator
+	// profiles concurrently when backed by a pgxpool so claim assembly does not
+	// pay sequential DB round trips for independent reads.
+	var (
+		boundMcpServers []db.ListEnabledAgentMcpServersRow
+		boundMcpErr     error
+
+		loadedSkillRefs []service.AgentSkillRefData
+		loadedSkills    []service.AgentSkillData
+		loadedBuiltins  []service.AgentSkillData
+		skillLoadErr    error
+
+		ownerUser        db.User
+		ownerUserErr     error
+		initiatorUser    db.User
+		initiatorUserErr error
+	)
+	sameOwnerAndInitiator := runtime.OwnerID.Valid && task.InitiatorUserID.Valid && runtime.OwnerID == task.InitiatorUserID
+	runParallel(parallelReads,
+		func() {
+			boundMcpServers, boundMcpErr = h.Queries.ListEnabledAgentMcpServers(r.Context(), agent.ID)
+		},
+		func() {
+			if useSkillRefs {
+				_, loadedSkillRefs, skillLoadErr = h.TaskService.LoadAgentSkillBundles(r.Context(), *task)
+			} else {
+				loadedSkills, skillLoadErr = h.TaskService.LoadAgentSkills(r.Context(), task.AgentID)
+				if skillLoadErr == nil {
+					loadedBuiltins, skillLoadErr = h.TaskService.TaskBuiltinSkills(r.Context(), *task)
+				}
+			}
+		},
+		func() {
+			if runtime.OwnerID.Valid {
+				ownerUser, ownerUserErr = h.Queries.GetUser(r.Context(), runtime.OwnerID)
+			}
+			if task.InitiatorUserID.Valid {
+				if sameOwnerAndInitiator && ownerUserErr == nil {
+					initiatorUser, initiatorUserErr = ownerUser, nil
+				} else if !sameOwnerAndInitiator {
+					initiatorUser, initiatorUserErr = h.Queries.GetUser(r.Context(), task.InitiatorUserID)
+				} else {
+					initiatorUserErr = ownerUserErr
+				}
+			}
+		},
+	)
+
+	if boundMcpErr != nil {
+		capabilityToolError = boundMcpErr
 		slog.Warn("daemon claim: load agent mcp servers failed; using agent mcp_config",
-			"task_id", uuidToString(task.ID), "agent_id", uuidToString(agent.ID), "error", err)
-	} else if len(bound) > 0 {
-		bindings := make([]WorkspaceMcpBinding, 0, len(bound))
-		for _, server := range bound {
+			"task_id", uuidToString(task.ID), "agent_id", uuidToString(agent.ID), "error", boundMcpErr)
+	} else if len(boundMcpServers) > 0 {
+		bindings := make([]WorkspaceMcpBinding, 0, len(boundMcpServers))
+		for _, server := range boundMcpServers {
 			bindings = append(bindings, WorkspaceMcpBinding{Name: server.Name, Config: json.RawMessage(server.Config)})
 		}
 		if resolved, err := ResolveAgentMcpConfig(bindings, mcpConfig); err != nil {
@@ -2506,24 +2682,18 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		}
 	}
 	if useSkillRefs {
-		_, skillRefs, err := h.TaskService.LoadAgentSkillBundles(r.Context(), *task)
-		if err != nil {
-			return resp, deliveredCommentIDs, agentSkillCount, builtinSkillCount, h.rejectClaimSkillLoad(task, err)
+		if skillLoadErr != nil {
+			return resp, deliveredCommentIDs, agentSkillCount, builtinSkillCount, h.rejectClaimSkillLoad(task, skillLoadErr)
 		}
-		agentSkillCount = len(skillRefs)
-		resp.Agent.SkillRefs = skillRefs
+		agentSkillCount = len(loadedSkillRefs)
+		resp.Agent.SkillRefs = loadedSkillRefs
 	} else {
-		skills, err := h.TaskService.LoadAgentSkills(r.Context(), task.AgentID)
-		if err != nil {
-			return resp, deliveredCommentIDs, agentSkillCount, builtinSkillCount, h.rejectClaimSkillLoad(task, err)
+		if skillLoadErr != nil {
+			return resp, deliveredCommentIDs, agentSkillCount, builtinSkillCount, h.rejectClaimSkillLoad(task, skillLoadErr)
 		}
-		agentSkillCount = len(skills)
-		builtinSkills, err := h.TaskService.TaskBuiltinSkills(r.Context(), *task)
-		if err != nil {
-			return resp, deliveredCommentIDs, agentSkillCount, builtinSkillCount, h.rejectClaimSkillLoad(task, err)
-		}
-		builtinSkillCount = len(builtinSkills)
-		skills = append(skills, builtinSkills...)
+		agentSkillCount = len(loadedSkills)
+		builtinSkillCount = len(loadedBuiltins)
+		skills := append(loadedSkills, loadedBuiltins...)
 		resp.Agent.Skills = skills
 	}
 	if !claimResponseAgentIdentityMatches(resp) {
@@ -2547,14 +2717,14 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// no owner stay anonymous. Failure here must not block claim — the agent
 	// can still run without the user-context section.
 	if runtime.OwnerID.Valid {
-		if owner, err := h.Queries.GetUser(r.Context(), runtime.OwnerID); err == nil {
-			resp.RequestingUserName = owner.Name
-			resp.RequestingUserProfileDescription = owner.ProfileDescription
+		if ownerUserErr == nil {
+			resp.RequestingUserName = ownerUser.Name
+			resp.RequestingUserProfileDescription = ownerUser.ProfileDescription
 		} else {
 			slog.Debug("failed to load runtime owner for brief injection",
 				"runtime_id", runtimeID,
 				"owner_id", uuidToString(runtime.OwnerID),
-				"error", err,
+				"error", ownerUserErr,
 			)
 		}
 	}
@@ -2570,9 +2740,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	if task.InitiatorUserID.Valid {
 		resp.InitiatorType = "member"
 		resp.InitiatorID = uuidToString(task.InitiatorUserID)
-		if u, err := h.Queries.GetUser(r.Context(), task.InitiatorUserID); err == nil {
-			resp.InitiatorName = u.Name
-			resp.InitiatorEmail = u.Email.String
+		if initiatorUserErr == nil {
+			resp.InitiatorName = initiatorUser.Name
+			resp.InitiatorEmail = initiatorUser.Email.String
 		}
 	}
 
@@ -2692,6 +2862,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		projectCtx.applyTo(&resp)
+		if projectCtx.Workspace != nil {
+			resolvedWorkspace = projectCtx.Workspace
+		}
 
 		// Load every planned input as one chronological, de-duplicated set.
 		// The trigger is included here so the delivery receipt can only contain
@@ -3007,20 +3180,51 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		// session's whole life, so gate the intro prompt on the session still
 		// having zero human messages — otherwise every follow-up turn after the
 		// creator replies would re-run the "introduce yourself" prompt and the
-		// agent keeps repeating the same introduction (MUL-4259).
+		// Load independent chat claim pieces concurrently when backed by a pool.
+		var (
+			hasUserMsg   bool
+			hasUserErr   error
+			delivery     db.ChannelTaskDelivery
+			deliveryErr  error
+			projectCtx   claimProjectContext
+			projectErr   error
+			unanswered   []db.ChatMessage
+			inputLoadErr error
+		)
+		runParallel(parallelReads,
+			func() {
+				if cs.IsAgentIntro {
+					hasUserMsg, hasUserErr = h.Queries.ChatSessionHasUserMessage(r.Context(), cs.ID)
+				}
+			},
+			func() {
+				delivery, deliveryErr = h.Queries.GetChannelTaskDelivery(r.Context(), task.ID)
+			},
+			func() {
+				projectCtx, projectErr = h.resolveClaimProjectContext(r.Context(), cs.ProjectID, cs.WorkspaceID)
+			},
+			func() {
+				if task.ChatInputTaskID.Valid {
+					unanswered, inputLoadErr = h.Queries.ListChatInputMessages(r.Context(), task.ChatInputTaskID)
+				} else if msgs, err := h.Queries.ListChatMessagesForLegacyTask(r.Context(), cs.ID); err == nil {
+					unanswered = trailingUserMessages(msgs)
+				} else {
+					inputLoadErr = err
+				}
+			},
+		)
 		if cs.IsAgentIntro {
-			if hasUser, herr := h.Queries.ChatSessionHasUserMessage(r.Context(), cs.ID); herr != nil {
+			if hasUserErr != nil {
 				slog.Warn("chat intro gate: has-user-message check failed",
-					"chat_session_id", uuidToString(cs.ID), "error", herr)
+					"chat_session_id", uuidToString(cs.ID), "error", hasUserErr)
 			} else {
-				resp.ChatIntro = !hasUser
+				resp.ChatIntro = !hasUserMsg
 			}
 		}
 		// A task-level delivery snapshot, not the Chat's historical binding,
 		// decides whether this run is operating for an external audience.
 		// Web/Desktop/Mobile turns in an old channel-originated Chat have no
 		// snapshot and remain private to Multica after /new rotates the route.
-		delivery, deliveryErr := h.Queries.GetChannelTaskDelivery(r.Context(), task.ID)
 		if deliveryErr == nil {
 			resp.ChatChannelType = delivery.ChannelType
 			resp.ChatType = delivery.ChatType
@@ -3036,7 +3240,6 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		}
 		// A web chat can opt into the same durable project context as an
 		// issue-bound task.
-		projectCtx, projectErr := h.resolveClaimProjectContext(r.Context(), cs.ProjectID, cs.WorkspaceID)
 		if projectErr != nil {
 			slog.Error("chat claim: load project context failed; preserving task for redelivery",
 				"task_id", uuidToString(task.ID),
@@ -3049,6 +3252,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		projectCtx.applyTo(&resp)
+		if projectCtx.Workspace != nil {
+			resolvedWorkspace = projectCtx.Workspace
+		}
 		if !task.ForceFreshSession && !task.ChannelContextRevision.Valid {
 			// Resume chat sessions only when the stored pointer was produced
 			// by the same runtime as the claiming task. When the chat_session
@@ -3064,29 +3270,6 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			if cs.WorkDir.Valid {
 				resp.PriorWorkDir = cs.WorkDir.String
 			}
-		}
-		// Resolve the user-message input batch for this run. A task-owned
-		// task (chat_input_task_id set) reads exactly the user messages
-		// tagged with its own input owner, so a message that arrived after
-		// this turn was sealed can never be absorbed here. Direct-chat
-		// tasks have owned their single message since MUL-4351; channel
-		// (Slack/Lark) tasks now seal their trailing batch at enqueue too.
-		// Only legacy tasks created before that deploy carry a NULL owner
-		// and keep the trailing-message selector — the run of user messages
-		// after the last assistant row, which also covers a debounced burst
-		// (MUL-2968: "看上海天气" then "还有青岛" must both be delivered) —
-		// so a rolling deploy never replays their history. Attachments are
-		// collected per included message so the agent can
-		// `multica attachment download <id>` (the inline markdown URL is
-		// signed + 30-min expiring on the CDN).
-		var unanswered []db.ChatMessage
-		var inputLoadErr error
-		if task.ChatInputTaskID.Valid {
-			unanswered, inputLoadErr = h.Queries.ListChatInputMessages(r.Context(), task.ChatInputTaskID)
-		} else if msgs, err := h.Queries.ListChatMessagesForLegacyTask(r.Context(), cs.ID); err == nil {
-			unanswered = trailingUserMessages(msgs)
-		} else {
-			inputLoadErr = err
 		}
 		// A read failure must NOT masquerade as "zero input". Preserve the
 		// just-dispatched task (the stale-dispatched reclaim redelivers it)
@@ -3263,6 +3446,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		projectCtx.applyTo(&resp)
+		if projectCtx.Workspace != nil {
+			resolvedWorkspace = projectCtx.Workspace
+		}
 	}
 
 	// Handoff note (MUL-3375) is populated by taskToResponse (the shared mapper
@@ -3339,6 +3525,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				}
 			}
 			projectCtx.applyTo(&resp)
+			if projectCtx.Workspace != nil {
+				resolvedWorkspace = projectCtx.Workspace
+			}
 
 			// Parent-issue resolution for quick-create tasks opened from
 			// "Add sub issue". The handler already verified workspace
@@ -3430,7 +3619,54 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		resp.PriorSessionID = ""
 		resp.PriorWorkDir = ""
 	}
-	claim, prior, knowledgeErr := h.TaskService.BuildTaskKnowledgeClaim(r.Context(), *task, knowledge, resp.PriorSessionID)
+	wsUUID := parseUUID(resp.WorkspaceID)
+	priorSessionInput := resp.PriorSessionID
+	var (
+		knowledgeClaim *protocol.TaskKnowledgeClaimDescriptor
+		knowledgePrior string
+		knowledgeErr   error
+
+		siblings    []db.ListActiveSiblingIssueTasksRow
+		siblingsErr error
+
+		wsRow    db.Workspace
+		wsRowErr error
+		hasWsRow bool
+
+		statusEntries    []db.IssueStatus
+		statusEntriesErr error
+	)
+	if resolvedWorkspace != nil && resolvedWorkspace.ID == wsUUID {
+		wsRow = *resolvedWorkspace
+		hasWsRow = true
+	}
+	runParallel(parallelReads,
+		func() {
+			knowledgeClaim, knowledgePrior, knowledgeErr = h.TaskService.BuildTaskKnowledgeClaim(r.Context(), *task, knowledge, priorSessionInput)
+		},
+		func() {
+			// Active sibling issue runs are advisory context for issue tasks
+			// only (the daemon prompt omits them for chat tasks).
+			if task.IssueID.Valid {
+				siblings, siblingsErr = h.Queries.ListActiveSiblingIssueTasks(r.Context(), db.ListActiveSiblingIssueTasksParams{
+					AgentID:     task.AgentID,
+					TaskID:      task.ID,
+					WorkspaceID: wsUUID,
+				})
+			}
+		},
+		func() {
+			if !hasWsRow {
+				wsRow, wsRowErr = h.Queries.GetWorkspace(r.Context(), wsUUID)
+			}
+		},
+		func() {
+			statusEntries, statusEntriesErr = h.Queries.ListIssueStatusEntries(r.Context(), db.ListIssueStatusEntriesParams{
+				WorkspaceID:     wsUUID,
+				IncludeArchived: false,
+			})
+		},
+	)
 	if knowledgeErr != nil {
 		code, requeue := knowledgeClaimErrorDisposition(knowledgeErr)
 		if requeue {
@@ -3448,77 +3684,56 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		}
 		return resp, deliveredCommentIDs, agentSkillCount, builtinSkillCount, h.failClaimedTaskBeforeLaunch(r.Context(), task, code, taskfailure.Reason(code), "error_knowledge_claim", http.StatusConflict, code)
 	}
-	resp.KnowledgeContext, resp.PriorSessionID = claim, prior
+	resp.KnowledgeContext, resp.PriorSessionID = knowledgeClaim, knowledgePrior
 	h.populateReferencedPersonalKnowledge(r.Context(), task, runtime, &resp)
 
-	// Surface a bounded snapshot of the same agent's other in-flight issue
-	// tasks. Queued tasks cannot coordinate yet and are intentionally omitted.
-	// This is advisory context, not a queue gate: cross-issue parallelism and
-	// serial handoffs remain valid, while the prompt can stop an unaware second
-	// run from opening a duplicate PR. Scope the query to the already-validated
-	// runtime workspace so corrupt cross-tenant task links never leak.
-	if siblings, err := h.Queries.ListActiveSiblingIssueTasks(r.Context(), db.ListActiveSiblingIssueTasksParams{
-		AgentID:     task.AgentID,
-		TaskID:      task.ID,
-		WorkspaceID: parseUUID(resp.WorkspaceID),
-	}); err == nil {
-		resp.ActiveSiblingRuns = make([]ActiveSiblingRunData, 0, len(siblings))
-		for _, sibling := range siblings {
-			resp.ActiveSiblingRuns = append(resp.ActiveSiblingRuns, ActiveSiblingRunData{
-				TaskID:          uuidToString(sibling.TaskID),
-				IssueID:         uuidToString(sibling.IssueID),
-				IssueIdentifier: fmt.Sprintf("%s-%d", sibling.IssuePrefix, sibling.IssueNumber),
-				IssueTitle:      sibling.IssueTitle,
-				Status:          sibling.Status,
-				CreatedAt:       timestampToString(sibling.CreatedAt),
-				StartedAt:       timestampToString(sibling.StartedAt),
-			})
+	if task.IssueID.Valid {
+		if siblingsErr == nil {
+			resp.ActiveSiblingRuns = make([]ActiveSiblingRunData, 0, len(siblings))
+			for _, sibling := range siblings {
+				resp.ActiveSiblingRuns = append(resp.ActiveSiblingRuns, ActiveSiblingRunData{
+					TaskID:          uuidToString(sibling.TaskID),
+					IssueID:         uuidToString(sibling.IssueID),
+					IssueIdentifier: fmt.Sprintf("%s-%d", sibling.IssuePrefix, sibling.IssueNumber),
+					IssueTitle:      sibling.IssueTitle,
+					Status:          sibling.Status,
+					CreatedAt:       timestampToString(sibling.CreatedAt),
+					StartedAt:       timestampToString(sibling.StartedAt),
+				})
+			}
+		} else {
+			slog.Warn("task claim: failed to load active sibling runs",
+				"task_id", uuidToString(task.ID),
+				"agent_id", uuidToString(task.AgentID),
+				"error", siblingsErr,
+			)
 		}
-	} else {
-		slog.Warn("task claim: failed to load active sibling runs",
-			"task_id", uuidToString(task.ID),
-			"agent_id", uuidToString(task.AgentID),
-			"error", err,
-		)
 	}
 
-	// Workspace-level Context (workspace.context DB column) — the per-workspace
-	// system prompt that workspace owners set in Settings → General. Inject it
-	// into the brief regardless of task kind (issue / chat / autopilot /
-	// quick-create) so every agent running in the workspace sees the same
-	// shared context. Empty string when the owner hasn't set one; the daemon
-	// skips rendering the heading in that case.
-	if ws, err := h.Queries.GetWorkspace(r.Context(), parseUUID(resp.WorkspaceID)); err == nil {
-		resp.WorkspaceSlug = ws.Slug
+	if hasWsRow || wsRowErr == nil {
+		resp.WorkspaceSlug = wsRow.Slug
 		if issueNumber > 0 {
-			resp.IssueIdentifier = service.IssueIdentifier(ws.IssuePrefix, issueNumber)
+			resp.IssueIdentifier = service.IssueIdentifier(wsRow.IssuePrefix, issueNumber)
 		}
-		if ws.Context.Valid {
-			resp.WorkspaceContext = ws.Context.String
+		if wsRow.Context.Valid {
+			resp.WorkspaceContext = wsRow.Context.String
 		}
 	} else {
 		slog.Warn("task claim: failed to load workspace for context injection",
 			"task_id", uuidToString(task.ID),
 			"workspace_id", resp.WorkspaceID,
-			"error", err,
+			"error", wsRowErr,
 		)
 	}
 
-	// Workspace status catalog (MUL-6460): active CUSTOM statuses only, so the
-	// daemon can render them into the brief's status-command line. Read on every
-	// claim, like the agent row, so an admin's edit lands on the next task.
-	// Failure degrades to the built-in-only brief rather than failing the claim.
-	if entries, err := h.Queries.ListIssueStatusEntries(r.Context(), db.ListIssueStatusEntriesParams{
-		WorkspaceID:     parseUUID(resp.WorkspaceID),
-		IncludeArchived: false,
-	}); err != nil {
+	if statusEntriesErr != nil {
 		slog.Warn("task claim: failed to load issue status catalog for brief injection",
 			"task_id", uuidToString(task.ID),
 			"workspace_id", resp.WorkspaceID,
-			"error", err,
+			"error", statusEntriesErr,
 		)
 	} else {
-		for _, entry := range entries {
+		for _, entry := range statusEntries {
 			if entry.IsSystem {
 				continue
 			}
@@ -5223,6 +5438,100 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+type taskStreamRoute struct {
+	workspaceID string
+	issueID     string
+	runtimeID   string
+	broadcast   bool
+	expiresAt   time.Time
+}
+
+const taskStreamRouteTTL = 5 * time.Minute
+
+// HandleDaemonWSTaskStreamDelta forwards an ephemeral text/thinking delta from
+// a daemon WebSocket directly to frontend WebSocket subscribers without writing
+// to PostgreSQL. Task workspace/runtime ownership is resolved once per task and
+// cached in memory for taskStreamRouteTTL.
+func (h *Handler) HandleDaemonWSTaskStreamDelta(ctx context.Context, identity daemonws.ClientIdentity, payload protocol.TaskStreamDeltaPayload) {
+	if h == nil || h.Hub == nil || h.Queries == nil || h.TaskService == nil {
+		return
+	}
+	route, ok := h.resolveTaskStreamRoute(ctx, payload.TaskID)
+	if !ok || !route.broadcast || route.workspaceID == "" {
+		return
+	}
+	if !identity.AllowsWorkspace(route.workspaceID) {
+		return
+	}
+	if route.runtimeID != "" && len(identity.RuntimeIDs) > 0 {
+		matched := false
+		for _, rid := range identity.RuntimeIDs {
+			if rid == route.runtimeID {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return
+		}
+	}
+
+	content := util.SanitizeTextForPostgres(redact.Text(payload.Content))
+	if content == "" {
+		return
+	}
+	out := protocol.TaskStreamDeltaPayload{
+		TaskID:    payload.TaskID,
+		IssueID:   route.issueID,
+		Seq:       payload.Seq,
+		Type:      payload.Type,
+		Content:   content,
+		CreatedAt: payload.CreatedAt,
+	}
+	if out.CreatedAt == "" {
+		out.CreatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	}
+	h.publishTask(protocol.EventTaskStreamDelta, route.workspaceID, "system", "", payload.TaskID, out)
+}
+
+func (h *Handler) resolveTaskStreamRoute(ctx context.Context, taskID string) (taskStreamRoute, bool) {
+	now := time.Now()
+	if h.taskStreamRouteCache != nil {
+		if raw, ok := h.taskStreamRouteCache.Load(taskID); ok {
+			entry := raw.(taskStreamRoute)
+			if now.Before(entry.expiresAt) {
+				return entry, true
+			}
+			h.taskStreamRouteCache.Delete(taskID)
+		}
+	}
+	taskUUID, err := util.ParseUUID(taskID)
+	if err != nil {
+		return taskStreamRoute{}, false
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	task, err := h.Queries.GetAgentTask(lookupCtx, taskUUID)
+	if err != nil {
+		return taskStreamRoute{}, false
+	}
+	wsID, err := h.TaskService.ResolveTaskWorkspaceIDChecked(lookupCtx, task)
+	if err != nil || wsID == "" {
+		return taskStreamRoute{}, false
+	}
+	entry := taskStreamRoute{
+		workspaceID: wsID,
+		issueID:     uuidToString(task.IssueID),
+		runtimeID:   uuidToString(task.RuntimeID),
+		broadcast:   task.IssueID.Valid || task.ChatSessionID.Valid,
+		expiresAt:   now.Add(taskStreamRouteTTL),
+	}
+	if h.taskStreamRouteCache != nil {
+		h.taskStreamRouteCache.Store(taskID, entry)
+	}
+	return entry, true
 }
 
 // AckTaskCancelled receives the daemon's acknowledgement that it observed a

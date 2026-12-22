@@ -62,7 +62,11 @@ import { upsertChatMessageToCaches } from "@multica/core/chat/message-cache";
 import { chatQuickActionsPendingOptions } from "@multica/core/chat/queries";
 import { useQuickActionsPendingTimeout } from "@multica/core/chat/use-quick-actions-pending-timeout";
 import { useQuickActionsFailureToast } from "./use-quick-actions-failure-toast";
-import { hideQueuedChatMessages } from "@multica/core/chat/pending";
+import {
+  enqueuePendingChatTask,
+  hideQueuedChatMessages,
+  removePendingChatTask,
+} from "@multica/core/chat/pending";
 import { removeChatMessageFromCaches } from "@multica/core/realtime";
 import { useChatDraftRestore } from "./use-chat-draft-restore";
 import { useChatTaskActions } from "./use-chat-task-actions";
@@ -81,6 +85,7 @@ import { useChatResize } from "./use-chat-resize";
 import { useVisualViewportKeyboard } from "./use-visual-viewport-keyboard";
 import { useIsMobile } from "@multica/ui/hooks/use-mobile";
 import {
+  deriveChatTitle,
   hasInFlightPendingTask,
   isStillOnComposeTarget,
   planProjectContextChange,
@@ -88,7 +93,7 @@ import {
 } from "./use-chat-controller";
 import { useChatProjectContextSupport } from "./use-chat-project-context-support";
 import { createLogger } from "@multica/core/logger";
-import type { Agent, Attachment, ChatMessage, ChatSession, PendingChatTasksResponse } from "@multica/core/types";
+import type { Agent, Attachment, ChatMessage, ChatPendingTask, ChatSession, PendingChatTasksResponse } from "@multica/core/types";
 import { useT } from "../../i18n";
 
 const uiLogger = createLogger("chat.ui");
@@ -192,6 +197,7 @@ export function ChatWindow() {
   const { restoreDraftRequest, enqueueLocalRestore, handleRestoreDraftApplied } =
     useChatDraftRestore(activeSessionId, isOpen && appForeground);
   const {
+    stoppingTaskId,
     cancelChatTask,
     handleEditQueuedTask,
     handleRemoveQueuedTask,
@@ -414,7 +420,7 @@ export function ChatWindow() {
         try {
           const session = await createSession.mutateAsync({
             agent_id: activeAgent.id,
-            title: titleSeed.slice(0, 50),
+            title: titleSeed ? deriveChatTitle(titleSeed) : "",
             project_id: activeProjectId,
           });
           return session.id;
@@ -515,16 +521,57 @@ export function ChatWindow() {
         return false;
       }
 
-      // Await-then-render: the composer keeps the user's text and attachments
-      // in place (editor locked, button spinning via `submitting`) until the
-      // server accepts the send. Nothing is written into the caches, and the
-      // draft is never cleared, before the roundtrip settles — a slow send never
-      // reads as "posted but the box is still full", and a rejected one keeps
-      // the draft for retry (ChatInput never cleared it).
+      const optimisticEnabled = !isNewSession && !pendingTaskId;
+      let optimisticMessageId: string | null = null;
+      let optimisticTaskId: string | null = null;
+      if (optimisticEnabled) {
+        const nonce = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        optimisticMessageId = `optimistic-msg:${nonce}`;
+        optimisticTaskId = `optimistic-task:${nonce}`;
+        const nowIso = new Date().toISOString();
+        upsertChatMessageToCaches(
+          qc,
+          sessionId,
+          {
+            id: optimisticMessageId,
+            chat_session_id: sessionId,
+            role: "user",
+            content: finalContent,
+            task_id: optimisticTaskId,
+            created_at: nowIso,
+            attachments: draftAttachments,
+          },
+          { seedIfMissing: true },
+        );
+        qc.setQueryData<ChatPendingTask>(chatKeys.pendingTask(sessionId), (old) =>
+          enqueuePendingChatTask(old, {
+            task_id: optimisticTaskId!,
+            status: "queued",
+            created_at: nowIso,
+            message_id: optimisticMessageId!,
+            content: finalContent,
+          }),
+        );
+        commitInput?.({ extraDraftKeys: [sessionId], clearEditor: true });
+      }
+
       let result;
       try {
         result = await api.sendChatMessage(sessionId, finalContent, attachmentIds, { workspaceId: wsId });
       } catch (err) {
+        if (optimisticMessageId && optimisticTaskId) {
+          removeChatMessageFromCaches(qc, sessionId, optimisticMessageId);
+          qc.setQueryData<ChatPendingTask>(
+            chatKeys.pendingTask(sessionId),
+            (old) => removePendingChatTask(old, optimisticTaskId!),
+          );
+          enqueueLocalRestore({
+            id: optimisticMessageId,
+            content: finalContent,
+            attachments: draftAttachments,
+            sessionId,
+          });
+        }
         apiLogger.error("sendChatMessage.error", { sessionId, err });
         const reason = dispatchReasonCode(err);
         toast.error(
@@ -536,22 +583,19 @@ export function ChatWindow() {
         );
         return false;
       }
+      if (optimisticMessageId && optimisticTaskId) {
+        removeChatMessageFromCaches(qc, sessionId, optimisticMessageId);
+        qc.setQueryData<ChatPendingTask>(
+          chatKeys.pendingTask(sessionId),
+          (old) => removePendingChatTask(old, optimisticTaskId!),
+        );
+      }
       apiLogger.info("sendChatMessage.success", {
         sessionId,
         messageId: result.message_id,
         taskId: result.task_id,
       });
 
-      // Render the accepted message from the server response. Seed the message
-      // caches BEFORE flipping activeSessionId: if we set the active session
-      // first, useQuery's first subscription to the new key sees no cached data
-      // and renders ChatMessageSkeleton for one frame — the "new-chat
-      // first-message" white flash. Priming the cache first means the very first
-      // read after activeSessionId flips hits data synchronously and
-      // ChatMessageList mounts directly. Seed the pending-task from the server's
-      // real id + created_at so the StatusPill mounts anchored to the true clock
-      // (no local-clock drift, no backwards snap) and the stale-session self-heal
-      // exempts this just-created session until the sessions-list refetch lands.
       const sent: ChatMessage = {
         id: result.message_id,
         chat_session_id: sessionId,
@@ -561,10 +605,6 @@ export function ChatWindow() {
         created_at: result.created_at,
         attachments: draftAttachments,
       };
-      // Single door into the message caches (MUL-5711): idempotent by id, so
-      // this row and the chat:message echo of the same send converge in either
-      // arrival order, and this richer row (it carries the draft attachments)
-      // is never downgraded by the echo, which has no attachments field.
       upsertChatMessageToCaches(qc, sessionId, sent, { seedIfMissing: true });
       seedAcceptedPendingTask(qc, sessionId, {
         task_id: result.task_id,
@@ -574,18 +614,14 @@ export function ChatWindow() {
         supports_queue: result.supports_queue,
         queued: result.queued,
       });
-      // Cache primed → publish the new active session, but only if the user
-      // hasn't navigated away mid-send. Compare the live store against the
-      // closure-captured target; see isStillOnComposeTarget for the rule, which
-      // this floating window shares with the chat tab's controller. commitInput
-      // clears the sent draft, and scrubs the shared editor only when the user
-      // is still on the session they sent from.
       const live = useChatStore.getState();
       const stillOnSourceSession = isStillOnComposeTarget(live.activeSessionId, activeSessionId);
       if (stillOnSourceSession) {
         setActiveSession(sessionId);
       }
-      commitInput?.({ extraDraftKeys: [sessionId], clearEditor: stillOnSourceSession });
+      if (isNewSession || pendingTaskId) {
+        commitInput?.({ extraDraftKeys: [sessionId], clearEditor: stillOnSourceSession });
+      }
 
       if (stopRequestedBeforeTaskRef.current) {
         stopRequestedBeforeTaskRef.current = false;
@@ -625,6 +661,7 @@ export function ChatWindow() {
       pendingTaskId,
       ensureSession,
       cancelChatTask,
+      enqueueLocalRestore,
       qc,
       setActiveSession,
       t,
@@ -1030,6 +1067,15 @@ export function ChatWindow() {
         uploadEnabled={!!activeAgent && !isAgentAccessRevoked}
         onStop={handleStop}
         isRunning={!!pendingTaskId}
+        isStopping={stoppingTaskId !== null && stoppingTaskId === pendingTaskId}
+        onEditLastQueued={
+          queuedTasks.length > 0
+            ? () => {
+                const last = queuedTasks[queuedTasks.length - 1];
+                if (last) void handleEditQueuedTask(last.task_id);
+              }
+            : undefined
+        }
         allowSubmitWhileRunning={pendingTask?.supports_queue === true}
         disabled={
           isSessionArchived ||

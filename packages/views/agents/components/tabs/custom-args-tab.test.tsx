@@ -121,4 +121,25 @@ describe("CustomArgsTab", () => {
 
     expect(onSave).toHaveBeenCalledWith({ custom_args: ["value with spaces"] });
   });
+
+  it("toggles inherit_local_config in runtime_config while preserving other keys", async () => {
+    const user = userEvent.setup();
+    const { onSave } = renderTab({
+      runtime_config: { mode: "local" },
+    });
+
+    const toggle = screen.getByRole("switch", {
+      name: /inherit local cli global config/i,
+    });
+    expect(toggle).not.toBeChecked();
+
+    await user.click(toggle);
+    expect(toggle).toBeChecked();
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+
+    expect(onSave).toHaveBeenCalledWith({
+      custom_args: ["--profile", "research"],
+      runtime_config: { mode: "local", inherit_local_config: true },
+    });
+  });
 });

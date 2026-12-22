@@ -924,6 +924,7 @@ type claimProjectContext struct {
 	Description string
 	Resources   []ProjectResourceData
 	Repos       []RepoData
+	Workspace   *db.Workspace
 }
 
 // applyTo copies the resolved context onto a claim response. Callers assign the
@@ -999,6 +1000,8 @@ func (h *Handler) resolveClaimProjectContext(ctx context.Context, projectID, wor
 	if err != nil {
 		return claimProjectContext{}, fmt.Errorf("get workspace: %w", err)
 	}
+	wsCopy := ws
+	out.Workspace = &wsCopy
 	if ws.Repos != nil {
 		var repos []RepoData
 		if jsonErr := json.Unmarshal(ws.Repos, &repos); jsonErr != nil {

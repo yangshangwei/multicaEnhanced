@@ -50,6 +50,83 @@ func TestClaudeHandleAssistantText(t *testing.T) {
 	}
 }
 
+func TestClaudeStreamEventDeltasAndNoDuplicateOnAssistant(t *testing.T) {
+	t.Parallel()
+
+	b := &claudeBackend{cfg: Config{Logger: slog.Default()}}
+	ch := make(chan Message, 16)
+	usage := make(map[string]TokenUsage)
+	streamedText := false
+	streamedThinking := false
+
+	// Turn 1: thinking deltas + text deltas + complete assistant with tool_use & usage.
+	b.handleStreamEvent(json.RawMessage(`{"type":"message_start"}`), ch, &streamedText, &streamedThinking)
+	b.handleStreamEvent(json.RawMessage(`{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Plan "}}`), ch, &streamedText, &streamedThinking)
+	b.handleStreamEvent(json.RawMessage(`{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"step"}}`), ch, &streamedText, &streamedThinking)
+	b.handleStreamEvent(json.RawMessage(`{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hel"}}`), ch, &streamedText, &streamedThinking)
+	b.handleStreamEvent(json.RawMessage(`{"type":"content_block_delta","delta":{"type":"text_delta","text":"lo"}}`), ch, &streamedText, &streamedThinking)
+
+	turn1 := b.handleAssistantWithStreamState(claudeSDKMessage{
+		Type: "assistant",
+		Message: mustMarshal(t, claudeMessageContent{
+			Role:  "assistant",
+			Model: "claude-sonnet-4-6",
+			Usage: &claudeUsage{InputTokens: 100, OutputTokens: 20},
+			Content: []claudeContentBlock{
+				{Type: "thinking", Text: "Plan step"},
+				{Type: "text", Text: "Hello"},
+				{Type: "tool_use", ID: "call-1", Name: "Read", Input: mustMarshal(t, map[string]any{"path": "a.go"})},
+			},
+		}),
+	}, ch, usage, &streamedText, &streamedThinking)
+
+	if turn1.text != "Hello" {
+		t.Fatalf("turn1.text = %q, want %q", turn1.text, "Hello")
+	}
+	if turn1.toolUses != 1 {
+		t.Fatalf("turn1.toolUses = %d, want 1", turn1.toolUses)
+	}
+	if usage["claude-sonnet-4-6"].OutputTokens != 20 {
+		t.Fatalf("usage not preserved: %+v", usage)
+	}
+
+	// Turn 2: no stream_event deltas (legacy CLI fallback) -> assistant emits text normally.
+	turn2 := b.handleAssistantWithStreamState(claudeSDKMessage{
+		Type: "assistant",
+		Message: mustMarshal(t, claudeMessageContent{
+			Role: "assistant",
+			Content: []claudeContentBlock{
+				{Type: "text", Text: "Done"},
+			},
+		}),
+	}, ch, usage, &streamedText, &streamedThinking)
+	if turn2.text != "Done" {
+		t.Fatalf("turn2.text = %q, want %q", turn2.text, "Done")
+	}
+
+	close(ch)
+	var got []Message
+	for m := range ch {
+		got = append(got, m)
+	}
+	want := []Message{
+		{Type: MessageThinking, Content: "Plan "},
+		{Type: MessageThinking, Content: "step"},
+		{Type: MessageText, Content: "Hel"},
+		{Type: MessageText, Content: "lo"},
+		{Type: MessageToolUse, Tool: "Read", CallID: "call-1"},
+		{Type: MessageText, Content: "Done"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d messages %+v, want %d", len(got), got, len(want))
+	}
+	for i := range want {
+		if got[i].Type != want[i].Type || got[i].Content != want[i].Content || got[i].Tool != want[i].Tool || got[i].CallID != want[i].CallID {
+			t.Fatalf("msg[%d] = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
 func TestClaudeHandleAssistantToolUse(t *testing.T) {
 	t.Parallel()
 
@@ -327,6 +404,7 @@ func TestBuildClaudeArgsInheritsMCPByDefault(t *testing.T) {
 		"--output-format", "stream-json",
 		"--input-format", "stream-json",
 		"--verbose",
+		"--include-partial-messages",
 		"--permission-mode", "bypassPermissions",
 		"--disallowedTools", "AskUserQuestion",
 	}
@@ -1347,6 +1425,7 @@ func TestBuildClaudeArgsManagedSettingsSurvivesIncompleteUserOption(t *testing.T
 			parser.SetOutput(&diagnostic)
 			parser.Bool("p", false, "")
 			parser.Bool("verbose", false, "")
+			parser.Bool("include-partial-messages", false, "")
 			settings := parser.String("settings", "", "")
 			for _, name := range []string{"output-format", "input-format", "permission-mode", "disallowedTools", "model", "append-system-prompt", "allowedTools"} {
 				parser.String(name, "", "")
@@ -1356,5 +1435,65 @@ func TestBuildClaudeArgsManagedSettingsSurvivesIncompleteUserOption(t *testing.T
 				t.Fatalf("an incomplete configured option bypassed the managed settings: %q; argv=%q", *settings, args)
 			}
 		})
+	}
+}
+
+func TestBuildClaudeArgsIsolateLocalSettings(t *testing.T) {
+	args := buildClaudeArgs(ExecOptions{
+		IsolateLocalSettings: true,
+		ExtraArgs:            []string{"--setting-sources", "user,project"},
+		CustomArgs:           []string{"--setting-sources=user", "--max-turns", "4"},
+	}, slog.Default())
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "--setting-sources project,local") {
+		t.Fatalf("expected --setting-sources project,local, got %v", args)
+	}
+	if strings.Contains(joined, "user,project") || strings.Contains(joined, "--setting-sources=user") {
+		t.Fatalf("competing --setting-sources args were not filtered: %v", args)
+	}
+	if !strings.Contains(joined, "--max-turns 4") {
+		t.Fatalf("unrelated custom arg was dropped: %v", args)
+	}
+
+	nonIsolated := buildClaudeArgs(ExecOptions{}, slog.Default())
+	if strings.Contains(strings.Join(nonIsolated, " "), "--setting-sources") {
+		t.Fatalf("unexpected --setting-sources when IsolateLocalSettings is false: %v", nonIsolated)
+	}
+}
+
+func TestFormatClaudeSystemRetryStatus(t *testing.T) {
+	t.Parallel()
+
+	// Real stream-json stdout shape emitted by Claude Code 2.1.x on HTTP 429.
+	var liveRetry claudeSDKMessage
+	if err := json.Unmarshal([]byte(`{"type":"system","subtype":"api_retry","attempt":2,"max_retries":10,"retry_delay_ms":1223,"error_status":429,"error":"rate_limit","session_id":"sess-live"}`), &liveRetry); err != nil {
+		t.Fatalf("unmarshal live retry: %v", err)
+	}
+	if got := formatClaudeSystemRetryStatus(liveRetry, false); got != "HTTP 429 (2/10) · 1.2s · rate limit" {
+		t.Fatalf("formatClaudeSystemRetryStatus(live public) = %q", got)
+	}
+	if got := formatClaudeSystemRetryStatus(liveRetry, true); got != "HTTP 429 (2/10) · 1.2s" {
+		t.Fatalf("formatClaudeSystemRetryStatus(live private) = %q", got)
+	}
+
+	// Transcript api_error shape with structured error object.
+	raw429 := json.RawMessage(`{"status":429,"formatted":"429 同时进行的会话数过多，请稍后重试 (request id: 202612222241549022904598268d9d64pGihQ4c)","isNetworkDown":false}`)
+	msg := claudeSDKMessage{
+		Type:         "system",
+		Subtype:      "api_error",
+		Error:        raw429,
+		RetryAttempt: 2,
+		MaxRetries:   10,
+	}
+	if got := formatClaudeSystemRetryStatus(msg, false); got != "HTTP 429 (2/10) · 同时进行的会话数过多，请稍后重试" {
+		t.Fatalf("formatClaudeSystemRetryStatus(public) = %q", got)
+	}
+	if got := formatClaudeSystemRetryStatus(msg, true); got != "HTTP 429 (2/10)" {
+		t.Fatalf("formatClaudeSystemRetryStatus(private) = %q", got)
+	}
+
+	initMsg := claudeSDKMessage{Type: "system", Subtype: "init", SessionID: "sess-1"}
+	if got := formatClaudeSystemRetryStatus(initMsg, false); got != "" {
+		t.Fatalf("expected empty retry status for init, got %q", got)
 	}
 }

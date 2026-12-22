@@ -15,6 +15,8 @@ import {
 interface IssueExecutionBannerProps {
   trace: LiveExecutionTraceState;
   onOpenTrace: () => void;
+  /** True when the live trace sidebar is already visible so the banner can collapse duplicate chrome. */
+  tracePanelOpen?: boolean;
 }
 
 function formatMsShort(ms: number): string {
@@ -32,7 +34,7 @@ function roleDotClass(status: SquadRoleNodeStatus): string {
     case "done":
       return "bg-success";
     case "active":
-      return "bg-info ring-2 ring-info/30 animate-pulse";
+      return "bg-info ring-2 ring-info/30 motion-safe:animate-pulse";
     case "returned":
       return "bg-warning";
     case "failed":
@@ -72,6 +74,7 @@ export function useStageLabel(stage: SemanticStage | undefined): string {
 export function IssueExecutionBanner({
   trace,
   onOpenTrace,
+  tracePanelOpen = false,
 }: IssueExecutionBannerProps) {
   const { t } = useT("issues");
   const {
@@ -112,7 +115,9 @@ export function IssueExecutionBanner({
             "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-left text-caption transition-colors",
             isWarning
               ? "border-warning/50 bg-warning/10 hover:bg-warning/15"
-              : "border-info/30 bg-info/5 hover:bg-info/10",
+              : tracePanelOpen
+                ? "border-border/70 bg-muted/30 hover:bg-muted/50"
+                : "border-info/30 bg-info/5 hover:bg-info/10",
           )}
         >
           <div className="flex min-w-0 items-center gap-2">
@@ -121,7 +126,7 @@ export function IssueExecutionBanner({
             ) : squadRelay.needsHumanAttention ? (
               <AlertTriangle className="size-3.5 shrink-0 text-warning-foreground" />
             ) : (
-              <span className="size-2 shrink-0 rounded-full bg-info animate-pulse" />
+              <span className="size-2 shrink-0 rounded-full bg-info motion-safe:animate-pulse" />
             )}
             <span className="shrink-0 font-semibold text-foreground">
               {squadRelay.squad.name}
@@ -189,13 +194,15 @@ export function IssueExecutionBanner({
   // Single-agent banner variant
   if (!focusTask || !isActiveTaskStatus(focusTask.status)) return null;
 
+  // Show elapsed wall-clock time for both running tasks and queued/waiting tasks
+  // so the user always sees how long a run has been waiting or working.
   const elapsedText =
     focusTask.status === "running"
       ? formatDuration(
           focusTask.started_at ?? focusTask.dispatched_at ?? focusTask.created_at,
           nowMs,
         )
-      : "";
+      : formatDuration(focusTask.created_at, nowMs);
 
   const stageStepText =
     singleRunTrace && activeStageLabel
@@ -215,7 +222,9 @@ export function IssueExecutionBanner({
           "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-left text-caption transition-colors",
           isWaitingDir || stall
             ? "border-warning/50 bg-warning/10 hover:bg-warning/15"
-            : "border-info/30 bg-info/5 hover:bg-info/10",
+            : tracePanelOpen
+              ? "border-border/70 bg-muted/30 hover:bg-muted/50"
+              : "border-info/30 bg-info/5 hover:bg-info/10",
         )}
       >
         <div className="flex min-w-0 items-center gap-2">
@@ -239,13 +248,13 @@ export function IssueExecutionBanner({
                   duration: formatMsShort(stall.silentMs),
                 })}
               </span>
-              <span className="min-w-0 truncate text-micro text-warning-foreground/90">
+              <span className="min-w-0 truncate text-micro text-warning-foreground">
                 {t(($) => $.execution_trace.stall_hint_short)}
               </span>
             </>
           ) : (
             <>
-              {stageStepText && (
+              {!tracePanelOpen && stageStepText && (
                 <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-info/10 px-2 py-0.5 text-micro font-medium text-info">
                   <Sparkles className="size-3" />
                   {stageStepText}

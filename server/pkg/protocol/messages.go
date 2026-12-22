@@ -31,6 +31,11 @@ const (
 	// everyone else keeps using the HTTP claim endpoint.
 	DaemonCapabilityRPCV1 = "rpc-v1"
 
+	// DaemonCapabilityHeartbeatBatchV1 advertises server support for batched
+	// WebSocket heartbeats (daemon:heartbeat_batch / daemon:heartbeat_batch_ack),
+	// collapsing N per-runtime heartbeat frames into a single frame per tick.
+	DaemonCapabilityHeartbeatBatchV1 = "heartbeat-batch-v1"
+
 	// DaemonCapabilityManagedInstallationV1 is advertised only by a verified,
 	// workspace-bound management client, never the discovery PAT client.
 	DaemonCapabilityManagedInstallationV1 = "managed_installation_v1"
@@ -113,6 +118,30 @@ type TaskDispatchPayload struct {
 type TaskAvailablePayload struct {
 	RuntimeID string `json:"runtime_id"`
 	TaskID    string `json:"task_id,omitempty"`
+}
+
+// TaskCancelPayload is sent from server to daemon as a real-time cancellation
+// hint so the daemon interrupts an in-flight task immediately instead of
+// waiting for the next polling tick. The daemon still confirms server state
+// through GetTaskState before finalizing cancellation.
+type TaskCancelPayload struct {
+	RuntimeID string `json:"runtime_id"`
+	TaskID    string `json:"task_id"`
+}
+
+// TaskStreamDeltaPayload carries an ephemeral text, thinking, or transient
+// status (e.g. upstream 429 retry) update pushed over WebSocket
+// (daemon -> server -> web/desktop) without writing to Postgres.
+// For text/thinking deltas, Seq (>0) anchors the delta to the eventual
+// persisted task_message row so the authoritative task:message replaces the
+// streamed draft in place. For transient status updates, Seq is 0.
+type TaskStreamDeltaPayload struct {
+	TaskID    string `json:"task_id"`
+	IssueID   string `json:"issue_id,omitempty"`
+	Seq       int    `json:"seq"`
+	Type      string `json:"type"` // "text" | "thinking" | "status"
+	Content   string `json:"content"`
+	CreatedAt string `json:"created_at,omitempty"`
 }
 
 // RuntimeProfilesChangedPayload is sent from server to daemon as a wakeup hint
@@ -371,6 +400,18 @@ type ChatSessionUpdatedPayload struct {
 type DaemonHeartbeatRequestPayload struct {
 	RuntimeID           string `json:"runtime_id"`
 	SupportsBatchImport bool   `json:"supports_batch_import,omitempty"`
+}
+
+// DaemonHeartbeatBatchRequestPayload batches heartbeat updates for multiple
+// runtimes belonging to the same daemon WebSocket connection into one frame.
+type DaemonHeartbeatBatchRequestPayload struct {
+	RuntimeIDs          []string `json:"runtime_ids"`
+	SupportsBatchImport bool     `json:"supports_batch_import,omitempty"`
+}
+
+// DaemonHeartbeatBatchAckPayload is the server's reply to a batched heartbeat.
+type DaemonHeartbeatBatchAckPayload struct {
+	Acks []DaemonHeartbeatAckPayload `json:"acks"`
 }
 
 // DaemonHeartbeatAckPayload is the server's reply to DaemonHeartbeatRequestPayload.

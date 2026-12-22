@@ -237,6 +237,10 @@ type TaskContextForEnv struct {
 	InitiatorID    string
 	InitiatorName  string
 	InitiatorEmail string
+	// IsolateLocalClaudeSettings writes disableAllHooks and empty enabledPlugins
+	// into the task-local Claude settings file so user-level hooks/plugins do
+	// not slow down or alter managed runs.
+	IsolateLocalClaudeSettings bool
 }
 
 // SkillContextForEnv represents a skill to be written into the execution environment.
@@ -643,7 +647,7 @@ func Prepare(params PrepareParams, logger *slog.Logger) (*Environment, error) {
 	}
 
 	if params.Provider == "claude" {
-		settingsPath, err := prepareClaudeSkillSettings(envRoot, params.Task.DisabledRuntimeSkills, params.Task.AgentSkills)
+		settingsPath, err := prepareClaudeSkillSettings(envRoot, params.Task.DisabledRuntimeSkills, params.Task.AgentSkills, params.Task.IsolateLocalClaudeSettings)
 		if err != nil {
 			return nil, fmt.Errorf("execenv: prepare claude skill settings: %w", err)
 		}
@@ -739,6 +743,7 @@ func Prepare(params PrepareParams, logger *slog.Logger) (*Environment, error) {
 		env.OpenclawIncludeRoot = result.IncludeRoot
 	}
 
+	writeReuseFingerprint(env, params.Provider, params.Profile, params.CodexVersion, params.CodexCustomArgs, params.Task, logger)
 	logger.Info("execenv: prepared env", "root", envRoot, "repos_available", len(params.Task.Repos))
 	prepareSucceeded = true
 	lockClaimed = false // ownership of any lock passes to the Environment
@@ -931,7 +936,7 @@ func Reuse(params ReuseParams, logger *slog.Logger) *Environment {
 	}
 
 	if params.Provider == "claude" && env.RootDir != "" {
-		settingsPath, err := prepareClaudeSkillSettings(env.RootDir, params.Task.DisabledRuntimeSkills, params.Task.AgentSkills)
+		settingsPath, err := prepareClaudeSkillSettings(env.RootDir, params.Task.DisabledRuntimeSkills, params.Task.AgentSkills, params.Task.IsolateLocalClaudeSettings)
 		if err != nil {
 			logger.Warn("execenv: refresh claude skill settings failed", "error", err)
 		} else {
@@ -1034,6 +1039,7 @@ func Reuse(params ReuseParams, logger *slog.Logger) *Environment {
 		env.OpenclawIncludeRoot = result.IncludeRoot
 	}
 
+	writeReuseFingerprint(env, params.Provider, params.Profile, params.CodexVersion, params.CodexCustomArgs, params.Task, logger)
 	logger.Info("execenv: reusing env", "workdir", params.WorkDir)
 	return env
 }

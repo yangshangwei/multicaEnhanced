@@ -41,6 +41,7 @@ const (
 	EventTaskCompleted             = "task:completed" // running → completed
 	EventTaskFailed                = "task:failed"    // running → failed
 	EventTaskMessage               = "task:message"
+	EventTaskStreamDelta           = "task:stream_delta"
 	EventTaskCodeReviewUpdated     = "task:code_review_updated"
 	EventTaskBranchAdopted         = "task:branch_adopted"
 	EventTaskCancelled             = "task:cancelled" // * → cancelled
@@ -159,8 +160,12 @@ const (
 	// Daemon events
 	EventDaemonHeartbeat              = "daemon:heartbeat"
 	EventDaemonHeartbeatAck           = "daemon:heartbeat_ack"
+	EventDaemonHeartbeatBatch         = "daemon:heartbeat_batch"
+	EventDaemonHeartbeatBatchAck      = "daemon:heartbeat_batch_ack"
 	EventDaemonRegister               = "daemon:register"
 	EventDaemonTaskAvailable          = "daemon:task_available"
+	EventDaemonTaskCancel             = "daemon:task_cancel"
+	EventDaemonTaskStreamDelta        = "daemon:task_stream_delta"
 	EventDaemonRuntimeProfilesChanged = "daemon:runtime_profiles_changed"
 	EventDaemonWorkspacesChanged      = "daemon:workspaces_changed"
 	// EventDaemonPendingWork is a runtime-scoped hint that a heartbeat-carried

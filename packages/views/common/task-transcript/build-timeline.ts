@@ -53,6 +53,7 @@ function redactTimelineItems(items: TimelineItem[]): TimelineItem[] {
 export function buildTimeline(msgs: TaskMessagePayload[]): TimelineItem[] {
   const items: TimelineItem[] = [];
   for (const msg of msgs) {
+    if (msg.type === "status") continue;
     items.push({
       seq: msg.seq,
       type: msg.type,

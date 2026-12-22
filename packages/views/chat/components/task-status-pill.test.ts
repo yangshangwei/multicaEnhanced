@@ -65,6 +65,28 @@ describe("pickStageKeys", () => {
   it("returns thinking for running with no messages", () => {
     expect(pickStageKeys("running", [], "online")).toEqual({ stageKey: "thinking" });
   });
+
+  it("surfaces transient upstream retry status with reason when latest message is status", () => {
+    expect(
+      pickStageKeys(
+        "running",
+        [
+          {
+            task_id: "task-1",
+            issue_id: "",
+            seq: 0,
+            type: "status",
+            content: "HTTP 429 (2/10) · 同时进行的会话数过多，请稍后重试",
+            _streaming: true,
+          },
+        ],
+        "online",
+      ),
+    ).toEqual({
+      stageKey: "retrying",
+      retryReason: "HTTP 429 (2/10) · 同时进行的会话数过多，请稍后重试",
+    });
+  });
 });
 
 describe("pickStageKeys wait reason", () => {

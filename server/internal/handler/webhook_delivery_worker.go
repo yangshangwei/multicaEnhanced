@@ -17,9 +17,10 @@ import (
 )
 
 const (
-	webhookWorkerPollInterval = time.Second
-	webhookWorkerMaxAttempts  = 5
-	webhookWorkerConcurrency  = 4
+	webhookWorkerPollInterval    = time.Second
+	webhookWorkerMaxPollInterval = 15 * time.Second
+	webhookWorkerMaxAttempts     = 5
+	webhookWorkerConcurrency     = 4
 )
 
 // WebhookDeliveryWorker owns queued webhook delivery dispatch. Its queue and
@@ -73,25 +74,32 @@ func (w *WebhookDeliveryWorker) Run(ctx context.Context) {
 	workers.Wait()
 }
 
-// runLoop polls as a recovery sweeper and also wakes immediately after local
-// ingress. Each loop has its own ticker so an idle pool can fan back out even
-// when burst notifications coalesce.
+// runLoop polls as a recovery sweeper with idle backoff and also wakes
+// immediately after local ingress. Each loop has its own timer so an idle pool
+// can fan back out even when burst notifications coalesce.
 func (w *WebhookDeliveryWorker) runLoop(ctx context.Context) {
-	ticker := time.NewTicker(webhookWorkerPollInterval)
-	defer ticker.Stop()
+	interval := webhookWorkerPollInterval
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
 	for {
 		worked, err := w.ProcessNext(ctx)
 		if err != nil && !errors.Is(err, context.Canceled) {
 			slog.Error("webhook worker: process delivery", "error", err)
 		}
 		if worked {
+			interval = webhookWorkerPollInterval
 			continue
 		}
+		timer.Reset(interval)
 		select {
 		case <-ctx.Done():
 			return
 		case <-w.notify:
-		case <-ticker.C:
+			interval = webhookWorkerPollInterval
+		case <-timer.C:
+			if interval < webhookWorkerMaxPollInterval {
+				interval = min(interval*2, webhookWorkerMaxPollInterval)
+			}
 		}
 	}
 }

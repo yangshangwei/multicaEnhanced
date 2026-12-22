@@ -1324,6 +1324,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// Wire WS heartbeat after stores are finalized so the WS path uses the
 	// same (possibly Redis-backed) stores as the HTTP path.
 	daemonHub.SetHeartbeatHandler(h.HandleDaemonWSHeartbeat)
+	daemonHub.SetHeartbeatBatchHandler(h.HandleDaemonWSHeartbeatBatch)
+	daemonHub.SetTaskStreamDeltaHandler(h.HandleDaemonWSTaskStreamDelta)
 	daemonHub.SetRuntimeAuthorizer(h.AuthorizeDaemonConnection)
 	// WS-first claim (MUL-4257): route daemon:rpc_request frames (e.g.
 	// tasks.claim) through the same handlers as the HTTP endpoints.

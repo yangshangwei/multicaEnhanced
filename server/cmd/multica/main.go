@@ -115,6 +115,7 @@ func main() {
 		return
 	}
 	if !cli.HasCollaborationContext() {
+		cli.ApplyTaskEnvFileFromEnv()
 		cli.CleanupStaleUpdateArtifacts()
 	}
 	if err := rootCmd.Execute(); err != nil {
