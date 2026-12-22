@@ -297,13 +297,13 @@ export function UpdateSection({
 
       {status === "completed" && output && (
         <div className="rounded-lg border bg-success/5 px-3 py-2">
-          <p className="text-caption text-success">{output}</p>
+          <p className="text-caption text-success-foreground">{output}</p>
         </div>
       )}
 
       {(status === "failed" || status === "timeout") && error && (
         <div className="rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2">
-          <p className="text-caption text-destructive">{error}</p>
+          <p className="text-caption text-destructive-foreground">{error}</p>
           {status === "failed" && (
             <Button
               variant="ghost"

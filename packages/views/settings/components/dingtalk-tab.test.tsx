@@ -512,8 +512,8 @@ describe("DingTalkTab", () => {
       "DingTalk group conversation ID cid-platform",
     );
     expect(conversationId.textContent).toBe("cid-platform");
-    expect(conversationId.classList).toContain("text-faint-foreground");
-    expect(conversationId.classList).toContain("group-hover:text-muted-foreground");
+    expect(conversationId.classList).toContain("text-muted-foreground");
+    expect(conversationId.classList).toContain("group-hover:text-foreground");
     await userEvent.hover(conversationId);
     await waitFor(() =>
       expect(document.querySelector('[data-slot="tooltip-content"]')).toBeTruthy(),

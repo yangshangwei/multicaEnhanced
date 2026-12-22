@@ -441,6 +441,20 @@ html[data-dnd-dragging="true"] * {
     animation: none;
   }
 
+  .animate-in,
+  .animate-out,
+  .animate-pulse,
+  .animate-ping,
+  .animate-bounce {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .animate-spin {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+
   [data-right-sidebar-panel] {
     transition: none;
   }

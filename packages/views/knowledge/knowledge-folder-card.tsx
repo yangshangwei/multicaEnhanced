@@ -353,30 +353,20 @@ export function KnowledgeFolderGridCard({
               />
             </div>
 
-            <p
-              className={cn(
-                "truncate text-caption",
-                isRenaming ? "text-faint-foreground" : "text-muted-foreground",
-              )}
-            >
+            <p className="truncate text-caption text-muted-foreground">
               {isRenaming ? t(($) => $.card.rename_hint) : countLabel}
             </p>
           </div>
         </div>
 
-        <p
-          className={cn(
-            "line-clamp-2 min-h-10 text-label",
-            summary ? "text-muted-foreground" : "text-faint-foreground",
-          )}
-        >
+        <p className="line-clamp-2 min-h-10 text-label text-muted-foreground">
           {summary || t(($) => $.card.no_kb_summary)}
         </p>
       </div>
 
       <div className="flex min-h-7 items-center justify-between gap-2 px-2.5 pt-2 pb-1">
         {isRenaming ? (
-          <span className="truncate text-caption text-faint-foreground tabular-nums">
+          <span className="truncate text-caption text-muted-foreground tabular-nums">
             {countLabel}
           </span>
         ) : (
@@ -456,16 +446,7 @@ export function KnowledgeFolderListRow({
           onCommit={handleCommitRename}
           onCancel={() => setIsRenaming(false)}
         />
-        <p
-          className={cn(
-            "line-clamp-1 text-caption",
-            isRenaming
-              ? "text-faint-foreground"
-              : summary
-                ? "text-muted-foreground"
-                : "text-faint-foreground",
-          )}
-        >
+        <p className="line-clamp-1 text-caption text-muted-foreground">
           {isRenaming
             ? t(($) => $.card.rename_hint)
             : summary || t(($) => $.card.no_kb_summary)}

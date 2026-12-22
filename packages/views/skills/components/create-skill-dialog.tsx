@@ -240,7 +240,7 @@ function ManualForm({
         {error && (
           <div
             role="alert"
-            className="flex items-start gap-2 rounded-md bg-destructive/10 px-3 py-2 text-caption text-destructive"
+            className="flex items-start gap-2 rounded-md bg-destructive/10 px-3 py-2 text-caption text-destructive-foreground"
           >
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>
@@ -424,7 +424,7 @@ function UrlForm({
         {error && (
           <div
             role="alert"
-            className="flex items-start gap-2 rounded-md bg-destructive/10 px-3 py-2 text-caption text-destructive"
+            className="flex items-start gap-2 rounded-md bg-destructive/10 px-3 py-2 text-caption text-destructive-foreground"
           >
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>
@@ -601,7 +601,7 @@ function LocalForm({
         {displayError && (
           <div
             role="alert"
-            className="flex items-start gap-2 rounded-md bg-destructive/10 px-3 py-2 text-caption text-destructive"
+            className="flex items-start gap-2 rounded-md bg-destructive/10 px-3 py-2 text-caption text-destructive-foreground"
           >
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>

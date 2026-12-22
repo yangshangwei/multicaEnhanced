@@ -850,7 +850,7 @@ export function UnifiedActionableView({
                               className={cn(
                                 "shrink-0 rounded px-1.5 py-0.5 text-micro font-medium",
                                 isBlocking
-                                  ? "bg-destructive/12 text-destructive"
+                                  ? "bg-destructive/12 text-destructive-foreground"
                                   : isDecision
                                     ? "bg-brand/12 text-brand"
                                     : "bg-muted text-muted-foreground",

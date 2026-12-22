@@ -277,7 +277,7 @@ export function UnifiedDiffViewer({
                       >
                         <td
                           className={cn(
-                            "w-11 select-none border-r border-border/50 px-2 text-right text-micro tabular-nums text-faint-foreground",
+                            "w-11 select-none border-r border-border/50 px-2 text-right text-micro tabular-nums text-muted-foreground",
                             isAdd && "bg-success/15 text-success-foreground",
                             isDel && "bg-destructive/15 text-destructive-foreground",
                           )}
@@ -286,7 +286,7 @@ export function UnifiedDiffViewer({
                         </td>
                         <td
                           className={cn(
-                            "relative w-11 select-none border-r border-border/50 px-2 text-right text-micro tabular-nums text-faint-foreground",
+                            "relative w-11 select-none border-r border-border/50 px-2 text-right text-micro tabular-nums text-muted-foreground",
                             isAdd && "bg-success/15 text-success-foreground",
                             isDel && "bg-destructive/15 text-destructive-foreground",
                           )}
@@ -413,7 +413,7 @@ export function UnifiedDiffViewer({
                       <tr className="group">
                         <td
                           className={cn(
-                            "relative select-none border-r border-border/50 px-1.5 text-right text-micro tabular-nums text-faint-foreground",
+                            "relative select-none border-r border-border/50 px-1.5 text-right text-micro tabular-nums text-muted-foreground",
                             !row.left && "bg-muted/30",
                             leftDel && "bg-destructive/15 text-destructive-foreground",
                           )}
@@ -459,7 +459,7 @@ export function UnifiedDiffViewer({
                         </td>
                         <td
                           className={cn(
-                            "relative select-none border-r border-border/50 px-1.5 text-right text-micro tabular-nums text-faint-foreground",
+                            "relative select-none border-r border-border/50 px-1.5 text-right text-micro tabular-nums text-muted-foreground",
                             !row.right && "bg-muted/30",
                             rightAdd && "bg-success/15 text-success-foreground",
                           )}

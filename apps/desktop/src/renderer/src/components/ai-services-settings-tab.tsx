@@ -483,11 +483,11 @@ function AIServicesSettingsContent({ wsId, introduction }: SettingsIntroductionP
                             {provider.model}
                           </span>
                           {!check.allowed ? (
-                            <span className="rounded bg-destructive/10 px-1.5 py-0.5 text-micro text-destructive">
+                            <span className="rounded bg-destructive/10 px-1.5 py-0.5 text-micro text-destructive-foreground">
                               {t(($) => $.desktop.ai_services.status_blocked)}
                             </span>
                           ) : provider.enabled ? (
-                            <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-micro text-emerald-700 dark:text-emerald-400">
+                            <span className="rounded bg-success/10 px-1.5 py-0.5 text-micro text-success-foreground">
                               {t(($) => $.desktop.ai_services.status_authorized)}
                             </span>
                           ) : (
@@ -514,7 +514,7 @@ function AIServicesSettingsContent({ wsId, introduction }: SettingsIntroductionP
                           <p
                             className={cn(
                               "flex items-center gap-1.5 text-caption tabular-nums",
-                              testResult.ok ? "text-emerald-700 dark:text-emerald-400" : "text-destructive",
+                              testResult.ok ? "text-success-foreground" : "text-destructive-foreground",
                             )}
                           >
                             {testResult.ok ? <CheckCircle2 className="size-3.5" /> : <XCircle className="size-3.5" />}
@@ -747,7 +747,7 @@ function AIServicesSettingsContent({ wsId, introduction }: SettingsIntroductionP
                 <p
                   className={cn(
                     "flex items-center gap-1.5 text-caption tabular-nums",
-                    formTestResult.ok ? "text-emerald-700 dark:text-emerald-400" : "text-destructive",
+                    formTestResult.ok ? "text-success-foreground" : "text-destructive-foreground",
                   )}
                 >
                   {formTestResult.ok ? <CheckCircle2 className="size-3.5" /> : <XCircle className="size-3.5" />}
@@ -896,7 +896,7 @@ function AIServicesSettingsContent({ wsId, introduction }: SettingsIntroductionP
         const renderCircuitBadge = (entry?: AIAssistProviderHealth) => {
           if (!entry || entry.state === "closed") {
             return (
-              <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-micro font-medium text-emerald-700 dark:text-emerald-400">
+              <span className="rounded-full bg-success/10 px-2 py-0.5 text-micro font-medium text-success-foreground">
                 {t(($) => $.desktop.ai_services.health_state_closed)}
               </span>
             );
@@ -904,13 +904,13 @@ function AIServicesSettingsContent({ wsId, introduction }: SettingsIntroductionP
           if (entry.state === "open") {
             const remaining = Math.max(0, Math.ceil(((entry.openUntil ?? nowMs) - nowMs) / 1000));
             return (
-              <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-micro font-medium tabular-nums text-destructive">
+              <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-micro font-medium tabular-nums text-destructive-foreground">
                 {t(($) => $.desktop.ai_services.health_state_open, { seconds: remaining })}
               </span>
             );
           }
           return (
-            <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-micro font-medium text-amber-700 dark:text-amber-400">
+            <span className="rounded-full bg-warning/10 px-2 py-0.5 text-micro font-medium text-warning-foreground">
               {t(($) => $.desktop.ai_services.health_state_half_open)}
             </span>
           );

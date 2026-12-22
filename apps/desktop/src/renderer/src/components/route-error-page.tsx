@@ -125,7 +125,7 @@ function DesktopUnexpectedErrorPage({ error }: { error: unknown }) {
       role="alert"
       className="flex h-full min-h-[20rem] flex-col items-center justify-center gap-4 p-8 text-center"
     >
-      <div className="rounded-full bg-destructive/10 p-3 text-destructive">
+      <div className="rounded-full bg-destructive/10 p-3 text-destructive-foreground">
         <AlertTriangle className="h-6 w-6" aria-hidden="true" />
       </div>
       <div className="space-y-2">

@@ -202,7 +202,7 @@ export function CodeReviewFileSidebar({
             value={searchQuery}
             onChange={(e) => onSearchQueryChange(e.target.value)}
             placeholder={t(($) => $.code_review.search_files_placeholder)}
-            className="h-7 w-full rounded-md border border-border bg-card pl-8 pr-2.5 text-caption text-foreground placeholder:text-faint-foreground focus:border-brand focus:outline-none"
+            className="h-7 w-full rounded-md border border-border bg-card pl-8 pr-2.5 text-caption text-foreground placeholder:text-muted-foreground focus:border-brand focus:outline-none"
           />
         </div>
 

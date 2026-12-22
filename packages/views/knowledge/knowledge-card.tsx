@@ -315,7 +315,7 @@ export function KnowledgeGridCard({
             </div>
 
             {isRenaming ? (
-              <p className="truncate text-caption text-faint-foreground">
+              <p className="truncate text-caption text-muted-foreground">
                 {t(($) => $.card.rename_hint)}
               </p>
             ) : (
@@ -359,12 +359,7 @@ export function KnowledgeGridCard({
           </div>
         </div>
 
-        <p
-          className={cn(
-            "line-clamp-2 min-h-10 text-label",
-            summary ? "text-muted-foreground" : "text-faint-foreground",
-          )}
-        >
+        <p className="line-clamp-2 min-h-10 text-label text-muted-foreground">
           {summary || t(($) => $.list.no_summary)}
         </p>
       </div>
@@ -484,16 +479,7 @@ export function KnowledgeListRow({
               </Badge>
             ))}
         </div>
-        <p
-          className={cn(
-            "line-clamp-1 text-caption",
-            isRenaming
-              ? "text-faint-foreground"
-              : summary
-                ? "text-muted-foreground"
-                : "text-faint-foreground",
-          )}
-        >
+        <p className="line-clamp-1 text-caption text-muted-foreground">
           {isRenaming
             ? t(($) => $.card.rename_hint)
             : summary || t(($) => $.list.no_summary)}

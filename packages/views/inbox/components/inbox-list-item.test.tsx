@@ -530,7 +530,7 @@ describe("InboxListItem status glyph", () => {
     });
     const blockingBadge = blocking.container.querySelector('[id$="-attention"] > span');
     const decisionBadge = decision.container.querySelector('[id$="-attention"] > span');
-    expect(blockingBadge?.className).toContain("text-destructive");
+    expect(blockingBadge?.className).toContain("text-destructive-foreground");
     expect(decisionBadge?.className).toContain("text-brand");
     expect(decision.container.querySelector('[data-inbox-attention="action_required"][data-inbox-attention-kind="decision"]')).not.toBeNull();
   });

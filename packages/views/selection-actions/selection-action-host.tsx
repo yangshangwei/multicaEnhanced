@@ -120,7 +120,7 @@ export function SelectionActionHost({ workspaceSwitcher }: { workspaceSwitcher?:
 
   if (!scope) return null;
 
-  const dockWrapperClassName = "absolute bottom-4 left-1/2 z-40 flex max-w-[calc(100%-var(--chat-launcher-clearance)-1rem)] -translate-x-1/2 flex-col items-center gap-1.5";
+  const dockWrapperClassName = "absolute bottom-4 left-1/2 z-floating flex max-w-[calc(100%-var(--chat-launcher-clearance)-1rem)] -translate-x-1/2 flex-col items-center gap-1.5";
   const pillClassName = "flex items-center gap-1 rounded-full bg-surface-raised p-1 text-popover-foreground shadow-[var(--floating-shadow)] ring-1 ring-surface-border";
   const cardClassName = "flex flex-wrap items-center justify-center gap-2 rounded-xl bg-surface-raised px-3 py-2 text-popover-foreground shadow-[var(--floating-shadow)] ring-1 ring-surface-border";
 
@@ -188,7 +188,7 @@ export function SelectionActionHost({ workspaceSwitcher }: { workspaceSwitcher?:
                 {t(($) => $.host.finish)}
               </Button>
             ) : (
-              <Button variant="ghost" size="icon-sm" className="size-7 rounded-full text-muted-foreground hover:bg-destructive/10 hover:text-destructive" aria-label={t(($) => $.host.discard)} title={t(($) => $.host.discard)} onClick={() => discardOperation(single)}>
+              <Button variant="ghost" size="icon-sm" className="size-7 rounded-full text-muted-foreground hover:bg-destructive/10 hover:text-destructive-foreground" aria-label={t(($) => $.host.discard)} title={t(($) => $.host.discard)} onClick={() => discardOperation(single)}>
                 <X className="size-3.5" aria-hidden="true" />
               </Button>
             )}
@@ -222,7 +222,7 @@ export function SelectionActionHost({ workspaceSwitcher }: { workspaceSwitcher?:
                   {t(($) => $.host.finish)}
                 </Button>
               ) : (
-                <Button variant="ghost" size="icon-sm" className="size-7 shrink-0 rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive" aria-label={`${t(($) => $.host.discard_short)} ${actionLabel(record)} #${index + 1}`} title={t(($) => $.host.discard_short)} onClick={() => discardOperation(record)}>
+                <Button variant="ghost" size="icon-sm" className="size-7 shrink-0 rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive-foreground" aria-label={`${t(($) => $.host.discard_short)} ${actionLabel(record)} #${index + 1}`} title={t(($) => $.host.discard_short)} onClick={() => discardOperation(record)}>
                   <X className="size-3.5" aria-hidden="true" />
                 </Button>
               )

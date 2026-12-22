@@ -331,7 +331,7 @@ function CodeLines({
             }}
           />
         )}
-        <span className="sticky left-0 z-10 border-r bg-background px-4 text-right text-faint-foreground tabular-nums select-none" aria-hidden>{lineNumbers}</span>
+        <span className="sticky left-0 z-10 border-r bg-background px-4 text-right text-muted-foreground tabular-nums select-none" aria-hidden>{lineNumbers}</span>
         <SourceCodeSelectionSource
           projectId={location.projectId}
           resourceId={location.resourceId}

@@ -2119,7 +2119,7 @@ export function IssueDisplayControls({
                     <span className="block text-caption font-medium text-muted-foreground">
                       {t(($) => $.table.hierarchy)}
                     </span>
-                    <span className="block text-caption text-faint-foreground">
+                    <span className="block text-caption text-muted-foreground">
                       {t(($) => $.table.hierarchy_description)}
                     </span>
                   </span>

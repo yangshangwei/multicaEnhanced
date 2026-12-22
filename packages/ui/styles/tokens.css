@@ -77,6 +77,19 @@
     --radius-2xl: calc(var(--radius) * 1.8);
     --radius-3xl: calc(var(--radius) * 2.2);
     --radius-4xl: calc(var(--radius) * 2.6);
+    --shadow-surface: var(--surface-shadow);
+    --shadow-menu: var(--menu-shadow);
+    --shadow-floating: var(--floating-shadow);
+    /* Tailwind v4 maps `z-*` utilities from `--z-index-*`; alias the runtime
+       `--z-*` scale so both `z-popover` and `var(--z-popover)` work. */
+    --z-index-sticky: var(--z-sticky);
+    --z-index-header: var(--z-header);
+    --z-index-sidebar: var(--z-sidebar);
+    --z-index-floating: var(--z-floating);
+    --z-index-modal: var(--z-modal);
+    --z-index-popover: var(--z-popover);
+    --z-index-tooltip: var(--z-tooltip);
+    --z-index-toast: var(--z-toast);
 }
 
 /* Type scale — the only font sizes product UI may use.
@@ -136,8 +149,27 @@
     --text-display--line-height: 40px;
 }
 
+/* 8-tier stacking scale — emitted statically so runtime `var(--z-*)` stays
+   available alongside Tailwind `z-sticky` … `z-toast` utilities. */
+@theme static {
+    --z-sticky: 10;
+    --z-header: 20;
+    --z-sidebar: 30;
+    --z-floating: 40;
+    --z-modal: 50;
+    --z-popover: 60;
+    --z-tooltip: 70;
+    --z-toast: 80;
+}
+
 :root {
     color-scheme: light;
+    /* Motion tokens aligned with packages/ui/lib/motion.ts */
+    --duration-micro: 100ms;
+    --duration-fast: 150ms;
+    --duration-standard: 200ms;
+    --duration-panel: 220ms;
+    --ease-out-ui: cubic-bezier(0.23, 1, 0.32, 1);
     /* Surface system: the app shell is the quiet outer frame; the page canvas
        is where lists, boards, and conversations live; surfaces are reserved
        for bounded content groups; raised surfaces are ephemeral overlays. */

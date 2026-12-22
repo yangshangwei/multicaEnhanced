@@ -50,8 +50,8 @@ export function renderDiffRows(lines: TraceDiffLine[], highlighted: HighlightedS
           kind === "remove" && "bg-destructive/10",
           // Only tint the gutter for changed rows; the code itself keeps its
           // syntax colours so a diff reads like the file it came from.
-          !html && kind === "add" && "text-success",
-          !html && kind === "remove" && "text-destructive",
+          !html && kind === "add" && "text-success-foreground",
+          !html && kind === "remove" && "text-destructive-foreground",
           !html && kind === "context" && "text-muted-foreground",
         )}
       >

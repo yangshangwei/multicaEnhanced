@@ -235,7 +235,7 @@ export function BuilderConversation({
         <div
           role="alert"
           aria-live="polite"
-          className="mx-5 mb-3 rounded-md bg-destructive/5 px-3 py-2 text-body text-destructive"
+          className="mx-5 mb-3 rounded-md bg-destructive/5 px-3 py-2 text-body text-destructive-foreground"
         >
           {error}
         </div>

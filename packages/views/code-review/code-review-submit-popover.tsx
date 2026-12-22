@@ -170,7 +170,7 @@ export function CodeReviewSubmitPopover({
                 ? t(($) => $.code_review.summary_placeholder_approve)
                 : t(($) => $.code_review.summary_placeholder_changes)
             }
-            className="w-full resize-y rounded-md border border-border bg-background px-2.5 py-1.5 text-caption text-foreground placeholder:text-faint-foreground focus:border-brand focus:outline-none"
+            className="w-full resize-y rounded-md border border-border bg-background px-2.5 py-1.5 text-caption text-foreground placeholder:text-muted-foreground focus:border-brand focus:outline-none"
           />
         </div>
 

@@ -369,8 +369,8 @@ export function KnowledgeDocPane({
                       className={cn(
                         "inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
                         isActive
-                          ? "opacity-80 hover:opacity-100"
-                          : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+                          ? "opacity-100"
+                          : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100",
                       )}
                     >
                       <X className="size-3" aria-hidden="true" />

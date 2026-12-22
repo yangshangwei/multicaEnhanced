@@ -148,7 +148,7 @@ export function DistillationJobsSheet({
   const statusBadgeClass = (status: KnowledgeDistillationJobStatus) => {
     switch (status) {
       case "failed":
-        return "border-destructive/30 bg-destructive/10 text-destructive";
+        return "border-destructive/30 bg-destructive/10 text-destructive-foreground";
       case "completed":
         return "border-success/30 bg-success/10 text-success-foreground";
       case "running":

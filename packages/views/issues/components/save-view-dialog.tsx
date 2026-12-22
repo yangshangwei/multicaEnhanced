@@ -438,7 +438,7 @@ export function DraftDefinitionFields() {
                 </div>
               </div>
             )}
-            <p className="text-caption text-faint-foreground">
+            <p className="text-caption text-muted-foreground">
               {t(($) => $.save_view.default_hint)}
             </p>
           </div>

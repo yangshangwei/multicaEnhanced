@@ -247,7 +247,7 @@ function RunDetailRow({
           {copied ? (
             <Check className="mt-0.5 h-3 w-3 shrink-0 text-success" />
           ) : (
-            <Copy className="mt-0.5 h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" />
+            <Copy className="mt-0.5 h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 group-focus-within:opacity-100" />
           )}
         </span>
       </button>
@@ -760,21 +760,21 @@ export function AgentTranscriptDialog({
     switch (effectiveStatus) {
       case "running":
         return (
-          <span className={cn(base, "bg-info/15 text-info")}>
+          <span className={cn(base, "bg-info/15 text-info-foreground")}>
             <Loader2 className="h-3 w-3 animate-spin" />
             {t(($) => $.transcript.status_running)}
           </span>
         );
       case "completed":
         return (
-          <span className={cn(base, "bg-success/15 text-success")}>
+          <span className={cn(base, "bg-success/15 text-success-foreground")}>
             <CheckCircle2 className="h-3 w-3" />
             {t(($) => $.transcript.status_completed)}
           </span>
         );
       case "failed":
         return (
-          <span className={cn(base, "bg-destructive/15 text-destructive")}>
+          <span className={cn(base, "bg-destructive/15 text-destructive-foreground")}>
             <XCircle className="h-3 w-3" />
             {t(($) => $.transcript.status_failed)}
           </span>
@@ -1136,7 +1136,7 @@ export function AgentTranscriptDialog({
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t(($) => $.transcript.search_placeholder)}
               aria-label={t(($) => $.transcript.search_placeholder)}
-              className="min-w-0 flex-1 bg-transparent text-caption outline-none placeholder:text-faint-foreground"
+              className="min-w-0 flex-1 bg-transparent text-caption outline-none placeholder:text-muted-foreground"
             />
           </label>
           <span className="ml-auto shrink-0 whitespace-nowrap text-caption text-muted-foreground">
@@ -1358,7 +1358,7 @@ function RunOutcomeRow({
   const chip = "inline-flex shrink-0 items-center gap-1.5 rounded-md border bg-surface px-2 py-1 text-caption";
   return (
     <div className="flex shrink-0 items-center gap-2 overflow-hidden border-b bg-muted/40 px-4 py-1.5">
-      <span className="shrink-0 text-micro text-faint-foreground">
+      <span className="shrink-0 text-micro text-muted-foreground">
         {t(($) => $.transcript.outcome_label)}
       </span>
       {outcome.paths.length > 0 && (
@@ -1418,7 +1418,7 @@ function OffsetCell({ startedAt, runStartMs }: { startedAt?: string; runStartMs?
   const label = at !== undefined && runStartMs !== undefined ? formatOffset(at - runStartMs) : "";
   return (
     <span
-      className="w-11 shrink-0 pt-0.5 text-right font-mono text-micro tabular-nums text-faint-foreground"
+      className="w-11 shrink-0 pt-0.5 text-right font-mono text-micro tabular-nums text-muted-foreground"
       title={startedAt ? new Date(startedAt).toLocaleString() : undefined}
     >
       {label}
@@ -1438,7 +1438,7 @@ function DurationCell({ ms, pending }: { ms?: number; pending?: boolean }) {
   }
   if (ms === undefined) return <span className="w-12 shrink-0" />;
   return (
-    <span className="w-12 shrink-0 pt-0.5 text-right font-mono text-micro tabular-nums text-faint-foreground">
+    <span className="w-12 shrink-0 pt-0.5 text-right font-mono text-micro tabular-nums text-muted-foreground">
       {formatStepDuration(ms)}
     </span>
   );
@@ -1601,7 +1601,7 @@ function GroupRow({
           <span className="truncate font-mono text-micro text-muted-foreground">
             {callSummary(row.steps[0]!, summaryLabels)}
           </span>
-          <span className="shrink-0 text-micro text-faint-foreground">
+          <span className="shrink-0 text-micro text-muted-foreground">
             {t(($) => $.transcript.group_calls, { count: row.steps.length })}
           </span>
         </span>
@@ -1622,7 +1622,7 @@ function GroupRow({
               <span className="truncate font-mono text-muted-foreground">
                 {callSummary(step, summaryLabels) || step.tool}
               </span>
-              <span className="ml-auto shrink-0 font-mono tabular-nums text-faint-foreground">
+              <span className="ml-auto shrink-0 font-mono tabular-nums text-muted-foreground">
                 {step.durationMs === undefined ? "" : formatStepDuration(step.durationMs)}
               </span>
             </button>
@@ -1762,7 +1762,7 @@ function StepInspector({
 function InspectorSection({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <section className="border-b last:border-b-0">
-      <h3 className="px-3 pt-2 text-micro font-medium uppercase tracking-wide text-faint-foreground">
+      <h3 className="px-3 pt-2 text-micro font-medium uppercase tracking-wide text-muted-foreground">
         {label}
       </h3>
       <div className="px-1 pb-2">{children}</div>
@@ -1785,7 +1785,7 @@ function StepBody({ item }: { item: TimelineItem }) {
           alt={t(($) => $.transcript.image_result)}
           className="max-h-80 w-full rounded-md border object-contain"
         />
-        <figcaption className="pt-1 text-micro text-faint-foreground">
+        <figcaption className="pt-1 text-micro text-muted-foreground">
           {t(($) => $.transcript.image_result)} · {formatBytes(base64ByteLength(image.base64))}
         </figcaption>
       </figure>

@@ -239,7 +239,7 @@ export function InboxListItem({
               <span className={cn(
                 "inline-flex shrink-0 items-center gap-1 rounded px-1.5 text-micro font-medium",
                 isBlockingAttention
-                  ? "bg-destructive/15 text-destructive"
+                  ? "bg-destructive/15 text-destructive-foreground"
                   : isBrandAttention
                     ? "bg-brand/15 text-brand"
                     : "text-muted-foreground",

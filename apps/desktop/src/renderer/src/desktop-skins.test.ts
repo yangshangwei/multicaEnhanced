@@ -83,8 +83,21 @@ describe.each(DESKTOP_SKINS)("%s desktop palette", (skin) => {
     for (const surface of ["--page-canvas", "--surface", "--surface-hover"]) {
       expect(ratio(shikiWorstInk, rgb(color(surface))), `Shiki worst ink on ${surface}`).toBeGreaterThanOrEqual(4.5);
     }
-    // The existing destructive button uses a translucent fill, reaching 30%
-    // on hover in dark mode. Measure the resulting pair, not the raw tokens.
+    // Semantic badge/alert tinted fills (10% light; 20% dark status, 15% dark brand)
+    // must preserve AA contrast across all desktop skins, alongside 30% dark destructive hover.
+    const tintedPairs = [
+      ["--destructive-foreground", "--destructive", 0.1, 0.2],
+      ["--success-foreground", "--success", 0.1, 0.2],
+      ["--warning-foreground", "--warning", 0.1, 0.2],
+      ["--info-foreground", "--info", 0.1, 0.2],
+      ["--brand-active", "--brand", 0.1, 0.15],
+    ] as const;
+    for (const surface of ["--page-canvas", "--surface", "--surface-raised"]) {
+      for (const [fg, bg, lightAlpha, darkAlpha] of tintedPairs) {
+        const fill = blend(rgb(color(bg)), rgb(color(surface)), mode === "dark" ? darkAlpha : lightAlpha);
+        expect(ratio(rgb(color(fg)), fill), `${mode} ${fg} on ${bg} tint over ${surface}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
     for (const surface of ["--page-canvas", "--surface"]) {
       const fill = blend(rgb(color("--destructive")), rgb(color(surface)), mode === "dark" ? 0.3 : 0.2);
       expect(ratio(rgb(color("--destructive-foreground")), fill), `destructive hover on ${surface}`).toBeGreaterThanOrEqual(4.5);

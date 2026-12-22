@@ -788,7 +788,7 @@ export function ChatWindow({
   // viewport, so the chat body's gutter (CHAT_GUTTER) has to key off the
   // window's own width, not the page behind it.
   const containerClass = cn(
-    "absolute z-50 flex flex-col overflow-hidden bg-surface-raised @container",
+    "absolute z-floating flex flex-col overflow-hidden bg-surface-raised @container",
     isMobile
       ? "inset-x-0"
       : "right-2 rounded-xl shadow-[var(--floating-shadow)] ring-1 ring-surface-border",
@@ -1557,7 +1557,7 @@ function SessionDropdown({
                   handleConfirmStop(session, pendingTask);
                 }}
                 disabled={stoppingTaskId === pendingTask.task_id}
-                className="inline-flex h-7 items-center rounded px-2 text-micro font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-50"
+                className="inline-flex h-7 items-center rounded px-2 text-micro font-medium text-destructive-foreground transition-colors hover:bg-destructive/10 disabled:opacity-50"
               >
                 {stoppingTaskId === pendingTask.task_id
                   ? t(($) => $.session_history.stop_dialog.confirming)
@@ -1568,7 +1568,7 @@ function SessionDropdown({
             <div className="flex shrink-0 items-center">
               <div className="flex h-7 items-center justify-end gap-1.5 text-caption text-muted-foreground [@media(hover:hover)]:group-hover/history-row:hidden [@media(hover:hover)]:group-focus-within/history-row:hidden">
                 {isRunning && <Loader2 className="size-3 animate-spin" />}
-                {showCompleted && !isRunning && <Check className="size-3 text-emerald-500" />}
+                {showCompleted && !isRunning && <Check className="size-3 text-success" />}
                 {showUnread && !isRunning && !showCompleted && (
                   <span
                     aria-label={t(($) => $.window.unread)}
@@ -1600,7 +1600,7 @@ function SessionDropdown({
                     }}
                     className={
                       action.danger
-                        ? "inline-flex h-7 items-center gap-1 rounded px-1.5 text-micro font-medium text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:bg-destructive/10 focus-visible:text-destructive focus-visible:outline-none"
+                        ? "inline-flex h-7 items-center gap-1 rounded px-1.5 text-micro font-medium text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive-foreground focus-visible:bg-destructive/10 focus-visible:text-destructive-foreground focus-visible:outline-none"
                         : "inline-flex size-7 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground focus-visible:outline-none"
                     }
                     aria-label={action.label}

@@ -65,7 +65,8 @@ function readBlock(source: string, selector: string): Map<string, string> {
   if (end < 0) throw new Error(`${selector} block is unterminated`);
 
   const declarations = new Map<string, string>();
-  for (const match of source.slice(start, end).matchAll(/(--[\w-]+):\s*([^;]+);/g)) {
+  const body = source.slice(start, end).replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const match of body.matchAll(/(--[\w-]+):\s*([^;]+);/g)) {
     const [, name, value] = match;
     if (name && value) declarations.set(name, value.trim());
   }
@@ -452,19 +453,68 @@ describe("text contrast", () => {
     });
   });
 
+  describe("semantic status tinted fills", () => {
+    const statusTones = [
+      ["--destructive-foreground", "--destructive", 0.1, 0.2],
+      ["--success-foreground", "--success", 0.1, 0.2],
+      ["--warning-foreground", "--warning", 0.1, 0.2],
+      ["--info-foreground", "--info", 0.1, 0.2],
+      ["--brand-active", "--brand", 0.1, 0.15],
+    ] as const;
+
+    it.each([
+      ["light", ":root"],
+      ["dark", ".dark"],
+    ] as const)(
+      "keeps status foregrounds at WCAG AA over tinted fills in %s mode",
+      (mode, selector) => {
+        const declarations = readBlock(tokensCss(), selector);
+
+        for (const [foregroundToken, fillToken, lightAlpha, darkAlpha] of statusTones) {
+          const alpha = mode === "dark" ? darkAlpha : lightAlpha;
+          const foreground = oklchToRgb(resolveToken(declarations, foregroundToken));
+          const fill = oklchToRgb(resolveToken(declarations, fillToken));
+
+          for (const surface of backgroundTokens) {
+            const behind = oklchToRgb(resolveToken(declarations, surface));
+            const background: Rgb = [
+              Math.round(fill[0] * alpha + behind[0] * (1 - alpha)),
+              Math.round(fill[1] * alpha + behind[1] * (1 - alpha)),
+              Math.round(fill[2] * alpha + behind[2] * (1 - alpha)),
+            ];
+            const ratio = contrastRatio(foreground, background);
+
+            expect(
+              Number(ratio.toFixed(2)),
+              `${mode} ${foregroundToken} on ${fillToken}/${alpha * 100} over ${surface} is ${ratio.toFixed(2)}:1`,
+            ).toBeGreaterThanOrEqual(WCAG_AA_NORMAL_TEXT);
+          }
+        }
+      },
+    );
+  });
+
   // The landing route tree re-declares the light palette so token-driven
   // components stay light under next-themes' `.dark` class. That copy is only
   // correct while it matches the source, so drift here is a bug in itself — a
   // tone missing from the copy silently inherits its `.dark` value on a white
   // surface.
-  it.each(["--muted-foreground", "--faint-foreground", "--brand", "--brand-hover", "--brand-active", "--brand-foreground"])(
-    "keeps the landing-light copy of %s in sync with the light token",
-    (tone) => {
-      expect(resolveToken(readBlock(landingCss(), ".landing-light"), tone)).toBe(
-        resolveToken(readBlock(tokensCss(), ":root"), tone),
-      );
-    },
-  );
+  it("keeps every .dark-overridden token in .landing-light in sync with :root", () => {
+    const light = readBlock(tokensCss(), ":root");
+    const dark = readBlock(tokensCss(), ".dark");
+    const landing = readBlock(landingCss(), ".landing-light");
+
+    const mismatches: string[] = [];
+    for (const token of dark.keys()) {
+      const expected = resolveToken(light, token);
+      const actual = landing.has(token) ? resolveToken(landing, token) : "<missing>";
+      if (actual !== expected) {
+        mismatches.push(`${token}: expected ${expected}, got ${actual}`);
+      }
+    }
+
+    expect(mismatches, `Landing-light token drift:\n${mismatches.join("\n")}`).toEqual([]);
+  });
 
   /**
    * The detector is the part of this guard most likely to rot, because every

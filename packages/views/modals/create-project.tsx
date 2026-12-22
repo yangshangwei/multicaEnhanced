@@ -759,7 +759,7 @@ export function CreateProjectModal({ onClose, data }: {
                             })}
                           </p>
                         ) : (
-                          <p className="text-micro text-amber-600 dark:text-amber-400">
+                          <p className="text-micro text-warning-foreground">
                             {t(($) => $.create_project.local_daemon_offline)}
                           </p>
                         )}

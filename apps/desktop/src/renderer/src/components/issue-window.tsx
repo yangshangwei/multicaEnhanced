@@ -145,7 +145,7 @@ function IssueWindowRouteError() {
         role="alert"
         className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-8 text-center"
       >
-        <div className="rounded-full bg-destructive/10 p-3 text-destructive">
+        <div className="rounded-full bg-destructive/10 p-3 text-destructive-foreground">
           <AlertTriangle className="size-6" aria-hidden="true" />
         </div>
         <div className="space-y-1">

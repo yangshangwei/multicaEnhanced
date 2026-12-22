@@ -61,7 +61,7 @@ export function PluginHookActivity({ wsId, installationId }: { wsId: string; ins
         // blipped twice is worth mentioning, not worth alarming about — and a
         // banner that is always red stops being read.
         tripped
-          ? "border-destructive/40 bg-destructive/5 text-destructive"
+          ? "border-destructive/40 bg-destructive/5 text-destructive-foreground"
           : "border-surface-border text-muted-foreground",
       )}
     >

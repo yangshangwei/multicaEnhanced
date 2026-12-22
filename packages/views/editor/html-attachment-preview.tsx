@@ -101,7 +101,7 @@ export function HtmlAttachmentPreview({
           // only user-reachable escape hatches when inline render fails.
           isError
             ? "opacity-100"
-            : "opacity-0 group-hover/html-preview:opacity-100",
+            : "opacity-0 group-hover/html-preview:opacity-100 group-focus-within/html-preview:opacity-100 focus-within:opacity-100",
         )}
       >
         <button
@@ -148,7 +148,7 @@ export function HtmlAttachmentPreview({
         {onDelete && (
           <button
             type="button"
-            className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+            className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive-foreground"
             title={t(($) => $.attachment.remove)}
             aria-label={t(($) => $.attachment.remove)}
             onMouseDown={(e) => {

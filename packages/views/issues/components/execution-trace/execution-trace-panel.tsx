@@ -83,12 +83,12 @@ interface ExecutionTracePanelProps {
 }
 
 const ROLE_SLICE_BG = [
-  "bg-violet-500",
-  "bg-blue-500",
-  "bg-cyan-500",
-  "bg-amber-500",
-  "bg-emerald-500",
-  "bg-slate-500",
+  "bg-skill-research",
+  "bg-skill-engineering",
+  "bg-skill-data",
+  "bg-skill-operations",
+  "bg-skill-quality",
+  "bg-skill-other",
 ] as const;
 
 function formatCompactDuration(ms: number): string {
@@ -116,7 +116,7 @@ function StepItemRow({
         item.status === "running"
           ? "border-info/40 bg-info/10 text-foreground"
           : item.status === "error"
-            ? "border-destructive/40 bg-destructive/5 text-destructive"
+            ? "border-destructive/40 bg-destructive/5 text-destructive-foreground"
             : "border-border/70 bg-muted/35 text-muted-foreground",
       )}
     >
@@ -681,7 +681,7 @@ function SquadTurnRow({
           )}
 
           {terminalReason && (
-            <div className="rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1 text-micro text-destructive">
+            <div className="rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1 text-micro text-destructive-foreground">
               {terminalReason}
             </div>
           )}
@@ -1063,14 +1063,14 @@ export function ExecutionTracePanel({
           )}
 
           {focusTerminalReason && (
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-destructive/35 bg-destructive/5 px-2.5 py-1.5 text-micro text-destructive">
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-destructive/35 bg-destructive/5 px-2.5 py-1.5 text-micro text-destructive-foreground">
               <span className="min-w-0">{focusTerminalReason}</span>
               {focusCanRetry && (
                 <button
                   type="button"
                   disabled={retryingTaskId === focusTask.id}
                   onClick={() => void handleRetryTask(focusTask.id)}
-                  className="inline-flex shrink-0 items-center gap-1 rounded border border-destructive/35 bg-background/85 px-1.5 py-0.5 text-micro font-medium text-destructive transition-colors hover:bg-background disabled:opacity-50"
+                  className="inline-flex shrink-0 items-center gap-1 rounded border border-destructive/35 bg-background/85 px-1.5 py-0.5 text-micro font-medium text-destructive-foreground transition-colors hover:bg-background disabled:opacity-50"
                 >
                   {retryingTaskId === focusTask.id ? (
                     <Loader2 className="size-2.5 animate-spin" />
@@ -1220,7 +1220,7 @@ export function ExecutionTracePanel({
                 size="sm"
                 disabled={stopping}
                 onClick={() => setConfirmStopOpen(true)}
-                className="h-7 gap-1 border-destructive/30 px-2 text-micro text-destructive hover:bg-destructive/10 hover:text-destructive"
+                className="h-7 gap-1 border-destructive/30 px-2 text-micro text-destructive-foreground hover:bg-destructive/10 hover:text-destructive-foreground"
               >
                 {stopping ? (
                   <Loader2 className="size-3 animate-spin" />

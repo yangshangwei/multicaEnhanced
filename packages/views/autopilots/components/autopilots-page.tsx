@@ -137,7 +137,9 @@ function CheckboxCell({
           onToggle();
         }}
         className={`-m-1.5 flex items-center p-1.5 ${
-          checked ? "" : "opacity-0 transition-opacity group-hover/row:opacity-100"
+          checked
+            ? ""
+            : "opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-visible:opacity-100"
         }`}
       >
         <Checkbox
@@ -166,7 +168,7 @@ function NameCell({ autopilot }: { autopilot: Autopilot }) {
               ? t(($) => $.status.paused_runtime_required)
               : t(($) => $.status.paused)
           }
-          className="flex shrink-0 items-center text-amber-500"
+          className="flex shrink-0 items-center text-warning"
         >
           <Pause className="size-3" />
         </span>
@@ -238,13 +240,13 @@ function runStatusDotClass(status: string | null | undefined): string {
   switch (status) {
     case "completed":
     case "issue_created":
-      return "bg-emerald-500";
+      return "bg-success";
     case "failed":
-      return "bg-red-500";
+      return "bg-destructive";
     case "skipped":
-      return "bg-amber-500";
+      return "bg-warning";
     case "running":
-      return "bg-blue-500";
+      return "bg-info";
     default:
       return "bg-muted-foreground/40";
   }
@@ -363,7 +365,7 @@ function AutopilotListHeader({
           className={`-m-1.5 flex items-center p-1.5 ${
             anySelected
               ? ""
-              : "opacity-0 transition-opacity group-hover/header:opacity-100"
+              : "opacity-0 transition-opacity group-hover/header:opacity-100 group-focus-within/header:opacity-100 focus-visible:opacity-100"
           }`}
         >
           <Checkbox

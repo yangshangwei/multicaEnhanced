@@ -123,10 +123,10 @@ function resolveTone(summary: IssueExecutionSummary, isStalled: boolean): StripT
 }
 
 const STRIP_TONE_CLASS: Record<StripTone, string> = {
-  active: "border-info/30 bg-info/5 text-info",
+  active: "border-info/30 bg-info/5 text-info-foreground",
   warn: "border-warning/45 bg-warning/10 text-warning-foreground",
-  danger: "border-destructive/45 bg-destructive/10 text-destructive",
-  done: "border-success/35 bg-success/10 text-success",
+  danger: "border-destructive/45 bg-destructive/10 text-destructive-foreground",
+  done: "border-success/35 bg-success/10 text-success-foreground",
   muted: "border-border bg-muted/40 text-muted-foreground",
 };
 
@@ -181,7 +181,7 @@ function SquadRoleDot({ status, label }: { status: IssueExecutionSummaryRoleStat
       return (
         <span
           title={label}
-          className="inline-flex size-3.5 shrink-0 items-center justify-center rounded-full border border-destructive/60 bg-destructive/15 text-destructive"
+          className="inline-flex size-3.5 shrink-0 items-center justify-center rounded-full border border-destructive/60 bg-destructive/15 text-destructive-foreground"
         >
           <XCircle className="size-2" />
         </span>

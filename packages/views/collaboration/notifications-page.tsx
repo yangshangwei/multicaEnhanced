@@ -828,7 +828,7 @@ function NotificationRow({ scope, group, query, destination, onActionSettled, on
               <span
                 className={cn(
                   "inline-flex shrink-0 items-center rounded px-1.5 text-micro font-medium",
-                  isBlockingAttention ? "bg-destructive/15 text-destructive" : "bg-brand/15 text-brand",
+                  isBlockingAttention ? "bg-destructive/15 text-destructive-foreground" : "bg-brand/15 text-brand",
                 )}
               >
                 {t(($) => $.notifications.attention.badges[attention.reason])}

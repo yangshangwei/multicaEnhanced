@@ -704,7 +704,7 @@ export function ManualCreatePanel({
         toast.custom((toastId) => (
           <div className="bg-popover text-popover-foreground border rounded-lg shadow-lg p-4 w-[360px]">
             <div className="flex items-center gap-2 mb-2">
-              <div className="flex items-center justify-center size-5 rounded-full bg-emerald-500/15 text-emerald-500">
+              <div className="flex items-center justify-center size-5 rounded-full bg-success/15 text-success-foreground">
                 <Check className="size-3" />
               </div>
               <span className="text-body font-medium">{t(($) => $.create_issue.toast_created)}</span>
@@ -775,7 +775,7 @@ export function ManualCreatePanel({
             (toastId) => (
               <div className="bg-popover text-popover-foreground border rounded-lg shadow-lg p-4 w-[360px]">
                 <div className="flex items-center gap-2 mb-2">
-                  <div className="flex items-center justify-center size-5 rounded-full bg-amber-500/15 text-amber-500">
+                  <div className="flex items-center justify-center size-5 rounded-full bg-warning/15 text-warning-foreground">
                     <AlertTriangle className="size-3" />
                   </div>
                   <span className="text-body font-medium">

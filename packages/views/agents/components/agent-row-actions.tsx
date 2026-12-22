@@ -246,7 +246,7 @@ export function AgentRowActions({
             <AlertDialogHeader>
               <div className="flex items-start gap-3">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-destructive/10">
-                  <AlertCircle className="h-5 w-5 text-destructive" />
+                  <AlertCircle className="h-5 w-5 text-destructive-foreground" />
                 </div>
                 <div className="flex-1">
                   <AlertDialogTitle>

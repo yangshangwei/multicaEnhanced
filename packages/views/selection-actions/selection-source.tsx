@@ -162,7 +162,7 @@ export function SelectionSource({ source, resolveMetadata, renderExtraActions, w
     role="toolbar"
     aria-label={t(($) => $.menu.label)}
     data-selection-action-popup=""
-    className={inlineActions ? "flex max-w-full flex-wrap items-center gap-1 border-t border-border pt-1" : "fixed z-50 flex max-w-[calc(100vw-1rem)] flex-wrap items-center gap-1 rounded-lg border border-border bg-popover p-1 shadow-md"}
+    className={inlineActions ? "flex max-w-full flex-wrap items-center gap-1 border-t border-border pt-1" : "fixed z-popover flex max-w-[calc(100vw-1rem)] flex-wrap items-center gap-1 rounded-lg border border-border bg-popover p-1 shadow-menu"}
     onMouseDown={(event) => {
       event.preventDefault();
       // Portaled menu items still bubble through the owning editor in React.

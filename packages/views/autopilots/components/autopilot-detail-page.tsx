@@ -79,14 +79,14 @@ import { PageHeader } from "../../layout/page-header";
 type RunStatus = "issue_created" | "running" | "skipped" | "completed" | "failed";
 
 const RUN_VISUAL: Record<RunStatus, { color: string; icon: typeof CheckCircle2; spin?: boolean }> = {
-  issue_created: { color: "text-blue-500", icon: Clock },
-  running: { color: "text-blue-500", icon: Loader2, spin: true },
+  issue_created: { color: "text-info-foreground", icon: Clock },
+  running: { color: "text-info-foreground", icon: Loader2, spin: true },
   // `skipped` (admission check found the assignee runtime offline,
   // MUL-1899) is muted so it doesn't read as a failure-ratio inflator.
   // The row still shows failure_reason which carries the skip context.
   skipped: { color: "text-muted-foreground", icon: Ban },
-  completed: { color: "text-emerald-500", icon: CheckCircle2 },
-  failed: { color: "text-destructive", icon: XCircle },
+  completed: { color: "text-success-foreground", icon: CheckCircle2 },
+  failed: { color: "text-destructive-foreground", icon: XCircle },
 };
 
 // WebhookPayloadSlot lazy-fetches the full run (incl. trigger_payload) once
@@ -802,8 +802,8 @@ export function AutopilotDetailPage({ autopilotId }: { autopilotId: string }) {
               />
               <span className={cn(
                 "text-caption font-medium hidden sm:inline",
-                autopilot.status === "active" ? "text-emerald-500" :
-                autopilot.status === "paused" ? "text-amber-500" :
+                autopilot.status === "active" ? "text-success-foreground" :
+                autopilot.status === "paused" ? "text-warning-foreground" :
                 "text-muted-foreground",
               )}>
                 {t(($) => $.status[autopilot.status])}
@@ -842,7 +842,7 @@ export function AutopilotDetailPage({ autopilotId }: { autopilotId: string }) {
       />
 
       {autopilot.pause_reason === "agent_runtime_required" && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-6 py-2 text-caption text-amber-900 dark:text-amber-100">
+        <div className="flex shrink-0 items-center gap-2 border-b border-warning/30 bg-warning/10 px-6 py-2 text-caption text-warning-foreground">
           <Server className="size-3.5 shrink-0" />
           <span className="flex-1">
             {t(($) => $.detail.paused_runtime_required)}

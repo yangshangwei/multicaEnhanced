@@ -50,15 +50,15 @@ type StatusVisual = {
 };
 
 const STATUS_VISUAL: Record<WebhookDeliveryStatus, StatusVisual> = {
-  queued: { color: "text-blue-500", icon: Loader2, spin: true },
-  dispatched: { color: "text-emerald-500", icon: CheckCircle2 },
+  queued: { color: "text-info-foreground", icon: Loader2, spin: true },
+  dispatched: { color: "text-success-foreground", icon: CheckCircle2 },
   // Signature failures and pre-flight bouncebacks land here. Read as a
   // failure visually, the dialog footer explains the reason.
-  rejected: { color: "text-destructive", icon: ShieldOff },
+  rejected: { color: "text-destructive-foreground", icon: ShieldOff },
   // Ignored covers paused/disabled/archived autopilots — same payload was
   // received but no run was created. Muted so it doesn't look like a bug.
   ignored: { color: "text-muted-foreground", icon: Ban },
-  failed: { color: "text-destructive", icon: XCircle },
+  failed: { color: "text-destructive-foreground", icon: XCircle },
 };
 
 const UNKNOWN_VISUAL: StatusVisual = {
@@ -333,7 +333,7 @@ function DeliveryDetailDialog({
           </dl>
 
           {full.error && (
-            <div className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-caption text-destructive">
+            <div className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-caption text-destructive-foreground">
               <div className="font-medium">
                 {t(($) => $.deliveries.detail.error_label)}
               </div>
@@ -472,7 +472,7 @@ function CodeBlock({ label, value }: { label: string; value: string }) {
           className="flex items-center gap-1 rounded px-2 py-0.5 hover:bg-accent transition-colors"
         >
           {copied ? (
-            <Check className="h-3 w-3 text-emerald-500" />
+            <Check className="h-3 w-3 text-success" />
           ) : (
             <Copy className="h-3 w-3" />
           )}

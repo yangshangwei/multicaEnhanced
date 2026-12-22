@@ -129,7 +129,7 @@ function OriginIcon({ kind }: { kind: TopologyOriginNode["kind"] }) {
     case "parent_issue":
       return <FolderGit2 className="size-3.5 text-info" />;
     case "autopilot":
-      return <Sparkles className="size-3.5 text-violet-500" />;
+      return <Sparkles className="size-3.5 text-skill-research" />;
     case "chat":
       return <MessageSquare className="size-3.5 text-info" />;
     case "member":
@@ -211,7 +211,7 @@ function TaskStatusBadge({
       return (
         <span
           title={errText || t(($) => $.execution_trace.micro_failed)}
-          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 text-micro font-medium text-destructive"
+          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 text-micro font-medium text-destructive-foreground"
         >
           <XCircle className="size-3 shrink-0" aria-hidden="true" />
           <span>{t(($) => $.execution_log.status_failed)}</span>
@@ -958,10 +958,10 @@ export function ExecutionTopologyDialog({
                           fill="none"
                           stroke={
                             curve.kind === "fork"
-                              ? "#a78bfa"
+                              ? "var(--skill-research)"
                               : curve.kind === "left"
-                                ? "#93c5fd"
-                                : "#6ee7b7"
+                                ? "var(--skill-engineering)"
+                                : "var(--skill-quality)"
                           }
                           strokeOpacity={effectiveSelection ? 0.35 : 0.65}
                           strokeWidth={1.6}
@@ -973,10 +973,10 @@ export function ExecutionTopologyDialog({
                       .map((curve) => {
                         const color =
                           curve.kind === "fork"
-                            ? "#7c3aed"
+                            ? "var(--skill-research)"
                             : curve.kind === "left"
-                              ? "#2563eb"
-                              : "#10b981";
+                              ? "var(--skill-engineering)"
+                              : "var(--skill-quality)";
                         return (
                           <g key={curve.id}>
                             <path
@@ -1234,7 +1234,7 @@ export function ExecutionTopologyDialog({
                               {showReworkLimitAlert && (
                                 <span
                                   title={reworkLimitMessage}
-                                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 text-micro font-medium text-destructive"
+                                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 text-micro font-medium text-destructive-foreground"
                                 >
                                   <AlertTriangle
                                     className="size-3 shrink-0"
@@ -1562,7 +1562,7 @@ export function ExecutionTopologyDialog({
                       size="sm"
                       disabled={stopping}
                       onClick={() => setStopTask(selectedTaskNode.task)}
-                      className="h-7 gap-1 border-destructive/30 px-2.5 text-micro text-destructive hover:bg-destructive/10 hover:text-destructive"
+                      className="h-7 gap-1 border-destructive/30 px-2.5 text-micro text-destructive-foreground hover:bg-destructive/10 hover:text-destructive-foreground"
                     >
                       {stopping ? (
                         <Loader2 className="size-3 animate-spin" />
@@ -1592,7 +1592,7 @@ export function ExecutionTopologyDialog({
                   {selectedTaskNode.status === "failed" && (
                     <div
                       role="status"
-                      className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-micro text-destructive"
+                      className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-micro text-destructive-foreground"
                     >
                       <XCircle
                         className="mt-0.5 size-3.5 shrink-0"
@@ -1608,7 +1608,7 @@ export function ExecutionTopologyDialog({
                     selectedTaskNode.isLatestForIssue && (
                       <div
                         role="status"
-                        className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-micro text-destructive"
+                        className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-micro text-destructive-foreground"
                       >
                         <AlertTriangle
                           className="mt-0.5 size-3.5 shrink-0"

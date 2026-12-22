@@ -29,10 +29,10 @@ export function ProviderChip({ provider }: { provider: string }) {
 // colours — keeps the palette small and consistent with Skills.
 // Labels flow through useT — see useHealthLabel below.
 const HEALTH_VISUAL: Record<RuntimeHealth, { dot: string; tone: string }> = {
-  online: { dot: "bg-success", tone: "bg-success/10 text-success" },
-  recently_lost: { dot: "bg-warning", tone: "bg-warning/10 text-warning" },
+  online: { dot: "bg-success", tone: "bg-success/10 text-success-foreground" },
+  recently_lost: { dot: "bg-warning", tone: "bg-warning/10 text-warning-foreground" },
   offline: { dot: "bg-muted-foreground/40", tone: "bg-muted text-muted-foreground" },
-  long_offline: { dot: "bg-destructive", tone: "bg-destructive/10 text-destructive" },
+  long_offline: { dot: "bg-destructive", tone: "bg-destructive/10 text-destructive-foreground" },
 };
 
 export function HealthDot({

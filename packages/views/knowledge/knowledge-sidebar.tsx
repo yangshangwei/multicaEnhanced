@@ -611,6 +611,7 @@ export function KnowledgeSidebar({
           <div className="space-y-0.5 pt-0.5">
             {directDocs.map((doc) => {
               const isSelected = selectedDocId === doc.id;
+              const isDragging = draggingDocId === doc.id;
               const docTitle = doc.title || t(($) => $.list.untitled);
               return (
                 <div
@@ -629,7 +630,7 @@ export function KnowledgeSidebar({
                   }}
                   className={cn(
                     "group flex h-8 items-center gap-1 rounded-md pr-1 text-label transition-colors",
-                    draggingDocId === doc.id && "opacity-50",
+                    isDragging && "opacity-50",
                     isSelected
                       ? "bg-surface-selected font-semibold text-foreground"
                       : "text-muted-foreground hover:bg-surface-hover hover:text-foreground",
