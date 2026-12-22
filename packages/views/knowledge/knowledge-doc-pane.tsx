@@ -17,7 +17,6 @@ import {
   Copy,
   Download,
   FileText,
-  Folder,
   GitMerge,
   Hash,
   MoreHorizontal,
@@ -28,7 +27,6 @@ import {
 } from "lucide-react";
 import type {
   KnowledgeDocument,
-  KnowledgeDocumentKind,
   KnowledgeSourceType,
 } from "@multica/core/types";
 import { knowledgeDocumentDetailOptions } from "@multica/core/knowledge";
@@ -37,13 +35,6 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@multica/ui/components/ui/select";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -54,13 +45,19 @@ import {
 import { ContentEditor, type ContentEditorRef } from "../editor/content-editor";
 import { RichContent } from "../rich-content";
 import { useT } from "../i18n";
-import type { FlattenedFolderOption } from "./folder-tree";
+import type {
+  FlattenedFolderOption,
+  KnowledgeFolderTreeNode,
+} from "./folder-tree";
 import {
   buildMergedPreviewMarkdown,
   computeLineDiff,
 } from "./knowledge-diff";
 import {
-  UNFILED_SELECT_VALUE,
+  KnowledgeFolderPicker,
+  KnowledgeKindPicker,
+} from "./knowledge-property-pickers";
+import {
   useKnowledgeDocDraft,
   type KnowledgeDocSavePayload,
 } from "./use-knowledge-doc-draft";
@@ -78,6 +75,7 @@ export interface KnowledgeDocPaneProps {
   isError: boolean;
   onRetry: () => void;
   flatFolders: readonly FlattenedFolderOption[];
+  folderTree: readonly KnowledgeFolderTreeNode[];
   leadingSlot?: ReactNode;
   openTabs: readonly KnowledgeDocTabItem[];
   activeTabId: string | null;
@@ -120,6 +118,7 @@ export function KnowledgeDocPane({
   isError,
   onRetry,
   flatFolders,
+  folderTree,
   leadingSlot,
   openTabs,
   activeTabId,
@@ -160,7 +159,6 @@ export function KnowledgeDocPane({
     setFolderId,
     copiedRef,
     isDirty,
-    folderSelectItems,
     buildPayload,
     handleManualSave,
     handleAddTag,
@@ -236,15 +234,6 @@ export function KnowledgeDocPane({
     );
     return computeLineDiff(suggestedTargetDoc.content, mergedPreview, 2);
   }, [content, suggestedTargetDoc]);
-
-  const kindSelectItems = useMemo<Record<KnowledgeDocumentKind, string>>(
-    () => ({
-      note: t(($) => $.kind.note),
-      card: t(($) => $.kind.card),
-      memory: t(($) => $.kind.memory),
-    }),
-    [t],
-  );
 
   const sourceLabel = (sourceType: KnowledgeSourceType): string => {
     switch (sourceType) {
@@ -766,62 +755,19 @@ export function KnowledgeDocPane({
           />
 
           {/* Compact Single-Line Metadata Row */}
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border pb-3 text-caption text-muted-foreground">
-            <div className="flex items-center gap-1.5">
-              <Select
-                value={kind}
-                disabled={isArchived}
-                items={kindSelectItems}
-                onValueChange={(val) => {
-                  if (val === "note" || val === "card" || val === "memory") {
-                    setKind(val);
-                  }
-                }}
-              >
-                <SelectTrigger
-                  aria-label={t(($) => $.kind.label)}
-                  className="h-7 w-auto min-w-24 border-transparent bg-page-canvas px-2 text-caption hover:border-border"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="note">{t(($) => $.kind.note)}</SelectItem>
-                  <SelectItem value="card">{t(($) => $.kind.card)}</SelectItem>
-                  <SelectItem value="memory">
-                    {t(($) => $.kind.memory)}
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2 border-b border-border pb-3 text-caption text-muted-foreground">
+            <KnowledgeKindPicker
+              value={kind}
+              disabled={isArchived}
+              onChange={setKind}
+            />
 
-            <div className="flex items-center gap-1.5">
-              <Folder className="size-3.5 shrink-0 text-faint-foreground" aria-hidden="true" />
-              <Select
-                value={folderId}
-                disabled={isArchived}
-                items={folderSelectItems}
-                onValueChange={(val) => {
-                  if (val) setFolderId(val);
-                }}
-              >
-                <SelectTrigger
-                  aria-label={t(($) => $.editor.folder_label)}
-                  className="h-7 w-auto min-w-28 max-w-52 border-transparent bg-page-canvas px-2 text-caption hover:border-border"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={UNFILED_SELECT_VALUE}>
-                    {t(($) => $.editor.folder_none)}
-                  </SelectItem>
-                  {flatFolders.map((opt) => (
-                    <SelectItem key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            <KnowledgeFolderPicker
+              value={folderId}
+              folderTree={folderTree}
+              disabled={isArchived}
+              onChange={setFolderId}
+            />
 
             <div className="flex flex-wrap items-center gap-1.5">
               {tags.map((tag) => (

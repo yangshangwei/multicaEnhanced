@@ -95,6 +95,8 @@
     "content_placeholder": "使用 Markdown 记录经验总结、排障步骤或可复用文档...",
     "folder_label": "所属文件夹",
     "folder_none": "未分类",
+    "search_folders_placeholder": "搜索文件夹...",
+    "no_matching_folders": "未找到匹配的文件夹",
     "tags_label": "标签",
     "add_tag_placeholder": "输入标签后按回车...",
     "remove_tag": "移除标签 {{tag}}",
@@ -299,11 +301,14 @@
     "health_failed_other": "{{count}} 条沉淀失败"
   },
   "kind": {
-    "label": "形态",
+    "label": "知识形态",
     "all": "全部形态",
     "note": "手册",
+    "note_desc": "长文指南、架构说明与操作步骤",
     "card": "规约卡",
-    "memory": "记忆"
+    "card_desc": "研发规范、API 契约与技术栈约束",
+    "memory": "记忆",
+    "memory_desc": "排障踩坑、决策依据与跨会话经验"
   },
   "scope": {
     "all": "全部范围",

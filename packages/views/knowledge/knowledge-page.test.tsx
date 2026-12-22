@@ -1398,4 +1398,72 @@ describe("KnowledgePage Batch 2 (distillation jobs, markdown import/export)", ()
       });
     });
   });
+
+  it("opens rich kind picker with descriptions and searchable hierarchical folder picker in document metadata strip", async () => {
+    const parentFolder = makeFolder({
+      id: FOLDER_1_ID,
+      name: "Architecture",
+      document_count: 3,
+    });
+    const childFolder = makeFolder({
+      id: FOLDER_2_ID,
+      parent_id: FOLDER_1_ID,
+      name: "BUS-ARCH-Storage",
+      document_count: 1,
+    });
+    const doc = makeDoc({
+      id: DOC_1_ID,
+      folder_id: FOLDER_1_ID,
+      kind: "note",
+      title: "Untitled Note",
+    });
+    mockApi.listKnowledgeFolders.mockResolvedValue([parentFolder, childFolder]);
+    mockApi.listKnowledgeDocuments.mockResolvedValue([doc]);
+    mockApi.getKnowledgeDocument.mockResolvedValue(doc);
+    mockApi.updateKnowledgeDocument.mockImplementation(
+      async (id: string, input: Partial<KnowledgeDocument>) => ({
+        ...doc,
+        ...input,
+        id,
+      }),
+    );
+
+    renderWithProviders(
+      <KnowledgePage
+        destination={makeDestination({ knowledgeDocId: DOC_1_ID })}
+      />,
+    );
+
+    // 1. Kind popover shows rich icon rows with descriptions and selects "Spec card".
+    const kindTrigger = await screen.findByRole("button", {
+      name: "Knowledge type",
+    });
+    fireEvent.click(kindTrigger);
+    expect(
+      await screen.findByText("Engineering rules, API contracts, and stack specs"),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("option", { name: /Spec card/ }));
+
+    // 2. Folder popover supports live search across nested tree folders.
+    const folderTrigger = screen.getByRole("button", { name: "Folder" });
+    fireEvent.click(folderTrigger);
+    const searchInput = await screen.findByLabelText("Search folders...");
+    fireEvent.change(searchInput, { target: { value: "Storage" } });
+    const subOption = await screen.findByRole("option", {
+      name: /BUS-ARCH-Storage/,
+    });
+    fireEvent.click(subOption);
+
+    // Cmd+S persists both updated kind and folder_id.
+    fireEvent.keyDown(window, { key: "s", metaKey: true });
+    await waitFor(() => {
+      expect(mockApi.updateKnowledgeDocument).toHaveBeenCalledWith(
+        DOC_1_ID,
+        expect.objectContaining({
+          kind: "card",
+          folder_id: FOLDER_2_ID,
+        }),
+      );
+    });
+  });
 });

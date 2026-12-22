@@ -47,10 +47,11 @@ import {
   SelectValue,
 } from "@multica/ui/components/ui/select";
 import { useT } from "../i18n";
+import { buildKnowledgeFolderTree } from "./folder-tree";
 import {
-  buildKnowledgeFolderTree,
-  flattenKnowledgeFolderOptions,
-} from "./folder-tree";
+  KnowledgeFolderPicker,
+  KnowledgeKindPicker,
+} from "./knowledge-property-pickers";
 
 export interface DistillToKnowledgeDialogProps {
   open: boolean;
@@ -90,28 +91,9 @@ export function DistillToKnowledgeDialog({
     enabled: open,
   });
 
-  const folderOptions = useMemo(() => {
-    const tree = buildKnowledgeFolderTree(foldersData ?? []);
-    return flattenKnowledgeFolderOptions(tree);
-  }, [foldersData]);
-
-  const folderSelectItems = useMemo(() => {
-    const map: Record<string, string> = {
-      [UNFILED_VALUE]: t(($) => $.editor.folder_none),
-    };
-    for (const opt of folderOptions) {
-      map[opt.id] = opt.label;
-    }
-    return map;
-  }, [folderOptions, t]);
-
-  const kindSelectItems = useMemo<Record<KnowledgeDocumentKind, string>>(
-    () => ({
-      note: t(($) => $.kind.note),
-      card: t(($) => $.kind.card),
-      memory: t(($) => $.kind.memory),
-    }),
-    [t],
+  const folderTree = useMemo(
+    () => buildKnowledgeFolderTree(foldersData ?? []),
+    [foldersData],
   );
 
   const [action, setAction] = useState<KnowledgeSuggestedAction>("create");
@@ -414,63 +396,22 @@ export function DistillToKnowledgeDialog({
                     <label className="text-label font-medium text-foreground">
                       {t(($) => $.distill.folder_label)}
                     </label>
-                    <Select
-                      items={folderSelectItems}
+                    <KnowledgeFolderPicker
                       value={folderId}
-                      onValueChange={(value) =>
-                        setFolderId(value ?? UNFILED_VALUE)
-                      }
-                    >
-                      <SelectTrigger className="w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value={UNFILED_VALUE}>
-                          {t(($) => $.editor.folder_none)}
-                        </SelectItem>
-                        {folderOptions.map((opt) => (
-                          <SelectItem key={opt.id} value={opt.id}>
-                            {opt.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                      folderTree={folderTree}
+                      onChange={setFolderId}
+                      fullWidth
+                    />
                   </div>
                   <div className="space-y-1.5">
                     <label className="text-label font-medium text-foreground">
                       {t(($) => $.kind.label)}
                     </label>
-                    <Select
-                      items={kindSelectItems}
+                    <KnowledgeKindPicker
                       value={kind}
-                      onValueChange={(value) => {
-                        if (
-                          value === "note" ||
-                          value === "card" ||
-                          value === "memory"
-                        ) {
-                          setKind(value);
-                        }
-                      }}
-                    >
-                      <SelectTrigger
-                        aria-label={t(($) => $.kind.label)}
-                        className="w-full"
-                      >
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="note">
-                          {t(($) => $.kind.note)}
-                        </SelectItem>
-                        <SelectItem value="card">
-                          {t(($) => $.kind.card)}
-                        </SelectItem>
-                        <SelectItem value="memory">
-                          {t(($) => $.kind.memory)}
-                        </SelectItem>
-                      </SelectContent>
-                    </Select>
+                      onChange={setKind}
+                      fullWidth
+                    />
                   </div>
                 </div>
               )}

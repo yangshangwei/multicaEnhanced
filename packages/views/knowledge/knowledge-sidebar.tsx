@@ -67,6 +67,10 @@ import {
   matchesKnowledgeQuery,
   type KnowledgeFolderTreeNode,
 } from "./folder-tree";
+import {
+  KnowledgeKindIcon,
+  knowledgeKindToneClasses,
+} from "./knowledge-property-pickers";
 import { sanitizeMentionLabel } from "./use-knowledge-doc-draft";
 
 const RESIZE_KEYBOARD_STEP = 16;
@@ -987,6 +991,10 @@ export function KnowledgeSidebar({
               ] as const
             ).map((opt) => {
               const selected = activeKind === opt.value;
+              const selectedTone =
+                opt.value !== null
+                  ? knowledgeKindToneClasses(opt.value).badge
+                  : "border-brand bg-brand/10 text-brand";
               return (
                 <button
                   key={opt.value ?? "all"}
@@ -997,13 +1005,16 @@ export function KnowledgeSidebar({
                     onMobileOpenChange(false);
                   }}
                   className={cn(
-                    "inline-flex h-6 items-center rounded-md border px-2 text-micro font-medium transition-colors",
+                    "inline-flex h-6 items-center gap-1 rounded-md border px-2 text-micro font-medium transition-colors",
                     selected
-                      ? "border-brand bg-brand/10 text-brand"
+                      ? selectedTone
                       : "border-border bg-surface text-muted-foreground hover:text-foreground",
                   )}
                 >
-                  {opt.label}
+                  {opt.value !== null && (
+                    <KnowledgeKindIcon kind={opt.value} className="size-3 shrink-0" />
+                  )}
+                  <span>{opt.label}</span>
                 </button>
               );
             })}

@@ -1276,6 +1276,7 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
             isError={detailError}
             onRetry={() => void refetchDetail()}
             flatFolders={flatFolders}
+            folderTree={folderTree}
             leadingSlot={sidebarToggleButtons}
             openTabs={openTabs}
             activeTabId={selectedDocId}

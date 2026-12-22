@@ -25,6 +25,10 @@ import {
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
 import { InlineRenameTitle } from "./inline-rename-title";
+import {
+  KnowledgeKindIcon,
+  knowledgeKindToneClasses,
+} from "./knowledge-property-pickers";
 
 const MAX_KNOWLEDGE_DOC_TITLE_LENGTH = 240;
 
@@ -337,11 +341,17 @@ export function KnowledgeGridCard({
                 {doc.kind && doc.kind !== "note" && (
                   <Badge
                     variant="outline"
-                    className="h-4.5 shrink-0 px-1.5 text-micro font-medium"
+                    className={cn(
+                      "h-4.5 shrink-0 gap-1 px-1.5 text-micro font-medium",
+                      knowledgeKindToneClasses(doc.kind).badge,
+                    )}
                   >
-                    {doc.kind === "card"
-                      ? t(($) => $.kind.card)
-                      : t(($) => $.kind.memory)}
+                    <KnowledgeKindIcon kind={doc.kind} className="size-2.5" />
+                    <span>
+                      {doc.kind === "card"
+                        ? t(($) => $.kind.card)
+                        : t(($) => $.kind.memory)}
+                    </span>
                   </Badge>
                 )}
               </div>
@@ -511,11 +521,17 @@ export function KnowledgeListRow({
         {doc.kind && doc.kind !== "note" && (
           <Badge
             variant="outline"
-            className="h-4.5 shrink-0 px-1.5 text-micro font-medium"
+            className={cn(
+              "h-4.5 shrink-0 gap-1 px-1.5 text-micro font-medium",
+              knowledgeKindToneClasses(doc.kind).badge,
+            )}
           >
-            {doc.kind === "card"
-              ? t(($) => $.kind.card)
-              : t(($) => $.kind.memory)}
+            <KnowledgeKindIcon kind={doc.kind} className="size-2.5" />
+            <span>
+              {doc.kind === "card"
+                ? t(($) => $.kind.card)
+                : t(($) => $.kind.memory)}
+            </span>
           </Badge>
         )}
       </div>

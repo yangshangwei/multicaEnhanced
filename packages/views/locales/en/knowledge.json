@@ -95,6 +95,8 @@
     "content_placeholder": "Write Markdown notes, checklists, or lessons learned...",
     "folder_label": "Folder",
     "folder_none": "Unfiled",
+    "search_folders_placeholder": "Search folders...",
+    "no_matching_folders": "No matching folders",
     "tags_label": "Tags",
     "add_tag_placeholder": "Add tag and press Enter...",
     "remove_tag": "Remove tag {{tag}}",
@@ -309,11 +311,14 @@
     "health_failed_other": "{{count}} jobs failed"
   },
   "kind": {
-    "label": "Type",
+    "label": "Knowledge type",
     "all": "All types",
     "note": "Note",
+    "note_desc": "Guides, architecture docs, and runbooks",
     "card": "Spec card",
-    "memory": "Memory"
+    "card_desc": "Engineering rules, API contracts, and stack specs",
+    "memory": "Memory",
+    "memory_desc": "Pitfalls, decisions, and cross-session lessons"
   },
   "scope": {
     "all": "All scopes",
