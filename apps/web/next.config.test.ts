@@ -2,9 +2,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("dotenv", () => ({ config: vi.fn() }));
-vi.mock("fumadocs-mdx/next", () => ({
-  createMDX: () => (config: unknown) => config,
-}));
 
 afterEach(() => {
   vi.unstubAllEnvs();

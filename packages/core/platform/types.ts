@@ -1,6 +1,7 @@
 import type {
   LocaleAdapter,
   LocaleResources,
+  NamespaceLoader,
   SupportedLocale,
 } from "../i18n";
 import type { StorageAdapter } from "../types/storage";
@@ -45,6 +46,8 @@ export interface CoreProviderProps {
   locale: SupportedLocale;
   /** i18next resources, server-preloaded for the active locale. */
   resources: Record<string, LocaleResources>;
+  /** Optional async loader for namespaces not preloaded in `resources`. */
+  namespaceLoader?: NamespaceLoader;
   /** Locale adapter for persisting user choice (used by Settings switcher).
    *  Optional because some shells (e.g. CLI auth pages) don't need switching. */
   localeAdapter?: LocaleAdapter;

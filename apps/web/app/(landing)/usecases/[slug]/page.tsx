@@ -1,12 +1,22 @@
 import type { Metadata } from "next";
-import type { ComponentPropsWithoutRef, ReactNode } from "react";
+import {
+  isValidElement,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
+} from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import GithubSlugger from "github-slugger";
+import ReactMarkdown, { type Components } from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { cn } from "@multica/ui/lib/utils";
 import { LandingHeader } from "@/features/landing/components/landing-header";
 import { LandingFooter } from "@/features/landing/components/landing-footer";
 import { Screenshot } from "@/features/landing/components/mdx/screenshot";
-import { getUseCasePageForLocale } from "@/lib/use-cases-source";
+import {
+  getUseCasePageForLocale,
+  splitUseCaseBody,
+} from "@/lib/use-cases-source";
 import {
   docsHrefForLocale,
   getUseCaseLocale,
@@ -15,8 +25,6 @@ import {
 import type { SupportedLocale } from "@multica/core/i18n";
 
 type Params = { slug: string };
-
-type TocItem = { title: ReactNode; url: string; depth: number };
 
 export async function generateMetadata(props: {
   params: Promise<Params>;
@@ -44,6 +52,9 @@ function nodeToString(node: ReactNode): string {
   if (typeof node === "string") return node;
   if (typeof node === "number") return String(node);
   if (Array.isArray(node)) return node.map(nodeToString).join("");
+  if (isValidElement<{ children?: ReactNode }>(node)) {
+    return nodeToString(node.props.children);
+  }
   return "";
 }
 
@@ -135,51 +146,63 @@ function createSmartParagraph(locale: SupportedLocale) {
   };
 }
 
-function createMdxComponents(locale: SupportedLocale) {
+function createMarkdownComponents(
+  locale: SupportedLocale,
+  slugger: GithubSlugger,
+): Components {
   const SmartParagraph = createSmartParagraph(locale);
   return {
-    Screenshot,
-    h2: (props: ComponentPropsWithoutRef<"h2">) => (
-      <h2
-        className="mt-16 mb-4 scroll-mt-[100px] text-[1.5rem] font-semibold tracking-tight text-[#0a0d12] sm:text-[1.75rem]"
-        {...props}
-      />
-    ),
-    h3: (props: ComponentPropsWithoutRef<"h3">) => (
-      <h3
-        className="mt-10 mb-3 scroll-mt-[100px] text-[1.1rem] font-semibold tracking-tight text-[#0a0d12] sm:text-[1.2rem]"
-        {...props}
-      />
-    ),
-    p: SmartParagraph,
-    strong: (props: ComponentPropsWithoutRef<"strong">) => (
+    h2: ({ node: _node, children, ...props }) => {
+      const id = slugger.slug(nodeToString(children));
+      return (
+        <h2
+          id={id}
+          className="mt-16 mb-4 scroll-mt-[100px] text-[1.5rem] font-semibold tracking-tight text-[#0a0d12] sm:text-[1.75rem]"
+          {...props}
+        >
+          {children}
+        </h2>
+      );
+    },
+    h3: ({ node: _node, children, ...props }) => {
+      const id = slugger.slug(nodeToString(children));
+      return (
+        <h3
+          id={id}
+          className="mt-10 mb-3 scroll-mt-[100px] text-[1.1rem] font-semibold tracking-tight text-[#0a0d12] sm:text-[1.2rem]"
+          {...props}
+        >
+          {children}
+        </h3>
+      );
+    },
+    p: ({ node: _node, ...props }) => <SmartParagraph {...props} />,
+    strong: ({ node: _node, ...props }) => (
       <strong className="font-semibold text-[#0a0d12]" {...props} />
     ),
-    hr: (props: ComponentPropsWithoutRef<"hr">) => (
+    hr: ({ node: _node, ...props }) => (
       <hr className="my-12 border-[#0a0d12]/8" {...props} />
     ),
-    blockquote: (props: ComponentPropsWithoutRef<"blockquote">) => (
+    blockquote: ({ node: _node, ...props }) => (
       <blockquote
         className="my-6 border-l-2 border-[#0a0d12]/15 pl-5 text-[#0a0d12]/65 italic"
         {...props}
       />
     ),
-    ul: (props: ComponentPropsWithoutRef<"ul">) => (
+    ul: ({ node: _node, ...props }) => (
       <ul
         className="my-4 list-disc space-y-2 pl-6 marker:text-[#0a0d12]/30"
         {...props}
       />
     ),
-    ol: (props: ComponentPropsWithoutRef<"ol">) => (
+    ol: ({ node: _node, ...props }) => (
       <ol
         className="my-4 list-decimal space-y-2 pl-6 marker:text-[#0a0d12]/40"
         {...props}
       />
     ),
-    li: (props: ComponentPropsWithoutRef<"li">) => (
-      <li className="pl-1" {...props} />
-    ),
-    a: ({ href, ...props }: ComponentPropsWithoutRef<"a">) => {
+    li: ({ node: _node, ...props }) => <li className="pl-1" {...props} />,
+    a: ({ node: _node, href, ...props }) => {
       const className =
         "underline decoration-[#0a0d12]/25 underline-offset-4 transition-colors hover:text-[#0a0d12] hover:decoration-[#0a0d12]/70";
       // Internal links should keep SPA navigation (next/link); external links
@@ -189,13 +212,13 @@ function createMdxComponents(locale: SupportedLocale) {
       }
       return <a href={href} className={className} {...props} />;
     },
-    code: (props: ComponentPropsWithoutRef<"code">) => (
+    code: ({ node: _node, ...props }) => (
       <code
         className="rounded bg-[#0a0d12]/[0.06] px-1.5 py-0.5 font-mono text-[0.88em] text-[#0a0d12]"
         {...props}
       />
     ),
-    pre: (props: ComponentPropsWithoutRef<"pre">) => (
+    pre: ({ node: _node, ...props }) => (
       <pre
         className="my-6 overflow-x-auto rounded-lg bg-[#0a0d12]/[0.04] p-4 text-label leading-[1.65]"
         {...props}
@@ -211,11 +234,12 @@ export default async function UseCasePage(props: { params: Promise<Params> }) {
   const page = getUseCasePageForLocale([slug], locale);
   if (!page) notFound();
 
-  const MDX = page.data.body;
-  const toc = ((page.data as { toc?: TocItem[] }).toc ?? []).filter(
+  const segments = splitUseCaseBody(page.data.body);
+  const toc = page.data.toc.filter(
     (item) => item.depth === 2 || item.depth === 3,
   );
-  const mdxComponents = createMdxComponents(locale);
+  const slugger = new GithubSlugger();
+  const markdownComponents = createMarkdownComponents(locale, slugger);
 
   return (
     <>
@@ -235,7 +259,19 @@ export default async function UseCasePage(props: { params: Promise<Params> }) {
               {page.data.title}
             </h1>
             <div className="mt-10 text-title-sm leading-[1.85] text-[#0a0d12]/72 [&>:first-child]:mt-0 [&>p]:my-5 sm:text-title">
-              <MDX components={mdxComponents} />
+              {segments.map((segment, index) =>
+                segment.type === "screenshot" ? (
+                  <Screenshot key={index} {...segment.props} />
+                ) : (
+                  <ReactMarkdown
+                    key={index}
+                    remarkPlugins={[remarkGfm]}
+                    components={markdownComponents}
+                  >
+                    {segment.content}
+                  </ReactMarkdown>
+                ),
+              )}
             </div>
           </article>
 
