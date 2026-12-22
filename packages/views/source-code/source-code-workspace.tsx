@@ -33,6 +33,7 @@ export interface SourceCodeWorkspaceProps {
   sources: ProjectResource[];
   mode: "page" | "drawer";
   scopeKey: string;
+  onAddSource?: () => void;
   initialSelection?: {
     resourceId?: string;
     subRepo?: string;
@@ -114,9 +115,15 @@ export function SourceCodeWorkspace(props: SourceCodeWorkspaceProps) {
       <div className="flex h-full flex-col items-center justify-center gap-4 p-6 text-center text-body">
         <FolderPlus className="size-7 text-muted-foreground" />
         <p>{t(($) => $.sourceCode.noSource)}</p>
-        <AppLink className={buttonVariants()} href={paths.projectDetail(props.projectId, "settings")}>
-          {t(($) => $.sourceCode.addSource)}
-        </AppLink>
+        {props.onAddSource ? (
+          <Button onClick={props.onAddSource}>
+            {t(($) => $.sourceCode.addSource)}
+          </Button>
+        ) : (
+          <AppLink className={buttonVariants()} href={paths.projectDetail(props.projectId)}>
+            {t(($) => $.sourceCode.addSource)}
+          </AppLink>
+        )}
       </div>
     );
   }

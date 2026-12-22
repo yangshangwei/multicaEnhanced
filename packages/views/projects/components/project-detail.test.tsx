@@ -620,6 +620,25 @@ describe("ProjectDetail sidebar accessibility", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
+
+  it("omits a Settings tab and keeps settings in the right sidebar on default and code views", () => {
+    renderProjectDetail("en");
+    expect(screen.queryByRole("button", { name: "Settings" })).not.toBeInTheDocument();
+    expect(screen.getByRole("complementary")).toContainElement(
+      screen.getByRole("region", { name: "Project resources" }),
+    );
+    expect(screen.getByRole("button", { name: "Toggle right sidebar" })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("keeps the right sidebar and omits the Settings tab on the code view", () => {
+    renderProjectDetail("en", "code");
+    expect(screen.queryByRole("button", { name: "Settings" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Code", current: "page" })).toBeVisible();
+    expect(screen.getByRole("complementary")).toContainElement(
+      screen.getByRole("region", { name: "Project resources" }),
+    );
+    expect(screen.getByRole("button", { name: "Toggle right sidebar" })).toHaveAttribute("aria-expanded", "true");
+  });
 });
 
 describe("ProjectDetail query recovery", () => {

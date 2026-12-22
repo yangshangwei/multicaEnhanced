@@ -43,7 +43,7 @@ function workspaceScoped(slug: string) {
     iterations: () => `${ws}/iterations`,
     iterationDetail: (id: string) => `${ws}/iterations/${encode(id)}`,
     projects: () => `${ws}/projects`,
-    projectDetail: (id: string, section?: "overview" | "issues" | "settings", risk?: string, version?: string) => {
+    projectDetail: (id: string, section?: "overview" | "issues", risk?: string, version?: string) => {
       const params = new URLSearchParams();
       if (section) params.set("section", section);
       if (risk) params.set("risk", risk);

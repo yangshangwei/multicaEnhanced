@@ -5,8 +5,8 @@ import { paths, isGlobalPath } from "./paths";
 describe("paths.workspace(slug)", () => {
   const ws = paths.workspace("acme");
 
-  it("keeps project source selection and settings in workspace links", () => {
-    expect(ws.projectDetail("p1", "settings")).toBe("/acme/projects/p1?section=settings");
+  it("keeps project source selection in workspace links", () => {
+    expect(ws.projectDetail("p1", "issues")).toBe("/acme/projects/p1?section=issues");
     const url = new URL(ws.projectCode("p1", {
       resourceId: "r1", subRepo: "a/b", path: "src/main #1.ts", ref: "fix/a+b",
     }), "https://example.com");

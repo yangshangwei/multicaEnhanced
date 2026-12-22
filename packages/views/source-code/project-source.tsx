@@ -16,9 +16,10 @@ interface ProjectSourceProps {
   projectName: string;
   issueId?: string;
   scopeKey: string;
+  onAddSource?: () => void;
 }
 
-export default function ProjectSource({ projectId, projectName, issueId, scopeKey }: ProjectSourceProps) {
+export default function ProjectSource({ projectId, projectName, issueId, scopeKey, onAddSource }: ProjectSourceProps) {
   const { t } = useT("projects");
   const wsId = useWorkspaceId();
   const { searchParams } = useNavigation();
@@ -81,6 +82,7 @@ export default function ProjectSource({ projectId, projectName, issueId, scopeKe
         scopeKey={scopeKey}
         sources={sources}
         initialSelection={initialSelection}
+        onAddSource={onAddSource}
       />
     </div>
   );

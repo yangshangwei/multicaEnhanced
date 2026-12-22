@@ -19,8 +19,14 @@ test("project source deep links and drawer preserve the issue sidebar on close",
     const issue = await api.createIssue("Review order state", { project_id: project.id, status: "todo" });
     const codeUrl = `/${workspace.slug}/projects/${project.id}/code`;
     await page.goto(codeUrl);
-    await page.getByRole("link", { name: "Add code directory" }).click();
-    await expect(page.getByRole("region", { name: "Settings", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Settings", exact: true })).toHaveCount(0);
+    const projectSidebarToggle = page.getByRole("button", { name: "Toggle right sidebar" });
+    await expect(projectSidebarToggle).toHaveAttribute("aria-expanded", "true");
+    await projectSidebarToggle.click();
+    await expect(projectSidebarToggle).toHaveAttribute("aria-expanded", "false");
+    await page.getByRole("button", { name: "Add code directory" }).click();
+    await expect(projectSidebarToggle).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByRole("button", { name: "Add resource" })).toBeVisible();
 
     const resource = await api.requestJSON<{ id: string }>(`/api/projects/${project.id}/resources`, {
       method: "POST",

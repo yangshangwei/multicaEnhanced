@@ -90,9 +90,17 @@ afterEach(() => {
 });
 
 describe("SourceCodeWorkspace", () => {
-  it("opens the project settings when the project has no code", () => {
+  it("links to the project page when the project has no code and no inline callback", () => {
     mount({ sources: [] });
-    expect(screen.getByRole("link", { name: "Add code directory" })).toHaveAttribute("href", "/acme/projects/project?section=settings");
+    expect(screen.getByRole("link", { name: "Add code directory" })).toHaveAttribute("href", "/acme/projects/project");
+    expect(adapter.inspect).not.toHaveBeenCalled();
+  });
+
+  it("opens the right sidebar resources via callback when the project has no code", () => {
+    const onAddSource = vi.fn();
+    mount({ sources: [], onAddSource });
+    fireEvent.click(screen.getByRole("button", { name: "Add code directory" }));
+    expect(onAddSource).toHaveBeenCalledTimes(1);
     expect(adapter.inspect).not.toHaveBeenCalled();
   });
 
