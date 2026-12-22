@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/pkg/agent"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -493,4 +495,184 @@ func TestPersonalKnowledgeDistillAuthorization(t *testing.T) {
 		"source_workspace_id": testWorkspaceID,
 		"source_ref_id":       collabIssueID,
 	})).Want(http.StatusOK)
+}
+
+func TestPersonalKnowledgeReferencedInIssueCreateAndQuickCreate(t *testing.T) {
+	if testPool == nil || testHandler == nil || dbfx == nil {
+		t.Skip("database test environment not initialized")
+	}
+	t.Setenv("MULTICA_AUTH_MODE", "legacy")
+
+	otherMember := dbfx.User(t, "KB Other Member", "kb-other-"+uuid.NewString()+"@example.com")
+	dbfx.Member(t, testWorkspaceID, otherMember, "member")
+	dbfx.Cleanup(t, `DELETE FROM knowledge_document WHERE owner_user_id IN ($1, $2)`, testUserID, otherMember)
+
+	shortDocID := dbfx.Insert(t, "knowledge_document", testutil.Cols{
+		"owner_user_id": testUserID,
+		"title":         "Manual Deploy Checklist",
+		"summary":       "Short rollout checklist",
+		"content":       "Verify token SECRET-MANUAL-KB-991 before rollout.",
+		"tags":          []string{"ops", "release"},
+		"status":        "active",
+	})
+	longDocID := dbfx.Insert(t, "knowledge_document", testutil.Cols{
+		"owner_user_id": testUserID,
+		"title":         "Long Architecture Guide",
+		"summary":       "Summary of migration constraints",
+		"content":       strings.Repeat("Detailed architecture constraint paragraph.\n", 80),
+		"tags":          []string{"arch"},
+		"status":        "active",
+	})
+	quickDocID := dbfx.Insert(t, "knowledge_document", testutil.Cols{
+		"owner_user_id": testUserID,
+		"title":         "Quick Create Playbook",
+		"summary":       "Playbook for agent issue creation",
+		"content":       "Include token SECRET-QUICK-KB-992 in the drafted issue.",
+		"tags":          []string{"playbook"},
+		"status":        "active",
+	})
+	draftDocID := dbfx.Insert(t, "knowledge_document", testutil.Cols{
+		"owner_user_id": testUserID,
+		"title":         "Unpublished Draft Note",
+		"summary":       "Draft must not expand",
+		"content":       "DRAFT-SECRET-MUST-NOT-LEAK",
+		"tags":          []string{"draft"},
+		"status":        "draft",
+	})
+	otherDocID := dbfx.Insert(t, "knowledge_document", testutil.Cols{
+		"owner_user_id": otherMember,
+		"title":         "Other Member Private Note",
+		"summary":       "Belongs to someone else",
+		"content":       "OTHER-USER-SECRET-MUST-NOT-LEAK",
+		"tags":          []string{"private"},
+		"status":        "active",
+	})
+
+	metadata, err := json.Marshal(map[string]string{"cli_version": agent.MinQuickCreateFieldsCLIVersion})
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemonID := "kb-create-daemon-" + uuid.NewString()
+	runtimeID := dbfx.Runtime(t, "KB Create Runtime", testutil.Cols{
+		"owner_id":     testUserID,
+		"runtime_mode": "local",
+		"provider":     "claude",
+		"daemon_id":    daemonID,
+		"metadata":     string(metadata),
+	})
+	agentID := dbfx.Agent(t, "KB Create Agent", runtimeID, testutil.Cols{
+		"owner_id":             testUserID,
+		"permission_mode":      "public_to",
+		"autonomy_level":       "contributor",
+		"max_concurrent_tasks": 5,
+	})
+
+	claimNext := func(t *testing.T) AgentTaskResponse {
+		t.Helper()
+		dbfx.Exec(t, `UPDATE agent_runtime SET last_seen_at = now() WHERE id = $1`, runtimeID)
+		req := newDaemonTokenRequest(http.MethodPost, "/api/daemon/runtimes/"+runtimeID+"/tasks/claim", map[string]any{}, testWorkspaceID, daemonID)
+		req = withURLParam(req, "runtimeId", runtimeID)
+		var body struct {
+			Task AgentTaskResponse `json:"task"`
+		}
+		testutil.Call(t, testHandler.ClaimTaskByRuntime, req).Want(http.StatusOK).JSON(&body)
+		return body.Task
+	}
+
+	t.Run("manual create issue expands owner active knowledge mentions on claim", func(t *testing.T) {
+		description := strings.Join([]string{
+			"Follow [Manual Deploy Checklist](mention://knowledge/" + shortDocID + ")",
+			"and [Long Architecture Guide](mention://knowledge/" + longDocID + ").",
+			"Ignore [Draft](mention://knowledge/" + draftDocID + ")",
+			"and [Other](mention://knowledge/" + otherDocID + ").",
+		}, " ")
+
+		var created IssueResponse
+		testutil.Call(t, testHandler.CreateIssue, newRequest(http.MethodPost, "/api/issues", map[string]any{
+			"title":         "Manual issue with KB mentions",
+			"description":   description,
+			"status":        "todo",
+			"assignee_type": "agent",
+			"assignee_id":   agentID,
+		})).Want(http.StatusCreated).JSON(&created)
+		dbfx.Cleanup(t, `DELETE FROM issue WHERE id = $1`, created.ID)
+		dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, created.ID)
+
+		claimed := claimNext(t)
+		if claimed.IssueID != created.ID {
+			t.Fatalf("claimed issue_id = %q, want %q", claimed.IssueID, created.ID)
+		}
+		if len(claimed.ReferencedKnowledge) != 2 {
+			t.Fatalf("expected 2 referenced knowledge items, got %d: %+v", len(claimed.ReferencedKnowledge), claimed.ReferencedKnowledge)
+		}
+		byID := make(map[string]ReferencedKnowledgeItem, len(claimed.ReferencedKnowledge))
+		for _, item := range claimed.ReferencedKnowledge {
+			byID[item.ID] = item
+		}
+		shortItem, ok := byID[shortDocID]
+		if !ok || !strings.Contains(shortItem.Content, "SECRET-MANUAL-KB-991") {
+			t.Fatalf("expected shortDocID with secret content, got %+v", shortItem)
+		}
+		longItem, ok := byID[longDocID]
+		if !ok || longItem.Summary != "Summary of migration constraints" {
+			t.Fatalf("expected longDocID with summary, got %+v", longItem)
+		}
+		if _, leaked := byID[draftDocID]; leaked {
+			t.Fatalf("draft document must not be expanded")
+		}
+		if _, leaked := byID[otherDocID]; leaked {
+			t.Fatalf("other member's document must not be expanded")
+		}
+
+		// Mark the first task completed so a follow-up trigger from another member
+		// can be claimed cleanly and verified not to leak the creator's KB.
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed' WHERE id = $1`, claimed.ID)
+
+		commentByOther := dbfx.Comment(t, created.ID, "Please double-check this issue.", testutil.Cols{
+			"author_type": "member",
+			"author_id":   otherMember,
+		})
+		otherTaskID := dbfx.Task(t, agentID, testutil.Cols{
+			"runtime_id":          runtimeID,
+			"issue_id":            created.ID,
+			"trigger_comment_id":  commentByOther,
+			"originator_user_id":  otherMember,
+			"accountable_user_id": otherMember,
+			"originator_source":   "direct_human",
+			"status":              "queued",
+		})
+		otherClaimed := claimNext(t)
+		if otherClaimed.ID != otherTaskID {
+			t.Fatalf("expected to claim otherTaskID %q, got %q", otherTaskID, otherClaimed.ID)
+		}
+		if len(otherClaimed.ReferencedKnowledge) != 0 {
+			t.Fatalf("other member trigger must not inherit issue creator's personal knowledge, got %+v", otherClaimed.ReferencedKnowledge)
+		}
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed' WHERE id = $1`, otherClaimed.ID)
+	})
+
+	t.Run("quick create issue expands requester active knowledge mentions on claim", func(t *testing.T) {
+		prompt := "Draft a rollout task using [Quick Create Playbook](mention://knowledge/" + quickDocID + ") and ignore [Other](mention://knowledge/" + otherDocID + ")"
+		var queued QuickCreateIssueResponse
+		testutil.Call(t, testHandler.QuickCreateIssue, newRequest(http.MethodPost, "/api/issues/quick-create", map[string]any{
+			"agent_id": agentID,
+			"prompt":   prompt,
+		})).Want(http.StatusAccepted).JSON(&queued)
+		dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE id = $1`, queued.TaskID)
+
+		claimed := claimNext(t)
+		if claimed.ID != queued.TaskID {
+			t.Fatalf("claimed task id = %q, want %q", claimed.ID, queued.TaskID)
+		}
+		if !strings.Contains(claimed.QuickCreatePrompt, quickDocID) {
+			t.Fatalf("expected QuickCreatePrompt to carry mention link, got %q", claimed.QuickCreatePrompt)
+		}
+		if len(claimed.ReferencedKnowledge) != 1 || claimed.ReferencedKnowledge[0].ID != quickDocID {
+			t.Fatalf("expected only quickDocID in ReferencedKnowledge, got %+v", claimed.ReferencedKnowledge)
+		}
+		if !strings.Contains(claimed.ReferencedKnowledge[0].Content, "SECRET-QUICK-KB-992") {
+			t.Fatalf("expected quickDocID content to carry secret token, got %+v", claimed.ReferencedKnowledge[0])
+		}
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed' WHERE id = $1`, claimed.ID)
+	})
 }

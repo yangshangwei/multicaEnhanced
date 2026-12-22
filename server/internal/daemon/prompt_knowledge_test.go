@@ -54,3 +54,43 @@ func TestBuildPromptReferencedKnowledgeShortAndLong(t *testing.T) {
 		t.Fatalf("long note should include summary and multica kb get pointer, got:\n%s", out)
 	}
 }
+
+func TestBuildPromptReferencedKnowledgeForIssueAndQuickCreateTasks(t *testing.T) {
+	refs := []ReferencedKnowledgeItem{
+		{
+			ID:      "33333333-3333-3333-3333-333333333333",
+			Title:   "Manual Deploy Checklist",
+			Summary: "Short rollout checklist",
+			Content: "Verify token SECRET-MANUAL-KB-991 before rollout.",
+			Tags:    []string{"ops"},
+		},
+		{
+			ID:      "44444444-4444-4444-4444-444444444444",
+			Title:   "Long Architecture Guide",
+			Summary: "Summary of migration constraints",
+			Content: strings.Repeat("Detailed architecture constraint paragraph.\n", 80),
+			Tags:    []string{"arch"},
+		},
+	}
+
+	issueOut := BuildPrompt(Task{
+		ID:                  "task-issue-1",
+		IssueID:             "issue-1",
+		ReferencedKnowledge: refs,
+	}, "claude")
+	if !strings.Contains(issueOut, "## Referenced Knowledge") ||
+		!strings.Contains(issueOut, "SECRET-MANUAL-KB-991") ||
+		!strings.Contains(issueOut, "multica kb get 44444444-4444-4444-4444-444444444444 --output markdown") {
+		t.Fatalf("issue prompt missing referenced knowledge block:\n%s", issueOut)
+	}
+
+	quickOut := BuildPrompt(Task{
+		ID:                  "task-quick-1",
+		QuickCreatePrompt:   "Draft a rollout task using [Manual Deploy Checklist](mention://knowledge/33333333-3333-3333-3333-333333333333)",
+		ReferencedKnowledge: refs[:1],
+	}, "claude")
+	if !strings.Contains(quickOut, "## Referenced Knowledge") ||
+		!strings.Contains(quickOut, "SECRET-MANUAL-KB-991") {
+		t.Fatalf("quick-create prompt missing referenced knowledge block:\n%s", quickOut)
+	}
+}
