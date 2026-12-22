@@ -202,6 +202,11 @@ Add/update a project resource when the user asks for durable project context: "æ
 Project resources are durable and affect future tasks. `multica repo checkout`
 is task-local checkout state.
 
+The project source-code browsing and search endpoints (`/api/projects/{id}/source-code/*`)
+are **human-only** (members viewing attached repositories in Web/Desktop) and
+deny agent tokens. Agents should read repository files directly from their
+checked-out working directory (`multica repo checkout` or the bound `local_directory`).
+
 ## Debugging wrong context
 
 1. `multica project get <project-id> --output json`.

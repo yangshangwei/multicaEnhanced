@@ -199,6 +199,8 @@ See [Daemon and runtimes](/daemon-runtimes) for how it works and for custom prof
 | `project` | Manage projects and their resources |
 | `label`, `property` | Manage workspace labels and custom properties |
 | `agent`, `skill`, `squad` | Manage agents, skills, and squads |
+| `approval` | File and track human approvals for high-risk actions, and record execution results |
+| `kb` (alias `knowledge`) | Read-only search and lookup of cross-workspace personal knowledge base notes |
 | `autopilot` | Manage automations, triggers, and run history |
 | `workspace` | Create, view, and switch workspaces, and invite members |
 | `repo` | Manage workspace repositories and check them out locally |
@@ -313,7 +315,19 @@ The tables below cover every current top-level command, grouped the way the CLI 
 | `squad` | `list/get/create/update/delete` | Manage squads (`delete` archives) | |
 | | `member list/add/set-role/remove` | Manage squad members | |
 | | `activity <issue-id> <outcome>` | Record a leader evaluation | |
+| `approval` | `request` | File a human approval request for a single high-risk action | `--risk-class`, `--summary` (both required), `--plan` / `--plan-file`, `--issue`, `--agent-id` |
+| | `list` | List approval requests (agents see only their own) | `--status` (`pending`, `approved`, `rejected`, `executed`, `cancelled`) |
+| | `get <approval-id>` | View a request and its decision | |
+| | `executed <approval-id>` | Record execution outcome after approval | `--note` |
+| | `cancel <approval-id>` | Withdraw a pending request | |
+| `kb` (`knowledge`) | `search [query]` | Search confirmed (`active`) personal knowledge notes by keyword, tag, or folder | `--tag`, `--folder` (folder ID or `unfiled`), `--limit` (default 20), `--output` (`json` default, or `table`) |
+| | `list` | List active personal knowledge notes (compact catalog without full bodies) | `--tag`, `--folder`, `--limit`, `--output` (`json` default, or `table`) |
+| | `get <id>` | Read the full Markdown content of one personal knowledge note | `--output` (`markdown` default, or `json`) |
 | `chat` | `history`, `thread [id]` | Read the external chat session an agent is currently handling | `--limit`, `--before` |
+
+### Personal knowledge base (`kb`)
+
+`multica kb` (alias `multica knowledge`) is strictly read-only (`search`, `list`, `get`); creating, confirming candidates, editing, and archiving notes happen in the app. Inside daemon-managed agent tasks (`task_token`), the server enforces strict isolation: group/shared IM channels and non-human-initiated runs are denied (`403`); when the task originator differs from the runtime owner, `search`/`list` return `403` and `get <id>` allows only notes explicitly `@`-mentioned by the originator in the triggering issue or comment (up to 10 per task).
 
 ### Runtime
 

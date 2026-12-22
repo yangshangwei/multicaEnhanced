@@ -64,6 +64,13 @@ If the trigger preview still lists an agent, untick it before sending.
 `@all` does not include agents. Agents have no inbox; to put one to work, @-mention it explicitly, reply in its discussion, or assign the issue to it.
 </Callout>
 
+## Referencing personal knowledge notes
+
+Typing `@` in the comment editor also lets you link your own confirmed **personal knowledge notes** (`[@Note Title](mention://knowledge/<id>)`):
+
+- A `knowledge` mention never enqueues an agent run on its own.
+- When the same issue or comment triggers an agent owned by another member, the explicit mention allowlists `multica kb get <id>` for those specific notes only (up to 10 per task) without exposing the rest of your personal knowledge base.
+
 ## Access restrictions
 
 An @-mention cannot bypass an agent's Access. When you lack permission to run the target, the target is archived, or it has no available runtime, the trigger preview explains that it won't start; the comment itself still posts normally. See [Agents](/agents#permissions-and-access) for the three Access levels.

@@ -184,6 +184,13 @@ func TestMentioningSkillTeachesTheParserContract(t *testing.T) {
 			want:    []util.Mention{{Type: "all", ID: "all"}},
 		},
 		{
+			// Skill: knowledge mention parses with real UUID (enqueues no task,
+			// allowlists cross-user multica kb get).
+			name:    "knowledge mention parses with real uuid",
+			content: "See [@Runbook](mention://knowledge/" + uuid + ")",
+			want:    []util.Mention{{Type: "knowledge", ID: uuid}},
+		},
+		{
 			// Skill: "Using the wrong type for an id points at the wrong
 			// entity." The link still parses — it just resolves wrong — which
 			// is exactly why the skill stresses matching type to id source.
@@ -611,6 +618,48 @@ func TestProjectsAndResourcesSkillCoversDurableContext(t *testing.T) {
 	}
 	if !skillHasFile(skill, "references/projects-and-resources-source-map.md") {
 		t.Errorf("projects-and-resources skill missing supporting file references/projects-and-resources-source-map.md")
+	}
+}
+
+func TestKnowledgeSkillCoversReadOnlyContract(t *testing.T) {
+	skill, ok := findSkill(t, "multica-knowledge")
+	if !ok {
+		return
+	}
+	fm, body, _ := splitFrontmatter(skill.Content)
+
+	if got := strings.TrimSpace(fm["user-invocable"]); got != "false" {
+		t.Errorf("user-invocable = %q, want false", got)
+	}
+	if got := strings.TrimSpace(fm["allowed-tools"]); got != "Bash(multica *)" {
+		t.Errorf("allowed-tools = %q, want Bash(multica *)", got)
+	}
+
+	mustContain := []string{
+		"multica kb search",
+		"multica kb list",
+		"multica kb get <doc-id>",
+		"mention://knowledge/<doc-id>",
+		"read-only",
+		"references/knowledge-source-map.md",
+	}
+	for _, want := range mustContain {
+		if !strings.Contains(body, want) {
+			t.Errorf("multica-knowledge skill missing %q", want)
+		}
+	}
+	mustNotContain := []string{
+		"multica kb create",
+		"multica kb update",
+		"multica kb delete",
+	}
+	for _, banned := range mustNotContain {
+		if strings.Contains(body, banned) {
+			t.Errorf("multica-knowledge skill must not invent write command %q", banned)
+		}
+	}
+	if !skillHasFile(skill, "references/knowledge-source-map.md") {
+		t.Errorf("multica-knowledge skill missing supporting file references/knowledge-source-map.md")
 	}
 }
 

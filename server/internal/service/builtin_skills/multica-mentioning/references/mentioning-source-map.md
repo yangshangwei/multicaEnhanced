@@ -9,11 +9,11 @@ a pointer.
 | Fact | Source |
 | --- | --- |
 | `MentionRe` — the only recognizer of a mention link | `server/internal/util/mention.go:16` |
-| Pattern: `` `\[@?(.+?)\]\(mention://(member\|agent\|squad\|issue\|all)/([0-9a-fA-F-]+\|all)\)` `` | `server/internal/util/mention.go:16` |
-| `<type>` group = `member \| agent \| squad \| issue \| all` | `server/internal/util/mention.go:16` |
+| Pattern: `` `\[@?(.+?)\]\(mention://(member\|agent\|squad\|issue\|knowledge\|all)/([0-9a-fA-F-]+\|all)\)` `` | `server/internal/util/mention.go:16` |
+| `<type>` group = `member \| agent \| squad \| issue \| knowledge \| all` | `server/internal/util/mention.go:16` |
 | `<id>` group = `[0-9a-fA-F-]+` (hex + dashes) **or** the literal `all` — so a typical name with non-hex letters never matches | `server/internal/util/mention.go:16` |
 | `ParseMentions` extracts and dedups `{Type, ID}` from `m[2]`/`m[3]` | `server/internal/util/mention.go:24-37` |
-| `Mention.Type` doc enum = "member", "agent", "issue", or "all" (squad added in regex) | `server/internal/util/mention.go:7` |
+| `Mention.Type` doc enum = "member", "agent", "squad", "issue", "knowledge", or "all" | `server/internal/util/mention.go:7` |
 | `HasMentionAll` reports whether any parsed mention is `all` | `server/internal/util/mention.go:40-47` |
 | **`project` is NOT in the type group** — `[Label](mention://project/<uuid>)` never parses, so it can enqueue nothing. It is a render-only link every client makes navigable — a chip on web/desktop (`RichLink` in `packages/views/rich-content/rich-content.tsx`), an ordinary enriched link whose tap is routed on mobile (`onLinkPress` in `apps/mobile/lib/markdown/markdown.tsx`, which renders no chip) | `server/internal/util/mention.go:16` |
 
@@ -40,7 +40,7 @@ a pointer.
 | Everything not `agent` after the squad branch is skipped: `if m.Type != "agent" { continue }` | `server/internal/handler/comment.go:1437-1439` |
 | `agent` branch: load agent in workspace, then add the agent trigger | `server/internal/handler/comment.go:1440-1464` |
 | `agent` → shared enqueue helper calls `EnqueueTaskForMention` (a run for that agent) | `server/internal/handler/comment.go:1148-1154` |
-| **`member` and `issue` mentions reach neither branch — they enqueue NOTHING.** A `member` mention fails the `!= "agent"` skip at lines 1437-1439 (the squad branch above it only matches `squad`); an `issue` mention does the same. | `server/internal/handler/comment.go:1397,1437-1439` |
+| **`member`, `issue`, and `knowledge` mentions reach neither branch — they enqueue NOTHING.** A `member` mention fails the `!= "agent"` skip; `issue` and `knowledge` do the same. In addition, explicit `knowledge` mentions in the triggering issue/comment allowlist `multica kb get <id>` for cross-user originators (up to 10 per task, see `multica-knowledge`). | `server/internal/handler/comment.go:1397,1437-1439`; `server/internal/handler/personal_knowledge.go` |
 
 ## Preview and suppression
 
@@ -140,6 +140,7 @@ that never parsed at all (a name where a UUID belongs) is a true silent no-op.
 | `workspace member list` | `user_id` (NOT the membership-row id) | `server/cmd/multica/cmd_workspace.go:465` |
 | `agent list` | `id` | `server/cmd/multica/cmd_agent.go:365` |
 | `squad list` | `id` | `server/cmd/multica/cmd_squad.go:57` |
+| `kb search` / `kb list` | `id` (active personal knowledge note UUID) | `server/cmd/multica/cmd_kb.go` |
 | Member mention uses `user_id`, confirmed by the backend roster formatter: `formatMention(user.Name, "member", userID)` where `userID = UUIDToString(m.MemberID)` | `server/internal/handler/squad_briefing.go:189-190` |
 | `formatMention` emits `[@<name>](mention://<type>/<id>)` | `server/internal/handler/squad_briefing.go:216-218` |
 

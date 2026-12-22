@@ -7,12 +7,13 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 The inbox collects the work activity that concerns you. It's not a full activity log — it flags where something changed that needs your attention; the full context stays on the corresponding issue.
 
-## Two sources, one entry
+## One entry, three views
 
-On Web and Desktop, open **Inbox** in the sidebar and switch between **Workspace messages** and **Collaboration messages** at the top.
+On Web and Desktop, open **Inbox** in the sidebar and switch between **Actionable**, **Workspace messages**, and **Collaboration messages** at the top.
 
-| Source | Scope | Read behavior |
+| View / Source | Scope | Read & quick-action behavior |
 | --- | --- | --- |
+| Actionable | Blocking items and pending decisions across all your workspaces and collaboration items (approvals, branch adoption, code reviews, triage, failures) | Selecting an unread entry marks it read and syncs the deep-link URL; rows offer inline **Archive** and **Snooze**, with a live decision banner above the detail pane. |
 | Workspace messages | One selected workspace | Opening a message marks it as read. |
 | Collaboration messages | Your account's collaboration access, across source workspaces | Use **Mark as read** explicitly. Opening the message keeps its unread state. |
 
@@ -39,6 +40,7 @@ Common notifications include:
 - someone @-mentions you in an issue description or comment;
 - an issue or comment you created gets a reaction;
 - an agent run fails on an issue you subscribe to;
+- an agent files a high-risk approval request, finishes a reviewable diff, or produces candidate fork branches awaiting adoption;
 - creating an issue through an agent completes or fails;
 - an autopilot you subscribe to creates a new issue, or is paused after consecutive failures.
 
@@ -78,6 +80,16 @@ From the inbox menu you can also:
 - archive all, or archive all read;
 - archive notifications for issues in `done` or `cancelled`;
 - open Archived and restore a notification.
+
+## Inline HITL decision banner
+
+When a selected workspace notification has live human-in-the-loop gates, a sticky decision banner appears above the detail pane in strict precedence order: **High-risk approval → Branch adoption → Code review**.
+
+- **High-risk approval**: click **Approve** directly, or click **Reject** to add an optional rejection reason before submitting. Issue-less approval rows render an in-place approval plan card in the detail pane.
+- **Branch adoption**: click **Compare & adopt** to open the execution topology comparison dialog and adopt a candidate branch.
+- **Code review**: click **Review code** to open the diff review dialog, submit feedback, or open/update a PR / MR.
+
+Once resolved here or in another tab, realtime events refresh both the workspace inbox and the cross-workspace Actionable list automatically.
 
 ## Pin important messages
 

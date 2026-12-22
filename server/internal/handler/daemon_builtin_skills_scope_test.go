@@ -136,9 +136,10 @@ func TestClaimTaskByRuntime_BuiltinSkillsFollowOnboardingScope(t *testing.T) {
 						}
 					}
 					want := []string{
-						"multica-autopilots", "multica-creating-agents", "multica-mentioning",
-						"multica-projects-and-resources", "multica-runtimes-and-repos",
-						"multica-skill-importing", "multica-squads", "multica-working-on-issues",
+						"multica-autopilots", "multica-creating-agents", "multica-knowledge",
+						"multica-mentioning", "multica-projects-and-resources",
+						"multica-runtimes-and-repos", "multica-skill-importing",
+						"multica-squads", "multica-working-on-issues",
 					}
 					if tc.wantOnboarding {
 						want = append(want, "multica-onboarding")

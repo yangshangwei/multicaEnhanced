@@ -130,9 +130,12 @@ owner/admin with source access reviews the exact version. Corrections create a
 reviewed replacement; withdrawals, expiry and source access loss suppress future
 use. Human decisions prevail over background automation.
 
-Ordinary authorized Agent execution may consume valid knowledge under its existing
-runtime and per-launch checks. Knowledge does not authorize collaboration shared
-execution, human acceptance, policy changes or copying private material into base
-files. There is no new Agent knowledge command or personal AI workspace.
+Ordinary authorized Agent execution may consume valid managed knowledge under
+its existing runtime and per-launch checks. Managed project/collaboration
+knowledge does not authorize collaboration shared execution, human acceptance,
+policy changes or copying private material into base files. (Separate from
+collaboration-managed knowledge, read-only lookup of a user's account-level
+personal knowledge notes is covered by the `multica-knowledge` skill and
+`multica kb` CLI.)
 
 Human ordinary execution details may show exact historical knowledge preparation and launch facts under current source access. Preparation, started processes and observed sessions never prove model receipt or adoption. Missing or unreadable records are not zero knowledge; restricted preparation groups hide material metadata and counts. Input submission receipts are not part of this feature.

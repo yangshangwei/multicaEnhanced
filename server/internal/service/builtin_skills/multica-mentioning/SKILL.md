@@ -23,10 +23,10 @@ The backend recognizes a mention only through this Markdown shape:
     [@Label](mention://<type>/<id>)
 
 The parser (`util.MentionRe` in `server/internal/util/mention.go`) accepts
-exactly four `<type>` values plus the `all` sentinel, and the `<id>` group
+exactly five `<type>` values plus the `all` sentinel, and the `<id>` group
 accepts only hex characters and dashes, OR the literal string `all`:
 
-    (member|agent|squad|issue|all)/([0-9a-fA-F-]+|all)
+    (member|agent|squad|issue|knowledge|all)/([0-9a-fA-F-]+|all)
 
 So the link target is a real entity UUID (or `all`), never a display name. The
 label between the brackets is free text — that is where the human-readable name
@@ -48,23 +48,25 @@ A name is not a UUID. Look the UUID up first, from the matching list command:
 - a person → `multica workspace member list --output json` → use `user_id`
 - an agent → `multica agent list --output json` → use `id`
 - a squad  → `multica squad list --output json` → use `id`
+- a personal knowledge note → `multica kb search "<query>" --output json` or `multica kb list --output json` → use `id`
 
 For a person the mention id is the `user_id`, NOT the membership-row id — the
 backend's own roster formatter uses `user_id` for member mentions. Match by
 display name. If the name is ambiguous or absent, do not guess — say so in your
 comment instead of emitting a broken link.
 
-## Step 2 — the four types and their dispatch behavior
+## Step 2 — the five types and their dispatch behavior
 
 Format: `[@Name](mention://<type>/<uuid>)`. The `<type>` and the id source must
 match, or the link resolves to the wrong entity (or to nothing).
 
-| To…                  | type     | uuid from       | What the backend does                                    |
-| -------------------- | -------- | --------------- | -------------------------------------------------------- |
-| trigger an agent     | `agent`  | agent.id        | requests work for that agent, subject to admission and pending-task coverage |
-| hand work to a squad | `squad`  | squad.id        | resolves the squad's `leader_id` and requests work for the LEADER agent |
-| link a person        | `member` | member.user_id  | renders a link; enqueues NOTHING — no agent run          |
-| reference an issue   | `issue`  | issue.id        | renders a link; enqueues NOTHING — always safe           |
+| To…                  | type        | uuid from       | What the backend does                                    |
+| -------------------- | ----------- | --------------- | -------------------------------------------------------- |
+| trigger an agent     | `agent`     | agent.id        | requests work for that agent, subject to admission and pending-task coverage |
+| hand work to a squad | `squad`     | squad.id        | resolves the squad's `leader_id` and requests work for the LEADER agent |
+| link a person        | `member`    | member.user_id  | renders a link; enqueues NOTHING — no agent run          |
+| reference an issue   | `issue`     | issue.id        | renders a link; enqueues NOTHING — always safe           |
+| reference a note     | `knowledge` | document.id     | renders a link; enqueues NOTHING — also allowlists `multica kb get <id>` for cross-user originators (up to 10 per task) |
 
 The mention trigger set is computed by `computeMentionedAgentCommentTriggers`
 (`server/internal/handler/comment.go`); the comment path folds that result into
