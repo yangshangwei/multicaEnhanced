@@ -1198,3 +1198,47 @@ it("auto-selects a deep-linked knowledge candidate without overriding manual swi
     `/account?view=participating&issue=${issue.id}#knowledge-${candidate.candidate_id}`,
   );
 });
+
+it("saves an available collaboration learning into personal knowledge with provenance", async () => {
+  const createdId = "00000000-0000-4000-8000-000000000555";
+  const createPersonalSpy = vi.spyOn(api, "createKnowledgeDocument").mockResolvedValue({
+    id: createdId,
+    folder_id: null,
+    title: candidate.availability === "available" ? candidate.summary : "",
+    summary: candidate.availability === "available" ? candidate.summary : "",
+    content: candidate.availability === "available" ? candidate.content : "",
+    tags: ["collaboration"],
+    status: "active",
+    origin: "manual",
+    source_type: "issue",
+    source_workspace_id: issue.source_workspace.id,
+    source_ref_id: issue.id,
+    source_title: issue.title,
+    suggested_action: "create",
+    suggested_target_doc_id: null,
+    distillation_reason: "",
+    created_at: "2026-12-22T00:00:00Z",
+    updated_at: "2026-12-22T00:00:00Z",
+    published_at: "2026-12-22T00:00:00Z",
+  });
+
+  mount();
+  await openReview();
+  await userEvent.click(screen.getByRole("button", { name: "Save to personal knowledge" }));
+
+  await waitFor(() => {
+    expect(createPersonalSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: "active",
+        origin: "manual",
+        source_type: "issue",
+        source_workspace_id: issue.source_workspace.id,
+        source_ref_id: issue.id,
+        tags: ["collaboration"],
+      }),
+    );
+  });
+
+  const openLink = await screen.findByRole("link", { name: "Open in Knowledge Base" });
+  expect(openLink).toHaveAttribute("href", `/account?view=knowledge&doc=${createdId}`);
+});

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BookOpen,
+  Download,
   FileText,
   Folder,
   GitBranch,
@@ -34,6 +35,7 @@ export interface KnowledgeCardProps {
   formattedDate: string;
   onSelect: (docId: string) => void;
   onRename?: (docId: string, nextTitle: string) => Promise<void>;
+  onExport?: (doc: KnowledgeDocument) => void;
   onDelete?: (doc: KnowledgeDocument) => void;
 }
 
@@ -79,6 +81,7 @@ function DocumentMoreMenu({
   menuOpen,
   onMenuOpenChange,
   onRequestRename,
+  onExport,
   onDelete,
   pendingMenuActionRef,
   renameInputRef,
@@ -90,6 +93,7 @@ function DocumentMoreMenu({
   menuOpen: boolean;
   onMenuOpenChange: (open: boolean) => void;
   onRequestRename?: () => void;
+  onExport?: (doc: KnowledgeDocument) => void;
   onDelete?: (doc: KnowledgeDocument) => void;
   pendingMenuActionRef: React.MutableRefObject<PendingMenuAction>;
   renameInputRef: React.MutableRefObject<HTMLInputElement | null>;
@@ -106,7 +110,7 @@ function DocumentMoreMenu({
     };
   }, []);
 
-  if (!onRequestRename && !onDelete) return null;
+  if (!onRequestRename && !onExport && !onDelete) return null;
 
   const armPendingAction = (action: Exclude<PendingMenuAction, null>) => {
     pendingMenuActionRef.current = action;
@@ -187,7 +191,19 @@ function DocumentMoreMenu({
           </DropdownMenuItem>
         )}
 
-        {onRequestRename && onDelete && <DropdownMenuSeparator />}
+        {onExport && (
+          <DropdownMenuItem
+            className="pointer-coarse:min-h-11"
+            onClick={() => {
+              onExport(doc);
+            }}
+          >
+            <Download className="size-3.5" aria-hidden="true" />
+            <span>{t(($) => $.card.export_markdown)}</span>
+          </DropdownMenuItem>
+        )}
+
+        {(onRequestRename || onExport) && onDelete && <DropdownMenuSeparator />}
 
         {onDelete && (
           <DropdownMenuItem
@@ -217,6 +233,7 @@ export function KnowledgeGridCard({
   formattedDate,
   onSelect,
   onRename,
+  onExport,
   onDelete,
 }: KnowledgeCardProps) {
   const { t } = useT("knowledge");
@@ -274,7 +291,7 @@ export function KnowledgeGridCard({
                 />
               </div>
 
-              {(onRename || onDelete) && (
+              {(onRename || onExport || onDelete) && (
                 <DocumentMoreMenu
                   doc={doc}
                   title={title}
@@ -284,6 +301,7 @@ export function KnowledgeGridCard({
                   onRequestRename={
                     onRename ? () => setIsRenaming(true) : undefined
                   }
+                  onExport={onExport}
                   onDelete={onDelete}
                   pendingMenuActionRef={pendingMenuActionRef}
                   renameInputRef={renameInputRef}
@@ -372,6 +390,7 @@ export function KnowledgeListRow({
   formattedDate,
   onSelect,
   onRename,
+  onExport,
   onDelete,
 }: KnowledgeCardProps) {
   const { t } = useT("knowledge");
@@ -487,7 +506,7 @@ export function KnowledgeListRow({
         </span>
       )}
 
-      {(onRename || onDelete) && (
+      {(onRename || onExport || onDelete) && (
         <DocumentMoreMenu
           doc={doc}
           title={title}
@@ -495,6 +514,7 @@ export function KnowledgeListRow({
           menuOpen={menuOpen}
           onMenuOpenChange={setMenuOpen}
           onRequestRename={onRename ? () => setIsRenaming(true) : undefined}
+          onExport={onExport}
           onDelete={onDelete}
           pendingMenuActionRef={pendingMenuActionRef}
           renameInputRef={renameInputRef}

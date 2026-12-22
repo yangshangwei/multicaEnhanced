@@ -9,6 +9,10 @@ export {
   type DistillToKnowledgeDialogProps,
 } from "./distill-to-knowledge-dialog";
 export {
+  DistillationJobsSheet,
+  type DistillationJobsSheetProps,
+} from "./distillation-jobs-sheet";
+export {
   buildKnowledgeFolderTree,
   findKnowledgeFolderNode,
   flattenKnowledgeFolderOptions,

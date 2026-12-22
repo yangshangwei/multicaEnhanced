@@ -44,6 +44,8 @@ const mockApi = vi.hoisted(() => ({
   listKnowledgeTags: vi.fn(),
   getKnowledgeCounts: vi.fn(),
   distillKnowledge: vi.fn(),
+  listKnowledgeDistillationJobs: vi.fn(),
+  retryKnowledgeDistillationJob: vi.fn(),
 }));
 
 vi.mock("@multica/core/api", () => ({
@@ -804,5 +806,170 @@ describe("KnowledgeMentionCard", () => {
       "href",
       `/account?view=knowledge&doc=${DOC_1_ID}`,
     );
+  });
+});
+
+describe("KnowledgePage Batch 2 (distillation jobs, markdown import/export)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockApi.listKnowledgeFolders.mockResolvedValue([makeFolder()]);
+    mockApi.listKnowledgeTags.mockResolvedValue([{ tag: "postgres", count: 1 }]);
+    mockApi.getKnowledgeCounts.mockResolvedValue({
+      active: 1,
+      draft: 1,
+      archived: 0,
+    });
+    mockApi.listKnowledgeDocuments.mockResolvedValue([makeDoc()]);
+    mockApi.getKnowledgeDocument.mockResolvedValue(makeDoc());
+    mockApi.listKnowledgeDistillationJobs.mockResolvedValue([
+      {
+        id: "job-failed-1",
+        source_type: "chat",
+        source_workspace_id: WS_1_ID,
+        source_ref_id: CHAT_1_ID,
+        source_message_count: 6,
+        trigger_mode: "auto",
+        status: "failed",
+        result_document_id: null,
+        error_code: "llm_not_configured",
+        created_at: "2026-12-22T08:00:00Z",
+        updated_at: "2026-12-22T08:01:00Z",
+        completed_at: "2026-12-22T08:01:00Z",
+      },
+      {
+        id: "job-done-1",
+        source_type: "issue",
+        source_workspace_id: WS_1_ID,
+        source_ref_id: DOC_2_ID,
+        source_message_count: 4,
+        trigger_mode: "auto",
+        status: "completed",
+        result_document_id: DRAFT_1_ID,
+        error_code: "",
+        created_at: "2026-12-22T09:00:00Z",
+        updated_at: "2026-12-22T09:01:00Z",
+        completed_at: "2026-12-22T09:01:00Z",
+      },
+    ]);
+    mockApi.retryKnowledgeDistillationJob.mockResolvedValue({
+      id: "job-failed-1",
+      source_type: "chat",
+      source_workspace_id: WS_1_ID,
+      source_ref_id: CHAT_1_ID,
+      source_message_count: 6,
+      trigger_mode: "auto",
+      status: "queued",
+      result_document_id: null,
+      error_code: "",
+      created_at: "2026-12-22T08:00:00Z",
+      updated_at: "2026-12-22T09:05:00Z",
+      completed_at: null,
+    });
+  });
+
+  it("opens the distillation jobs sheet in drafts tab, retries a failed job, and opens a completed draft", async () => {
+    const adapter = makeAdapter();
+    renderWithProviders(
+      <KnowledgePage destination={makeDestination({ knowledgeTab: "drafts" })} />,
+      adapter,
+    );
+
+    const trigger = await screen.findByRole("button", { name: "Distillation jobs" });
+    fireEvent.click(trigger);
+
+    expect(
+      await screen.findByText("Server LLM is not configured (MULTICA_LLM_*)."),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      expect(mockApi.retryKnowledgeDistillationJob).toHaveBeenCalledWith("job-failed-1");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Open draft" }));
+    expect(adapter.replace).toHaveBeenCalledWith(
+      expect.stringContaining(`doc=${DRAFT_1_ID}`),
+    );
+  });
+
+  it("imports a local Markdown file with frontmatter and navigates to the new note", async () => {
+    const createdDoc = makeDoc({
+      id: DOC_2_ID,
+      title: "Redis Failover",
+      summary: "Sentinel checklist",
+      tags: ["redis", "ops"],
+      content: "Step 1: promote replica.",
+    });
+    mockApi.createKnowledgeDocument.mockResolvedValue(createdDoc);
+    mockApi.getKnowledgeDocument.mockResolvedValue(createdDoc);
+
+    const adapter = makeAdapter();
+    renderWithProviders(<KnowledgePage destination={makeDestination()} />, adapter);
+
+    const fileInput = await screen.findByLabelText("Import .md");
+    const mdContent = [
+      "---",
+      "summary: Sentinel checklist",
+      "tags: [Redis, ops]",
+      "---",
+      "",
+      "# Redis Failover",
+      "",
+      "Step 1: promote replica.",
+    ].join("\n");
+    const file = new File([mdContent], "redis.md", { type: "text/markdown" });
+    Object.defineProperty(file, "text", {
+      value: () => Promise.resolve(mdContent),
+    });
+
+    fireEvent.change(fileInput, { target: { files: [file] } });
+
+    await waitFor(() => {
+      expect(mockApi.createKnowledgeDocument).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Redis Failover",
+          summary: "Sentinel checklist",
+          tags: ["redis", "ops"],
+          content: "Step 1: promote replica.",
+          status: "active",
+          origin: "manual",
+        }),
+      );
+    });
+    expect(adapter.replace).toHaveBeenCalledWith(
+      expect.stringContaining(`doc=${DOC_2_ID}`),
+    );
+  });
+
+  it("exports the active document as Markdown from the editor header", async () => {
+    const createObjectURLSpy = vi
+      .spyOn(URL, "createObjectURL")
+      .mockReturnValue("blob:knowledge-export");
+    const revokeObjectURLSpy = vi
+      .spyOn(URL, "revokeObjectURL")
+      .mockImplementation(() => {});
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+
+    try {
+      renderWithProviders(
+        <KnowledgePage
+          destination={makeDestination({ knowledgeDocId: DOC_1_ID })}
+        />,
+      );
+
+      const exportBtn = await screen.findByRole("button", {
+        name: "Export as .md",
+      });
+      fireEvent.click(exportBtn);
+
+      expect(createObjectURLSpy).toHaveBeenCalledOnce();
+      expect(clickSpy).toHaveBeenCalledOnce();
+    } finally {
+      createObjectURLSpy.mockRestore();
+      revokeObjectURLSpy.mockRestore();
+      clickSpy.mockRestore();
+    }
   });
 });

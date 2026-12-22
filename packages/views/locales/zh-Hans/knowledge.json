@@ -22,7 +22,10 @@
     "breadcrumb_label": "知识库路径导航",
     "view_grid": "网格视图",
     "view_list": "列表视图",
-    "view_switch": "切换视图"
+    "view_switch": "切换视图",
+    "import_markdown": "导入 .md",
+    "importing_markdown": "导入中...",
+    "distillation_jobs": "蒸馏任务状态"
   },
   "card": {
     "create_kb": "创建知识库",
@@ -30,6 +33,7 @@
     "no_kb_summary": "该知识库暂无概要信息",
     "actions_label": "{{name}} 的更多操作",
     "rename": "重命名",
+    "export_markdown": "导出为 .md",
     "new_subfolder": "新建子目录",
     "delete": "删除",
     "rename_hint": "Enter 保存 · Esc 取消",
@@ -110,7 +114,12 @@
     "meta_updated": "更新于 {{time}}",
     "meta_source": "来源：{{source}}",
     "copy_reference": "复制 @ 引用",
-    "reference_copied": "已复制 @ 引用"
+    "reference_copied": "已复制 @ 引用",
+    "export_markdown": "导出为 .md",
+    "exported_toast": "已导出 \"{{filename}}\"",
+    "imported_single_toast": "已导入 \"{{title}}\"",
+    "imported_multi_toast": "已导入 {{count}} 篇 Markdown 笔记",
+    "import_failed_toast": "导入 Markdown 文件失败"
   },
   "draft_review": {
     "banner_title": "待确认的自动沉淀草稿",
@@ -194,6 +203,35 @@
     "open_note": "在知识库中打开",
     "unavailable": "该知识笔记已归档或不存在",
     "no_summary": "个人知识库笔记"
+  },
+  "distillation_jobs": {
+    "title": "蒸馏任务状态",
+    "description": "查看后台自动蒸馏队列的执行状态、跳过或失败原因，并支持一键重试。",
+    "refresh": "刷新蒸馏任务",
+    "filter_label": "按状态筛选蒸馏任务",
+    "filter_all": "全部",
+    "status": {
+      "queued": "排队中",
+      "running": "执行中",
+      "completed": "已完成",
+      "skipped": "已跳过",
+      "failed": "失败"
+    },
+    "reason_prefix": "原因：",
+    "error_reasons": {
+      "llm_not_configured": "服务端未配置 MULTICA_LLM_* 模型参数。",
+      "not_worthy": "本次内容未检测到可复用的沉淀价值。",
+      "too_few_messages": "上下文消息数量不足，暂不触发自动蒸馏。",
+      "empty_transcript": "来源内容为空。",
+      "source_not_found": "来源记录已不存在或无权访问。"
+    },
+    "open_draft": "查看草稿",
+    "retry_job": "重试",
+    "retry_queued_toast": "已重新加入蒸馏队列",
+    "retry_failed_toast": "重试蒸馏任务失败",
+    "load_failed": "无法加载蒸馏任务列表。",
+    "empty_title": "暂无蒸馏任务",
+    "empty_description": "AI 对话、任务或 Code Review 触发的后台自动蒸馏记录会汇总在这里。"
   },
   "errors": {
     "load_failed": "无法加载个人知识库。",

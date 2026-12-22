@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Activity,
   Archive,
   ArchiveRestore,
   ArrowLeft,
@@ -11,6 +12,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Download,
   Eye,
   FileText,
   FolderPlus,
@@ -24,6 +26,7 @@ import {
   Search,
   Sparkles,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -39,12 +42,15 @@ import type {
   KnowledgeSourceType,
 } from "@multica/core/types";
 import {
+  buildKnowledgeExportFilename,
+  formatMarkdownKnowledgeExport,
   knowledgeCountsOptions,
   knowledgeDocumentDetailOptions,
   knowledgeDocumentsOptions,
   knowledgeFoldersOptions,
   knowledgeKeys,
   knowledgeTagsOptions,
+  parseMarkdownKnowledgeImport,
   useCreateKnowledgeDocument,
   useCreateKnowledgeFolder,
   useDeleteKnowledgeDocument,
@@ -110,6 +116,30 @@ import {
   KnowledgeFolderListRow,
 } from "./knowledge-folder-card";
 import { KnowledgeFolderDialog } from "./knowledge-folder-dialog";
+import { DistillationJobsSheet } from "./distillation-jobs-sheet";
+
+const MAX_MARKDOWN_IMPORT_BYTES = 5 * 1024 * 1024;
+
+function downloadMarkdownDocument(input: {
+  title: string;
+  summary?: string;
+  tags?: string[];
+  content: string;
+}): string {
+  const filename = buildKnowledgeExportFilename(input.title);
+  const markdown = formatMarkdownKnowledgeExport(input);
+  const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.rel = "noopener";
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  return filename;
+}
 
 const UNFILED_SELECT_VALUE = "__unfiled__";
 const UUID_PATTERN =
@@ -222,6 +252,9 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
   const [searchInput, setSearchInput] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [jobsSheetOpen, setJobsSheetOpen] = useState(false);
+  const [isImportingMarkdown, setIsImportingMarkdown] = useState(false);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -437,6 +470,87 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
       await queryClient.invalidateQueries({ queryKey: knowledgeKeys.all() });
     } finally {
       setIsRefreshing(false);
+    }
+  };
+
+  const handleExportDoc = useCallback(
+    (doc: Pick<KnowledgeDocument, "title" | "summary" | "tags" | "content">) => {
+      try {
+        const filename = downloadMarkdownDocument({
+          title: doc.title || t(($) => $.list.untitled),
+          summary: doc.summary,
+          tags: doc.tags,
+          content: doc.content,
+        });
+        toast.success(t(($) => $.editor.exported_toast, { filename }));
+      } catch {
+        toast.error(t(($) => $.errors.save_failed));
+      }
+    },
+    [t],
+  );
+
+  const handleImportMarkdownFiles = async (
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    if (files.length === 0 || isImportingMarkdown) return;
+
+    setIsImportingMarkdown(true);
+    try {
+      const folderId =
+        activeTab === "all" && activeFolderId && activeFolderId !== "unfiled"
+          ? activeFolderId
+          : null;
+      const createdDocs: KnowledgeDocument[] = [];
+      let failedCount = 0;
+
+      for (const file of files) {
+        if (file.size > MAX_MARKDOWN_IMPORT_BYTES) {
+          failedCount += 1;
+          continue;
+        }
+        try {
+          const text = await file.text();
+          const parsed = parseMarkdownKnowledgeImport(text, file.name);
+          const mergedTags = activeTag
+            ? Array.from(new Set([...parsed.tags, activeTag]))
+            : parsed.tags;
+          const created = await createDoc.mutateAsync({
+            folder_id: folderId,
+            title: parsed.title || t(($) => $.list.untitled),
+            summary: parsed.summary,
+            content: parsed.content,
+            tags: mergedTags,
+            status: "active",
+            origin: "manual",
+            source_type: "manual",
+          });
+          createdDocs.push(created);
+        } catch {
+          failedCount += 1;
+        }
+      }
+
+      if (createdDocs.length === 1) {
+        const only = createdDocs[0]!;
+        toast.success(
+          t(($) => $.editor.imported_single_toast, { title: only.title }),
+        );
+        navigateKnowledge({ tab: "all", docId: only.id });
+      } else if (createdDocs.length > 1) {
+        toast.success(
+          t(($) => $.editor.imported_multi_toast, {
+            count: createdDocs.length,
+          }),
+        );
+      }
+      if (failedCount > 0) {
+        toast.error(t(($) => $.editor.import_failed_toast));
+      }
+    } finally {
+      setIsImportingMarkdown(false);
     }
   };
 
@@ -720,6 +834,32 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
               )}
             </div>
 
+            <input
+              ref={importInputRef}
+              type="file"
+              accept=".md,.markdown,text/markdown,text/plain"
+              multiple
+              className="sr-only"
+              aria-label={t(($) => $.toolbar.import_markdown)}
+              onChange={(event) => void handleImportMarkdownFiles(event)}
+            />
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => importInputRef.current?.click()}
+              disabled={isImportingMarkdown || createDoc.isPending}
+              className="shrink-0 pointer-coarse:min-h-11"
+            >
+              <Upload className="size-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">
+                {isImportingMarkdown
+                  ? t(($) => $.toolbar.importing_markdown)
+                  : t(($) => $.toolbar.import_markdown)}
+              </span>
+            </Button>
+
             <Button
               type="button"
               variant="default"
@@ -909,6 +1049,18 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
                           })}
                     </span>
                   )}
+              {activeTab === "drafts" && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setJobsSheetOpen(true)}
+                  className="h-8 gap-1.5 text-label pointer-coarse:min-h-11"
+                >
+                  <Activity className="size-3.5 text-brand" aria-hidden="true" />
+                  <span>{t(($) => $.toolbar.distillation_jobs)}</span>
+                </Button>
+              )}
             </div>
 
             <div
@@ -1170,6 +1322,7 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
                               )}
                               onSelect={(docId) => navigateKnowledge({ docId })}
                               onRename={handleRenameDoc}
+                              onExport={handleExportDoc}
                               onDelete={setDeletingDoc}
                             />
                           </li>
@@ -1189,6 +1342,7 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
                               )}
                               onSelect={(docId) => navigateKnowledge({ docId })}
                               onRename={handleRenameDoc}
+                              onExport={handleExportDoc}
                               onDelete={setDeletingDoc}
                             />
                           </li>
@@ -1417,6 +1571,7 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
                             )}
                             onSelect={(docId) => navigateKnowledge({ docId })}
                             onRename={handleRenameDoc}
+                            onExport={handleExportDoc}
                             onDelete={setDeletingDoc}
                           />
                         </li>
@@ -1440,6 +1595,7 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
                             )}
                             onSelect={(docId) => navigateKnowledge({ docId })}
                             onRename={handleRenameDoc}
+                            onExport={handleExportDoc}
                             onDelete={setDeletingDoc}
                           />
                         </li>
@@ -1527,6 +1683,12 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <DistillationJobsSheet
+        open={jobsSheetOpen}
+        onOpenChange={setJobsSheetOpen}
+        onOpenDocument={(docId) => navigateKnowledge({ docId })}
+      />
     </div>
   );
 }
@@ -1785,6 +1947,30 @@ function KnowledgeDocumentEditorPane({
               <span>{t(($) => $.editor.mode_preview)}</span>
             </Button>
           </div>
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => {
+              try {
+                const filename = downloadMarkdownDocument({
+                  title: title || doc.title || t(($) => $.list.untitled),
+                  summary,
+                  tags,
+                  content,
+                });
+                toast.success(t(($) => $.editor.exported_toast, { filename }));
+              } catch {
+                toast.error(t(($) => $.errors.save_failed));
+              }
+            }}
+            aria-label={t(($) => $.editor.export_markdown)}
+            title={t(($) => $.editor.export_markdown)}
+            className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+          >
+            <Download className="size-4" aria-hidden="true" />
+          </Button>
 
           {doc.status === "active" && (
             <Button

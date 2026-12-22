@@ -1,7 +1,10 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { BookmarkPlus, Check } from "lucide-react";
+import { toast } from "sonner";
 import { clearReviewDraft, collaborationTextByteLength, hydrateReviewDraft, KNOWLEDGE_REASON_MAX_BYTES, isCollaborationDenied, isKnowledgeProtocolUnsupported, prepareKnowledgeDecision, reviewDraftKey, setReviewDraft, useCollaborationKnowledgeCandidate, useCollaborationKnowledgeDraftStore, type CollaborationIssue, type CollaborationKnowledgeCandidate,
   type CollaborationScope, type KnowledgeIntent } from "@multica/core/collaboration";
-import { accountPath } from "@multica/core/paths";
+import { useCreateKnowledgeDocument } from "@multica/core/knowledge";
+import { accountPath, knowledgePath } from "@multica/core/paths";
 import { Button } from "@multica/ui/components/ui/button";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { Textarea } from "@multica/ui/components/ui/textarea";
@@ -42,6 +45,42 @@ export function KnowledgeReview({ scope, candidateId, issue, active = true, canP
   // Mount decision controls once this candidate has returned an authorized tuple; tuple changes reset confirmation in place while retaining the human draft.
   const [lastTuple, setLastTuple] = useState<string | null>(identity);
   if (identity !== null && identity !== lastTuple) setLastTuple(identity);
+  const createPersonalKnowledge = useCreateKnowledgeDocument();
+  const [savedPersonalDocId, setSavedPersonalDocId] = useState<string | null>(null);
+  const [savePersonalFailed, setSavePersonalFailed] = useState(false);
+
+  const handleSaveToPersonalKnowledge = async () => {
+    if (!candidate || candidate.availability !== "available" || createPersonalKnowledge.isPending) return;
+    setSavePersonalFailed(false);
+    const trimmedSummary = candidate.summary.trim();
+    const sourceLabel = issue?.title?.trim() || trimmedSummary || candidate.source_issue_id;
+    const provenanceLines = [
+      "---",
+      "",
+      `> ${t(($) => $.knowledge.personalProvenance, { source: sourceLabel, version: candidate.version })}`,
+    ];
+    const body = candidate.content.trim();
+    const fullContent = body ? `${body}\n\n${provenanceLines.join("\n")}` : provenanceLines.join("\n");
+    try {
+      const created = await createPersonalKnowledge.mutateAsync({
+        title: (trimmedSummary || sourceLabel).slice(0, 240),
+        summary: trimmedSummary.slice(0, 1000),
+        content: fullContent,
+        tags: ["collaboration"],
+        status: "active",
+        origin: "manual",
+        source_type: "issue",
+        source_workspace_id: candidate.source_workspace_id ?? candidate.target.workspace_id,
+        source_ref_id: candidate.source_issue_id,
+        source_title: sourceLabel.slice(0, 240),
+      });
+      setSavedPersonalDocId(created.id);
+      toast.success(t(($) => $.knowledge.savedToPersonalToast));
+    } catch {
+      setSavePersonalFailed(true);
+      toast.error(t(($) => $.knowledge.saveToPersonalFailed));
+    }
+  };
   return <section ref={root} tabIndex={-1} aria-label={t(($) => $.knowledge.review)} className="min-w-0 space-y-4 border-t border-border pt-5 outline-none focus-visible:ring-2 focus-visible:ring-ring">
     <div className="flex flex-wrap items-center justify-between gap-3"><h4 className="text-body font-semibold">{t(($) => $.knowledge.review)}</h4><Button type="button" variant="ghost" size="sm" disabled={locked} onClick={onClose}>{t(($) => $.knowledge.close)}</Button></div>
     {!candidate && <div role={loadFailed ? "alert" : "status"} className="space-y-2 text-body"><p>{isKnowledgeProtocolUnsupported(query.error) ? t(($) => $.knowledge.protocolUnsupported) : loadFailed ? t(($) => $.knowledge.loadError) : t(($) => $.knowledge.loading)}</p>
@@ -84,12 +123,30 @@ export function KnowledgeReview({ scope, candidateId, issue, active = true, canP
           <span className="text-caption text-muted-foreground">{t(($) => $.knowledge.evidenceKinds[evidence.kind])} · {t(($) => $.knowledge[evidence.verification])}</span> · {evidence.kind === "run_record" ? evidence.record_id : evidence.reference}
         </li>)}</ul></div>}
         <details className="text-caption"><summary className="cursor-pointer text-muted-foreground pointer-coarse:min-h-11 pointer-coarse:py-3">{t(($) => $.knowledge.digest)}</summary><code className="mt-2 block break-all">{candidate.content_sha256}</code></details>
-        {canPropose && issue?.id === candidate.source_issue_id && <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="outline" disabled={locked} onClick={() => onProposal({ target: candidate.target, supersedesId: candidate.candidate_id, surfaces: candidate.applicability.surfaces,
-            deliveryCandidateId: candidate.sources.some((source) => source.kind === "delivery") ? candidate.candidate_id : undefined })}>{t(($) => $.knowledge.correct)}</Button>
-          {candidate.state === "approved" && candidate.target.kind === "project" && <Button type="button" variant="outline" disabled={locked} onClick={() => onProposal({ target: { kind: "workspace", workspace_id: candidate.target.workspace_id }, derivedId: candidate.candidate_id, surfaces: candidate.applicability.surfaces,
-            deliveryCandidateId: candidate.sources.some((source) => source.kind === "delivery") ? candidate.candidate_id : undefined })}>{t(($) => $.knowledge.derive)}</Button>}
-        </div>}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={createPersonalKnowledge.isPending}
+            onClick={() => void handleSaveToPersonalKnowledge()}
+          >
+            {savedPersonalDocId ? <Check className="size-3.5" aria-hidden="true" /> : <BookmarkPlus className="size-3.5" aria-hidden="true" />}
+            <span>{createPersonalKnowledge.isPending ? t(($) => $.knowledge.savingToPersonal) : savedPersonalDocId ? t(($) => $.knowledge.savedToPersonal) : t(($) => $.knowledge.saveToPersonal)}</span>
+          </Button>
+          {savedPersonalDocId && (
+            <AppLink className="text-caption font-medium underline underline-offset-4" href={knowledgePath({ knowledgeDocId: savedPersonalDocId })}>
+              {t(($) => $.knowledge.openInPersonalKnowledge)}
+            </AppLink>
+          )}
+          {canPropose && issue?.id === candidate.source_issue_id && <>
+            <Button type="button" variant="outline" disabled={locked} onClick={() => onProposal({ target: candidate.target, supersedesId: candidate.candidate_id, surfaces: candidate.applicability.surfaces,
+              deliveryCandidateId: candidate.sources.some((source) => source.kind === "delivery") ? candidate.candidate_id : undefined })}>{t(($) => $.knowledge.correct)}</Button>
+            {candidate.state === "approved" && candidate.target.kind === "project" && <Button type="button" variant="outline" disabled={locked} onClick={() => onProposal({ target: { kind: "workspace", workspace_id: candidate.target.workspace_id }, derivedId: candidate.candidate_id, surfaces: candidate.applicability.surfaces,
+              deliveryCandidateId: candidate.sources.some((source) => source.kind === "delivery") ? candidate.candidate_id : undefined })}>{t(($) => $.knowledge.derive)}</Button>}
+          </>}
+        </div>
+        {savePersonalFailed && <p role="alert" className="text-caption text-destructive">{t(($) => $.knowledge.saveToPersonalFailed)}</p>}
       </>}
     </>}
     {lastTuple !== null && !denied && <KnowledgeDecision scope={scope} candidateId={candidateId} protocolVersion={protocolVersion} candidate={candidate} decisionTuple={identity} isFetching={query.isFetching} active={active} locked={locked} onSubmit={onSubmit} />}

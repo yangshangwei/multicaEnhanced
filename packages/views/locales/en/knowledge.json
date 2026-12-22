@@ -22,7 +22,10 @@
     "breadcrumb_label": "Knowledge base breadcrumb",
     "view_grid": "Grid view",
     "view_list": "List view",
-    "view_switch": "Switch view"
+    "view_switch": "Switch view",
+    "import_markdown": "Import .md",
+    "importing_markdown": "Importing...",
+    "distillation_jobs": "Distillation jobs"
   },
   "card": {
     "create_kb": "Create knowledge base",
@@ -30,6 +33,7 @@
     "no_kb_summary": "No summary for this knowledge base yet",
     "actions_label": "More actions for {{name}}",
     "rename": "Rename",
+    "export_markdown": "Export .md",
     "new_subfolder": "New subfolder",
     "delete": "Delete",
     "rename_hint": "Enter to save · Esc to cancel",
@@ -110,7 +114,12 @@
     "meta_updated": "Updated {{time}}",
     "meta_source": "Source: {{source}}",
     "copy_reference": "Copy @ mention",
-    "reference_copied": "Copied @ reference to clipboard"
+    "reference_copied": "Copied @ reference to clipboard",
+    "export_markdown": "Export as .md",
+    "exported_toast": "Exported \"{{filename}}\"",
+    "imported_single_toast": "Imported \"{{title}}\"",
+    "imported_multi_toast": "Imported {{count}} Markdown notes",
+    "import_failed_toast": "Could not import Markdown file"
   },
   "draft_review": {
     "banner_title": "Pending distillation draft",
@@ -194,6 +203,35 @@
     "open_note": "Open in Knowledge Base",
     "unavailable": "Knowledge note unavailable or archived",
     "no_summary": "Personal knowledge note"
+  },
+  "distillation_jobs": {
+    "title": "Distillation jobs",
+    "description": "Track background knowledge distillation runs, inspect skipped or failed reasons, and retry directly.",
+    "refresh": "Refresh distillation jobs",
+    "filter_label": "Filter distillation jobs by status",
+    "filter_all": "All",
+    "status": {
+      "queued": "Queued",
+      "running": "Running",
+      "completed": "Completed",
+      "skipped": "Skipped",
+      "failed": "Failed"
+    },
+    "reason_prefix": "Reason:",
+    "error_reasons": {
+      "llm_not_configured": "Server LLM is not configured (MULTICA_LLM_*).",
+      "not_worthy": "No reusable takeaway detected in this conversation.",
+      "too_few_messages": "Not enough messages to distill.",
+      "empty_transcript": "Source content was empty.",
+      "source_not_found": "Source item is no longer accessible."
+    },
+    "open_draft": "Open draft",
+    "retry_job": "Retry",
+    "retry_queued_toast": "Distillation job re-queued",
+    "retry_failed_toast": "Could not retry distillation job",
+    "load_failed": "Could not load distillation jobs.",
+    "empty_title": "No distillation jobs",
+    "empty_description": "Automatic background distillations from completed chats, issues, and code reviews will show up here."
   },
   "errors": {
     "load_failed": "Could not load your knowledge base.",
