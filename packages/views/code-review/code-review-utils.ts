@@ -101,17 +101,37 @@ export function buildChangedRepoSummaries(
   return Array.from(map.values());
 }
 
+export type ReviewFileFilterMode = "all" | "unviewed" | "unresolved";
+
+export interface FilterReviewFilesOptions {
+  mode?: ReviewFileFilterMode;
+  viewedKeys?: ReadonlySet<string>;
+  openCommentsByFile?: ReadonlyMap<string, number>;
+}
+
 export function filterReviewFiles(
   files: TaskCodeReviewFileSummary[],
   searchQuery: string,
   selectedRepoFilter: string | null,
+  options?: FilterReviewFilesOptions,
 ): TaskCodeReviewFileSummary[] {
   const q = searchQuery.trim().toLowerCase();
+  const mode = options?.mode ?? "all";
+  const viewedKeys = options?.viewedKeys;
+  const openCommentsByFile = options?.openCommentsByFile;
+
   return files.filter((file) => {
     if (
       selectedRepoFilter !== null &&
       (file.repo_path ?? "") !== selectedRepoFilter
     ) {
+      return false;
+    }
+    const key = fileCommentKey(file.repo_path, file.path);
+    if (mode === "unviewed" && viewedKeys?.has(key)) {
+      return false;
+    }
+    if (mode === "unresolved" && (openCommentsByFile?.get(key) ?? 0) === 0) {
       return false;
     }
     if (!q) return true;
@@ -121,6 +141,77 @@ export function filterReviewFiles(
       (file.repo_path?.toLowerCase().includes(q) ?? false)
     );
   });
+}
+
+export function isReviewShortcutBlockedTarget(
+  target: EventTarget | null,
+): boolean {
+  if (!target || typeof target !== "object") return false;
+  const el = target as HTMLElement;
+  const tag = el.tagName?.toUpperCase();
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+    return true;
+  }
+  if (el.isContentEditable) return true;
+  if (
+    typeof el.closest === "function" &&
+    (el.closest('[contenteditable="true"]') !== null ||
+      el.closest('[role="menu"]') !== null ||
+      el.closest('[data-slot="popover-content"]') !== null)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function getAdjacentFileKey(
+  files: TaskCodeReviewFileSummary[],
+  currentKey: string | null,
+  delta: 1 | -1,
+): string | null {
+  if (files.length === 0) return null;
+  const keys = files.map((f) => fileCommentKey(f.repo_path, f.path));
+  const currentIdx = currentKey ? keys.indexOf(currentKey) : -1;
+  if (currentIdx === -1) {
+    return delta === 1 ? keys[0]! : keys[keys.length - 1]!;
+  }
+  const nextIdx = (currentIdx + delta + keys.length) % keys.length;
+  return keys[nextIdx] ?? null;
+}
+
+export function getAdjacentCommentedFileKey(
+  files: TaskCodeReviewFileSummary[],
+  currentKey: string | null,
+  openCommentsByFile: ReadonlyMap<string, number>,
+  delta: 1 | -1,
+): string | null {
+  if (files.length === 0) return null;
+  const keys = files.map((f) => fileCommentKey(f.repo_path, f.path));
+  const commentedIndices: number[] = [];
+  keys.forEach((key, idx) => {
+    if ((openCommentsByFile.get(key) ?? 0) > 0) {
+      commentedIndices.push(idx);
+    }
+  });
+  if (commentedIndices.length === 0) return null;
+
+  const currentIdx = currentKey ? keys.indexOf(currentKey) : -1;
+  if (currentIdx === -1) {
+    return delta === 1
+      ? keys[commentedIndices[0]!]!
+      : keys[commentedIndices[commentedIndices.length - 1]!]!;
+  }
+
+  if (delta === 1) {
+    const next = commentedIndices.find((idx) => idx > currentIdx);
+    return keys[next ?? commentedIndices[0]!]!;
+  }
+  for (let i = commentedIndices.length - 1; i >= 0; i -= 1) {
+    if (commentedIndices[i]! < currentIdx) {
+      return keys[commentedIndices[i]!]!;
+    }
+  }
+  return keys[commentedIndices[commentedIndices.length - 1]!]!;
 }
 
 export function groupReviewFiles(

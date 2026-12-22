@@ -10,6 +10,8 @@ import {
   countOpenCommentsByFile,
   fileCommentKey,
   filterReviewFiles,
+  getAdjacentCommentedFileKey,
+  getAdjacentFileKey,
   groupReviewFiles,
   isActiveTaskStatus,
   splitFilePath,
@@ -173,5 +175,39 @@ describe("code-review-utils", () => {
         deletions: 0,
       },
     ]);
+  });
+
+  it("filters by unviewed and unresolved-comment status and computes keyboard navigation targets", () => {
+    const key1 = fileCommentKey("apps/web", "src/app/page.tsx");
+    const key2 = fileCommentKey("apps/web", "src/new-name.ts");
+    const key3 = fileCommentKey("server", "main.go");
+    const viewed = new Set([key1]);
+    const openComments = new Map([
+      [key2, 1],
+      [key3, 2],
+    ]);
+
+    expect(
+      filterReviewFiles(sampleFiles, "", null, {
+        mode: "unviewed",
+        viewedKeys: viewed,
+        openCommentsByFile: openComments,
+      }).map((f) => f.id),
+    ).toEqual(["f2", "f3"]);
+
+    expect(
+      filterReviewFiles(sampleFiles, "", null, {
+        mode: "unresolved",
+        viewedKeys: viewed,
+        openCommentsByFile: openComments,
+      }).map((f) => f.id),
+    ).toEqual(["f2", "f3"]);
+
+    expect(getAdjacentFileKey(sampleFiles, key1, 1)).toBe(key2);
+    expect(getAdjacentFileKey(sampleFiles, key1, -1)).toBe(key3);
+    expect(getAdjacentCommentedFileKey(sampleFiles, key1, openComments, 1)).toBe(key2);
+    expect(getAdjacentCommentedFileKey(sampleFiles, key2, openComments, 1)).toBe(key3);
+    expect(getAdjacentCommentedFileKey(sampleFiles, key3, openComments, 1)).toBe(key2);
+    expect(getAdjacentCommentedFileKey(sampleFiles, key2, openComments, -1)).toBe(key3);
   });
 });

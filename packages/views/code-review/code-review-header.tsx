@@ -19,6 +19,7 @@ import {
 import type {
   AgentTask,
   CodeReviewDiffScope,
+  GitHubPullRequestState,
   TaskCodeReviewComment,
   TaskCodeReviewRoundSummary,
   TaskCodeReviewSubmission,
@@ -40,6 +41,9 @@ export interface LinkedPullRequestSummary {
   number: number;
   title: string;
   html_url: string;
+  state?: GitHubPullRequestState;
+  provider?: "github" | "forgejo" | "gitea" | "gitlab";
+  merged_at?: string | null;
 }
 
 interface CodeReviewHeaderProps {
@@ -61,6 +65,8 @@ interface CodeReviewHeaderProps {
   isMultiRepo: boolean;
   changedRepoCount: number;
   totalRepoCount: number;
+  viewedFilesCount: number;
+  totalReviewableFiles: number;
   openCommentsCount: number;
   unsentOpenCommentsCount: number;
   submissions: TaskCodeReviewSubmission[];
@@ -93,6 +99,8 @@ export function CodeReviewHeader({
   isMultiRepo,
   changedRepoCount,
   totalRepoCount,
+  viewedFilesCount,
+  totalReviewableFiles,
   openCommentsCount,
   unsentOpenCommentsCount,
   submissions,
@@ -127,6 +135,43 @@ export function CodeReviewHeader({
     review.interdiff_continuity === "non_contiguous" &&
     !interdiffAvailable &&
     prevReviewedRoundNumber !== undefined;
+
+  const viewedPercent =
+    totalReviewableFiles > 0
+      ? Math.round((viewedFilesCount / totalReviewableFiles) * 100)
+      : 0;
+
+  const prStateBadge = primaryPR
+    ? (() => {
+        const effectiveState = primaryPR.merged_at
+          ? "merged"
+          : (primaryPR.state ?? "open");
+        switch (effectiveState) {
+          case "merged":
+            return {
+              label: t(($) => $.code_review.pr_state_merged),
+              className:
+                "bg-purple-500/15 text-purple-700 dark:text-purple-300",
+            };
+          case "closed":
+            return {
+              label: t(($) => $.code_review.pr_state_closed),
+              className: "bg-destructive/15 text-destructive-foreground",
+            };
+          case "draft":
+            return {
+              label: t(($) => $.code_review.pr_state_draft),
+              className: "bg-muted text-muted-foreground",
+            };
+          case "open":
+          default:
+            return {
+              label: t(($) => $.code_review.pr_state_open),
+              className: "bg-success/15 text-success-foreground",
+            };
+        }
+      })()
+    : null;
 
   return (
     <>
@@ -200,6 +245,34 @@ export function CodeReviewHeader({
                   {t(($) => $.code_review.open_comments_badge, {
                     count: openCommentsCount,
                   })}
+                </span>
+              </span>
+            )}
+
+            {review?.available === true && totalReviewableFiles > 0 && (
+              <span
+                data-testid="code-review-viewed-progress"
+                className="inline-flex items-center gap-2 rounded-full border border-border bg-background px-2.5 py-0.5 text-micro font-medium text-foreground tabular-nums"
+              >
+                <span>
+                  {t(($) => $.code_review.viewed_progress, {
+                    viewed: viewedFilesCount,
+                    total: totalReviewableFiles,
+                  })}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-14 overflow-hidden rounded-full bg-muted"
+                >
+                  <span
+                    className={cn(
+                      "block h-full rounded-full transition-all duration-150",
+                      viewedFilesCount === totalReviewableFiles
+                        ? "bg-success"
+                        : "bg-brand",
+                    )}
+                    style={{ width: `${viewedPercent}%` }}
+                  />
                 </span>
               </span>
             )}
@@ -342,10 +415,25 @@ export function CodeReviewHeader({
             >
               <GitPullRequest className="size-3 shrink-0 text-success-foreground" />
               <span className="font-medium">
-                {t(($) => $.code_review.pr_number, {
-                  number: primaryPR.number,
-                })}
+                {primaryPR.provider === "gitlab"
+                  ? t(($) => $.code_review.mr_number, {
+                      number: primaryPR.number,
+                    })
+                  : t(($) => $.code_review.pr_number, {
+                      number: primaryPR.number,
+                    })}
               </span>
+              {prStateBadge && (
+                <span
+                  data-testid="code-review-pr-state"
+                  className={cn(
+                    "rounded px-1.5 py-0.25 text-micro font-medium",
+                    prStateBadge.className,
+                  )}
+                >
+                  {prStateBadge.label}
+                </span>
+              )}
               <span className="max-w-44 truncate text-muted-foreground">
                 {primaryPR.title}
               </span>

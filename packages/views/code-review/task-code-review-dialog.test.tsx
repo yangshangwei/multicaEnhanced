@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -1519,5 +1519,146 @@ describe("TaskCodeReviewDialog", () => {
         { workspaceId: "ws-1" },
       );
     });
+  });
+
+  it("tracks viewed progress, filters unviewed/commented files, supports j/k/v/n/p shortcuts, and shows linked PR state", async () => {
+    getTaskCodeReviewFileDiff.mockResolvedValue({
+      file_id: "fr-1",
+      path: "src/alpha.ts",
+      status: "modified",
+      additions: 5,
+      deletions: 1,
+      is_binary: false,
+      truncated: false,
+      patch: "@@ -1,1 +1,2 @@\n line1\n+line2\n",
+    });
+    getTaskCodeReview.mockResolvedValue({
+      available: true,
+      task_id: "task-fast-review",
+      issue_id: "issue-1",
+      execution_mode: "worktree",
+      git_branch: "agent/fast-review",
+      attribution_mode: "isolated_worktree",
+      concurrent_edit_detected: false,
+      is_final: true,
+      total_files: 3,
+      total_additions: 15,
+      total_deletions: 2,
+      truncated: false,
+      snapshot_seq: 1,
+      repos: [],
+      files: [
+        {
+          id: "fr-1",
+          path: "src/alpha.ts",
+          status: "modified",
+          additions: 5,
+          deletions: 1,
+          is_binary: false,
+          truncated: false,
+        },
+        {
+          id: "fr-2",
+          path: "src/beta.ts",
+          status: "added",
+          additions: 6,
+          deletions: 0,
+          is_binary: false,
+          truncated: false,
+        },
+        {
+          id: "fr-3",
+          path: "src/gamma.ts",
+          status: "modified",
+          additions: 4,
+          deletions: 1,
+          is_binary: false,
+          truncated: false,
+        },
+      ],
+      comments: [
+        {
+          id: "c-gamma",
+          review_id: "rev-1",
+          task_id: "task-fast-review",
+          file_path: "src/gamma.ts",
+          side: "new",
+          line_number: 2,
+          author_id: "user-1",
+          content: "Please check edge case",
+          status: "open",
+          created_at: "2026-12-22T00:00:00Z",
+          updated_at: "2026-12-22T00:00:00Z",
+        },
+      ],
+      open_comment_count: 1,
+      submissions: [],
+    });
+    listIssuePullRequests.mockResolvedValue({
+      pull_requests: [
+        {
+          id: "pr-77",
+          provider: "github",
+          workspace_id: "ws-1",
+          repo_owner: "acme",
+          repo_name: "web",
+          number: 77,
+          title: "Speed up code review",
+          state: "open",
+          html_url: "https://github.com/acme/web/pull/77",
+          branch: "agent/fast-review",
+          author_login: "alice",
+          author_avatar_url: null,
+          merged_at: null,
+          closed_at: null,
+          pr_created_at: "2026-12-22T00:00:00Z",
+          pr_updated_at: "2026-12-22T00:00:00Z",
+        },
+      ],
+    });
+
+    const user = userEvent.setup();
+    renderWithQuery(
+      <TaskCodeReviewDialog
+        task={{ ...baseTask, id: "task-fast-review", status: "completed" }}
+        workspaceId="ws-1"
+        open
+        onOpenChange={() => {}}
+      />,
+    );
+
+    // Header shows viewed progress 0/3 and linked PR state badge.
+    expect(await screen.findByTestId("code-review-viewed-progress")).toHaveTextContent(
+      "Viewed 0/3",
+    );
+    expect(await screen.findByTestId("code-review-pr-state")).toHaveTextContent("Open");
+
+    // Keyboard v marks active file (alpha.ts) as viewed.
+    fireEvent.keyDown(window, { key: "v" });
+    expect(screen.getByTestId("code-review-viewed-progress")).toHaveTextContent("Viewed 1/3");
+    expect(screen.getByTestId("code-review-viewed-toggle")).toHaveAttribute("aria-checked", "true");
+
+    // Keyboard j moves to beta.ts; n jumps to gamma.ts (has unresolved comment).
+    fireEvent.keyDown(window, { key: "j" });
+    expect(screen.getByRole("option", { name: /beta\.ts/ })).toHaveAttribute("aria-selected", "true");
+
+    fireEvent.keyDown(window, { key: "n" });
+    expect(screen.getByRole("option", { name: /gamma\.ts/ })).toHaveAttribute("aria-selected", "true");
+
+    // Shortcuts are ignored when typing in the filter input.
+    const searchInput = screen.getByPlaceholderText("Filter changed files...");
+    searchInput.focus();
+    fireEvent.keyDown(searchInput, { key: "v" });
+    expect(screen.getByTestId("code-review-viewed-progress")).toHaveTextContent("Viewed 1/3");
+
+    // Filter to Unviewed hides alpha.ts, filter to Comments keeps only gamma.ts.
+    const filters = screen.getByTestId("code-review-status-filters");
+    await user.click(within(filters).getByRole("button", { name: /Unviewed/ }));
+    expect(screen.queryByRole("option", { name: /alpha\.ts/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /beta\.ts/ })).toBeInTheDocument();
+
+    await user.click(within(filters).getByRole("button", { name: /Comments/ }));
+    expect(screen.queryByRole("option", { name: /beta\.ts/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /gamma\.ts/ })).toBeInTheDocument();
   });
 });

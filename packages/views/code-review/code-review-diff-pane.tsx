@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Copy, FolderGit2 } from "lucide-react";
+import { Check, Copy, FolderGit2 } from "lucide-react";
 import type {
   TaskCodeReviewComment,
   TaskCodeReviewFileSummary,
@@ -22,6 +22,8 @@ interface CodeReviewDiffPaneProps {
   patchTruncated: boolean;
   isLoadingDiff: boolean;
   interactive: boolean;
+  isViewed: boolean;
+  onToggleViewed: () => void;
   comments: TaskCodeReviewComment[];
   currentUserId: string | undefined;
   canModerateComments: boolean;
@@ -39,6 +41,8 @@ export function CodeReviewDiffPane({
   patchTruncated,
   isLoadingDiff,
   interactive,
+  isViewed,
+  onToggleViewed,
   comments,
   currentUserId,
   canModerateComments,
@@ -117,6 +121,29 @@ export function CodeReviewDiffPane({
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
+          <Button
+            type="button"
+            variant={isViewed ? "secondary" : "outline"}
+            size="sm"
+            role="checkbox"
+            aria-checked={isViewed}
+            data-testid="code-review-viewed-toggle"
+            onClick={onToggleViewed}
+            className={cn(
+              "h-6 gap-1 px-2 text-micro",
+              isViewed &&
+                "border-success/40 bg-success/15 font-medium text-success-foreground hover:bg-success/20",
+            )}
+          >
+            <Check
+              className={cn(
+                "size-3",
+                isViewed ? "opacity-100" : "opacity-45",
+              )}
+              aria-hidden="true"
+            />
+            <span>{t(($) => $.code_review.viewed_label)}</span>
+          </Button>
           <div className="inline-flex rounded-md border border-border/70 bg-muted p-0.5">
             <button
               type="button"

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FileDiff, FolderGit2 } from "lucide-react";
 import { toast } from "sonner";
@@ -39,8 +39,12 @@ import {
   countOpenCommentsByFile,
   fileCommentKey,
   filterReviewFiles,
+  getAdjacentCommentedFileKey,
+  getAdjacentFileKey,
   groupReviewFiles,
   isActiveTaskStatus,
+  isReviewShortcutBlockedTarget,
+  type ReviewFileFilterMode,
 } from "./code-review-utils";
 import type { InlineCommentCreateInput } from "./unified-diff-viewer";
 
@@ -72,6 +76,11 @@ export function TaskCodeReviewDialog({
   const [selectedRepoFilter, setSelectedRepoFilter] = useState<string | null>(
     null,
   );
+  const [fileFilterMode, setFileFilterMode] =
+    useState<ReviewFileFilterMode>("all");
+  const [viewedByScope, setViewedByScope] = useState<Record<string, string[]>>(
+    {},
+  );
   const [searchQuery, setSearchQuery] = useState("");
   const [prDialogOpen, setPrDialogOpen] = useState(false);
 
@@ -85,6 +94,8 @@ export function TaskCodeReviewDialog({
     setDiffScope("round");
     setUserSelectedScope(false);
     setSelectedRepoFilter(null);
+    setFileFilterMode("all");
+    setViewedByScope({});
     setSearchQuery("");
     setPrDialogOpen(false);
   }, [open, task.id]);
@@ -219,9 +230,65 @@ export function TaskCodeReviewDialog({
     changedRepoSummaries.length > 1 ||
     files.some((f) => Boolean(f.repo_path));
 
+  const viewedScopeKey = `${activeTaskId}:${review?.diff_scope ?? diffScope}`;
+  const viewedFileKeys = useMemo(
+    () => new Set(viewedByScope[viewedScopeKey] ?? []),
+    [viewedByScope, viewedScopeKey],
+  );
+
+  const toggleFileViewed = useCallback(
+    (fileKey: string) => {
+      setViewedByScope((prev) => {
+        const current = new Set(prev[viewedScopeKey] ?? []);
+        if (current.has(fileKey)) {
+          current.delete(fileKey);
+        } else {
+          current.add(fileKey);
+        }
+        return { ...prev, [viewedScopeKey]: Array.from(current) };
+      });
+    },
+    [viewedScopeKey],
+  );
+
+  const viewedFilesCount = useMemo(
+    () =>
+      files.reduce(
+        (acc, file) =>
+          acc + (viewedFileKeys.has(fileCommentKey(file.repo_path, file.path)) ? 1 : 0),
+        0,
+      ),
+    [files, viewedFileKeys],
+  );
+
+  const unresolvedFilesCount = useMemo(
+    () =>
+      files.reduce(
+        (acc, file) =>
+          acc +
+          ((openCommentsByFile.get(fileCommentKey(file.repo_path, file.path)) ?? 0) > 0
+            ? 1
+            : 0),
+        0,
+      ),
+    [files, openCommentsByFile],
+  );
+
   const filteredFiles = useMemo(
-    () => filterReviewFiles(files, searchQuery, selectedRepoFilter),
-    [files, searchQuery, selectedRepoFilter],
+    () =>
+      filterReviewFiles(files, searchQuery, selectedRepoFilter, {
+        mode: fileFilterMode,
+        viewedKeys: viewedFileKeys,
+        openCommentsByFile,
+      }),
+    [
+      files,
+      searchQuery,
+      selectedRepoFilter,
+      fileFilterMode,
+      viewedFileKeys,
+      openCommentsByFile,
+    ],
   );
 
   const groupedFiles = useMemo(
@@ -345,23 +412,90 @@ export function TaskCodeReviewDialog({
     setSelectedFileKey(null);
   };
 
-  const handleJumpToFileKey = (fileKey: string) => {
-    if (
-      filteredFiles.some(
-        (f) => fileCommentKey(f.repo_path, f.path) === fileKey,
-      )
-    ) {
-      setSelectedFileKey(fileKey);
+  const handleJumpToFileKey = useCallback(
+    (fileKey: string) => {
+      if (
+        filteredFiles.some(
+          (f) => fileCommentKey(f.repo_path, f.path) === fileKey,
+        )
+      ) {
+        setSelectedFileKey(fileKey);
+        return;
+      }
+      if (files.some((f) => fileCommentKey(f.repo_path, f.path) === fileKey)) {
+        setSearchQuery("");
+        setSelectedRepoFilter(null);
+        setFileFilterMode("all");
+        setSelectedFileKey(fileKey);
+      }
+    },
+    [filteredFiles, files],
+  );
+
+  // Keyboard review shortcuts: j/k (next/prev file), v (toggle viewed),
+  // n/p (next/prev file with unresolved comments). Suppressed in inputs/popovers.
+  useEffect(() => {
+    if (!open || prDialogOpen || review?.available !== true || files.length === 0) {
       return;
     }
-    if (
-      files.some((f) => fileCommentKey(f.repo_path, f.path) === fileKey)
-    ) {
-      setSearchQuery("");
-      setSelectedRepoFilter(null);
-      setSelectedFileKey(fileKey);
-    }
-  };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) {
+        return;
+      }
+      if (isReviewShortcutBlockedTarget(event.target)) {
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if (key === "j" || key === "k") {
+        const nextKey = getAdjacentFileKey(
+          filteredFiles,
+          selectedFileKey,
+          key === "j" ? 1 : -1,
+        );
+        if (nextKey) {
+          event.preventDefault();
+          setSelectedFileKey(nextKey);
+        }
+      } else if (key === "v") {
+        if (activeFile) {
+          event.preventDefault();
+          toggleFileViewed(fileCommentKey(activeFile.repo_path, activeFile.path));
+        }
+      } else if (key === "n" || key === "p") {
+        const delta = key === "n" ? 1 : -1;
+        const nextCommented =
+          getAdjacentCommentedFileKey(
+            filteredFiles,
+            selectedFileKey,
+            openCommentsByFile,
+            delta,
+          ) ??
+          getAdjacentCommentedFileKey(
+            files,
+            selectedFileKey,
+            openCommentsByFile,
+            delta,
+          );
+        if (nextCommented) {
+          event.preventDefault();
+          handleJumpToFileKey(nextCommented);
+        }
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [
+    open,
+    prDialogOpen,
+    review?.available,
+    files,
+    filteredFiles,
+    selectedFileKey,
+    activeFile,
+    openCommentsByFile,
+    toggleFileViewed,
+    handleJumpToFileKey,
+  ]);
 
   const handleResolvePriorComment = async (comment: TaskCodeReviewComment) => {
     setResolvingCommentId(comment.id);
@@ -447,6 +581,8 @@ export function TaskCodeReviewDialog({
           isMultiRepo={isMultiRepo}
           changedRepoCount={changedRepoSummaries.length}
           totalRepoCount={Math.max(repos.length, changedRepoSummaries.length)}
+          viewedFilesCount={viewedFilesCount}
+          totalReviewableFiles={files.length}
           openCommentsCount={openCommentsCount}
           unsentOpenCommentsCount={unsentOpenComments.length}
           submissions={submissions}
@@ -510,7 +646,7 @@ export function TaskCodeReviewDialog({
         ) : (
           <div className="grid min-h-0 flex-1 grid-cols-[312px_minmax(0,1fr)] overflow-hidden">
             <CodeReviewFileSidebar
-              totalFiles={review.total_files}
+              totalFiles={files.length}
               totalAdditions={review.total_additions}
               totalDeletions={review.total_deletions}
               truncated={review.truncated}
@@ -520,6 +656,12 @@ export function TaskCodeReviewDialog({
               groupedFiles={groupedFiles}
               activeFileId={activeFile?.id ?? null}
               openCommentsByFile={openCommentsByFile}
+              viewedFileKeys={viewedFileKeys}
+              unviewedCount={Math.max(0, files.length - viewedFilesCount)}
+              unresolvedFilesCount={unresolvedFilesCount}
+              fileFilterMode={fileFilterMode}
+              onFileFilterModeChange={setFileFilterMode}
+              onToggleFileViewed={toggleFileViewed}
               searchQuery={searchQuery}
               onSearchQueryChange={setSearchQuery}
               selectedRepoFilter={selectedRepoFilter}
@@ -536,6 +678,19 @@ export function TaskCodeReviewDialog({
               }
               isLoadingDiff={loadingFileDiff}
               interactive={review.available === true}
+              isViewed={
+                activeFile
+                  ? viewedFileKeys.has(
+                      fileCommentKey(activeFile.repo_path, activeFile.path),
+                    )
+                  : false
+              }
+              onToggleViewed={() => {
+                if (!activeFile) return;
+                toggleFileViewed(
+                  fileCommentKey(activeFile.repo_path, activeFile.path),
+                );
+              }}
               comments={activeFileComments}
               currentUserId={currentUserId}
               canModerateComments={canModerateComments}

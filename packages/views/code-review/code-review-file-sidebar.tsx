@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronRight, FolderGit2, MessageSquare, Search } from "lucide-react";
+import { Check, ChevronRight, FolderGit2, MessageSquare, Search } from "lucide-react";
 import type { TaskCodeReviewFileSummary } from "@multica/core/types";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
@@ -11,6 +11,7 @@ import {
   statusLetter,
   type ChangedRepoSummary,
   type RepoFileGroup,
+  type ReviewFileFilterMode,
 } from "./code-review-utils";
 
 interface CodeReviewFileSidebarProps {
@@ -24,6 +25,12 @@ interface CodeReviewFileSidebarProps {
   groupedFiles: RepoFileGroup[];
   activeFileId: string | null;
   openCommentsByFile: Map<string, number>;
+  viewedFileKeys: ReadonlySet<string>;
+  unviewedCount: number;
+  unresolvedFilesCount: number;
+  fileFilterMode: ReviewFileFilterMode;
+  onFileFilterModeChange: (mode: ReviewFileFilterMode) => void;
+  onToggleFileViewed: (fileKey: string) => void;
   searchQuery: string;
   onSearchQueryChange: (value: string) => void;
   selectedRepoFilter: string | null;
@@ -42,6 +49,12 @@ export function CodeReviewFileSidebar({
   groupedFiles,
   activeFileId,
   openCommentsByFile,
+  viewedFileKeys,
+  unviewedCount,
+  unresolvedFilesCount,
+  fileFilterMode,
+  onFileFilterModeChange,
+  onToggleFileViewed,
   searchQuery,
   onSearchQueryChange,
   selectedRepoFilter,
@@ -62,75 +75,109 @@ export function CodeReviewFileSidebar({
 
   const renderFileRow = (file: TaskCodeReviewFileSummary) => {
     const active = file.id === activeFileId;
+    const key = fileCommentKey(file.repo_path, file.path);
+    const viewed = viewedFileKeys.has(key);
     const st = statusLetter(file.status);
     const { name, dir } = splitFilePath(file.path);
-    const commentCount =
-      openCommentsByFile.get(fileCommentKey(file.repo_path, file.path)) ?? 0;
+    const commentCount = openCommentsByFile.get(key) ?? 0;
 
     return (
-      <button
+      <div
         key={file.id}
-        type="button"
-        role="option"
-        aria-selected={active}
         data-active={active || undefined}
-        onClick={() => onSelectFile(fileCommentKey(file.repo_path, file.path))}
+        data-viewed={viewed || undefined}
         className={cn(
-          "flex w-full items-center gap-2 rounded-md border border-transparent px-2 py-1.5 text-left transition-colors hover:bg-accent/60",
+          "flex w-full items-center gap-1 rounded-md border border-transparent pr-1.5 transition-colors hover:bg-accent/60",
           "data-active:border-border data-active:bg-accent data-active:hover:border-info/40 data-active:hover:bg-accent",
         )}
       >
-        <span
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={viewed}
+          aria-label={t(($) => $.code_review.toggle_file_viewed_aria, {
+            path: file.path,
+          })}
+          title={
+            viewed
+              ? t(($) => $.code_review.mark_unviewed)
+              : t(($) => $.code_review.mark_viewed)
+          }
+          onClick={() => onToggleFileViewed(key)}
           className={cn(
-            "flex size-4 shrink-0 items-center justify-center rounded font-mono text-micro font-semibold",
-            st.className,
+            "ml-1.5 flex size-4 shrink-0 items-center justify-center rounded border transition-colors",
+            viewed
+              ? "border-success bg-success text-white dark:text-background"
+              : "border-border bg-card text-transparent hover:border-foreground/50",
           )}
         >
-          {st.letter}
-        </span>
-        <div className="min-w-0 flex-1">
-          <div
+          <Check className="size-3" aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          role="option"
+          aria-selected={active}
+          data-active={active || undefined}
+          onClick={() => onSelectFile(key)}
+          className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-1 text-left focus-visible:outline-none"
+        >
+          <span
             className={cn(
-              "truncate text-caption text-foreground",
-              active && "font-semibold",
+              "flex size-4 shrink-0 items-center justify-center rounded font-mono text-micro font-semibold",
+              st.className,
             )}
           >
-            {name}
-          </div>
-          {dir && (
-            <div className="truncate font-mono text-micro text-muted-foreground">
-              {dir}
-            </div>
-          )}
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5 font-mono text-micro tabular-nums">
-          {commentCount > 0 && (
-            <span
-              data-testid="code-review-file-comment-count"
-              className="inline-flex items-center gap-0.5 rounded bg-info/15 px-1 py-0.25 text-info-foreground"
+            {st.letter}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div
+              className={cn(
+                "truncate text-caption",
+                active
+                  ? "font-semibold text-foreground"
+                  : viewed
+                    ? "text-muted-foreground"
+                    : "text-foreground",
+              )}
             >
-              <MessageSquare className="size-2.5" />
-              <span>{commentCount}</span>
-            </span>
-          )}
-          {file.is_binary ? (
-            <span className="text-muted-foreground">BIN</span>
-          ) : (
-            <>
-              {file.additions > 0 && (
-                <span className="text-success-foreground">
-                  +{file.additions}
-                </span>
-              )}
-              {file.deletions > 0 && (
-                <span className="text-destructive-foreground">
-                  -{file.deletions}
-                </span>
-              )}
-            </>
-          )}
-        </div>
-      </button>
+              {name}
+            </div>
+            {dir && (
+              <div className="truncate font-mono text-micro text-muted-foreground">
+                {dir}
+              </div>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5 font-mono text-micro tabular-nums">
+            {commentCount > 0 && (
+              <span
+                data-testid="code-review-file-comment-count"
+                className="inline-flex items-center gap-0.5 rounded bg-info/15 px-1 py-0.25 text-info-foreground"
+              >
+                <MessageSquare className="size-2.5" />
+                <span>{commentCount}</span>
+              </span>
+            )}
+            {file.is_binary ? (
+              <span className="text-muted-foreground">BIN</span>
+            ) : (
+              <>
+                {file.additions > 0 && (
+                  <span className="text-success-foreground">
+                    +{file.additions}
+                  </span>
+                )}
+                {file.deletions > 0 && (
+                  <span className="text-destructive-foreground">
+                    -{file.deletions}
+                  </span>
+                )}
+              </>
+            )}
+          </div>
+        </button>
+      </div>
     );
   };
 
@@ -157,6 +204,56 @@ export function CodeReviewFileSidebar({
             placeholder={t(($) => $.code_review.search_files_placeholder)}
             className="h-7 w-full rounded-md border border-border bg-card pl-8 pr-2.5 text-caption text-foreground placeholder:text-faint-foreground focus:border-brand focus:outline-none"
           />
+        </div>
+
+        {/* Review status filter tabs: All / Unviewed / Unresolved comments */}
+        <div
+          role="group"
+          data-testid="code-review-status-filters"
+          aria-label={t(($) => $.code_review.filter_status_aria)}
+          className="grid grid-cols-3 gap-1 rounded-md border border-border/70 bg-muted p-0.5"
+        >
+          {(
+            [
+              {
+                id: "all" as const,
+                label: t(($) => $.code_review.filter_all),
+                count: totalFiles,
+              },
+              {
+                id: "unviewed" as const,
+                label: t(($) => $.code_review.filter_unviewed),
+                count: unviewedCount,
+              },
+              {
+                id: "unresolved" as const,
+                label: t(($) => $.code_review.filter_unresolved),
+                count: unresolvedFilesCount,
+              },
+            ] as const
+          ).map((item) => {
+            const active = fileFilterMode === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={active}
+                data-active={active || undefined}
+                onClick={() => onFileFilterModeChange(item.id)}
+                className={cn(
+                  "flex items-center justify-center gap-1 rounded px-1.5 py-0.5 text-micro transition-colors",
+                  active
+                    ? "bg-card font-semibold text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <span className="truncate">{item.label}</span>
+                <span className="font-mono tabular-nums text-muted-foreground">
+                  {item.count}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
         {/* Multi-repo quick filter chips */}
@@ -261,6 +358,10 @@ export function CodeReviewFileSidebar({
           {t(($) => $.code_review.snapshot_truncated_note)}
         </div>
       )}
+
+      <div className="flex items-center justify-between border-t border-border/70 bg-card/70 px-3 py-1.5 text-micro text-muted-foreground">
+        <span>{t(($) => $.code_review.shortcuts_hint)}</span>
+      </div>
     </aside>
   );
 }
