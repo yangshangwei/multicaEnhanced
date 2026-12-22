@@ -113,6 +113,7 @@ export interface KnowledgeSidebarProps {
   allActiveDocs: readonly KnowledgeDocument[];
   serverMatchedDocIds?: ReadonlySet<string>;
   counts: KnowledgeCounts;
+  unfiledCount?: number;
   tags: readonly KnowledgeTagCount[];
   isLoading: boolean;
   activeTab: KnowledgeTab;
@@ -152,6 +153,7 @@ export function KnowledgeSidebar({
   allActiveDocs,
   serverMatchedDocIds,
   counts,
+  unfiledCount,
   tags,
   isLoading,
   activeTab,
@@ -712,6 +714,13 @@ export function KnowledgeSidebar({
     activeTab === "all" && activeFolderId === "unfiled" && !activeTag;
   const isDraftsActive = activeTab === "drafts";
   const isArchivedActive = activeTab === "archived";
+  const resolvedUnfiledCount =
+    unfiledCount ??
+    Math.max(
+      0,
+      counts.active -
+        folderTree.reduce((sum, node) => sum + node.folder.document_count, 0),
+    );
 
   const sidebarContent = (
     <div
@@ -944,6 +953,9 @@ export function KnowledgeSidebar({
                 aria-hidden="true"
               />
               <span className="truncate">{t(($) => $.nav.unfiled)}</span>
+            </span>
+            <span className="text-micro text-muted-foreground tabular-nums">
+              {resolvedUnfiledCount}
             </span>
           </button>
 

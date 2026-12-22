@@ -76,6 +76,7 @@ describe("knowledge view store", () => {
     const storeA = createKnowledgeViewStore(storage);
     storeA.getState().setTreeSidebarWidth(360);
     storeA.getState().setTreeSidebarCollapsed(true);
+    storeA.getState().setIntroCollapsed(true);
     storeA.getState().toggleFolderCollapsed("folder-1");
     storeA.getState().openDocTab("kb-1", "doc-1");
     storeA.getState().openDocTab("kb-1", "doc-2");
@@ -91,9 +92,12 @@ describe("knowledge view store", () => {
     const storeB = createKnowledgeViewStore(storage);
     expect(storeB.getState().treeSidebarWidth).toBe(360);
     expect(storeB.getState().treeSidebarCollapsed).toBe(true);
+    expect(storeB.getState().introCollapsed).toBe(true);
     expect(storeB.getState().collapsedFolders).toEqual({ "folder-1": true });
     expect(storeB.getState().openDocTabsByKb).toEqual({});
 
+    storeB.getState().toggleIntroCollapsed();
+    expect(storeB.getState().introCollapsed).toBe(false);
     storeB.getState().resetTreeSidebarWidth();
     expect(storeB.getState().treeSidebarWidth).toBe(
       KNOWLEDGE_TREE_SIDEBAR_DEFAULT_WIDTH,

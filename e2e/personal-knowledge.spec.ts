@@ -79,8 +79,14 @@ test.describe("Personal Knowledge Base", () => {
         timeout: 15000,
       });
 
-      // Non-empty library hides marketing Hero banner.
-      await expect(page.getByText("Build an AI-Native")).toBeHidden();
+      // Top-level gallery renders the collapsible AI-Native intro guide and collapses cleanly.
+      const introHero = main.getByTestId("knowledge-intro-hero");
+      await expect(introHero).toBeVisible();
+      await introHero.getByRole("button", { name: "Collapse guide" }).click();
+      const collapsedHero = main.getByTestId("knowledge-intro-hero-collapsed");
+      await expect(collapsedHero).toBeVisible();
+      await collapsedHero.getByRole("button", { name: "Expand guide" }).click();
+      await expect(introHero).toBeVisible();
 
       // Open folder immediately and edit its description.
       await main.getByRole("button", { name: "E2E 架构规范库", exact: true }).click();

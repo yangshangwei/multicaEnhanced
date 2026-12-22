@@ -1,5 +1,9 @@
 export { KnowledgePage, type KnowledgePageProps } from "./knowledge-page";
 export {
+  KnowledgeIntroHero,
+  type KnowledgeIntroHeroProps,
+} from "./knowledge-intro-hero";
+export {
   KnowledgeMentionCard,
   KnowledgeChip,
   safeKnowledgeDocumentHref,

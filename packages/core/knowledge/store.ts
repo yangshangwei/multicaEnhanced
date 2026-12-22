@@ -34,6 +34,9 @@ interface KnowledgeViewState {
   treeSidebarCollapsed: boolean;
   setTreeSidebarCollapsed: (collapsed: boolean) => void;
   toggleTreeSidebarCollapsed: () => void;
+  introCollapsed: boolean;
+  setIntroCollapsed: (collapsed: boolean) => void;
+  toggleIntroCollapsed: () => void;
   /** Session-only open document tabs per knowledge base root folder id (not persisted). */
   openDocTabsByKb: Record<string, string[]>;
   openDocTab: (kbId: string, docId: string) => void;
@@ -46,6 +49,7 @@ const DEFAULTS = {
   collapsedFolders: {} as Record<string, boolean>,
   treeSidebarWidth: KNOWLEDGE_TREE_SIDEBAR_DEFAULT_WIDTH,
   treeSidebarCollapsed: false,
+  introCollapsed: false,
 };
 
 function readPersistedState(value: unknown): typeof DEFAULTS {
@@ -63,6 +67,10 @@ function readPersistedState(value: unknown): typeof DEFAULTS {
     typeof record.treeSidebarCollapsed === "boolean"
       ? record.treeSidebarCollapsed
       : DEFAULTS.treeSidebarCollapsed;
+  const introCollapsed =
+    typeof record.introCollapsed === "boolean"
+      ? record.introCollapsed
+      : DEFAULTS.introCollapsed;
   const collapsedFolders: Record<string, boolean> = {};
   if (
     record.collapsedFolders &&
@@ -82,6 +90,7 @@ function readPersistedState(value: unknown): typeof DEFAULTS {
     collapsedFolders,
     treeSidebarWidth,
     treeSidebarCollapsed,
+    introCollapsed,
   };
 }
 
@@ -144,6 +153,9 @@ export function createKnowledgeViewStore(
           set((state) => ({
             treeSidebarCollapsed: !state.treeSidebarCollapsed,
           })),
+        setIntroCollapsed: (collapsed) => set({ introCollapsed: collapsed }),
+        toggleIntroCollapsed: () =>
+          set((state) => ({ introCollapsed: !state.introCollapsed })),
         openDocTab: (kbId, docId) =>
           set((state) => {
             if (!kbId || !docId) return state;
@@ -191,6 +203,7 @@ export function createKnowledgeViewStore(
           collapsedFolders: state.collapsedFolders,
           treeSidebarWidth: state.treeSidebarWidth,
           treeSidebarCollapsed: state.treeSidebarCollapsed,
+          introCollapsed: state.introCollapsed,
         }),
         merge: (persisted, current) => ({
           ...current,
