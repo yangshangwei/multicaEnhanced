@@ -1,6 +1,9 @@
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "../api";
-import type { ListKnowledgeDocumentsParams } from "../types/knowledge";
+import type {
+  ListKnowledgeDistillationJobsParams,
+  ListKnowledgeDocumentsParams,
+} from "../types/knowledge";
 
 export const knowledgeKeys = {
   all: () => ["personal-knowledge"] as const,
@@ -22,6 +25,16 @@ export const knowledgeKeys = {
       },
     ] as const,
   documentDetail: (id: string) => ["personal-knowledge", "document", id] as const,
+  distillationJobs: (params?: ListKnowledgeDistillationJobsParams) =>
+    [
+      "personal-knowledge",
+      "distillation-jobs",
+      {
+        status: params?.status ?? "all",
+        limit: params?.limit ?? 50,
+        offset: params?.offset ?? 0,
+      },
+    ] as const,
 };
 
 export function knowledgeFoldersOptions() {
@@ -62,5 +75,13 @@ export function knowledgeDocumentDetailOptions(id: string) {
     queryFn: ({ signal }) => api.getKnowledgeDocument(id, { signal }),
     enabled: Boolean(id),
     staleTime: 30_000,
+  });
+}
+
+export function knowledgeDistillationJobsOptions(params?: ListKnowledgeDistillationJobsParams) {
+  return queryOptions({
+    queryKey: knowledgeKeys.distillationJobs(params),
+    queryFn: ({ signal }) => api.listKnowledgeDistillationJobs(params, { signal }),
+    staleTime: 10_000,
   });
 }

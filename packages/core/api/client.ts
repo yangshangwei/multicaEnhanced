@@ -18,6 +18,8 @@ import type {
   PublishKnowledgeDraftRequest,
   MergeKnowledgeDraftRequest,
   DistillKnowledgeRequest,
+  KnowledgeDistillationJob,
+  ListKnowledgeDistillationJobsParams,
 } from "../types/knowledge";
 import {
   KnowledgeFolderSchema,
@@ -27,10 +29,13 @@ import {
   ListKnowledgeTagsResponseSchema,
   KnowledgeCountsSchema,
   KnowledgeDistillResultSchema,
+  KnowledgeDistillationJobSchema,
+  ListKnowledgeDistillationJobsResponseSchema,
   EMPTY_KNOWLEDGE_COUNTS,
   EMPTY_KNOWLEDGE_DOCUMENT,
   EMPTY_KNOWLEDGE_FOLDER,
   EMPTY_KNOWLEDGE_DISTILL_RESULT,
+  EMPTY_KNOWLEDGE_DISTILLATION_JOB,
 } from "./schemas";
 import type { CommentDelegationReceipt } from "../types/comment";
 import { parseInboxEntryResponse, parseUnifiedActionableInboxResponse } from "./inbox-entry-schema";
@@ -8988,5 +8993,40 @@ export class ApiClient {
     return parseWithFallback(raw, KnowledgeDistillResultSchema, EMPTY_KNOWLEDGE_DISTILL_RESULT, {
       endpoint: "POST /api/me/knowledge/distill",
     });
+  }
+
+  async listKnowledgeDistillationJobs(
+    params?: ListKnowledgeDistillationJobsParams,
+    options?: ApiRequestOptions,
+  ): Promise<KnowledgeDistillationJob[]> {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set("status", params.status);
+    if (params?.limit !== undefined) qs.set("limit", String(params.limit));
+    if (params?.offset !== undefined) qs.set("offset", String(params.offset));
+    const query = qs.toString();
+    const raw = await this.fetch<unknown>(
+      `/api/me/knowledge/distillation-jobs${query ? `?${query}` : ""}`,
+      options,
+    );
+    const parsed = parseWithFallback(
+      raw,
+      ListKnowledgeDistillationJobsResponseSchema,
+      { jobs: [] },
+      { endpoint: "GET /api/me/knowledge/distillation-jobs" },
+    );
+    return parsed.jobs;
+  }
+
+  async retryKnowledgeDistillationJob(id: string): Promise<KnowledgeDistillationJob> {
+    const raw = await this.fetch<unknown>(
+      `/api/me/knowledge/distillation-jobs/${encodeURIComponent(id)}/retry`,
+      { method: "POST" },
+    );
+    return parseWithFallback(
+      raw,
+      KnowledgeDistillationJobSchema,
+      EMPTY_KNOWLEDGE_DISTILLATION_JOB,
+      { endpoint: "POST /api/me/knowledge/distillation-jobs/{id}/retry" },
+    );
   }
 }

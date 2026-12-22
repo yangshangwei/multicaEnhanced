@@ -104,3 +104,14 @@ export function useDistillKnowledge() {
     mutationFn: (input: DistillKnowledgeRequest) => api.distillKnowledge(input),
   });
 }
+
+export function useRetryKnowledgeDistillationJob() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.retryKnowledgeDistillationJob(id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["personal-knowledge", "distillation-jobs"] });
+      invalidatePersonalKnowledge(qc);
+    },
+  });
+}

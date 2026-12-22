@@ -1696,6 +1696,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/api/me/knowledge/tags", h.ListPersonalKnowledgeTags)
 		r.With(handler.RequireHumanActor).Get("/api/me/knowledge/counts", h.GetPersonalKnowledgeCounts)
 		r.With(handler.RequireHumanActor).Post("/api/me/knowledge/distill", h.DistillPersonalKnowledge)
+		r.With(handler.RequireHumanActor).Get("/api/me/knowledge/distillation-jobs", h.ListPersonalKnowledgeDistillationJobs)
+		r.With(handler.RequireHumanActor).Post("/api/me/knowledge/distillation-jobs/{id}/retry", h.RetryPersonalKnowledgeDistillationJob)
 
 		r.Get("/api/me/workbench", h.GetCollaborationWorkbench)
 		r.Put("/api/me/workbench/issues/{issueId}/pin", h.SetCollaborationWorkbenchPin)

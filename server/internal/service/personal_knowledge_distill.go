@@ -800,3 +800,80 @@ func (w *PersonalKnowledgeDistillationWorker) processJob(ctx context.Context, jo
 		ResultDocumentID: doc.ID,
 	})
 }
+
+const (
+	KnowledgeDistillationStatusQueued    = "queued"
+	KnowledgeDistillationStatusRunning   = "running"
+	KnowledgeDistillationStatusCompleted = "completed"
+	KnowledgeDistillationStatusSkipped   = "skipped"
+	KnowledgeDistillationStatusFailed    = "failed"
+)
+
+func isValidDistillationJobStatus(status string) bool {
+	switch status {
+	case "",
+		KnowledgeDistillationStatusQueued,
+		KnowledgeDistillationStatusRunning,
+		KnowledgeDistillationStatusCompleted,
+		KnowledgeDistillationStatusSkipped,
+		KnowledgeDistillationStatusFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+// ListDistillationJobs returns the caller's own background distillation jobs
+// ordered newest first, optionally filtered by status.
+func (s *PersonalKnowledgeService) ListDistillationJobs(ctx context.Context, ownerUserID pgtype.UUID, status string, limit, offset int32) ([]db.KnowledgeDistillationJob, error) {
+	status = strings.TrimSpace(status)
+	if !isValidDistillationJobStatus(status) {
+		return nil, fmt.Errorf("%w: invalid distillation job status", ErrKnowledgeValidation)
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	return s.Queries.ListKnowledgeDistillationJobsByOwner(ctx, db.ListKnowledgeDistillationJobsByOwnerParams{
+		OwnerUserID: ownerUserID,
+		Status:      status,
+		PageLimit:   limit,
+		PageOffset:  offset,
+	})
+}
+
+// RetryDistillationJob re-queues a failed or skipped distillation job owned by
+// the caller and wakes the background worker.
+func (s *PersonalKnowledgeService) RetryDistillationJob(ctx context.Context, ownerUserID, jobID pgtype.UUID) (db.KnowledgeDistillationJob, error) {
+	existing, err := s.Queries.GetKnowledgeDistillationJobByIDAndOwner(ctx, db.GetKnowledgeDistillationJobByIDAndOwnerParams{
+		ID:          jobID,
+		OwnerUserID: ownerUserID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return db.KnowledgeDistillationJob{}, ErrKnowledgeNotFound
+		}
+		return db.KnowledgeDistillationJob{}, err
+	}
+	if existing.Status != KnowledgeDistillationStatusFailed && existing.Status != KnowledgeDistillationStatusSkipped {
+		return db.KnowledgeDistillationJob{}, fmt.Errorf("%w: only failed or skipped distillation jobs can be retried", ErrKnowledgeValidation)
+	}
+
+	retried, err := s.Queries.RetryKnowledgeDistillationJob(ctx, db.RetryKnowledgeDistillationJobParams{
+		ID:          jobID,
+		OwnerUserID: ownerUserID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return db.KnowledgeDistillationJob{}, fmt.Errorf("%w: distillation job is no longer retryable", ErrKnowledgeValidation)
+		}
+		return db.KnowledgeDistillationJob{}, err
+	}
+	s.notifyWorker()
+	return retried, nil
+}
