@@ -6,7 +6,7 @@
  */
 
 import { isGlobalPath, isReservedSlug } from "@multica/core/paths";
-import { isIssueIdentifier } from "@multica/ui/markdown";
+import { isIssueIdentifier } from "@multica/ui/markdown/utils";
 import type { LinkClickIntent } from "../../navigation/click-intent";
 
 /**

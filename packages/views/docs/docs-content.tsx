@@ -33,9 +33,11 @@ import remarkDirective from "remark-directive";
 import remarkGfm from "remark-gfm";
 import { api } from "@multica/core/api";
 import { useHelpPaths } from "@multica/core/paths";
-import { CodeBlock, InlineCode } from "@multica/ui/markdown";
+import { InlineCode } from "@multica/ui/markdown/CodeBlock";
 import { cn } from "@multica/ui/lib/utils";
 import { AppLink, useOptionalNavigation } from "../navigation";
+import { CodeBlockShell, StaticCodeBody } from "../rich-content/rich-code-block";
+import "../editor/styles/code.css";
 import { DocsCallout } from "./docs-callout";
 import { DocsDiagram } from "./docs-diagram";
 import { DocsCommunityLinks } from "./docs-community-links";
@@ -208,8 +210,8 @@ export function DocsContent({
       ),
 
       // Only exact Mermaid fences become diagrams. All other languages keep
-      // the shared highlighted code block and copy action; inline code keeps
-      // the primitive's own treatment.
+      // the shared lowlight-highlighted code block and copy action; inline code
+      // keeps the primitive's own treatment.
       pre: ({ children }) => {
         const child = Array.isArray(children) ? children[0] : children;
         const props =
@@ -217,12 +219,14 @@ export function DocsContent({
             ? (child as { props: { className?: string; children?: ReactNode } }).props
             : null;
         if (!props) return <>{children}</>;
-        const language = /\blanguage-([^\s]+)/.exec(props.className ?? "")?.[1] ?? "text";
+        const language = /\blanguage-([^\s]+)/.exec(props.className ?? "")?.[1];
         const code = elementText(props.children).replace(/\n$/, "");
         if (language === "mermaid") return <DocsDiagram chart={code} />;
         return (
-          <div className="my-4">
-            <CodeBlock code={code} language={language} mode="full" />
+          <div className="rich-text-editor my-4">
+            <CodeBlockShell language={language} code={code}>
+              <StaticCodeBody language={language} body={code} />
+            </CodeBlockShell>
           </div>
         );
       },

@@ -108,3 +108,62 @@ describe("workspace package exports", () => {
     expect(workspacePackageJsons().length).toBeGreaterThan(3);
   });
 });
+
+describe("markdown bundle regression guards", () => {
+  it("web, desktop, ui, and views packages do not depend on or import shiki", () => {
+    for (const relPkgPath of [
+      "packages/ui/package.json",
+      "packages/views/package.json",
+      "apps/web/package.json",
+      "apps/desktop/package.json",
+    ]) {
+      const pkg = JSON.parse(
+        readFileSync(join(REPO_ROOT, relPkgPath), "utf8"),
+      ) as {
+        dependencies?: Record<string, string>;
+        devDependencies?: Record<string, string>;
+        peerDependencies?: Record<string, string>;
+      };
+
+      expect(pkg.dependencies?.shiki, `${relPkgPath} dependencies.shiki`).toBeUndefined();
+      expect(pkg.devDependencies?.shiki, `${relPkgPath} devDependencies.shiki`).toBeUndefined();
+      expect(pkg.peerDependencies?.shiki, `${relPkgPath} peerDependencies.shiki`).toBeUndefined();
+    }
+
+    const codeBlockSource = readFileSync(
+      join(REPO_ROOT, "packages/ui/markdown/CodeBlock.tsx"),
+      "utf8",
+    );
+    expect(codeBlockSource).not.toMatch(/from\s+["']shiki["']/);
+  });
+
+  it("@multica/ui/markdown/utils exports pure helpers without React, shiki, or CSS imports", async () => {
+    const utilsSource = readFileSync(
+      join(REPO_ROOT, "packages/ui/markdown/utils.ts"),
+      "utf8",
+    );
+    expect(utilsSource).not.toMatch(/from\s+["']react["']/);
+    expect(utilsSource).not.toMatch(/from\s+["']shiki["']/);
+    expect(utilsSource).not.toMatch(/CodeBlock|Markdown|\.css/);
+
+    const mod = await import("@multica/ui/markdown/utils");
+    expect(typeof mod.preprocessLinks).toBe("function");
+    expect(typeof mod.isIssueIdentifier).toBe("function");
+    expect(typeof mod.preprocessMentionShortcodes).toBe("function");
+    expect(typeof mod.preprocessFileCards).toBe("function");
+    expect(typeof mod.markdownUrlTransform).toBe("function");
+    expect(mod.markdownSanitizeSchema).toBeDefined();
+  });
+
+  it("katex.min.css is not statically imported at module top level in UI or views", () => {
+    const staticImportRe = /^\s*import\s+["']katex\/dist\/katex\.min\.css["']/m;
+    for (const relPath of [
+      "packages/ui/markdown/Markdown.tsx",
+      "packages/views/editor/content-editor.tsx",
+      "packages/views/rich-content/rich-content.tsx",
+    ]) {
+      const source = readFileSync(join(REPO_ROOT, relPath), "utf8");
+      expect(source, `${relPath} must load katex.min.css dynamically`).not.toMatch(staticImportRe);
+    }
+  });
+});

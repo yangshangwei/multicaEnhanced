@@ -3,7 +3,7 @@ import {
   preprocessMentionShortcodes,
   preprocessFileCards,
   preprocessIssueIdentifiers,
-} from "@multica/ui/markdown";
+} from "@multica/ui/markdown/utils";
 import { stripChannelMediaMarkers } from "@multica/core/types";
 
 /**

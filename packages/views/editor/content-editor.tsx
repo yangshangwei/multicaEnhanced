@@ -49,7 +49,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { issueIdentifierOptions } from "@multica/core/issues/queries";
 import { useOptionalWorkspaceId } from "@multica/core/hooks";
 import { workspaceListOptions } from "@multica/core/workspace/queries";
-import { isIssueIdentifier } from "@multica/ui/markdown";
+import { isIssueIdentifier } from "@multica/ui/markdown/utils";
 import type { Attachment } from "@multica/core/types";
 import {
   parseMarkdownChunked,
@@ -74,7 +74,7 @@ import { EditorBubbleMenu } from "./bubble-menu";
 import { posFromAnchor, type TextAnchor } from "./text-anchor";
 import { useLinkHover, LinkHoverCard } from "./link-hover-card";
 import { AttachmentDownloadProvider } from "./attachment-download-context";
-import "katex/dist/katex.min.css";
+import { containsMathSyntax, ensureKatexStyles } from "./utils/ensure-katex-styles";
 import "./styles/index.css";
 
 // ---------------------------------------------------------------------------
@@ -571,6 +571,12 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     };
 
     const initialMarkdown = value ?? defaultValue ?? "";
+    const hasInitialMath = containsMathSyntax(initialMarkdown);
+    useEffect(() => {
+      if (hasInitialMath) {
+        void ensureKatexStyles().catch(() => {});
+      }
+    }, [hasInitialMath]);
     const initialContent = initialMarkdown
       ? // One-shot read: the editor preprocesses its initial document once at
         // load. Unlike the readonly renderer it does not need to re-run when
@@ -839,6 +845,9 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     const applyExternalContent = useCallback(
       (markdown: string) => {
         if (!editor || editor.isDestroyed) return;
+        if (containsMathSyntax(markdown)) {
+          void ensureKatexStyles().catch(() => {});
+        }
         documentBaseRef.current = normalizeMarkdown(markdown);
         const before = normalizeEditorMarkdown(editor);
 

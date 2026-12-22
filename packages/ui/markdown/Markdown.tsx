@@ -1,5 +1,5 @@
 import * as React from 'react'
-import ReactMarkdown, { type Components } from 'react-markdown'
+import ReactMarkdown, { type Components, type Options as ReactMarkdownOptions } from 'react-markdown'
 import rehypeKatex from 'rehype-katex'
 import rehypeRaw from 'rehype-raw'
 import rehypeSanitize from 'rehype-sanitize'
@@ -15,8 +15,42 @@ import { preprocessLinks } from './linkify'
 import { preprocessIssueIdentifiers } from './issue-identifiers'
 import { preprocessMentionShortcodes } from './mentions'
 import { markdownSanitizeSchema, markdownUrlTransform } from './sanitize'
-import 'katex/dist/katex.min.css'
+import { hasKatexSyntax } from './math-syntax'
 import './markdown.css'
+
+let katexStylesPromise: Promise<unknown> | null = null
+
+function ensureMarkdownKatexStyles(): Promise<unknown> {
+  if (!katexStylesPromise) {
+    katexStylesPromise = import('katex/dist/katex.min.css').catch((err) => {
+      katexStylesPromise = null
+      throw err
+    })
+  }
+  return katexStylesPromise
+}
+
+const REMARK_PLUGINS_NO_MATH = [
+  remarkBreaks,
+  [remarkGfm, { singleTilde: false }],
+] satisfies NonNullable<ReactMarkdownOptions['remarkPlugins']>
+
+const REMARK_PLUGINS_WITH_MATH = [
+  [remarkMath, { singleDollarTextMath: false }],
+  remarkBreaks,
+  [remarkGfm, { singleTilde: false }],
+] satisfies NonNullable<ReactMarkdownOptions['remarkPlugins']>
+
+const REHYPE_PLUGINS_NO_MATH = [
+  rehypeRaw,
+  [rehypeSanitize, markdownSanitizeSchema],
+] satisfies NonNullable<ReactMarkdownOptions['rehypePlugins']>
+
+const REHYPE_PLUGINS_WITH_MATH = [
+  rehypeRaw,
+  [rehypeSanitize, markdownSanitizeSchema],
+  rehypeKatex,
+] satisfies NonNullable<ReactMarkdownOptions['rehypePlugins']>
 
 /**
  * Render modes for markdown content:
@@ -380,7 +414,6 @@ function createComponents(
  *
  * Features:
  * - Three render modes: terminal, minimal, full
- * - Syntax highlighting via Shiki
  * - GFM support (tables, task lists, strikethrough)
  * - Clickable links and file paths
  * - Memoization for streaming performance
@@ -418,15 +451,19 @@ export function Markdown({
     [children, cdnDomain, autolinkIssueIdentifiers]
   )
 
+  const hasMath = hasKatexSyntax(processedContent)
+
+  React.useEffect(() => {
+    if (hasMath) {
+      void ensureMarkdownKatexStyles().catch(() => {})
+    }
+  }, [hasMath])
+
   return (
     <div className={cn('markdown-content break-words', className)}>
       <ReactMarkdown
-        remarkPlugins={[
-          [remarkMath, { singleDollarTextMath: false }],
-          remarkBreaks,
-          [remarkGfm, { singleTilde: false }],
-        ]}
-        rehypePlugins={[rehypeRaw, [rehypeSanitize, markdownSanitizeSchema], rehypeKatex]}
+        remarkPlugins={hasMath ? REMARK_PLUGINS_WITH_MATH : REMARK_PLUGINS_NO_MATH}
+        rehypePlugins={hasMath ? REHYPE_PLUGINS_WITH_MATH : REHYPE_PLUGINS_NO_MATH}
         urlTransform={markdownUrlTransform}
         components={components}
       >
