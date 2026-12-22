@@ -383,7 +383,14 @@ it("lands on actionable when account.action_required_count > 0 and supports swit
   await waitFor(() => expect(view.replace).toHaveBeenCalledExactlyOnceWith(actionableTarget));
   view.navigate(actionableTarget);
   expect(await screen.findByText("Actionable panel")).toBeVisible();
-  expect(screen.getByRole("tab", { name: /Actionable/ })).toHaveAttribute("aria-selected", "true");
+  const actionableTab = screen.getByRole("tab", { name: /Actionable/ });
+  expect(actionableTab).toHaveAttribute("aria-selected", "true");
+  const actionableBadge = actionableTab.querySelector('[data-inbox-tab-badge="action-required"]');
+  expect(actionableBadge?.textContent).toBe("3");
+  expect(actionableBadge?.className).toContain("h-5");
+  expect(actionableBadge?.className).toContain("min-w-5");
+  expect(actionableBadge?.className).toContain("rounded-full");
+  expect(actionableBadge?.className).toContain("group-data-active/inbox-tab:bg-surface");
 
   await userEvent.click(screen.getByRole("tab", { name: /^All/ }));
   expect(view.push).toHaveBeenCalledWith(inboxPath({ source: "workspace", workspaceId: ws.id, inboxFilter: "all" }));

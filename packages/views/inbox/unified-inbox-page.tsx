@@ -310,7 +310,7 @@ function InboxSession({ destination }: { destination: AccountInboxDestination })
             data-active={topTab === "actionable" ? "" : undefined}
             onClick={() => switchSource("actionable")}
             className={cn(
-              "inline-flex min-w-0 items-center justify-center gap-1 rounded-md px-1.5 text-caption transition-colors @[280px]/inbox:gap-1.5 @[280px]/inbox:px-2 pointer-coarse:min-h-9",
+              "group/inbox-tab inline-flex min-w-0 items-center justify-center gap-1 rounded-md px-1.5 text-caption transition-colors @[280px]/inbox:gap-1.5 @[280px]/inbox:px-2 pointer-coarse:min-h-9",
               "hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
               "data-active:bg-background data-active:font-semibold data-active:text-foreground data-active:shadow-xs",
             )}
@@ -318,11 +318,12 @@ function InboxSession({ destination }: { destination: AccountInboxDestination })
             <span className="truncate">{t(($) => $.unified.actionable)}</span>
             {actionRequiredCount !== undefined && (
               <span
+                data-inbox-tab-badge="action-required"
                 className={cn(
-                  "shrink-0 rounded px-1 text-caption tabular-nums",
+                  "inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 font-semibold text-micro leading-none tabular-nums transition-colors",
                   actionRequiredCount > 0
-                    ? "bg-brand/15 font-semibold text-brand"
-                    : "bg-background/70 text-muted-foreground",
+                    ? "bg-brand/10 text-brand ring-1 ring-inset ring-brand/15 dark:bg-brand/15 dark:ring-brand/25 group-data-active/inbox-tab:bg-surface group-data-active/inbox-tab:ring-brand/20 group-data-active/inbox-tab:shadow-2xs dark:group-data-active/inbox-tab:bg-surface dark:group-data-active/inbox-tab:ring-brand/35"
+                    : "bg-background/70 font-medium text-muted-foreground ring-1 ring-inset ring-border/60",
                 )}
               >
                 {actionRequiredCount > 99 ? "99+" : actionRequiredCount}
