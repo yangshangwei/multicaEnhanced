@@ -9,7 +9,7 @@ import { TestApiClient } from "./fixtures";
 import { nativeScreenshot, openDesktop } from "./fixtures/collaboration-native";
 import { iterationOptOut } from "./fixtures/iterations-i1";
 import { openHelpMenu, openSidebarNavigation, switchToFullMode } from "./fixtures/sidebar-navigation";
-import { collaborationMessagesTab } from "./fixtures/collaboration-notifications";
+import { collaborationMessagesTab, ensureInboxAllView } from "./fixtures/collaboration-notifications";
 
 const apiUrl = process.env.COLLABORATION_E2E_API_URL;
 const databaseUrl = process.env.DATABASE_URL;
@@ -363,8 +363,8 @@ for (const platform of ["Web", "Desktop"] as const) {
       const nav = navigation(page);
       const more = nav.getByRole("button", { name: copy.en.more, exact: true });
       const inbox = nav.getByRole("link", { name: copy.en.inbox, exact: true });
-      await expect(inbox).toHaveAccessibleDescription("3 unread messages");
-      await expect(inbox.getByLabel("3 unread messages", { exact: true })).toBeVisible();
+      await expect(inbox).toHaveAccessibleDescription("1 item needs your action");
+      await expect(inbox.getByLabel("1 item needs your action", { exact: true })).toBeVisible();
       await expect(nav.getByRole("link", { name: copy.en.issues, exact: true })).toHaveAttribute("aria-current", "location");
       await capture(page, native, info, `${platform.toLowerCase()}-rail-light`);
 
@@ -423,12 +423,13 @@ for (const platform of ["Web", "Desktop"] as const) {
       await setTheme(page, "light", Boolean(native));
       await inbox.click();
       await expect(page.getByRole("heading", { name: copy.en.inbox, exact: true })).toBeVisible();
+      await ensureInboxAllView(page);
       await collaborationMessagesTab(page).click();
       await expect(collaborationMessagesTab(page)).toHaveAttribute("aria-selected", "true");
       await expect(collaborationMessagesTab(page)).toHaveAccessibleName("Collaboration 3");
       if (!native) await collapseAfterWebScopeChange(page);
       await expect(inbox).toHaveAttribute("aria-current", "page");
-      await expect(inbox.getByLabel("3 unread messages", { exact: true })).toBeVisible();
+      await expect(inbox.getByLabel("1 item needs your action", { exact: true })).toBeVisible();
       await expectWidth(page, 64);
 
       // Creating from account scope keeps the original workspace handoff.

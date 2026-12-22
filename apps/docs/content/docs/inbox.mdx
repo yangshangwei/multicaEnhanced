@@ -7,23 +7,25 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 The inbox collects the work activity that concerns you. It's not a full activity log — it flags where something changed that needs your attention; the full context stays on the corresponding issue.
 
-## One entry, three views
+## One entry, two top views
 
-On Web and Desktop, open **Inbox** in the sidebar and switch between **Actionable**, **Workspace messages**, and **Collaboration messages** at the top.
+On Web and Desktop, open **Inbox** in the sidebar and switch between **Actionable** and **All** at the top (**All** contains **Workspace** and **Collaboration** message sources).
 
 | View / Source | Scope | Read & quick-action behavior |
 | --- | --- | --- |
-| Actionable | Blocking items and pending decisions across all your workspaces and collaboration items (approvals, branch adoption, code reviews, triage, failures) | Selecting an unread entry marks it read and syncs the deep-link URL; rows offer inline **Archive** and **Snooze**, with a live decision banner above the detail pane. |
-| Workspace messages | One selected workspace | Opening a message marks it as read. |
-| Collaboration messages | Your account's collaboration access, across source workspaces | Use **Mark as read** explicitly. Opening the message keeps its unread state. |
+| Actionable | Blocking items and pending decisions across all your workspaces and collaboration items (approvals, branch adoption, code reviews, triage, failures) | Filter by category or workspace; navigate with `j`/`k` (or arrow keys), press `e` to archive and `h` to snooze; selecting an unread entry marks it read and syncs the deep-link URL, with a live decision banner above the detail pane. |
+| All → Workspace | One selected workspace | Opening a message marks it as read. |
+| All → Collaboration | Your account's collaboration access, across source workspaces | Use **Mark as read** explicitly. Opening the message keeps its unread state. |
 
-Each tab shows its own unread count and scope, and the workspace selector also shows unread counts so you can spot pending updates across workspaces. Workspace counts group notifications for the same issue and exclude archived and future-snoozed groups. Collaboration counts include your unread, unarchived notifications. A count that could not be loaded is unavailable, not zero. Collaboration messages remain accessible when you have no workspace membership; their content still depends on your current collaboration permissions.
+**Actionable** shows the account-level count of items requiring your action, while **All** and its **Workspace** / **Collaboration** tabs show their respective unread counts (and the workspace selector shows unread counts per workspace). Workspace counts group notifications for the same issue and exclude archived and future-snoozed groups. Collaboration counts include your unread, unarchived notifications. A count that could not be loaded is unavailable, not zero. Collaboration messages remain accessible when you have no workspace membership; their content still depends on your current collaboration permissions.
+
+The sidebar **Inbox** badge and the Desktop Dock badge follow an action-first policy: when your account has items requiring action, both display the account-level action-required count; when only ordinary unread messages remain, the sidebar shows a low-saturation dot and the Desktop Dock badge clears to `0`.
 
 Wide windows show the list and detail side by side. Narrow windows show the selected detail with a way back to the list. Switching sources preserves their separate filters and positions.
 
 ## Opening and returning to Inbox
 
-Opening Inbox from its main entry locates the earliest unread message across the selected workspace and your collaboration messages. When only one source has unread messages, it opens that source. A due snoozed reminder uses the time it returns to the inbox. The target's tab, visible highlighted row, detail and comment or other content position open together.
+Opening Inbox from its main entry lands on **Actionable** first whenever your account has pending action-required items. When no action-required items are waiting, it locates the earliest unread message across the selected workspace and your collaboration messages. When only one source has unread messages, it opens that source. A due snoozed reminder uses the time it returns to the inbox. The target's tab, visible highlighted row, detail and comment or other content position open together.
 
 This automatic positioning happens once per entry. Reading or archiving the selected message, receiving new messages, refreshing counts or reconnecting does not move you to another message. Explicit message links, manual selections, browser history and restored Desktop tabs keep their requested destination. If a previously selected message is no longer available, the page keeps a recoverable state instead of opening another message automatically.
 
@@ -105,7 +107,7 @@ On Web and Desktop, use the clock on a notification row, **Snooze...** in its ac
 
 Snooze applies to your whole notification group for that issue. It moves to **Snoozed**, before **Archived** at the bottom of the list, and temporarily leaves the active unread count. Other members' notifications, the issue's status and dates, subscriptions, and agent runs keep their usual behavior. Notifications without an issue are snoozed individually.
 
-Ordinary comments, reactions, and status updates continue to join the snoozed issue group. A new direct @-mention, assignment to you, or agent-run failure can bring it back early when that notification is otherwise eligible for delivery. A group mention such as `@all` alone does not end the snooze.
+Ordinary comments, reactions, and status updates continue to join the snoozed issue group. A new direct @-mention, assignment to you, agent-run failure, code review request, candidate branch decision, or high-risk agent approval can bring it back early when that notification is otherwise eligible for delivery. A group mention such as `@all` alone does not end the snooze.
 
 Open **Snoozed** to view details, change the time, **Remind now**, or archive the group. Viewing details keeps its reminder time. At the reminder time the group returns near the top of the inbox as unread, retaining the original notification and comment context. Archiving cancels its reminder. Server processing and reconnect recovery keep the saved reminder available across devices and restarts.
 

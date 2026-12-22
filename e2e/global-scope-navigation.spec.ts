@@ -9,7 +9,7 @@ import { TestApiClient } from "./fixtures";
 import { deepLink, nativeScreenshot, openDesktop } from "./fixtures/collaboration-native";
 import { openHelpMenu, openSidebarNavigation, switchToFullMode } from "./fixtures/sidebar-navigation";
 import { selectCollaborationSource } from "./fixtures/collaboration-editing";
-import { collaborationMessagesTab } from "./fixtures/collaboration-notifications";
+import { collaborationMessagesTab, ensureInboxAllView } from "./fixtures/collaboration-notifications";
 
 const apiUrl = process.env.COLLABORATION_E2E_API_URL;
 const databaseUrl = process.env.DATABASE_URL;
@@ -308,6 +308,7 @@ for (const platform of ["Web", "Desktop"] as const) {
       await notificationsLink.click();
       const notificationsHeading = page.getByRole("heading", { name: "Inbox", exact: true });
       await expect(notificationsHeading).toBeVisible();
+      await ensureInboxAllView(page);
       await collaborationMessagesTab(page).click();
       await expect(collaborationMessagesTab(page)).toHaveAttribute("aria-selected", "true");
       await expect(notificationsLink).toHaveAttribute("aria-current", "page");

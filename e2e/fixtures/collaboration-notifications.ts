@@ -16,6 +16,16 @@ export async function openNotificationTarget(page: Page, id: string, path: strin
   await expect(notificationRow(page, id)).toHaveAttribute("data-selected", "true");
 }
 export const notificationViews = (page: Page) => page.getByRole("navigation", { name: "Notification views", exact: true });
+export const inboxAllViewTab = (page: Page) => page.getByRole("tablist", { name: "Inbox views", exact: true })
+  .getByRole("tab", { name: /^All(?:\s|$)/ });
+export async function ensureInboxAllView(page: Page) {
+  const allTab = inboxAllViewTab(page);
+  await expect(allTab).toBeVisible();
+  if ((await allTab.getAttribute("aria-selected")) !== "true") {
+    await allTab.click();
+    await expect(allTab).toHaveAttribute("aria-selected", "true");
+  }
+}
 export const collaborationMessagesTab = (page: Page) => page.getByRole("tablist", { name: "Message sources", exact: true })
   .getByRole("tab", { name: /^Collaboration(?:\s|$)/ });
 
@@ -27,6 +37,7 @@ export async function openCollaborationNotifications(page: Page, view: Collabora
   await expect(navigation.getByRole("link", { name: "Collaboration notifications", exact: true })).toHaveCount(0);
   await link.click();
   await expect(page.getByRole("heading", { name: "Inbox", exact: true })).toBeVisible();
+  await ensureInboxAllView(page);
   await collaborationMessagesTab(page).click();
   await expect(collaborationMessagesTab(page)).toHaveAttribute("aria-selected", "true");
   await expect(page.locator('[data-slot="popover-content"]').filter({ has: page.getByText("Notifications", { exact: true }) })).toHaveCount(0);

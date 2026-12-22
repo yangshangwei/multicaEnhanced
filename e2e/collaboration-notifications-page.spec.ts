@@ -93,8 +93,11 @@ for (const platform of ["Web", "Desktop"] as const) {
     const count = async (value: number) => {
       await expect(collaborationMessagesTab(page)).toHaveAccessibleName(`Collaboration ${value}`);
       const sidebar = await openSidebarNavigation(page);
-      await expect(sidebar.getByRole("link", { name: "Inbox", exact: true })).toHaveCount(1);
-      await expect(sidebar.getByRole("link", { name: "Inbox", exact: true }).getByLabel(`${value} unread messages`, { exact: true })).toBeVisible();
+      const inboxLink = sidebar.getByRole("link", { name: "Inbox", exact: true });
+      await expect(inboxLink).toHaveCount(1);
+      if (value > 0) {
+        await expect(inboxLink.locator('[data-inbox-badge="action-required"], [data-inbox-badge="unread-dot"]')).toBeVisible();
+      }
     };
     const expectGroups = async (rows: typeof fixture.rows) => {
       const groups = new Map<string, string[]>();
@@ -146,7 +149,7 @@ for (const platform of ["Web", "Desktop"] as const) {
         const directory = sidebar.locator('[data-sidebar-scope="collaboration"]');
         await expect(directory.getByRole("button", { name: "Expand collaboration navigation", exact: true })).toHaveAttribute("aria-expanded", "false");
         await expect(directory.getByRole("link", { name: "Collaboration notifications", exact: true })).toHaveCount(0);
-        await expect(sidebar.getByRole("link", { name: "Inbox", exact: true }).getByLabel(`${unreadBefore} unread messages`, { exact: true })).toBeVisible();
+        await expect(sidebar.getByRole("link", { name: "Inbox", exact: true }).locator('[data-inbox-badge="action-required"]')).toBeVisible();
         await openCollaborationNotifications(page, "unread");
         await expectPath(notificationPath("unread"));
         const link = sidebar.getByRole("link", { name: "Inbox", exact: true });
