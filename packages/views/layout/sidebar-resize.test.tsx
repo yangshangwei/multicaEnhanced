@@ -55,9 +55,9 @@ describe("left sidebar resizing", () => {
       bottom: 0,
       height: 0,
       left: 0,
-      right: 256,
+      right: 276,
       top: 0,
-      width: 256,
+      width: 276,
       x: 0,
       y: 0,
       toJSON: () => ({}),
@@ -65,7 +65,7 @@ describe("left sidebar resizing", () => {
 
     fireEvent.pointerDown(rail, {
       button: 0,
-      clientX: 256,
+      clientX: 276,
       isPrimary: true,
       pointerId: 7,
     });
@@ -75,12 +75,12 @@ describe("left sidebar resizing", () => {
     expect(wrapper).toHaveAttribute("data-sidebar-resizing", "true");
     expect(document.documentElement).toHaveAttribute("data-sidebar-resizing", "true");
 
-    fireEvent.pointerMove(document, { buttons: 1, clientX: 280, pointerId: 7 });
+    fireEvent.pointerMove(document, { buttons: 1, clientX: 290, pointerId: 7 });
     fireEvent.pointerMove(document, { buttons: 1, clientX: 300, pointerId: 7 });
 
     expect(sidebarGap.style.width).toBe("300px");
     expect(sidebarContainer.style.width).toBe("300px");
-    expect(wrapper.style.getPropertyValue("--sidebar-width")).toBe("256px");
+    expect(wrapper.style.getPropertyValue("--sidebar-width")).toBe("276px");
     expect(setItem).not.toHaveBeenCalled();
     expect(stableConsumerRender).toHaveBeenCalledTimes(1);
 
@@ -122,9 +122,9 @@ describe("left sidebar resizing", () => {
       bottom: 0,
       height: 0,
       left: 0,
-      right: 256,
+      right: 276,
       top: 0,
-      width: 256,
+      width: 276,
       x: 0,
       y: 0,
       toJSON: () => ({}),
@@ -132,7 +132,7 @@ describe("left sidebar resizing", () => {
 
     fireEvent.pointerDown(rail, {
       button: 0,
-      clientX: 256,
+      clientX: 276,
       isPrimary: true,
       pointerId: 8,
     });
@@ -141,7 +141,7 @@ describe("left sidebar resizing", () => {
 
     expect(sidebarGap.style.width).toBe("");
     expect(sidebarContainer.style.width).toBe("");
-    expect(wrapper.style.getPropertyValue("--sidebar-width")).toBe("256px");
+    expect(wrapper.style.getPropertyValue("--sidebar-width")).toBe("276px");
     expect(setItem).not.toHaveBeenCalled();
     expect(wrapper).not.toHaveAttribute("data-sidebar-resizing");
     expect(document.documentElement).not.toHaveAttribute("data-sidebar-resizing");
@@ -191,9 +191,9 @@ describe("left sidebar resizing", () => {
     rail.setPointerCapture = vi.fn();
     rail.hasPointerCapture = vi.fn(() => true);
     rail.releasePointerCapture = vi.fn();
-    vi.spyOn(sidebarContainer, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 256, 800));
+    vi.spyOn(sidebarContainer, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 276, 800));
 
-    fireEvent.pointerDown(rail, { button: 0, clientX: 256, isPrimary: true, pointerId: 10 });
+    fireEvent.pointerDown(rail, { button: 0, clientX: 276, isPrimary: true, pointerId: 10 });
     fireEvent.pointerMove(document, { buttons: 1, clientX: 300, pointerId: 10 });
     expect(gap.style.width).toBe("300px");
     fireEvent.click(container.querySelector("[data-slot='sidebar-trigger']")!);
@@ -204,7 +204,7 @@ describe("left sidebar resizing", () => {
     expect(document.documentElement).not.toHaveAttribute("data-sidebar-resizing");
     fireEvent.pointerUp(document, { pointerId: 10 });
     expect(setItem).not.toHaveBeenCalled();
-    expect(wrapper.style.getPropertyValue("--sidebar-width")).toBe("256px");
+    expect(wrapper.style.getPropertyValue("--sidebar-width")).toBe("276px");
     expect(rail.releasePointerCapture).toHaveBeenCalledWith(10);
   });
 
@@ -231,9 +231,9 @@ describe("left sidebar resizing", () => {
     const sidebarContainer = container.querySelector<HTMLElement>("[data-slot='sidebar-container']")!;
     const gap = container.querySelector<HTMLElement>("[data-slot='sidebar-gap']")!;
     const rail = container.querySelector<HTMLDivElement>("[data-slot='sidebar-rail']")!;
-    vi.spyOn(sidebarContainer, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 256, 800));
+    vi.spyOn(sidebarContainer, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 276, 800));
 
-    fireEvent.pointerDown(rail, { button: 0, clientX: 256, isPrimary: true, pointerId: 11 });
+    fireEvent.pointerDown(rail, { button: 0, clientX: 276, isPrimary: true, pointerId: 11 });
     fireEvent.pointerMove(document, { buttons: 1, clientX: 300, pointerId: 11 });
     expect(gap.style.width).toBe("300px");
     act(() => {

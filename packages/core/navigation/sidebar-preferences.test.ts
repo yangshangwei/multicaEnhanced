@@ -69,7 +69,7 @@ describe("owner-scoped sidebar navigation", () => {
     const restored = createSidebarPreferencesStore(adapter);
     await restored.persist.rehydrate();
     expect(restored.getState().navigationByOwner).toEqual({
-      [a]: { mode: "simple", pinnedEntryIds: ["chat", "myIssues", "projects", "agents", "collaboration"], simpleModeHintSeen: false },
+      [a]: { mode: "simple", pinnedEntryIds: ["chat", "myIssues", "projects", "agents"], simpleModeHintSeen: false },
       [b]: { mode: "simple", pinnedEntryIds: ["skills", "myIssues"], simpleModeHintSeen: false },
       [c]: { mode: "simple", pinnedEntryIds: ["myIssues"], simpleModeHintSeen: false },
     });

@@ -44,17 +44,17 @@ describe("sidebar accessible controls", () => {
     await user.tab();
     expect(rail).toHaveFocus();
     expect(rail).toHaveAttribute("aria-orientation", "vertical");
-    expect(rail).toHaveAttribute("aria-valuemin", "200");
-    expect(rail).toHaveAttribute("aria-valuemax", "360");
-    expect(rail).toHaveAttribute("aria-valuenow", "256");
+    expect(rail).toHaveAttribute("aria-valuemin", "232");
+    expect(rail).toHaveAttribute("aria-valuemax", "400");
+    expect(rail).toHaveAttribute("aria-valuenow", "276");
     await user.keyboard("{ArrowRight}");
-    expect(rail).toHaveAttribute("aria-valuenow", "266");
-    expect(localStorage.getItem("sidebar_width")).toBe("266");
+    expect(rail).toHaveAttribute("aria-valuenow", "286");
+    expect(localStorage.getItem("sidebar_width")).toBe("286");
     await user.keyboard("{End}{ArrowRight}");
-    expect(rail).toHaveAttribute("aria-valuenow", "360");
+    expect(rail).toHaveAttribute("aria-valuenow", "400");
     await user.keyboard("{Home}{ArrowLeft}");
-    expect(rail).toHaveAttribute("aria-valuenow", "200");
-    expect(container.querySelector<HTMLElement>("[data-slot='sidebar-wrapper']")!.style.getPropertyValue("--sidebar-width")).toBe("200px");
+    expect(rail).toHaveAttribute("aria-valuenow", "232");
+    expect(container.querySelector<HTMLElement>("[data-slot='sidebar-wrapper']")!.style.getPropertyValue("--sidebar-width")).toBe("232px");
     expect(rail).toHaveFocus();
   });
 
@@ -62,12 +62,12 @@ describe("sidebar accessible controls", () => {
     renderWithI18n(<SidebarProvider><Sidebar side="right"><SidebarRail /></Sidebar></SidebarProvider>);
     const rail = screen.getByRole("separator", { name: "Resize sidebar" });
     fireEvent.keyDown(rail, { key: "ArrowLeft" });
-    expect(rail).toHaveAttribute("aria-valuenow", "266");
+    expect(rail).toHaveAttribute("aria-valuenow", "286");
     fireEvent.keyDown(rail, { key: "ArrowRight" });
-    expect(rail).toHaveAttribute("aria-valuenow", "256");
+    expect(rail).toHaveAttribute("aria-valuenow", "276");
   });
 
-  it.each([256, 300])("reveals the selected %i pixel width from a collapsed icon rail", async (width) => {
+  it.each([276, 320])("reveals the selected %i pixel width from a collapsed icon rail", async (width) => {
     const user = userEvent.setup();
     const { container } = renderWithI18n(<SidebarProvider defaultOpen={false}>
       <SidebarTrigger />

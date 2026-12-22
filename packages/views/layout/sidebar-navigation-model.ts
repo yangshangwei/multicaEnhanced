@@ -83,14 +83,31 @@ export const commonNav = [
   ...aiTeamNav.filter((item) => item.key === "agents"),
 ];
 
+export type SidebarContextMode = "workspace" | "collaboration" | "inbox" | "knowledge" | "help";
+
+/** Resolves which primary navigation context owns the active route. */
+export function resolveSidebarContext(path: string): SidebarContextMode {
+  const account = parseAccountPath(path);
+  if (!account) return "workspace";
+  if (account.help) return "help";
+  if (account.view === "inbox" || account.view === "notifications") return "inbox";
+  if (account.view === "knowledge") return "knowledge";
+  if (account.administration) return "workspace";
+  return "collaboration";
+}
+
+export function isRailOnlySidebarContext(mode: SidebarContextMode): boolean {
+  return mode === "inbox" || mode === "knowledge" || mode === "help";
+}
+
 export type SidebarEntryAvailability = "available" | "unavailable" | "unknown";
 export interface SidebarCapabilitySnapshot {
   hasWorkspace: boolean;
   iterationEnabled?: boolean;
   triageEnabled?: boolean;
 }
-export type SidebarNavigationGroup = "daily" | "ai" | "resources" | "collaboration" | "analytics";
-type Entry = { id: SidebarEntryId; labelKey: NavLabelKey | "chat" | "collaboration"; group: SidebarNavigationGroup; keywords: readonly string[] };
+export type SidebarNavigationGroup = "daily" | "ai" | "resources" | "analytics";
+type Entry = { id: SidebarEntryId; labelKey: NavLabelKey | "chat"; group: SidebarNavigationGroup; keywords: readonly string[] };
 export const SIDEBAR_NAVIGATION_ENTRIES = {
   chat: { id: "chat", labelKey: "chat", group: "daily", keywords: ["chat", "ai chat"] },
   myIssues: { id: "myIssues", labelKey: "my_issues", group: "daily", keywords: ["my issues", "my tasks"] },
@@ -105,22 +122,19 @@ export const SIDEBAR_NAVIGATION_ENTRIES = {
   mcp: { id: "mcp", labelKey: "mcp", group: "resources", keywords: ["mcp"] },
   runtimes: { id: "runtimes", labelKey: "runtimes", group: "resources", keywords: ["runtimes"] },
   marketplace: { id: "marketplace", labelKey: "marketplace", group: "resources", keywords: ["marketplace", "capability market"] },
-  collaboration: { id: "collaboration", labelKey: "collaboration", group: "collaboration", keywords: ["collaboration"] },
   usage: { id: "usage", labelKey: "usage", group: "analytics", keywords: ["analytics", "usage", "statistics"] },
 } as const satisfies Record<SidebarEntryId, Entry>;
 
 export function sidebarEntryAvailability(id: SidebarEntryId, capabilities: SidebarCapabilitySnapshot): SidebarEntryAvailability {
-  if (id === "collaboration") return "available";
   if (!capabilities.hasWorkspace) return "unavailable";
   const enabled = id === "iterations" ? capabilities.iterationEnabled : id === "triage" ? capabilities.triageEnabled : true;
   return enabled === undefined ? "unknown" : enabled ? "available" : "unavailable";
 }
 export function sidebarEntryHref(id: SidebarEntryId, slug: string | null): string | null {
-  return id === "collaboration" || slug === null ? null : paths.workspace(slug)[id]();
+  return slug === null ? null : paths.workspace(slug)[id]();
 }
 export function currentSidebarEntry(path: string, slug: string | null): SidebarEntryId | null {
-  const account = parseAccountPath(path);
-  if (account) return account.administration || (account.view === "notifications" || account.view === "inbox") ? null : "collaboration";
+  if (parseAccountPath(path)) return null;
   const pathname = path.split(/[?#]/)[0]!;
   for (const entry of Object.values(SIDEBAR_NAVIGATION_ENTRIES)) {
     const href = sidebarEntryHref(entry.id, slug);

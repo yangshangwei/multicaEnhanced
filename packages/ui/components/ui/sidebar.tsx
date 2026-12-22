@@ -33,9 +33,9 @@ import {
 } from "@multica/ui/components/ui/dropdown-menu"
 import { PanelLeftIcon, XIcon } from "lucide-react"
 
-const SIDEBAR_WIDTH_DEFAULT = 256
-const SIDEBAR_WIDTH_MIN = 200
-const SIDEBAR_WIDTH_MAX = 360
+const SIDEBAR_WIDTH_DEFAULT = 276
+const SIDEBAR_WIDTH_MIN = 232
+const SIDEBAR_WIDTH_MAX = 400
 const SIDEBAR_WIDTH_STORAGE_KEY = "sidebar_width"
 const SIDEBAR_WIDTH_MOBILE = "18rem"
 const SIDEBAR_WIDTH_ICON = 48
@@ -69,6 +69,9 @@ function clampSidebarWidth(width: number) {
 type SidebarContextProps = {
   sidebarId: string
   state: "expanded" | "collapsed"
+  effectiveState: "expanded" | "collapsed"
+  railOnly: boolean
+  setRailOnly: React.Dispatch<React.SetStateAction<boolean>>
   open: boolean
   setOpen: (open: boolean) => void
   openMobile: boolean
@@ -152,6 +155,7 @@ function SidebarProvider({
   const isCompact = useIsCompact()
   const sidebarId = React.useId()
   const [openMobile, setOpenMobile] = React.useState(false)
+  const [railOnly, setRailOnly] = React.useState(false)
 
   const [width, _setWidth] = React.useState(SIDEBAR_WIDTH_DEFAULT)
   React.useEffect(() => {
@@ -234,11 +238,15 @@ function SidebarProvider({
   // We add a state so that we can do data-state="expanded" or "collapsed".
   // This makes it easier to style the sidebar with Tailwind classes.
   const state = open ? "expanded" : "collapsed"
+  const effectiveState = state === "collapsed" || railOnly ? "collapsed" : "expanded"
 
   const contextValue = React.useMemo<SidebarContextProps>(
     () => ({
       sidebarId,
       state,
+      effectiveState,
+      railOnly,
+      setRailOnly,
       open,
       setOpen,
       isCompact,
@@ -250,6 +258,9 @@ function SidebarProvider({
     [
       sidebarId,
       state,
+      effectiveState,
+      railOnly,
+      setRailOnly,
       open,
       setOpen,
       isCompact,
@@ -317,7 +328,7 @@ function Sidebar({
   compactInitialFocus?: React.ComponentProps<typeof SheetContent>["initialFocus"]
   compactFinalFocus?: React.ComponentProps<typeof SheetContent>["finalFocus"]
 }) {
-  const { sidebarId, isCompact, state, openMobile, setOpenMobile } = useSidebar()
+  const { sidebarId, isCompact, effectiveState, openMobile, setOpenMobile } = useSidebar()
   const { t } = useTranslation("ui")
 
   if (collapsible === "none") {
@@ -376,8 +387,8 @@ function Sidebar({
   return (
     <div
       className="group peer hidden text-sidebar-foreground lg:block"
-      data-state={state}
-      data-collapsible={state === "collapsed" ? collapsible : ""}
+      data-state={effectiveState}
+      data-collapsible={effectiveState === "collapsed" ? collapsible : ""}
       data-variant={variant}
       data-side={side}
       data-slot="sidebar"
@@ -426,10 +437,12 @@ function Sidebar({
 function SidebarTrigger({
   className,
   onClick,
+  disabled,
   ...props
 }: React.ComponentProps<typeof Button>) {
-  const { sidebarId, toggleSidebar, isCompact, open, openMobile } = useSidebar()
+  const { sidebarId, toggleSidebar, isCompact, open, openMobile, railOnly } = useSidebar()
   const { t } = useTranslation("ui")
+  const railOnlyLocked = !isCompact && railOnly
 
   return (
     <Button
@@ -437,12 +450,13 @@ function SidebarTrigger({
       data-slot="sidebar-trigger"
       variant="ghost"
       size="icon-sm"
-      aria-expanded={isCompact ? openMobile : open}
+      disabled={disabled || railOnlyLocked}
+      aria-expanded={isCompact ? openMobile : open && !railOnly}
       aria-controls={!isCompact || openMobile ? sidebarId : undefined}
       className={cn(className)}
       onClick={(event) => {
         onClick?.(event)
-        toggleSidebar()
+        if (!railOnlyLocked) toggleSidebar()
       }}
       {...props}
     >
@@ -453,7 +467,7 @@ function SidebarTrigger({
 }
 
 function SidebarRail({ className, onKeyDown, ...props }: React.ComponentProps<"div">) {
-  const { sidebarId, toggleSidebar, state, isCompact } = useSidebar()
+  const { sidebarId, toggleSidebar, effectiveState: state, railOnly, isCompact } = useSidebar()
   const { width, commitWidth } = useSidebarResize()
   const { t } = useTranslation("ui")
   const toggleLabel = t(($) => $.toggle_sidebar)
@@ -587,7 +601,7 @@ function SidebarRail({ className, onKeyDown, ...props }: React.ComponentProps<"d
     if (!didDragRef.current) toggleSidebar()
   }, [toggleSidebar])
 
-  if (isCompact) return null
+  if (isCompact || railOnly) return null
 
   return (
     <div
@@ -641,7 +655,7 @@ function SidebarWidthOptions({ onSelect }: { onSelect?: () => void } = {}) {
   return <DropdownMenuGroup>
     <DropdownMenuLabel id={labelId}>{t(($) => $.sidebar_width)}</DropdownMenuLabel>
     <DropdownMenuRadioGroup value={String(resize.width)} aria-labelledby={labelId}>
-      {[SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_DEFAULT, 300, SIDEBAR_WIDTH_MAX].map((value) => (
+      {[SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_DEFAULT, 320, SIDEBAR_WIDTH_MAX].map((value) => (
         <DropdownMenuRadioItem key={value} value={String(value)} className="max-lg:min-h-11 [@media(any-pointer:coarse)]:min-h-11" onClick={() => {
           onSelect?.()
           resize.commitWidth(value)

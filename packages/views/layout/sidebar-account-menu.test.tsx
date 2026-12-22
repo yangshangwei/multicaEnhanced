@@ -45,6 +45,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.auth.status = "authenticated";
   mocks.auth.user.id = "viewer";
+  mocks.auth.user.name = "Alex";
   mocks.theme.theme = "system";
   mocks.theme.resolvedTheme = "dark";
   mocks.theme.setTheme.mockReset();
@@ -192,10 +193,10 @@ describe("C account menu", () => {
     const account = screen.getByRole("button", { name: "Alex" });
     await userEvent.click(account);
     await openSubmenu("Sidebar settings");
-    await userEvent.click(await screen.findByRole("menuitemradio", { name: "300 pixels" }));
+    await userEvent.click(await screen.findByRole("menuitemradio", { name: "320 pixels" }));
     await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
     expect(container.querySelector('[data-slot="sidebar"]')).toHaveAttribute("data-state", "expanded");
-    expect(localStorage.getItem("sidebar_width")).toBe("300");
+    expect(localStorage.getItem("sidebar_width")).toBe("320");
     expect(screen.getByRole("button", { name: "Alex" })).toBe(account);
     await waitFor(() => expect(account).toHaveFocus());
     expect(navigation.push).not.toHaveBeenCalled();

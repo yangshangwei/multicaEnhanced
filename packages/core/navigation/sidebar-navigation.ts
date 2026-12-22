@@ -1,6 +1,6 @@
 /** Stable menu identities, independent of routes, labels and workspace data. */
 export const SIDEBAR_ENTRY_IDS = [
-  "chat", "myIssues", "issues", "projects", "agents", "collaboration",
+  "chat", "myIssues", "issues", "projects", "agents",
   "iterations", "triage", "squads", "autopilots", "skills", "mcp",
   "runtimes", "marketplace", "usage",
 ] as const;
@@ -15,7 +15,7 @@ export interface SidebarNavigationPreferences {
 
 export const DEFAULT_SIDEBAR_NAVIGATION: SidebarNavigationPreferences = {
   mode: "simple",
-  pinnedEntryIds: ["chat", "myIssues", "projects", "agents", "collaboration"],
+  pinnedEntryIds: ["chat", "myIssues", "projects", "agents"],
   simpleModeHintSeen: false,
 };
 

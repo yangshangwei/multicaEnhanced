@@ -7,11 +7,11 @@ import { getCurrentSlug, getCurrentWsId, setCurrentWorkspace } from "@multica/co
 import { SidebarProvider, useSidebar } from "@multica/ui/components/ui/sidebar";
 import { Dialog, DialogContent, DialogTitle } from "@multica/ui/components/ui/dialog";
 import { useScopeHistoryStore, useSidebarPreferences } from "@multica/core/navigation";
-import { createShortcutChord, getShortcutPlatform, useShortcutStore } from "@multica/core/shortcuts";
 import type { Workspace } from "@multica/core/types";
 import { useModalStore } from "@multica/core/modals";
 import { openCreateIssueWithPreference } from "@multica/core/issues/stores/create-mode-store";
 import { AppSidebar } from "./app-sidebar";
+import { useSearchStore } from "../search/search-store";
 import { renderWithI18n } from "../test/i18n";
 
 const { authState, cachedQueries, cacheListeners, eventCallbacks, invalidateQueries, logout, queryLog, enabledQueryLog, iterationCapability, triageSettings, appForeground, chatSessions, chatStore, detail, deletePin, inboxItems, actionRequiredCount, menuState, navigation, navigationPush, notificationUnread, pins, sidebarState, summary, workspaces } = vi.hoisted(() => ({
@@ -26,7 +26,16 @@ const { authState, cachedQueries, cacheListeners, eventCallbacks, invalidateQuer
   appForeground: { current: true },
   iterationCapability: { current: { supported: true, manual: true, enabled: false } },
   triageSettings: { current: { enabled: false } },
-  sidebarState: { real: false, setOpenMobile: vi.fn(), state: "expanded" as "expanded" | "collapsed", isCompact: false, hasExternalTrigger: false },
+  sidebarState: {
+    real: false,
+    setOpenMobile: vi.fn(),
+    state: "expanded" as "expanded" | "collapsed",
+    effectiveState: "expanded" as "expanded" | "collapsed",
+    railOnly: false,
+    setRailOnly: vi.fn(),
+    isCompact: false,
+    hasExternalTrigger: false,
+  },
   menuState: { real: false },
   chatSessions: { current: [] as { id?: string; unread_count?: number }[] },
   chatStore: { current: { activeSessionId: null as string | null, isOpen: false } },
@@ -134,7 +143,14 @@ vi.mock("@multica/ui/components/ui/sidebar", async (importOriginal) => {
     onClick?.(event);
     sidebarState.state = sidebarState.state === "expanded" ? "collapsed" : "expanded";
   }}>Toggle sidebar</button>,
-  useSidebar: () => actual.useSidebarSafe() ?? sidebarState,
+  useSidebar: () =>
+    actual.useSidebarSafe() ?? {
+      ...sidebarState,
+      effectiveState:
+        sidebarState.state === "collapsed" || sidebarState.railOnly
+          ? "collapsed"
+          : "expanded",
+    },
   };
 });
 vi.mock("@multica/ui/components/ui/dropdown-menu", async (importOriginal) => {
@@ -358,6 +374,13 @@ beforeEach(() => {
   notificationUnread.current = undefined;
   sidebarState.real = false;
   sidebarState.state = "expanded";
+  sidebarState.effectiveState = "expanded";
+  sidebarState.railOnly = false;
+  sidebarState.setRailOnly = vi.fn((next: boolean) => {
+    sidebarState.railOnly = next;
+    sidebarState.effectiveState =
+      sidebarState.state === "collapsed" || next ? "collapsed" : "expanded";
+  });
   sidebarState.isCompact = false;
   sidebarState.hasExternalTrigger = false;
   menuState.real = false;
@@ -419,7 +442,7 @@ describe("collaboration draft across responsive sidebar branches", () => {
     expect(navigationPush).not.toHaveBeenCalled();
     expect(navigation.current.pathname).toBe("/account");
     fireEvent.click(screen.getByRole("button", { name: "Cancel draft" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "More" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Start collaboration" })).toHaveFocus());
   });
 
   it("retains the open draft instance when resizing into a closed compact sheet and back", async () => {
@@ -564,7 +587,7 @@ describe("collaboration draft across responsive sidebar branches", () => {
 
 });
 
-describe("common icon navigation", () => {
+describe("global rail and collapsed sub-sidebar", () => {
   beforeEach(() => {
     sidebarState.state = "collapsed";
     detail.current = { isPending: false, isError: false, data: null, error: null };
@@ -572,124 +595,94 @@ describe("common icon navigation", () => {
     chatStore.current = { activeSessionId: null, isOpen: false };
     appForeground.current = true;
     summary.current = [];
-    workspaces.current = [];
+    workspaces.current = [
+      { id: "10000000-0000-4000-8000-000000000001", name: "Acme", slug: "acme", avatar_url: null },
+      { id: "10000000-0000-4000-8000-000000000002", name: "Beta", slug: "beta", avatar_url: null },
+    ];
   });
 
-  it("keeps common actions independent of collapsed directory preferences", () => {
+  it("hides the context sub-sidebar while keeping the global rail and workspace switcher visible when collapsed", () => {
     useSidebarPreferences.setState({ navigationByOwner: {}, groups: { work: false, ai: false, resources: false, collaboration: false } });
     useSidebarPreferences.getState().setNavigationMode(JSON.stringify(["http://127.0.0.1:8080", "user-1"]), "full");
-    renderWithI18n(<AppSidebar />);
-    for (const [name, href] of [["My Issues", "/acme/my-issues"], ["Workspace issues", "/acme/issues"], ["Projects", "/acme/projects"], ["Agents", "/acme/agents"]]) {
-      const link = screen.getByRole("link", { name });
-      expect(link).toHaveAttribute("href", href);
-      expect(link).toHaveAttribute("data-tooltip", `${name} · Acme`);
-    }
-    expect(screen.getByRole("link", { name: "Workspace issues" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("button", { name: "More navigation" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Expand collaboration navigation" })).not.toBeInTheDocument();
+    const { container } = renderWithI18n(<AppSidebar />);
+    expect(container.querySelector('[data-sidebar="global-rail"]')).not.toBeNull();
+    expect(container.querySelector('[data-sidebar="context-panel"]')).toBeNull();
+    expect(screen.getByRole("link", { name: "Inbox" })).toHaveAttribute(
+      "href",
+      "/account?view=inbox&workspace=10000000-0000-4000-8000-000000000001",
+    );
+    expect(screen.getByRole("link", { name: "Collaboration" })).toHaveAttribute("href", "/account?view=current");
+    expect(screen.getByRole("link", { name: "Knowledge" })).toHaveAttribute("href", "/account?view=knowledge");
+    expect(screen.getByRole("button", { name: "Acme" })).toHaveAttribute("aria-current", "location");
+    expect(screen.getByRole("button", { name: "Beta" })).not.toHaveAttribute("aria-current");
+    expect(screen.queryByRole("link", { name: "My Issues" })).not.toBeInTheDocument();
     expect(useSidebarPreferences.getState().groups).toEqual({ work: false, ai: false, resources: false, collaboration: false });
-    fireEvent.click(screen.getByRole("button", { name: "New Issue" }));
-    expect(openCreateIssueWithPreference).toHaveBeenCalledOnce();
   });
 
-  it("centers the Inbox icon when the sidebar is collapsed", () => {
-    renderWithI18n(<AppSidebar />);
+  it("sets railOnly on Knowledge and Inbox routes without mutating the user's expanded state", () => {
+    sidebarState.state = "expanded";
+    navigation.current = { pathname: "/account", search: "view=knowledge" };
+    const view = renderWithI18n(<AppSidebar navigationWorkspace={null} />);
+    expect(sidebarState.setRailOnly).toHaveBeenLastCalledWith(true);
+    expect(sidebarState.state).toBe("expanded");
+    expect(view.container.querySelector('[data-sidebar="context-panel"]')).toBeNull();
+    expect(screen.getByRole("link", { name: "Knowledge" })).toHaveAttribute("aria-current", "page");
 
-    expect(screen.getByRole("link", { name: "Inbox" })).toHaveClass("mx-auto");
-  });
+    navigation.current = { pathname: "/account", search: "view=inbox" };
+    view.rerender(<AppSidebar navigationWorkspace={null} />);
+    expect(sidebarState.setRailOnly).toHaveBeenLastCalledWith(true);
+    expect(view.container.querySelector('[data-sidebar="context-panel"]')).toBeNull();
+    expect(screen.getByRole("link", { name: "Inbox" })).toHaveAttribute("aria-current", "page");
 
-  it("keeps secondary native destinations and capability gates in More", () => {
-    const view = renderWithI18n(<AppSidebar />);
-    for (const [name, href] of [["Squads", "/acme/squads"], ["MCP", "/acme/mcp"], ["Analytics", "/acme/usage"], ["Participating", "/account?view=participating"]]) {
-      expect(screen.getByRole("menuitem", { name })).toHaveAttribute("href", href);
-    }
-    expect(screen.queryByRole("menuitem", { name: "Iterations" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: "Triage" })).not.toBeInTheDocument();
-    iterationCapability.current = { supported: true, manual: true, enabled: true };
-    triageSettings.current = { enabled: true };
+    navigation.current = { pathname: "/acme/issues" };
     view.rerender(<AppSidebar />);
-    expect(screen.getByRole("menuitem", { name: "Iterations" })).toHaveAttribute("href", "/acme/iterations");
-    expect(screen.getByRole("menuitem", { name: "Triage" })).toHaveAttribute("href", "/acme/triage");
-    iterationCapability.current.enabled = false;
-    triageSettings.current.enabled = false;
+    expect(sidebarState.setRailOnly).toHaveBeenLastCalledWith(false);
+    expect(view.container.querySelector('[data-sidebar="context-panel"]')).not.toBeNull();
   });
 
-  it("keeps positive chat and collaboration unread feedback with stable names", () => {
+  it("keeps live Inbox unread feedback on the global rail with stable accessible names", () => {
     notificationUnread.current = 3;
-    chatSessions.current = [{ id: "chat-1", unread_count: 2 }];
     const view = renderWithI18n(<AppSidebar />);
     const notification = screen.getByRole("link", { name: "Inbox" });
     expect(notification).toHaveAttribute("href", "/account?view=inbox&workspace=10000000-0000-4000-8000-000000000001");
     expect(notification).toHaveAccessibleDescription("3 unread messages");
     expect(notification.querySelector('[data-inbox-badge="unread-dot"]')).not.toBeNull();
     expect(notification.querySelector("number-flow-react")).toBeNull();
-    expect(screen.getByRole("link", { name: "AI Chat" })).toHaveAccessibleDescription("Acme · 2 unread messages");
     notificationUnread.current = undefined;
     view.rerender(<AppSidebar />);
     expect(notification.querySelector('[data-inbox-badge="unread-dot"]')).toBeNull();
   });
 
-  it("marks More when a secondary destination is current", () => {
-    navigation.current = { pathname: "/acme/mcp" };
-    renderWithI18n(<AppSidebar />);
-    expect(screen.getByRole("button", { name: "More navigation" })).toHaveAttribute("aria-current", "location");
-    expect(screen.getByRole("menuitem", { name: "MCP" })).toHaveAttribute("aria-current", "page");
-  });
-
-  it("keeps full navigation in a compact sheet with parked collapsed desktop state", () => {
+  it("keeps the full workspace context panel inside a compact sheet even when desktop state is collapsed", () => {
     sidebarState.isCompact = true;
     renderWithI18n(<AppSidebar />);
-    expect(screen.getByRole("button", { name: "Expand collaboration navigation" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Start collaboration" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "More navigation" })).not.toBeInTheDocument();
-  });
-
-  it("scrolls compact start-work actions with the directory while the footer stays reachable", () => {
-    sidebarState.isCompact = true;
-    renderWithI18n(<AppSidebar />);
-    const create = screen.getByRole("button", { name: "New Issue" });
-    const directory = screen.getByRole("button", { name: "Expand collaboration navigation" });
-    const scrollport = create.closest('[data-slot="sidebar-content"]');
-    expect(scrollport).not.toBeNull();
-    expect(directory.closest('[data-slot="sidebar-content"]')).toBe(scrollport);
+    expect(screen.getByRole("link", { name: "AI Chat" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New Issue" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Workspace issues" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Alex" }).closest('[data-slot="sidebar-content"]')).toBeNull();
   });
 
-  it("keeps account access and disabled workspace actions with no workspace", () => {
+  it("keeps account access without workspace queries when no workspace is selected", () => {
     navigation.current = { pathname: "/account", search: "view=participating" };
     queryLog.length = 0;
     renderWithI18n(<AppSidebar navigationWorkspace={null} />);
-    expect(screen.getByRole("button", { name: "New Issue" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "AI Chat" })).toBeDisabled();
     expect(screen.getByRole("link", { name: "Inbox" })).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: "Participating" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Collaboration" })).toHaveAttribute("aria-current", "location");
+    expect(screen.getByRole("link", { name: "Knowledge" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Alex" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Projects" })).not.toBeInTheDocument();
     expect(queryLog.every((key) => key === "workspaces" || key === "invitations" || key === "inbox-entry" || key === "personal-knowledge")).toBe(true);
   });
 
-  it("uses the retained collaboration owner when opened from More", () => {
+  it("keeps collaboration creation open when toggling between expanded and collapsed states", () => {
+    sidebarState.state = "expanded";
+    navigation.current = { pathname: "/account", search: "view=current" };
     const view = renderWithI18n(<AppSidebar />);
     fireEvent.click(screen.getByRole("button", { name: "Start collaboration" }));
     expect(screen.getByTestId("collaboration-creation")).toHaveAttribute("data-workspace-id", "10000000-0000-4000-8000-000000000001");
-    sidebarState.state = "expanded";
+    sidebarState.state = "collapsed";
     view.rerender(<AppSidebar />);
     expect(screen.getByTestId("collaboration-creation")).toBeInTheDocument();
-  });
-
-  it("opens resolved pin destinations with native menu navigation and Escape focus", async () => {
-    menuState.real = true;
-    detail.current = { isPending: false, isError: false, data: { identifier: "MUL-123", title: "Keep this pin", status: "todo" }, error: null };
-    renderWithI18n(<AppSidebar />);
-    const more = screen.getByRole("button", { name: "More navigation" });
-    more.focus();
-    await userEvent.keyboard("{Enter}");
-    const pinned = await screen.findByRole("menuitem", { name: "Pinned" });
-    await userEvent.hover(pinned);
-    const pin = await screen.findByRole("menuitem", { name: "Keep this pin" });
-    expect(pin).toHaveAttribute("href", "/acme/issues/issue-1");
-    expect(pin).not.toHaveAttribute("draggable", "true");
-    await userEvent.keyboard("{Escape}{Escape}");
-    expect(more).toHaveFocus();
   });
 
   it.each([
@@ -721,7 +714,7 @@ describe("common icon navigation", () => {
     expect(await screen.findByRole("menuitem", { name: "Feedback" })).toBeVisible();
   });
 
-  it("preserves the native sidebar trigger slot and click action through its tooltip", async () => {
+  it("preserves the native sidebar trigger slot and toggles the context sub-sidebar through its tooltip", async () => {
     menuState.real = true;
     const view = renderWithI18n(<AppSidebar />);
     const trigger = screen.getByRole("button", { name: "Toggle sidebar" });
@@ -729,61 +722,60 @@ describe("common icon navigation", () => {
     await userEvent.click(trigger);
     expect(sidebarState.state).toBe("expanded");
     view.rerender(<AppSidebar />);
-    expect(screen.queryByRole("button", { name: "More navigation" })).not.toBeInTheDocument();
+    expect(view.container.querySelector('[data-sidebar="context-panel"]')).not.toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
     expect(sidebarState.state).toBe("collapsed");
   });
 });
 
-it("groups workspace actions below the workspace picker without repeating its name", () => {
+it("groups workspace actions below the workspace header with a settings gear shortcut", () => {
   renderWithI18n(<AppSidebar />);
   const group = screen.getByRole("group", { name: "Start work" });
   const create = within(group).getByRole("button", { name: "New Issue" });
   const chat = screen.getByRole("link", { name: "AI Chat" });
+  const settingsGear = screen.getByRole("link", { name: "Workspace settings" });
   expect(create).toBeEnabled();
   expect(chat).toHaveAttribute("href", "/acme/chat");
+  expect(settingsGear).toHaveAttribute("href", "/acme/settings");
   expect(create).toHaveAccessibleDescription("Acme");
   expect(chat).toHaveAccessibleDescription("Acme");
   expect(group).not.toHaveTextContent("Acme");
   expect(screen.queryByText("Start work", { exact: true })).not.toBeInTheDocument();
-  expect(group.closest('[data-sidebar-scope="workspace"]')).not.toBeNull();
-  const picker = screen.getByRole("button", { name: "Switch workspace" });
-  expect(picker.compareDocumentPosition(create) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(settingsGear.compareDocumentPosition(create) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.getByRole("link", { name: "Inbox" }).compareDocumentPosition(chat) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(within(group).queryByRole("button", { name: "Start collaboration" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "New" })).not.toBeInTheDocument();
   expect(screen.getAllByRole("link", { name: "AI Chat" })).toHaveLength(1);
 });
 
-it.each(["expanded", "collapsed"] as const)("keeps picker, search and creation above the scrolling directory when %s", (state) => {
-  sidebarState.state = state;
+it("keeps workspace header, search and creation above the scrolling directory when expanded", () => {
   renderWithI18n(<AppSidebar searchSlot={<button type="button">Search workspace</button>} />);
-  const picker = screen.getByRole("button", { name: "Switch workspace" });
+  const settingsGear = screen.getByRole("link", { name: "Workspace settings" });
   const search = screen.getByRole("button", { name: "Search workspace" });
   const create = screen.getByRole("button", { name: "New Issue" });
-  expect(picker.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(settingsGear.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(search.compareDocumentPosition(create) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  for (const control of [picker, search, create]) expect(control.closest('[data-slot="sidebar-content"]')).toBeNull();
+  for (const control of [settingsGear, search, create]) expect(control.closest('[data-slot="sidebar-content"]')).toBeNull();
   expect(screen.getByRole("link", { name: "AI Chat" }).closest('[data-slot="sidebar-content"]')).not.toBeNull();
 });
 
 it("keeps search available in compact navigation after opening collaboration notifications", () => {
   sidebarState.isCompact = true;
+  useSearchStore.setState({ open: false });
   const view = renderWithI18n(<AppSidebar searchSlot={<button type="button">Search workspace</button>} />);
-  const search = screen.getByRole("button", { name: "Search workspace" });
-  expect(search.closest('[data-slot="sidebar-content"]')).toBe(screen.getByRole("button", { name: "New Issue" }).closest('[data-slot="sidebar-content"]'));
+  expect(screen.getByRole("button", { name: "Search workspace" })).toBeInTheDocument();
   navigation.current = { pathname: "/account", search: "view=inbox&source=collaboration" };
-  view.rerender(<AppSidebar searchSlot={<button type="button">Search workspace</button>} />);
-  expect(screen.queryByRole("button", { name: "Search workspace" })).not.toBeInTheDocument();
+  view.rerender(<AppSidebar />);
   const accountSearch = screen.getByRole("button", { name: "Search..." });
   const create = screen.getByRole("button", { name: "New Issue" });
   expect(accountSearch.compareDocumentPosition(create) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   fireEvent.click(accountSearch);
-  expect(navigationPush).toHaveBeenCalledWith("/acme/issues?openSearch=true");
+  expect(useSearchStore.getState().open).toBe(true);
+  expect(navigationPush).not.toHaveBeenCalled();
   expect(sidebarState.setOpenMobile).toHaveBeenCalledWith(false);
 });
 
-describe("workspace picker row", () => {
+describe("global rail workspace switcher", () => {
   beforeEach(() => {
     menuState.real = true;
     workspaces.current = [
@@ -794,63 +786,38 @@ describe("workspace picker row", () => {
 
   afterEach(() => { workspaces.current = []; });
 
-  it.each([false, true])("opens one workspace menu from the name, avatar and arrow without navigating (compact: %s)", async (compact) => {
+  it.each([false, true])("switches workspaces directly from the global rail avatar list (compact: %s)", async (compact) => {
     sidebarState.isCompact = compact;
     sidebarState.state = compact ? "collapsed" : "expanded";
     const selectWorkspace = vi.fn();
     renderWithI18n(<AppSidebar onWorkspaceSelect={selectWorkspace} />);
-    const picker = screen.getByRole("button", { name: "Switch workspace" });
-    expect(picker).toHaveAccessibleDescription("Acme");
-    expect(picker).toContainElement(screen.getByText("Acme", { exact: true }));
-    expect(within(picker).getByTestId("workspace-avatar")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Acme" })).not.toBeInTheDocument();
-    const arrow = picker.querySelector("svg");
-    expect(arrow).not.toBeNull();
-    for (const target of [within(picker).getByText("Acme", { exact: true }), within(picker).getByTestId("workspace-avatar"), arrow!]) {
-      await userEvent.click(target);
-      await screen.findByRole("menu");
-      expect(selectWorkspace).not.toHaveBeenCalled();
-      expect(navigationPush).not.toHaveBeenCalled();
-      await userEvent.keyboard("{Escape}");
-      await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
-      expect(picker).toHaveFocus();
-    }
-    await userEvent.click(picker);
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Other workspace" }));
+    const activeButton = screen.getByRole("button", { name: "Acme" });
+    const otherButton = screen.getByRole("button", { name: "Other workspace" });
+    expect(activeButton).toHaveAttribute("aria-current", "location");
+    expect(within(activeButton).getByTestId("workspace-avatar")).toBeInTheDocument();
+    expect(otherButton).not.toHaveAttribute("aria-current");
+    await userEvent.click(otherButton);
     expect(selectWorkspace).toHaveBeenCalledExactlyOnceWith("other");
     expect(navigationPush).not.toHaveBeenCalled();
   });
 });
 
 it.each([
-  { scope: "workspace", compact: false },
-  { scope: "workspace", compact: true },
-  { scope: "account", compact: false },
-])("keeps personal navigation once alongside workspace actions in $scope scope (compact: $compact)", ({ scope, compact }) => {
+  { compact: false },
+  { compact: true },
+])("keeps personal navigation once alongside workspace actions in workspace scope (compact: $compact)", ({ compact }) => {
   sidebarState.isCompact = compact;
-  if (scope === "account") navigation.current = { pathname: "/account", search: "view=participating" };
-  queryLog.length = 0;
-  const workspace: Workspace = {
-    id: "10000000-0000-4000-8000-000000000002", name: "Other workspace", slug: "other", description: null, context: null,
-    settings: {}, repos: [], issue_prefix: "OTHER", avatar_url: null,
-    created_at: "2026-11-22T00:00:00Z", updated_at: "2026-11-22T00:00:00Z",
-  };
-  renderWithI18n(<AppSidebar {...(scope === "account" ? { navigationWorkspace: workspace } : {})} />);
-  const slug = scope === "account" ? "other" : "acme";
+  renderWithI18n(<AppSidebar />);
   for (const [name, path] of [["AI Chat", "chat"], ["My Issues", "my-issues"]]) {
     const links = screen.getAllByRole("link", { name });
     expect(links).toHaveLength(1);
     expect(links[0]!.closest('[data-slot="sidebar-content"]')).not.toBeNull();
-    expect(links[0]).toHaveAttribute("href", `/${slug}/${path}`);
-  }
-  if (scope === "account") {
-    expect(queryLog).not.toContain("chat");
-    expect(queryLog).not.toContain("inbox");
-    expect(queryLog).not.toContain("pins");
+    expect(links[0]).toHaveAttribute("href", `/acme/${path}`);
   }
 });
 
-it("keeps cached pinned items visible in account inbox preview without issuing workspace queries", () => {
+it("keeps cached pinned items visible in compact account inbox drawer without issuing workspace queries", () => {
+  sidebarState.isCompact = true;
   navigation.current = { pathname: "/account", search: "view=inbox&workspace=10000000-0000-4000-8000-000000000002" };
   queryLog.length = 0;
   enabledQueryLog.length = 0;
@@ -871,7 +838,8 @@ it("keeps cached pinned items visible in account inbox preview without issuing w
   expect(enabledQueryLog.every((key) => key === "workspaces" || key === "invitations" || key === "inbox-entry" || key === "personal-knowledge")).toBe(true);
 });
 
-it("reacts immediately when pins are added or removed in the cache while in account inbox preview", () => {
+it("reacts immediately when pins are added or removed in the cache while in compact account inbox preview", () => {
+  sidebarState.isCompact = true;
   const wsId = "10000000-0000-4000-8000-000000000002";
   navigation.current = { pathname: "/account", search: `view=inbox&workspace=${wsId}` };
   const workspace: Workspace = {
@@ -903,21 +871,6 @@ it("reacts immediately when pins are added or removed in the cache while in acco
   expect(screen.queryByText("Pinned")).not.toBeInTheDocument();
 });
 
-it("starts collaboration independently beside its collapsed disclosure", async () => {
-  renderWithI18n(<AppSidebar />);
-  const disclosure = screen.getByRole("button", { name: "Expand collaboration navigation" });
-  const create = screen.getByRole("button", { name: "Start collaboration" });
-  expect(disclosure.parentElement).toBe(create.parentElement);
-  expect(disclosure).not.toContainElement(create);
-  expect(screen.getAllByText("Beta", { exact: true })).toHaveLength(1);
-  create.focus();
-  await userEvent.keyboard("{Enter}");
-  expect(screen.getByTestId("collaboration-creation")).toHaveAttribute("data-workspace-id", "10000000-0000-4000-8000-000000000001");
-  expect(disclosure).toHaveAttribute("aria-expanded", "false");
-  expect(useSidebarPreferences.getState().groups.collaboration).toBe(false);
-  expect(navigationPush).not.toHaveBeenCalled();
-});
-
 it("opens ordinary creation immediately in the actual workspace", () => {
   renderWithI18n(<AppSidebar />);
   fireEvent.click(within(screen.getByRole("group", { name: "Start work" })).getByRole("button", { name: "New Issue" }));
@@ -925,29 +878,25 @@ it("opens ordinary creation immediately in the actual workspace", () => {
   expect(navigationPush).not.toHaveBeenCalled();
 });
 
-it("toggles collaboration from its title, Beta marker and arrow without navigating", () => {
+it("renders the dedicated collaboration context panel with Beta metadata and creation entry on collaboration routes", async () => {
+  navigation.current = { pathname: "/account", search: "view=current" };
   const { container } = renderWithI18n(<AppSidebar />);
-  expect(container.querySelector('[data-href="/account?view=current"]')).not.toBeInTheDocument();
-  expect(container.querySelector('[data-href="/account?view=participating"]')).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Expand collaboration navigation" })).toHaveAttribute("aria-expanded", "false");
-  fireEvent.click(screen.getByText("Collaboration", { exact: true }));
-  expect(screen.getByRole("button", { name: "Collapse collaboration navigation" })).toHaveAttribute("aria-expanded", "true");
-  expect(container.querySelector('[data-href="/account?view=current"]')).toBeInTheDocument();
-  expect(useSidebarPreferences.getState().groups.collaboration).toBe(true);
-  fireEvent.click(screen.getByText("Collaboration", { exact: true }));
-  expect(screen.getByRole("button", { name: "Expand collaboration navigation" })).toHaveAttribute("aria-expanded", "false");
-  expect(container.querySelector('[data-href="/account?view=current"]')).not.toBeInTheDocument();
-  fireEvent.click(within(screen.getByRole("button", { name: "Expand collaboration navigation" })).getByText("Beta"));
-  const expanded = screen.getByRole("button", { name: "Collapse collaboration navigation" });
-  expect(expanded).toHaveAttribute("aria-expanded", "true");
-  const arrow = expanded.querySelector("svg");
-  expect(arrow).not.toBeNull();
-  fireEvent.click(arrow!);
-  expect(screen.getByRole("button", { name: "Expand collaboration navigation" })).toHaveAttribute("aria-expanded", "false");
+  expect(container.querySelector('[data-sidebar-context="collaboration"]')).not.toBeNull();
+  expect(screen.getByRole("link", { name: "Collaboration" })).toHaveAttribute("aria-current", "location");
+  expect(container.querySelector('[data-href="/account?view=current"]')).toHaveAttribute("data-active", "true");
+  expect(container.querySelector('[data-href="/account?view=participating"]')).toBeInTheDocument();
+  expect(screen.getAllByText("Beta", { exact: true })).toHaveLength(1);
+  const description = "For cross-workspace collaboration. This feature is in Beta, and some functionality is still being developed.";
+  const create = screen.getByRole("button", { name: "Start collaboration" });
+  expect(create).toHaveAccessibleDescription(description);
+  expect(screen.getByRole("link", { name: "Collaboration" })).toHaveAccessibleDescription(description);
+  create.focus();
+  await userEvent.keyboard("{Enter}");
+  expect(screen.getByTestId("collaboration-creation")).toHaveAttribute("data-workspace-id", "10000000-0000-4000-8000-000000000001");
   expect(navigationPush).not.toHaveBeenCalled();
 });
 
-it("keeps unread feedback on one inbox link outside collaboration disclosure", () => {
+it("keeps unread feedback on one global rail inbox link without duplicating notifications", () => {
   actionRequiredCount.current = 3;
   notificationUnread.current = 3;
   renderWithI18n(<AppSidebar />);
@@ -955,52 +904,8 @@ it("keeps unread feedback on one inbox link outside collaboration disclosure", (
   const badge = inbox.querySelector("number-flow-react");
   expect(within(inbox).getByLabelText("3 items need your action")).toBeInTheDocument();
   expect(badge?.querySelector("span")?.textContent).toBe("3");
+  expect(screen.getAllByRole("link", { name: "Inbox" })).toHaveLength(1);
   expect(screen.queryByRole("link", { name: "Collaboration notifications" })).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Expand collaboration navigation" })).toHaveAttribute("aria-expanded", "false");
-});
-
-it("describes Beta maturity on collaboration disclosure and creation", () => {
-  renderWithI18n(<AppSidebar />);
-  const description = "For cross-workspace collaboration. This feature is in Beta, and some functionality is still being developed.";
-  for (const name of ["Expand collaboration navigation", "Start collaboration"]) {
-    expect(screen.getByRole("button", { name })).toHaveAccessibleDescription(description);
-  }
-});
-
-it("discloses collaboration without navigation and remembers the manual choice", async () => {
-  const view = renderWithI18n(<AppSidebar />);
-  screen.getByRole("button", { name: "Expand collaboration navigation" }).focus();
-  await userEvent.keyboard("{Enter}");
-  expect(screen.getByRole("button", { name: "Collapse collaboration navigation" })).toHaveAttribute("aria-expanded", "true");
-  await userEvent.keyboard(" ");
-  expect(screen.getByRole("button", { name: "Expand collaboration navigation" })).toHaveAttribute("aria-expanded", "false");
-  await userEvent.keyboard("{Enter}");
-  expect(screen.getByRole("button", { name: "Collapse collaboration navigation" })).toHaveAttribute("aria-expanded", "true");
-  expect(navigationPush).not.toHaveBeenCalled();
-  expect(useSidebarPreferences.getState().groups.collaboration).toBe(true);
-  view.unmount();
-  renderWithI18n(<AppSidebar />);
-  expect(screen.getByRole("button", { name: "Collapse collaboration navigation" })).toHaveAttribute("aria-expanded", "true");
-});
-
-it("reveals collaboration on account routes and resets manual collapse on a new list", async () => {
-  navigation.current = { pathname: "/account", search: "view=current&issue=00000000-0000-4000-8000-000000000001" };
-  const view = renderWithI18n(<AppSidebar />);
-  expect(screen.getByRole("button", { name: "Collapse collaboration navigation" })).toHaveAttribute("aria-expanded", "true");
-  expect(useSidebarPreferences.getState().groups.collaboration).toBe(false);
-  await userEvent.click(screen.getByRole("button", { name: "Collapse collaboration navigation" }));
-  expect(screen.getByRole("button", { name: "Expand collaboration navigation" })).toHaveAttribute("aria-expanded", "false");
-  sidebarState.state = "collapsed";
-  view.rerender(<AppSidebar />);
-  expect(screen.queryByRole("button", { name: "Expand collaboration navigation" })).not.toBeInTheDocument();
-  sidebarState.state = "expanded";
-  view.rerender(<AppSidebar />);
-  expect(screen.getByRole("button", { name: "Expand collaboration navigation" })).toHaveAttribute("aria-expanded", "false");
-  navigation.current = { pathname: "/account", search: "view=participating&issue=00000000-0000-4000-8000-000000000001" };
-  view.rerender(<AppSidebar />);
-  expect(screen.getByRole("button", { name: "Collapse collaboration navigation" })).toHaveAttribute("aria-expanded", "true");
-  expect(useSidebarPreferences.getState().groups.collaboration).toBe(false);
-  navigation.current = { pathname: "/acme/issues" };
 });
 
 it("keeps unread feedback live without displaying unknown or zero as unread", () => {
@@ -1017,60 +922,20 @@ it("keeps unread feedback live without displaying unknown or zero as unread", ()
   expect(inbox.querySelector('[data-inbox-badge="unread-dot"]')).toBeNull();
 });
 
-it("offers one fresh inbox link independently of collaboration disclosure", async () => {
-  const view = renderWithI18n(<AppSidebar />);
-  const link = screen.getByRole("link", { name: "Inbox" });
-  expect(link).toHaveAttribute("href", "/account?view=inbox&workspace=10000000-0000-4000-8000-000000000001");
-  expect(link).not.toHaveAttribute("aria-haspopup");
-  await userEvent.click(screen.getByRole("button", { name: "Expand collaboration navigation" }));
-  expect(screen.getAllByRole("link", { name: "Inbox" })).toHaveLength(1);
-  expect(screen.queryByRole("link", { name: "Collaboration notifications" })).not.toBeInTheDocument();
-  notificationUnread.current = 3;
-  view.rerender(<AppSidebar />);
-  expect(link).toHaveAccessibleDescription("3 unread messages");
-  expect(link.querySelector('[data-inbox-badge="unread-dot"]')).not.toBeNull();
-});
-
-it("selects Inbox for an archived collaboration message without selecting workbench lists", () => {
+it("selects Inbox for an archived collaboration message without selecting Collaboration", () => {
   notificationUnread.current = 3;
   navigation.current = { pathname: "/account", search: "view=inbox&source=collaboration&filter=archived&notification=00000000-0000-4000-8000-000000000002&issue=00000000-0000-4000-8000-000000000001" };
-  const { container } = renderWithI18n(<AppSidebar navigationWorkspace={null} />);
+  renderWithI18n(<AppSidebar navigationWorkspace={null} />);
   const link = screen.getByRole("link", { name: "Inbox" });
   expect(link).toHaveAttribute("data-active", "true");
   expect(link).toHaveAttribute("aria-current", "page");
   expect(link).toHaveAttribute("href", "/account?view=inbox");
-  const expand = screen.queryByRole("button", { name: "Expand collaboration navigation" });
-  if (expand) fireEvent.click(expand);
-  expect(container.querySelector('[data-href="/account?view=current"]')).not.toHaveAttribute("data-active");
-  expect(container.querySelector('[data-href="/account?view=participating"]')).not.toHaveAttribute("data-active");
+  expect(screen.getByRole("link", { name: "Collaboration" })).not.toHaveAttribute("data-active");
   expect(link).toHaveAccessibleDescription("3 unread messages");
   expect(link.querySelector('[data-inbox-badge="unread-dot"]')).not.toBeNull();
 });
 
-it.each(["workspace", "account"])("places collaboration between AI Team and Resources & connections in %s scope", (scope) => {
-  const workspace: Workspace = {
-    id: "10000000-0000-4000-8000-000000000001", name: "Acme", slug: "acme", description: null, context: null,
-    settings: {}, repos: [], issue_prefix: "ACME", avatar_url: null,
-    created_at: "2026-11-22T00:00:00Z", updated_at: "2026-11-22T00:00:00Z",
-  };
-  if (scope === "account") navigation.current = { pathname: "/account", search: "view=participating" };
-  const { container } = renderWithI18n(<AppSidebar {...(scope === "account" ? { navigationWorkspace: workspace } : {})} />);
-  const expand = screen.queryByRole("button", { name: "Expand collaboration navigation" });
-  if (expand) fireEvent.click(expand);
-  const aiTeam = screen.getByRole("button", { name: "AI Team" });
-  const collaboration = screen.getByRole("button", { name: "Collapse collaboration navigation" });
-  const resources = screen.getByRole("button", { name: "Resources & connections" });
-  expect(aiTeam.compareDocumentPosition(collaboration) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(collaboration.compareDocumentPosition(resources) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  const links = Array.from(container.querySelectorAll("[data-href]"), (link) => link.getAttribute("data-href"));
-  const collaborationIndex = links.indexOf("/account?view=current");
-  expect(links.slice(collaborationIndex, collaborationIndex + 2)).toEqual([
-    "/account?view=current", "/account?view=participating",
-  ]);
-  expect(screen.getByRole("navigation", { name: "Application navigation" })).toBeInTheDocument();
-});
-
-it("keeps account navigation usable without a workspace or workspace providers", () => {
+it("keeps account collaboration navigation usable without a workspace or workspace providers", () => {
   navigation.current = { pathname: "/account", search: "view=participating" };
   queryLog.length = 0;
   eventCallbacks.clear();
@@ -1078,13 +943,7 @@ it("keeps account navigation usable without a workspace or workspace providers",
   const { container } = renderWithI18n(<AppSidebar navigationWorkspace={null} />);
   expect(container.querySelector('[data-href="/account?view=participating"]')).toHaveAttribute("data-active", "true");
   expect(container.querySelector('[data-href="/acme/issues"]')).not.toBeInTheDocument();
-  expect(screen.getByText("Choose a workspace to access its issues and resources.")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "New Issue" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "New Issue" })).toHaveAccessibleDescription("Open a workspace to create an issue");
-  expect(screen.getByRole("button", { name: "AI Chat" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "AI Chat" })).toHaveAccessibleDescription("Choose a workspace to start AI Chat");
-  expect(screen.queryByRole("link", { name: "AI Chat" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Search..." })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Start collaboration" })).toBeInTheDocument();
   expect(queryLog.every((key) => key === "workspaces" || key === "invitations" || key === "inbox-entry" || key === "personal-knowledge")).toBe(true);
   expect(eventCallbacks.size).toBe(0);
   expect(screen.getByRole("button", { name: "Alex" })).toBeInTheDocument();
@@ -1117,7 +976,6 @@ describe("collaboration creation workspace", () => {
     navigation.current = { pathname: "/account", search: "view=participating" };
     renderWithI18n(<AppSidebar navigationWorkspace={workspace} />);
 
-    expect(screen.getByRole("button", { name: "New Issue" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Start collaboration" }));
     expect(screen.getByTestId("collaboration-creation")).toHaveAttribute("data-workspace-id", workspace.id);
   });
@@ -1130,44 +988,33 @@ describe("collaboration creation workspace", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Start collaboration" }));
     expect(screen.getByTestId("collaboration-creation")).toHaveAttribute("data-workspace-id", selected.id);
-    expect(screen.getByRole("button", { name: "New Issue" })).toBeEnabled();
   });
 
-  it("hands search to the displayed workspace using its configured shortcut only in account scope", () => {
-    const originalOverrides = useShortcutStore.getState().overrides;
-    const chord = { key: "j", shiftKey: true, ...(getShortcutPlatform() === "macos" ? { metaKey: true } : { ctrlKey: true }) };
-    useShortcutStore.getState().setShortcut("openSearch", createShortcutChord("J", { primary: true, shift: true }));
-    try {
-      navigation.current = { pathname: "/account", search: "view=inbox&source=collaboration" };
-      const view = renderWithI18n(<AppSidebar navigationWorkspace={workspace} />);
-      expect(screen.getByRole("button", { name: "Search..." })).toHaveAccessibleDescription("Switch to Other workspace and search");
-      fireEvent.keyDown(document, { ...chord, repeat: true });
-      fireEvent.keyDown(document, { ...chord, isComposing: true });
-      const handled = new KeyboardEvent("keydown", { ...chord, bubbles: true, cancelable: true });
-      handled.preventDefault();
-      fireEvent(document, handled);
-      expect(navigationPush).not.toHaveBeenCalled();
-
-      fireEvent.keyDown(document, chord);
-      expect(navigationPush).toHaveBeenCalledExactlyOnceWith("/other/issues?openSearch=true");
-      navigationPush.mockClear();
-      const selected = { ...workspace, id: "10000000-0000-4000-8000-000000000003", name: "Selected workspace", slug: "selected" };
-      view.rerender(<AppSidebar navigationWorkspace={selected} />);
-      fireEvent.keyDown(document, chord);
-      expect(navigationPush).toHaveBeenCalledExactlyOnceWith("/selected/issues?openSearch=true");
-
-      navigationPush.mockClear();
-      navigation.current = { pathname: "/acme/issues" };
-      view.rerender(<AppSidebar />);
-      fireEvent.keyDown(document, chord);
-      expect(navigationPush).not.toHaveBeenCalled();
-    } finally {
-      act(() => useShortcutStore.setState({ overrides: originalOverrides }));
-    }
+  it("opens search in-place from compact account drawer without navigating away", () => {
+    sidebarState.isCompact = true;
+    useSearchStore.setState({ open: false });
+    navigation.current = { pathname: "/account", search: "view=inbox&source=collaboration" };
+    renderWithI18n(<AppSidebar navigationWorkspace={workspace} />);
+    const trigger = screen.getByRole("button", { name: "Search..." });
+    fireEvent.click(trigger);
+    expect(useSearchStore.getState().open).toBe(true);
+    expect(navigationPush).not.toHaveBeenCalled();
   });
 
-  it("queues ordinary creation for the displayed workspace before navigation without preview chat reads", () => {
-    navigation.current = { pathname: "/account", search: "view=participating" };
+  it("opens PersonalSettingsPanel when requested through useModalStore", async () => {
+    navigation.current = { pathname: "/account", search: "view=inbox" };
+    renderWithI18n(<AppSidebar navigationWorkspace={null} />);
+    act(() => {
+      useModalStore.getState().requestOpenPersonalSettings("shortcuts");
+    });
+    await waitFor(() => {
+      expect(useModalStore.getState().personalSettingsRequest).toBeNull();
+    });
+  });
+
+  it("queues ordinary creation for the preview workspace from compact inbox drawer without preview chat reads", () => {
+    sidebarState.isCompact = true;
+    navigation.current = { pathname: "/account", search: "view=inbox" };
     queryLog.length = 0;
     renderWithI18n(<AppSidebar navigationWorkspace={workspace} />);
     fireEvent.click(screen.getByRole("button", { name: "New Issue" }));
@@ -1175,14 +1022,15 @@ describe("collaboration creation workspace", () => {
     expect(openCreateIssueWithPreference).not.toHaveBeenCalled();
     expect(useModalStore.getState().workspaceIssueCreation).toMatchObject({
       workspaceId: workspace.id, workspaceSlug: workspace.slug,
-      originPath: "/account?view=participating", targetPath: "/other/issues", userId: "user-1",
+      originPath: "/account?view=inbox", targetPath: "/other/issues", userId: "user-1",
     });
     expect(queryLog).not.toContain("chat");
     expect(screen.getByRole("link", { name: "AI Chat" })).toHaveAttribute("href", "/other/chat");
   });
 
   it("cancels a waiting create request when the committed account destination changes", () => {
-    navigation.current = { pathname: "/account", search: "view=participating" };
+    sidebarState.isCompact = true;
+    navigation.current = { pathname: "/account", search: "view=inbox" };
     const view = renderWithI18n(<AppSidebar navigationWorkspace={workspace} />);
     fireEvent.click(screen.getByRole("button", { name: "New Issue" }));
     expect(useModalStore.getState().workspaceIssueCreation).not.toBeNull();
@@ -1192,7 +1040,8 @@ describe("collaboration creation workspace", () => {
   });
 
   it("supersedes a waiting create request with an explicit AI Chat action", () => {
-    navigation.current = { pathname: "/account", search: "view=participating" };
+    sidebarState.isCompact = true;
+    navigation.current = { pathname: "/account", search: "view=inbox" };
     renderWithI18n(<AppSidebar navigationWorkspace={workspace} />);
     fireEvent.click(screen.getByRole("button", { name: "New Issue" }));
     const chat = screen.getByRole("link", { name: "AI Chat" });
@@ -1337,37 +1186,7 @@ describe("mobile sheet dismissal", () => {
   });
 });
 
-describe("workspace-switcher unread dot", () => {
-  beforeEach(() => {
-    summary.current = [];
-    workspaces.current = [];
-  });
-
-  // The aggregate switcher dot is the only `.ring-sidebar` span in the tree
-  // (DraftDot is null when there's no draft, and there are no invitations).
-  const dot = (container: HTMLElement) => container.querySelector("span.bg-brand.ring-sidebar");
-
-  it("shows a dot when another workspace has unread inbox items", () => {
-    summary.current = [{ workspace_id: "10000000-0000-4000-8000-000000000002", count: 3 }];
-    const { container } = render(<AppSidebar />);
-    expect(dot(container)).not.toBeNull();
-  });
-
-  it("does not show a dot when only the active workspace has unread", () => {
-    // Active workspace is 10000000-0000-4000-8000-000000000001 (see useCurrentWorkspace mock).
-    summary.current = [{ workspace_id: "10000000-0000-4000-8000-000000000001", count: 3 }];
-    const { container } = render(<AppSidebar />);
-    expect(dot(container)).toBeNull();
-  });
-
-  it("does not show a dot when no workspace has unread", () => {
-    summary.current = [];
-    const { container } = render(<AppSidebar />);
-    expect(dot(container)).toBeNull();
-  });
-});
-
-describe("workspace-switcher dropdown per-workspace unread count", () => {
+describe("workspace rail unread indicators", () => {
   beforeEach(() => {
     summary.current = [];
     // Active workspace is 10000000-0000-4000-8000-000000000001 (see useCurrentWorkspace mock); "Other" is 10000000-0000-4000-8000-000000000002.
@@ -1377,39 +1196,29 @@ describe("workspace-switcher dropdown per-workspace unread count", () => {
     ];
   });
 
-  const rowBadge = (name: string) =>
-    screen.getByText(name).nextElementSibling?.matches("number-flow-react")
-      ? (screen.getByText(name).nextElementSibling as HTMLElement & { animated?: boolean })
-      : null;
+  const workspaceDot = (name: string) =>
+    screen.getByRole("button", { name }).querySelector("[data-workspace-unread-dot]");
 
-  it("shows the unread count for the specific other workspace that has unread", () => {
+  it("shows an unread dot and accessible unread count on the specific other workspace with unread items", () => {
     summary.current = [{ workspace_id: "10000000-0000-4000-8000-000000000002", count: 3 }];
-    render(<AppSidebar />);
-    const otherBadge = rowBadge("Other WS");
-    expect(otherBadge).not.toBeNull();
-    expect(otherBadge?.querySelector("span")?.textContent).toBe("3");
-    expect(otherBadge?.animated).toBe(false);
-    expect(rowBadge("Active WS")).toBeNull();
+    renderWithI18n(<AppSidebar />);
+    expect(workspaceDot("Other WS")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Other WS" })).toHaveAccessibleDescription("3 unread messages");
+    expect(workspaceDot("Active WS")).toBeNull();
   });
 
-  it("caps other-workspace unread counts at 99+", () => {
-    summary.current = [{ workspace_id: "10000000-0000-4000-8000-000000000002", count: 120 }];
-    render(<AppSidebar />);
-    const otherBadge = rowBadge("Other WS");
-    expect(otherBadge?.querySelector("span")?.textContent).toBe("99+");
-    expect(otherBadge?.getAttribute("aria-label")).toBe("120");
-  });
-
-  it("does not show an unread count for a workspace whose unread count is zero", () => {
-    summary.current = [{ workspace_id: "10000000-0000-4000-8000-000000000002", count: 0 }];
-    render(<AppSidebar />);
-    expect(rowBadge("Other WS")).toBeNull();
-  });
-
-  it("never shows an unread count on the active workspace row even when it has unread", () => {
+  it("does not show an unread dot when only the active workspace has unread", () => {
     summary.current = [{ workspace_id: "10000000-0000-4000-8000-000000000001", count: 5 }];
-    render(<AppSidebar />);
-    expect(rowBadge("Active WS")).toBeNull();
+    renderWithI18n(<AppSidebar />);
+    expect(workspaceDot("Active WS")).toBeNull();
+    expect(workspaceDot("Other WS")).toBeNull();
+  });
+
+  it("does not show an unread dot when no workspace has unread", () => {
+    summary.current = [{ workspace_id: "10000000-0000-4000-8000-000000000002", count: 0 }];
+    renderWithI18n(<AppSidebar />);
+    expect(workspaceDot("Other WS")).toBeNull();
+    expect(workspaceDot("Active WS")).toBeNull();
   });
 });
 
@@ -1479,18 +1288,17 @@ describe("start-work navigation — AI Chat", () => {
     expect(inbox.querySelector('[data-inbox-badge="unread-dot"]')).toBeNull();
   });
 
-  it("renders compact pill geometry without static NumberFlow scroll-mask inflation", () => {
+  it("renders compact pill geometry on the global rail without static NumberFlow scroll-mask inflation", () => {
     actionRequiredCount.current = 7;
     const view = renderWithI18n(<AppSidebar />);
     let inbox = screen.getByRole("link", { name: "Inbox" });
     let badge = inbox.querySelector('[data-inbox-badge="action-required"]');
     const counter = inbox.querySelector("number-flow-react");
 
-    expect(badge).toHaveAttribute("data-sidebar-count-badge", "expanded");
-    expect(badge?.className).toContain("h-5");
-    expect(badge?.className).toContain("min-w-5");
+    expect(badge).toHaveAttribute("data-sidebar-count-badge", "collapsed");
+    expect(badge?.className).toContain("h-4");
+    expect(badge?.className).toContain("min-w-4");
     expect(badge?.className).toContain("rounded-full");
-    expect(badge?.className).toContain("group-data-active/menu-button:bg-surface");
     expect(counter?.className).toContain("[--number-flow-mask-height:0px]");
     expect(counter?.className).toContain("[--number-flow-mask-width:0px]");
     expect(counter?.className).toContain("leading-none");
@@ -1624,12 +1432,20 @@ describe("nav structure", () => {
     expect(row?.getAttribute("aria-current")).toBe(current);
   });
 
-  it("renders every section in order", () => {
-    const { container } = render(<AppSidebar />);
-    fireEvent.click(screen.getByRole("button", { name: "Expand collaboration navigation" }));
-    expect(navHrefs(container)).toEqual([
+  it("renders every workspace section in order with account-global entries in the rail", () => {
+    const { container } = renderWithI18n(<AppSidebar />);
+    const railHrefs = Array.from(
+      container.querySelectorAll('[data-sidebar="global-rail"] [data-sidebar="rail-item"]'),
+      (el) => el.getAttribute("href"),
+    );
+    expect(railHrefs).toEqual([
       "/account?view=inbox&workspace=10000000-0000-4000-8000-000000000001",
+      "/account?view=current",
       "/account?view=knowledge",
+    ]);
+    expect(navHrefs(container)).toEqual([
+      // workspace settings gear in header
+      "/acme/settings",
       // workspace actions
       "/acme/chat",
       // personal
@@ -1641,9 +1457,6 @@ describe("nav structure", () => {
       "/acme/agents",
       "/acme/squads",
       "/acme/autopilots",
-      // account collaboration
-      "/account?view=current",
-      "/account?view=participating",
       // Resources & connections
       "/acme/skills",
       "/acme/mcp",
@@ -1651,62 +1464,46 @@ describe("nav structure", () => {
       "/acme/marketplace",
       // footer
       "/acme/usage",
-      "/acme/settings",
     ]);
   });
 
-  // Analytics and Settings belong to SidebarFooter, not SidebarContent: the
-  // footer sits outside the scroll area, so no number of pins can push Settings
-  // out of reach. SidebarFooter is a fragment here, so the evidence is that both
-  // rows precede the footer's own account row in document order.
-  it("puts Analytics and Settings in the footer, above the account row", () => {
-    const { container } = render(<AppSidebar />);
-    const footerRow = container.querySelector("[data-testid='sidebar-footer-row']");
-    expect(footerRow).not.toBeNull();
+  // Analytics stays in SidebarFooter outside the scrolling directory, while
+  // Workspace Settings lives in the workspace header and the account menu is
+  // anchored at the bottom of the Global Rail.
+  it("puts Analytics in the workspace footer, Settings in the header, and keeps account in the global rail", () => {
+    const { container } = renderWithI18n(<AppSidebar />);
+    const footer = container.querySelector("[data-slot='sidebar-footer']");
+    expect(footer).not.toBeNull();
+    const usageRow = container.querySelector('[data-href="/acme/usage"]');
+    expect(usageRow).not.toBeNull();
+    expect(footer!.contains(usageRow)).toBe(true);
 
-    for (const href of ["/acme/usage", "/acme/settings"]) {
-      const row = container.querySelector(`[data-href="${href}"]`);
-      expect(row, href).not.toBeNull();
-      expect(
-        row!.compareDocumentPosition(footerRow!) & Node.DOCUMENT_POSITION_FOLLOWING,
-        `${href} should render before the footer account row`,
-      ).toBeTruthy();
-    }
+    const settingsLink = screen.getByRole("link", { name: "Workspace settings" });
+    expect(settingsLink).toHaveAttribute("href", "/acme/settings");
+    expect(settingsLink.closest('[data-slot="sidebar-content"]')).toBeNull();
+
+    const accountButton = screen.getByRole("button", { name: "Alex" });
+    expect(accountButton.closest('[data-sidebar="global-rail"]')).not.toBeNull();
   });
 
-  it("places Settings beside the account trigger in expanded simple mode while keeping collapsed mode stacked", () => {
+  it("keeps Settings in the workspace header in simple mode and hides the context panel when collapsed", () => {
     const owner = JSON.stringify(["http://127.0.0.1:8080", "user-1"]);
     useSidebarPreferences.getState().setNavigationMode(owner, "simple");
     navigation.current = { pathname: "/acme/settings/general" };
 
     const { container, rerender } = renderWithI18n(<AppSidebar />);
-    const footerRow = container.querySelector<HTMLElement>("[data-testid='sidebar-footer-row']");
-    expect(footerRow).not.toBeNull();
     expect(container.querySelector('[data-href="/acme/usage"]')).toBeNull();
 
-    const accountButton = within(footerRow!).getByRole("button", { name: "Alex" });
-    expect(accountButton).not.toHaveClass("ml-auto");
-
-    const settingsLink = within(footerRow!).getByRole("link", { name: "Settings" });
+    const settingsLink = screen.getByRole("link", { name: "Workspace settings" });
     expect(settingsLink).toHaveAttribute("href", "/acme/settings");
-    expect(settingsLink).toHaveAttribute("data-sidebar", "menu-button");
     expect(settingsLink).toHaveAttribute("data-active", "true");
     expect(settingsLink).toHaveAttribute("aria-current", "location");
-    expect(
-      accountButton.compareDocumentPosition(settingsLink) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
 
     sidebarState.state = "collapsed";
     sidebarState.isCompact = false;
     rerender(<AppSidebar />);
-    const collapsedFooterRow = container.querySelector<HTMLElement>("[data-testid='sidebar-footer-row']");
-    const collapsedSettings = container.querySelector('[data-href="/acme/settings"]');
-    expect(collapsedFooterRow).not.toBeNull();
-    expect(collapsedSettings).not.toBeNull();
-    expect(collapsedFooterRow!.contains(collapsedSettings)).toBe(false);
-    expect(
-      collapsedSettings!.compareDocumentPosition(collapsedFooterRow!) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    expect(container.querySelector('[data-sidebar="context-panel"]')).toBeNull();
+    expect(screen.getByRole("button", { name: "Alex" }).closest('[data-sidebar="global-rail"]')).not.toBeNull();
   });
 
   it.each([
@@ -1769,7 +1566,6 @@ it("does not render a collaboration resume shortcut in full or simple navigation
   menuState.real = true;
   sidebarState.state = "expanded";
   const view = renderWithI18n(<AppSidebar />);
-  fireEvent.click(screen.getByRole("button", { name: "Expand collaboration navigation" }));
   expect(screen.queryByRole("button", { name: "Resume last view" })).not.toBeInTheDocument();
 
   const owner = JSON.stringify(["http://127.0.0.1:8080", "user-1"]);
@@ -1885,7 +1681,7 @@ describe("simple navigation presentation", () => {
     expect(within(panel as HTMLElement).getByRole("link", { name: "我的任务" })).toHaveAttribute("href", "/acme/my-issues");
   });
 
-  it.each([false, true])("keeps simple account discovery and editing free of workspace requests (preview: %s)", async (preview) => {
+  it.each([false, true])("keeps simple account editing free of workspace requests (preview: %s)", async (preview) => {
     const workspace: Workspace = {
       id: "10000000-0000-4000-8000-000000000002", name: "Other workspace", slug: "other", description: null, context: null,
       settings: {}, repos: [], issue_prefix: "OTHER", avatar_url: null,
@@ -1895,27 +1691,15 @@ describe("simple navigation presentation", () => {
     setCurrentWorkspace(null, null);
     enabledQueryLog.length = 0;
     renderWithI18n(<AppSidebar navigationWorkspace={preview ? workspace : null} />);
+    expect(screen.getAllByRole("link", { name: "Inbox" })).toHaveLength(1);
+    expect(screen.getByRole("link", { name: "Participating" })).toHaveAttribute("aria-current", "page");
     fireEvent.click(screen.getByRole("button", { name: "Alex" }));
     await openSidebarSettings();
     fireEvent.click(await screen.findByRole("menuitemradio", { name: "Simple" }));
-    await userEvent.keyboard("{Escape}{Escape}");
-    const more = screen.getByRole("button", { name: "More" });
-    const inbox = screen.getByRole("link", { name: "Inbox" });
-    expect(inbox.compareDocumentPosition(screen.getByText("Favorites")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getAllByRole("link", { name: "Inbox" })).toHaveLength(1);
-    fireEvent.click(more);
-    await screen.findByRole("textbox", { name: "Search features" });
-    expect(screen.getByRole("link", { name: "Participating" })).toHaveAttribute("aria-current", "page");
-    if (preview) expect(screen.getByRole("link", { name: "Issues" })).toHaveAttribute("href", "/other/issues");
-    else expect(screen.queryByRole("link", { name: "Issues" })).not.toBeInTheDocument();
-    await userEvent.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Search features" })).not.toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "Alex" }));
-    await openSidebarSettings();
     fireEvent.click(await screen.findByRole("menuitem", { name: "Edit simple navigation" }));
     const dialog = await screen.findByRole("dialog", { name: "Customize navigation" });
     expect(within(dialog).getByRole("checkbox", { name: /^My Issues/ })).toHaveAttribute("aria-disabled", "true");
-    expect(within(dialog).getByRole("checkbox", { name: /^Collaboration$/ })).toBeChecked();
+    expect(within(dialog).queryByRole("checkbox", { name: /^Collaboration$/ })).not.toBeInTheDocument();
     expect(enabledQueryLog.every((key) => key === "workspaces" || key === "invitations" || key === "inbox-entry" || key === "personal-knowledge")).toBe(true);
     expect(getCurrentWsId()).toBeNull();
     expect(getCurrentSlug()).toBeNull();

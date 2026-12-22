@@ -27,7 +27,7 @@ import type { useSidebarNavigationPreferences } from "./use-sidebar-navigation-p
 const rowClass = "min-h-9 gap-2.5 px-2 max-lg:min-h-11 [@media(any-pointer:coarse)]:min-h-11";
 const radioClass = "min-h-8 min-w-0 flex-1 justify-center px-2 text-muted-foreground data-checked:bg-background data-checked:font-medium data-checked:text-foreground data-checked:focus:bg-background focus-visible:ring-2 focus-visible:ring-ring [&_[data-slot=dropdown-menu-radio-item-indicator]]:hidden max-lg:min-h-11 [@media(any-pointer:coarse)]:min-h-11";
 
-export function SidebarAccountMenu({ preferences, triggerRef, onEditNavigation, onOpenSettings, onFeedback, returnFocus, versionSlot, appearanceAvailable = false, pageGuide, onPageIntroduction }: {
+export function SidebarAccountMenu({ preferences, triggerRef, onEditNavigation, onOpenSettings, onFeedback, returnFocus, versionSlot, appearanceAvailable = false, pageGuide, onPageIntroduction, iconOnly = false }: {
   preferences: ReturnType<typeof useSidebarNavigationPreferences>;
   triggerRef: RefObject<HTMLButtonElement | null>;
   onEditNavigation: () => void;
@@ -38,6 +38,7 @@ export function SidebarAccountMenu({ preferences, triggerRef, onEditNavigation, 
   appearanceAvailable?: boolean;
   pageGuide?: PageGuideContext | null;
   onPageIntroduction?: () => void;
+  iconOnly?: boolean;
 }) {
   const { t } = useT("layout");
   const { t: settings } = useT("settings");
@@ -62,7 +63,7 @@ export function SidebarAccountMenu({ preferences, triggerRef, onEditNavigation, 
   const modeDescriptionId = useId();
   const themeLabelId = useId();
   const { state, isCompact } = useSidebar();
-  const iconCollapsed = state === "collapsed" && !isCompact;
+  const iconCollapsed = iconOnly || (state === "collapsed" && !isCompact);
   useEffect(() => {
     restoreEscapeFocus.current = false;
     setEscapeCloseComplete(false);
@@ -139,7 +140,7 @@ export function SidebarAccountMenu({ preferences, triggerRef, onEditNavigation, 
       </DropdownMenuTrigger>
       <TooltipContent side="right" hidden={!iconCollapsed}>{name}</TooltipContent>
     </Tooltip>
-    <DropdownMenuContent align="start" side="top" sideOffset={8}
+    <DropdownMenuContent align={iconOnly ? "end" : "start"} side={iconOnly ? "right" : "top"} sideOffset={8}
       finalFocus={() => handingOff.current ? false : returnFocus()}
       className="w-80 max-w-[calc(100vw-2rem)]"
     >

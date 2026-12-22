@@ -155,8 +155,8 @@ function WindowToolbar() {
 }
 
 function SidebarTopSpacer() {
-  const { state, isCompact } = useSidebar();
-  const iconRail = state === "collapsed" && !isCompact;
+  const { effectiveState, isCompact } = useSidebar();
+  const iconRail = effectiveState === "collapsed" && !isCompact;
   const toolbarClearance = getWindowToolbarClearance();
   // Native drag hit testing ignores the toolbar's z-index. Keep this region
   // beyond its controls so the sidebar toggle and history buttons receive clicks.
@@ -187,12 +187,12 @@ function useNativeNavigationGestures() {
 // occupies less width than the fixed window toolbar, reserve its remainder so
 // tabs do not land beneath the traffic lights or navigation controls.
 function MainTopBar({ shouldReduceMotion }: { shouldReduceMotion: boolean }) {
-  const { state, isCompact } = useSidebar();
+  const { effectiveState, isCompact } = useSidebar();
   const toolbarClearance = getWindowToolbarClearance();
   const toolbarOffset = useShellGeometry(
     isCompact
       ? toolbarClearance
-      : state === "collapsed"
+      : effectiveState === "collapsed"
         ? Math.max(0, toolbarClearance - SIDEBAR_WIDTH_INSET_ICON)
         : 0,
     shouldReduceMotion,
