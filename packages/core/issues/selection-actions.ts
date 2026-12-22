@@ -127,7 +127,7 @@ export function selectionCommentPreviewMatches(reviewed: CommentTriggerPreview |
 
 /** A rejection is different from a lost/invalid success or an in-flight timeout. */
 export function selectionWriteWasRejected(error: unknown): boolean {
-  return error instanceof ApiError && [400, 401, 403, 404, 422, 429].includes(error.status);
+  return error instanceof ApiError && [400, 401, 403, 404, 409, 422, 429].includes(error.status);
 }
 
 export function selectionReceiptExecution(receipt?: CommentDelegationReceipt): SelectionExecution {

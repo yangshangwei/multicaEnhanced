@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { create } from "zustand";
+import { ApiError } from "@multica/core/api";
 import type { SelectionOperation } from "@multica/core/selection-actions";
 import { createIssueDraftStore } from "@multica/core/issues/stores/draft-store";
 import { renderWithI18n } from "../test/i18n";
@@ -38,8 +39,9 @@ vi.mock("@multica/core/selection-actions", async () => ({
   selectionSourceAccessOptions: () => ({ queryKey: ["source"], queryFn: mocks.source, staleTime: 0 }),
   useSelectionActionStore: Object.assign((select: (state: ReturnType<typeof operationStore.getState>) => unknown) => operationStore(select), { getState: () => ({ ...operationStore.getState(), ...storeActions }) }),
 }));
-vi.mock("@multica/core/api", async () => ({
-  ...await import("@multica/core/api/client"), api: { getSessionScope: () => "session" },
+vi.mock("@multica/core/api", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@multica/core/api")>(),
+  api: { getSessionScope: () => "session" },
 }));
 vi.mock("@multica/core/issues/stores/selection-draft-store", () => ({ getSelectionIssueDraftStore: () => domainDraft }));
 vi.mock("@multica/core/issues/mutations", () => ({ useCreateIssue: () => ({ mutateAsync: mocks.create }), useCreateComment: () => ({ mutateAsync: mocks.comment }) }));
@@ -210,6 +212,29 @@ describe("selection task destinations", () => {
     expect(screen.getByText(/Result unconfirmed/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Create only" })).not.toBeInTheDocument();
     expect(mocks.create).toHaveBeenCalledOnce();
+  });
+  it("keeps the create dialog editable and links the existing issue on 409 active_duplicate_issue", async () => {
+    mocks.create
+      .mockRejectedValueOnce(new ApiError("Duplicate issue", 409, "Conflict", {
+        error: "An active issue with this title already exists",
+        code: "active_duplicate_issue",
+        issue: { id: "existing-issue-id", identifier: "MUL-99", title: "Draft title", status: "todo" },
+      }))
+      .mockResolvedValueOnce({ id: "created-after-rename" });
+    setup();
+    fireEvent.click(screen.getAllByRole("button", { name: "Create only" }).at(-1)!);
+    await waitFor(() => expect(operationStore.getState().operation.status).toBe("draft"));
+    expect(screen.queryByText(/Result unconfirmed/)).not.toBeInTheDocument();
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Duplicate issue");
+    expect(alert).toHaveTextContent("MUL-99 – Draft title");
+    expect(screen.getByRole("link", { name: /View existing issue/ })).toHaveAttribute("href", "/space/issues/existing-issue-id");
+    // Dialog remains editable so the user can resubmit after updating the title.
+    const submitBtn = screen.getAllByRole("button", { name: "Create only" }).at(-1)!;
+    expect(submitBtn).toBeEnabled();
+    fireEvent.click(submitBtn);
+    await waitFor(() => expect(operationStore.getState().operation).toMatchObject({ status: "saved", issueId: "created-after-rename" }));
+    expect(mocks.create).toHaveBeenCalledTimes(2);
   });
   it("requires another review when the fresh creation preview changes the squad leader", async () => {
     setup();

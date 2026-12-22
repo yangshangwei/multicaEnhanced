@@ -54,6 +54,8 @@
     "scope_unavailable": "无法确认目标任务访问权限",
     "workspace_visibility": "将分享给此工作空间中有权查看任务的成员",
     "failed": "提交未被接受，草稿已保留",
+    "duplicate_title": "已存在同名任务",
+    "duplicate_view": "查看已有任务",
     "close": "关闭"
   },
   "host": {

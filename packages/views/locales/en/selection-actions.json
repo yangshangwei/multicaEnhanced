@@ -54,6 +54,8 @@
     "scope_unavailable": "Target access could not be confirmed",
     "workspace_visibility": "Shared with members who can view this issue in this workspace",
     "failed": "Submission was not accepted. Your draft is retained.",
+    "duplicate_title": "Duplicate issue",
+    "duplicate_view": "View existing issue",
     "close": "Close"
   },
   "host": {

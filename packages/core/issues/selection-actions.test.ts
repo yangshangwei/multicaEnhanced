@@ -21,6 +21,7 @@ describe("selection write results", () => {
   it("retains unknown results rather than enabling a second write after network/5xx/timeout", () => {
     for (const error of [new Error("lost"), new ApiError("server", 500, "error"), new ApiError("timeout", 408, "timeout")]) expect(selectionWriteWasRejected(error)).toBe(false);
     expect(selectionWriteWasRejected(new ApiError("denied", 403, "Forbidden"))).toBe(true);
+    expect(selectionWriteWasRejected(new ApiError("duplicate", 409, "Conflict", { code: "active_duplicate_issue" }))).toBe(true);
   });
 });
 

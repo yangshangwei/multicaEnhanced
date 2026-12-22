@@ -2,7 +2,10 @@
 
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, WriteResponseUnconfirmedError, CommentWriteUnconfirmedError } from "@multica/core/api";
+import {
+  api, ApiError, DuplicateIssueErrorBodySchema, parseWithFallback,
+  WriteResponseUnconfirmedError, CommentWriteUnconfirmedError, type DuplicateIssueErrorBody,
+} from "@multica/core/api";
 import { issueStatusCategory } from "@multica/core/issues";
 import {
   composeSelectionContent, isSelectionScopeCurrent, useSelectionActionStore,
@@ -63,7 +66,9 @@ function SelectionCreateIssue({ operation, onClose, onDiscard, sourceBlocked = f
   const status = intent === "create_only" ? "backlog" : "todo";
   const [expanded, setExpanded] = useState(false);
   const [error, setError] = useState(false);
+  const [duplicateIssue, setDuplicateIssue] = useState<DuplicateIssueErrorBody["issue"] | null>(null);
   const [savedDefault, setSavedDefault] = useState(false);
+  const paths = useWorkspacePaths();
   const sessionScope = useRef(api.getSessionScope()).current;
   const create = useCreateIssue({ workspaceId: scope.workspaceId, sessionScope, requireValidResult: true });
   const preview = useQuery(selectionCreatePreviewOptions(scope, draft.manual.assigneeType, draft.manual.assigneeId, intent === "create_and_start"));
@@ -75,6 +80,7 @@ function SelectionCreateIssue({ operation, onClose, onDiscard, sourceBlocked = f
   const submit = async (request: CreateIssueRequest) => {
     if (sourceBlocked || !editable || !previewReady || !preferencesReady || !isSelectionScopeCurrent(scope)) return false;
     setError(false);
+    setDuplicateIssue(null);
     const store = useSelectionActionStore.getState();
     if (!store.beginSubmission(operation.id, scope)) return false;
     const submittedDraft = draftStore.getState().draft;
@@ -101,7 +107,18 @@ function SelectionCreateIssue({ operation, onClose, onDiscard, sourceBlocked = f
         issueId: failure instanceof WriteResponseUnconfirmedError ? failure.entityId : undefined,
         execution: intent === "create_only" ? "none" : "unconfirmed",
       });
-      if (isSelectionScopeCurrent(scope)) setError(true);
+      if (isSelectionScopeCurrent(scope)) {
+        const dup = failure instanceof ApiError && failure.status === 409
+          ? parseWithFallback<DuplicateIssueErrorBody | null>(
+              failure.body,
+              DuplicateIssueErrorBodySchema,
+              null,
+              { endpoint: "POST /api/workspaces/:wsId/issues (active_duplicate_issue)" },
+            )
+          : null;
+        if (dup) setDuplicateIssue(dup.issue);
+        else setError(true);
+      }
     } finally {
       if (!sent) useSelectionActionStore.getState().finishSubmission(operation.id, scope, { status: "draft" });
     }
@@ -152,6 +169,23 @@ function SelectionCreateIssue({ operation, onClose, onDiscard, sourceBlocked = f
                   preview.data?.triggers.map(target => <p key={target.agent_id}>{getActorName("agent", target.agent_id)}</p>)}
                 {preview.isError && <Button size="sm" variant="outline" onClick={() => void preview.refetch()}>{t($ => $.task.retry)}</Button>}
               </div>}
+              {duplicateIssue && (
+                <div role="alert" className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-caption text-foreground">
+                  <AlertTriangle className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
+                  <span className="font-medium">{t($ => $.task.duplicate_title)}</span>
+                  <span className="min-w-0 truncate text-muted-foreground">
+                    {duplicateIssue.identifier} – {duplicateIssue.title}
+                  </span>
+                  <AppLink
+                    href={paths.issueDetail(duplicateIssue.id)}
+                    className="ml-auto inline-flex items-center gap-1 font-medium text-primary underline-offset-4 hover:underline"
+                    onClick={onClose}
+                  >
+                    {t($ => $.task.duplicate_view)}
+                    <ArrowUpRight className="size-3.5" aria-hidden="true" />
+                  </AppLink>
+                </div>
+              )}
               {error && <p role="alert" className="text-caption text-destructive">{t($ => $.task.failed)}</p>}
             </div>,
           }} /></div>}
