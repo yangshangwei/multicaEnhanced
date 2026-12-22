@@ -312,4 +312,106 @@ describe("SourceCodeWorkspace", () => {
     expect(wrapper?.querySelector("code")).toBeInTheDocument();
     expect(wrapper?.textContent).not.toMatch(/^1\n2$/);
   });
+
+  it("opens Quick Open with Cmd/Ctrl+P, shows recent files, searches filenames, and opens via keyboard", async () => {
+    adapter.file.mockImplementation(async ({ path }) => ({
+      ...file,
+      path,
+      content: `// ${path}\nexport const ok = true;\n`,
+    }));
+    adapter.search.mockResolvedValue({
+      query: "router",
+      truncated: false,
+      matches: [
+        { path: "server/cmd/server/router.go", name: "router.go", kind: "file" },
+        { path: "apps/web/router.ts", name: "router.ts", kind: "file" },
+      ],
+    });
+    mount({ initialSelection: { path: "example.ts" } });
+    await screen.findByRole("button", { name: "Copy code" });
+
+    // Cmd+P opens Quick Open and lists recently opened file when empty.
+    fireEvent.keyDown(window, { key: "p", metaKey: true });
+    const dialog = await screen.findByTestId("source-quick-open-dialog");
+    expect(dialog).toHaveTextContent("Recent files");
+    expect(dialog).toHaveTextContent("example.ts");
+
+    // Typing queries filename search; ArrowDown + Enter opens second match.
+    const quickInput = screen.getByPlaceholderText("Type a filename to open...");
+    fireEvent.change(quickInput, { target: { value: "router" } });
+
+    await waitFor(() => {
+      expect(adapter.search).toHaveBeenCalledWith(
+        expect.objectContaining({ query: "router", mode: "filename" }),
+      );
+    });
+    expect(await screen.findByRole("option", { name: /router\.ts/ })).toBeInTheDocument();
+
+    fireEvent.keyDown(quickInput, { key: "ArrowDown" });
+    fireEvent.keyDown(quickInput, { key: "Enter" });
+
+    await waitFor(() => {
+      expect(useSourceCodeStore.getState().scopes.page?.activeFilePath).toBe("apps/web/router.ts");
+    });
+  });
+
+  it("navigates sidebar content search results with ArrowDown/ArrowUp + Enter and jumps to the matched line", async () => {
+    adapter.file.mockResolvedValue({
+      ...file,
+      path: "src/app.ts",
+      content: "l1\nl2\nl3\nexport const secondHit = 2;\nl5",
+      line_count: 5,
+    });
+    adapter.search.mockResolvedValue({
+      query: "Hit",
+      truncated: false,
+      matches: [
+        { path: "src/app.ts", name: "app.ts", kind: "file", line: 2, preview: "const firstHit = 1;" },
+        { path: "src/app.ts", name: "app.ts", kind: "file", line: 4, preview: "export const secondHit = 2;" },
+      ],
+    });
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Content" }));
+    const searchBox = screen.getByRole("searchbox", { name: "Search code content..." });
+    fireEvent.change(searchBox, { target: { value: "Hit" } });
+    fireEvent.keyDown(searchBox, { key: "Enter" });
+
+    await screen.findByRole("button", { name: /L4/ });
+    // ArrowDown twice selects the second match (L4), Enter opens & jumps.
+    fireEvent.keyDown(searchBox, { key: "ArrowDown" });
+    fireEvent.keyDown(searchBox, { key: "ArrowDown" });
+    fireEvent.keyDown(searchBox, { key: "Enter" });
+
+    const highlight = await screen.findByTestId("source-line-highlight");
+    expect(highlight).toHaveStyle({ top: "63px", height: "21px" });
+  });
+
+  it("copies path:line reference and direct link from the viewer header when lines are highlighted", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+
+    adapter.file.mockResolvedValue({
+      ...file,
+      path: "src/auth.ts",
+      content: "l1\nl2\nl3\nl4\nl5",
+      line_count: 5,
+    });
+    mount({ initialSelection: { path: "src/auth.ts", line: 2, endLine: 4 } });
+    await screen.findByTestId("source-line-highlight");
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy path:line" }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith("src/auth.ts:L2-L4");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy direct link" }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenLastCalledWith(
+        expect.stringContaining("/acme/projects/project/code?resource=resource&path=src%2Fauth.ts&line=2&endLine=4"),
+      );
+    });
+  });
 });

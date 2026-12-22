@@ -3,9 +3,10 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import {
-  ChevronDown, Copy, Files, FileCode2, Folder, GitBranch, GitCommitHorizontal, LockKeyhole, X,
+  ChevronDown, Copy, Files, FileCode2, Folder, GitBranch, GitCommitHorizontal, Link2, LockKeyhole, Search, X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useWorkspacePaths } from "@multica/core/paths";
 import {
   EMPTY_SOURCE_SCOPE_STATE, sourceBranchesOptions, sourceCommitsOptions, sourceDiffOptions, useSourceCodeStore,
 } from "@multica/core/source-code";
@@ -21,6 +22,7 @@ import { highlightBlock, languageForPath } from "../common/task-transcript/diff-
 import { useT } from "../i18n";
 import { SourceCodeSelectionSource } from "../selection-actions";
 import type { SourceLocation } from "./source-code-workspace";
+import { buildSourceAbsoluteUrl, formatSourcePathRef } from "./source-link";
 import "../editor/styles/code.css";
 
 export interface LineNavigation {
@@ -33,15 +35,21 @@ interface ViewerProps {
   location: SourceLocation;
   file: UseQueryResult<SourceFileContent>;
   navigation: Ref<LineNavigation>;
+  onOpenQuickOpen?: () => void;
 }
 
-export function SourceCodeViewer({ scopeKey, info, location, file, navigation }: ViewerProps) {
+export function SourceCodeViewer({ scopeKey, info, location, file, navigation, onOpenQuickOpen }: ViewerProps) {
   const { t } = useT("projects");
+  const workspacePaths = useWorkspacePaths();
   const scope = useSourceCodeStore((state) => state.scopes[scopeKey] ?? EMPTY_SOURCE_SCOPE_STATE);
   const path = scope.activeFilePath;
   const git = info.is_git_repo === true || !!location.subRepoPath;
   const diff = git && scope.viewMode === "diff";
   const activeTab = useRef<HTMLButtonElement>(null);
+  const [activeLines, setActiveLines] = useState<{ start: number; end: number } | null>(null);
+  useEffect(() => {
+    setActiveLines(null);
+  }, [path, location.subRepoPath, location.ref]);
   useEffect(() => {
     activeTab.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [path]);
@@ -49,6 +57,19 @@ export function SourceCodeViewer({ scopeKey, info, location, file, navigation }:
     if (await copyText(value)) toast.success(t(($) => $.sourceCode.copied));
     else toast.error(t(($) => $.sourceCode.copyFailed));
   }
+  const copyPathValue = path ? formatSourcePathRef(path, activeLines, location.subRepoPath) : "";
+  const directLinkValue = path
+    ? buildSourceAbsoluteUrl(
+        workspacePaths.projectCode(location.projectId, {
+          resourceId: location.resourceId,
+          subRepo: location.subRepoPath,
+          path,
+          ref: location.ref,
+          line: activeLines?.start,
+          endLine: activeLines && activeLines.end > activeLines.start ? activeLines.end : undefined,
+        }),
+      )
+    : "";
   return (
     <div className="@container flex h-full min-w-0 flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-2">
@@ -66,7 +87,22 @@ export function SourceCodeViewer({ scopeKey, info, location, file, navigation }:
             </div>
           </>
         )}
-        <span className="ml-auto flex items-center gap-1.5 px-1 text-caption text-muted-foreground" title={t(($) => $.sourceCode.readOnly)}>
+        {onOpenQuickOpen && (
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            data-testid="source-quick-open-trigger"
+            onClick={onOpenQuickOpen}
+            className="ml-auto gap-1.5 px-2 text-caption text-muted-foreground hover:text-foreground"
+            title={t(($) => $.sourceCode.quickOpenTitle)}
+          >
+            <Search className="size-3" aria-hidden="true" />
+            <span className="hidden @md:inline">{t(($) => $.sourceCode.quickOpenButton)}</span>
+            <kbd className="rounded border border-border bg-muted px-1 font-mono text-micro text-muted-foreground">⌘P</kbd>
+          </Button>
+        )}
+        <span className={cn("flex items-center gap-1.5 px-1 text-caption text-muted-foreground", !onOpenQuickOpen && "ml-auto")} title={t(($) => $.sourceCode.readOnly)}>
           <LockKeyhole className="size-3.5" />
           <span className="@max-[24rem]:sr-only">{t(($) => $.sourceCode.readOnly)}</span>
         </span>
@@ -90,8 +126,30 @@ export function SourceCodeViewer({ scopeKey, info, location, file, navigation }:
       {path && (
         <div className="flex shrink-0 items-center gap-1 border-b border-border/60 py-1 pr-2 pl-4 text-label text-muted-foreground">
           <span className="min-w-0 flex-1 truncate text-left" title={path} dir="rtl"><bdi dir="ltr">{path.split("/").join(" / ")}</bdi></span>
-          <Button size="icon-sm" variant="ghost" title={t(($) => $.sourceCode.copyPath)} aria-label={t(($) => $.sourceCode.copyPath)} onClick={() => copy(path)}>
+          {activeLines && (
+            <span className="shrink-0 rounded bg-brand/10 px-1.5 py-0.5 font-mono text-micro text-brand tabular-nums">
+              {activeLines.end > activeLines.start
+                ? `L${activeLines.start}-L${activeLines.end}`
+                : `L${activeLines.start}`}
+            </span>
+          )}
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            title={activeLines ? t(($) => $.sourceCode.copyPathWithLine) : t(($) => $.sourceCode.copyPath)}
+            aria-label={activeLines ? t(($) => $.sourceCode.copyPathWithLine) : t(($) => $.sourceCode.copyPath)}
+            onClick={() => copy(copyPathValue)}
+          >
             <Files className="size-3.5" />
+          </Button>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            title={t(($) => $.sourceCode.copyLink)}
+            aria-label={t(($) => $.sourceCode.copyLink)}
+            onClick={() => copy(directLinkValue)}
+          >
+            <Link2 className="size-3.5" />
           </Button>
           {!diff && file.isSuccess && !file.data.is_binary && !file.data.truncated && (
             <Button size="icon-sm" variant="ghost" title={t(($) => $.sourceCode.copyCode)} aria-label={t(($) => $.sourceCode.copyCode)} onClick={() => copy(file.data.content)}>
@@ -107,6 +165,7 @@ export function SourceCodeViewer({ scopeKey, info, location, file, navigation }:
           path={path}
           location={location}
           navigation={navigation}
+          onTargetChange={setActiveLines}
         />
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-muted-foreground">
@@ -173,7 +232,11 @@ function FilePreview({
   path,
   location,
   navigation,
-}: Pick<ViewerProps, "file" | "location" | "navigation"> & { path: string }) {
+  onTargetChange,
+}: Pick<ViewerProps, "file" | "location" | "navigation"> & {
+  path: string;
+  onTargetChange?: (range: { start: number; end: number } | null) => void;
+}) {
   const { t } = useT("projects");
   let message: string;
   if (file.isPending) message = t(($) => $.sourceCode.loading);
@@ -189,6 +252,7 @@ function FilePreview({
         path={path}
         location={location}
         navigation={navigation}
+        onTargetChange={onTargetChange}
       />
     );
   }
@@ -214,12 +278,14 @@ function CodeLines({
   path,
   location,
   navigation,
+  onTargetChange,
 }: {
   content: string;
   language?: string;
   path: string;
   location: SourceLocation;
   navigation: Ref<LineNavigation>;
+  onTargetChange?: (range: { start: number; end: number } | null) => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const codeFrameRef = useRef<HTMLDivElement>(null);
@@ -246,9 +312,11 @@ function CodeLines({
         element.scrollTop = Math.max(0, (clampedStart - 1) * measuredLineHeight - element.clientHeight / 3);
         element.scrollLeft = 0;
       }
-      setTarget({ start: clampedStart, end: clampedEnd });
+      const next = { start: clampedStart, end: clampedEnd };
+      setTarget(next);
+      onTargetChange?.(next);
     },
-  }), [lineCount]);
+  }), [lineCount, onTargetChange]);
   return (
     <div className="min-h-0 flex-1 overflow-auto" ref={scroller}>
       <div ref={codeFrameRef} className="transcript-code relative my-3 flex w-max min-w-full font-mono text-label leading-[21px] whitespace-pre [font-variant-ligatures:none]">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, FileCode2, Folder, FolderGit2, FolderOpen, GitBranch, Info, Search } from "lucide-react";
 import { errorCode } from "@multica/core/api";
@@ -35,10 +35,65 @@ export function SourceTreePanel(props: TreeProps) {
   const [input, setInput] = useState("");
   const [mode, setMode] = useState<SourceSearchMode>("filename");
   const [submittedQuery, setSubmittedQuery] = useState<string | null>(null);
+  const [highlightedIndex, setHighlightedIndex] = useState(-1);
   const debounced = useDebouncedValue(input.trim(), mode === "content" ? 400 : 250);
   const trimmed = input.trim();
   const effectiveQuery = submittedQuery === trimmed ? trimmed : debounced;
   const search = useQuery({ ...sourceSearchOptions({ ...location, query: effectiveQuery, mode }), retry: false });
+  const searchMatches = useMemo(() => search.data?.matches ?? [], [search.data?.matches]);
+  const isSearching = trimmed.length >= (mode === "content" ? 2 : 1);
+  const searchLoading = trimmed !== effectiveQuery || search.isPending;
+
+  useEffect(() => {
+    setHighlightedIndex(-1);
+  }, [effectiveQuery, mode]);
+
+  useEffect(() => {
+    if (highlightedIndex >= searchMatches.length) {
+      setHighlightedIndex(searchMatches.length > 0 ? searchMatches.length - 1 : -1);
+    }
+  }, [highlightedIndex, searchMatches.length]);
+
+  function activateSearchMatch(match: SourceSearchMatch) {
+    const state = useSourceCodeStore.getState();
+    if (mode === "content") {
+      const repo =
+        !location.subRepoPath &&
+        info.is_parent_directory &&
+        info.sub_repos.find((item) => match.path.startsWith(item.path + "/"));
+      if (repo) state.selectSubRepo(scopeKey, repo.path);
+      const resolvedPath = repo ? match.path.slice(repo.path.length + 1) : match.path;
+      props.onOpen(resolvedPath, {
+        line: match.line,
+        fallbackText: match.line ? undefined : (match.preview || effectiveQuery),
+      });
+      return;
+    }
+
+    const directory = match.kind === "dir";
+    const git =
+      directory &&
+      !location.subRepoPath &&
+      info.is_parent_directory &&
+      (match.is_git_repo || info.sub_repos.some((repo) => repo.path === match.path));
+    if (git) {
+      state.selectSubRepo(scopeKey, match.path);
+    } else if (!directory) {
+      const repo =
+        !location.subRepoPath &&
+        info.is_parent_directory &&
+        info.sub_repos.find((item) => match.path.startsWith(item.path + "/"));
+      if (repo) state.selectSubRepo(scopeKey, repo.path);
+      props.onOpen(repo ? match.path.slice(repo.path.length + 1) : match.path);
+    } else {
+      const parts = match.path.split("/");
+      state.expandDirs(
+        scopeKey,
+        parts.map((_, index) => parts.slice(0, index + 1).join("/")),
+      );
+      setInput("");
+    }
+  }
   const choices = [
     { value: "", label: info.root_name || t(($) => $.sourceCode.parent) },
     ...info.sub_repos.filter((repo) => repo.path).map((repo) => ({ value: repo.path, label: repo.path })),
@@ -81,7 +136,30 @@ export function SourceTreePanel(props: TreeProps) {
                 setSubmittedQuery(null);
               }}
               onKeyDown={(event) => {
-                if (event.key === "Enter") setSubmittedQuery(input.trim());
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === "ArrowDown" && isSearching && !searchLoading && searchMatches.length > 0) {
+                  event.preventDefault();
+                  setHighlightedIndex((prev) => (prev + 1) % searchMatches.length);
+                  return;
+                }
+                if (event.key === "ArrowUp" && isSearching && !searchLoading && searchMatches.length > 0) {
+                  event.preventDefault();
+                  setHighlightedIndex((prev) => (prev <= 0 ? searchMatches.length - 1 : prev - 1));
+                  return;
+                }
+                if (event.key === "Enter") {
+                  if (
+                    isSearching &&
+                    !searchLoading &&
+                    highlightedIndex >= 0 &&
+                    searchMatches[highlightedIndex]
+                  ) {
+                    event.preventDefault();
+                    activateSearchMatch(searchMatches[highlightedIndex]!);
+                    return;
+                  }
+                  setSubmittedQuery(input.trim());
+                }
               }}
               aria-label={placeholder}
               placeholder={placeholder}
@@ -119,9 +197,11 @@ export function SourceTreePanel(props: TreeProps) {
           <ContentSearchResults
             {...props}
             query={effectiveQuery}
-            loading={trimmed !== effectiveQuery || search.isPending}
+            loading={searchLoading}
             error={search.isError ? search.error : null}
-            matches={search.data?.matches ?? []}
+            matches={searchMatches}
+            highlightedIndex={highlightedIndex}
+            onHoverIndex={setHighlightedIndex}
             truncated={search.data?.truncated}
             refNote={search.data?.ref_note}
             retry={search.refetch}
@@ -129,9 +209,11 @@ export function SourceTreePanel(props: TreeProps) {
         ) : (
           <Entries
             {...props}
-            loading={trimmed !== effectiveQuery || search.isPending}
+            loading={searchLoading}
             failed={search.isError}
-            entries={search.data?.matches ?? []}
+            entries={searchMatches}
+            highlightedIndex={highlightedIndex}
+            onHoverIndex={setHighlightedIndex}
             truncated={search.data?.truncated}
             retry={search.refetch}
             depth={0}
@@ -146,6 +228,8 @@ export function SourceTreePanel(props: TreeProps) {
 function ContentSearchResults({
   query,
   matches,
+  highlightedIndex,
+  onHoverIndex,
   loading,
   error,
   truncated,
@@ -158,6 +242,8 @@ function ContentSearchResults({
 }: TreeProps & {
   query: string;
   matches: SourceSearchMatch[];
+  highlightedIndex?: number;
+  onHoverIndex?: (index: number) => void;
   loading: boolean;
   error: unknown;
   truncated?: boolean;
@@ -168,12 +254,12 @@ function ContentSearchResults({
   const scope = useSourceCodeStore((state) => state.scopes[scopeKey] ?? EMPTY_SOURCE_SCOPE_STATE);
 
   const grouped = useMemo(() => {
-    const map = new Map<string, SourceSearchMatch[]>();
-    for (const match of matches) {
+    const map = new Map<string, Array<{ match: SourceSearchMatch; flatIndex: number }>>();
+    matches.forEach((match, flatIndex) => {
       const list = map.get(match.path);
-      if (list) list.push(match);
-      else map.set(match.path, [match]);
-    }
+      if (list) list.push({ match, flatIndex });
+      else map.set(match.path, [{ match, flatIndex }]);
+    });
     return Array.from(map.entries());
   }, [matches]);
 
@@ -236,25 +322,33 @@ function ContentSearchResults({
                   <span className="shrink-0 font-mono text-micro opacity-75">{fileMatches.length}</span>
                 </div>
                 <ul className="space-y-0.5 pl-3">
-                  {fileMatches.map((match, idx) => (
-                    <li key={`${filePath}:${match.line ?? "x"}:${idx}`}>
-                      <button
-                        type="button"
-                        onClick={() => openMatch(match)}
-                        title={match.preview ?? match.path}
-                        className="flex w-full items-baseline gap-1.5 rounded-md px-1.5 py-1 text-left font-mono text-micro hover:bg-muted"
-                      >
-                        {match.line !== undefined && (
-                          <span className="shrink-0 tabular-nums text-faint-foreground">L{match.line}</span>
-                        )}
-                        <HighlightedPreview
-                          preview={match.preview ?? match.name}
-                          start={match.match_start}
-                          end={match.match_end}
-                        />
-                      </button>
-                    </li>
-                  ))}
+                  {fileMatches.map(({ match, flatIndex }, idx) => {
+                    const highlighted = flatIndex === highlightedIndex;
+                    return (
+                      <li key={`${filePath}:${match.line ?? "x"}:${idx}`}>
+                        <button
+                          type="button"
+                          data-highlighted={highlighted || undefined}
+                          onMouseEnter={() => onHoverIndex?.(flatIndex)}
+                          onClick={() => openMatch(match)}
+                          title={match.preview ?? match.path}
+                          className={cn(
+                            "flex w-full items-baseline gap-1.5 rounded-md px-1.5 py-1 text-left font-mono text-micro hover:bg-muted",
+                            highlighted && "bg-accent font-medium text-foreground",
+                          )}
+                        >
+                          {match.line !== undefined && (
+                            <span className="shrink-0 tabular-nums text-faint-foreground">L{match.line}</span>
+                          )}
+                          <HighlightedPreview
+                            preview={match.preview ?? match.name}
+                            start={match.match_start}
+                            end={match.match_end}
+                          />
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ul>
               </li>
             );
@@ -293,7 +387,7 @@ function Directory({ path, depth, ...props }: TreeProps & { path: string; depth:
     depth={depth} entries={tree.data?.entries ?? []} truncated={tree.data?.truncated} />;
 }
 
-function Entries({ entries, loading, failed, retry, depth, truncated, onClear, ...props }: TreeProps & {
+function Entries({ entries, loading, failed, retry, depth, truncated, onClear, highlightedIndex, onHoverIndex, ...props }: TreeProps & {
   entries: SourceTreeEntry[];
   loading: boolean;
   failed: boolean;
@@ -301,6 +395,8 @@ function Entries({ entries, loading, failed, retry, depth, truncated, onClear, .
   depth: number;
   truncated?: boolean;
   onClear?: () => void;
+  highlightedIndex?: number;
+  onHoverIndex?: (index: number) => void;
 }) {
   const { t } = useT("projects");
   const { scopeKey, info, location, onOpen } = props;
@@ -318,12 +414,13 @@ function Entries({ entries, loading, failed, retry, depth, truncated, onClear, .
       {!entries.length && !truncated && <li className="py-2 text-muted-foreground" style={indent}>
         {onClear ? t(($) => $.sourceCode.noMatches) : t(($) => $.sourceCode.emptyDir)}
       </li>}
-      {entries.map((entry) => {
+      {entries.map((entry, entryIndex) => {
         const directory = entry.kind === "dir";
         const git = directory && !location.subRepoPath && info.is_parent_directory &&
           (entry.is_git_repo || info.sub_repos.some((repo) => repo.path === entry.path));
         const expanded = directory && scope.expandedDirs.includes(entry.path);
         const active = entry.path === scope.activeFilePath;
+        const highlighted = onClear !== undefined && entryIndex === highlightedIndex;
         const Icon = git ? FolderGit2 : directory ? (expanded ? FolderOpen : Folder) : FileCode2;
         function activate() {
           const state = useSourceCodeStore.getState();
@@ -343,9 +440,14 @@ function Entries({ entries, loading, failed, retry, depth, truncated, onClear, .
         return (
           <li key={entry.path}>
             <button type="button" style={indent} title={entry.path} aria-current={active || undefined}
+              data-highlighted={highlighted || undefined}
               aria-expanded={directory && !git && !onClear ? expanded : undefined}
+              onMouseEnter={() => {
+                if (onClear !== undefined) onHoverIndex?.(entryIndex);
+              }}
               className={cn("flex w-full items-center gap-1.5 rounded-md py-1.5 pr-2 text-left hover:bg-muted",
-                active && "bg-brand/10 font-semibold text-foreground hover:bg-brand/15")}
+                active && "bg-brand/10 font-semibold text-foreground hover:bg-brand/15",
+                highlighted && !active && "bg-accent font-medium text-foreground")}
               onClick={activate}>
               {directory ? <ChevronRight className={cn("size-3 shrink-0 text-muted-foreground", expanded && "rotate-90")} /> : <span className="w-3 shrink-0" />}
               <Icon className={cn("size-3.5 shrink-0 text-muted-foreground", git && "text-brand")} />

@@ -5,12 +5,15 @@ export interface SourceCodeOpenTab {
   name: string;
 }
 
+const MAX_RECENT_FILES = 20;
+
 export interface SourceCodeScopeState {
   resourceId: string | null;
   subRepoPath: string;
   selectedRef: string | null;
   expandedDirs: string[];
   openTabs: SourceCodeOpenTab[];
+  recentFiles: string[];
   activeFilePath: string | null;
   viewMode: "code" | "diff";
 }
@@ -21,6 +24,7 @@ export const EMPTY_SOURCE_SCOPE_STATE: SourceCodeScopeState = {
   selectedRef: null,
   expandedDirs: [],
   openTabs: [],
+  recentFiles: [],
   activeFilePath: null,
   viewMode: "code",
 };
@@ -125,9 +129,14 @@ export const useSourceCodeStore = create<SourceCodeStoreState>((set) => ({
         const openTabs = exists
           ? prev.openTabs
           : [...prev.openTabs, { path, name: fileNameFromPath(path) }];
+        const recentFiles = [
+          path,
+          ...prev.recentFiles.filter((item) => item !== path),
+        ].slice(0, MAX_RECENT_FILES);
         return {
           ...prev,
           openTabs,
+          recentFiles,
           activeFilePath: path,
           viewMode: "code",
         };

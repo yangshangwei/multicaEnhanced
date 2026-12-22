@@ -5,7 +5,11 @@
     "ask": "Ask about this",
     "create_issue": "Create issue",
     "more": "More",
-    "append_issue": "Add to existing issue"
+    "append_issue": "Add to existing issue",
+    "copy_path_ref": "Copy path:line",
+    "copy_link": "Copy link",
+    "copied": "Copied",
+    "copy_failed": "Could not copy to clipboard"
   },
   "source": {
     "description": "Issue description",

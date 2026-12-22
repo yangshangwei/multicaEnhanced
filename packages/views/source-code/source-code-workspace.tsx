@@ -24,6 +24,7 @@ import { buildRuntimeMachines } from "../runtimes/components/runtime-machines";
 import { extractCodeOutline } from "./outline";
 import { SourceCodeViewer, type LineNavigation } from "./source-code-viewer";
 import { SourceOutlinePanel } from "./source-outline-panel";
+import { SourceQuickOpenDialog } from "./source-quick-open-dialog";
 import { SourceTreePanel, type SourceOpenTarget } from "./source-tree-panel";
 
 export interface SourceCodeWorkspaceProps {
@@ -277,9 +278,22 @@ function SourceLayout({ mode, projectName, scopeKey, info, location, picker, ini
   const container = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(1024);
   const [showFiles, setShowFiles] = useState(!path);
+  const [quickOpen, setQuickOpen] = useState(false);
   const [pendingTarget, setPendingTarget] = useState<(SourceOpenTarget & { path: string; nonce: number }) | null>(null);
   const localNonce = useRef(0);
   const appliedNonce = useRef<number | null>(null);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || event.shiftKey) return;
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "p") {
+        event.preventDefault();
+        setQuickOpen(true);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
   useEffect(() => {
     if (initialTarget) setPendingTarget(initialTarget);
   }, [initialTarget]);
@@ -321,10 +335,29 @@ function SourceLayout({ mode, projectName, scopeKey, info, location, picker, ini
     </div>
   );
   const viewer = (
-    <SourceCodeViewer location={location} info={info} scopeKey={scopeKey} file={file} navigation={navigation} />
+    <SourceCodeViewer
+      location={location}
+      info={info}
+      scopeKey={scopeKey}
+      file={file}
+      navigation={navigation}
+      onOpenQuickOpen={() => setQuickOpen(true)}
+    />
   );
   return (
     <div ref={container} className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden text-body">
+      <SourceQuickOpenDialog
+        open={quickOpen}
+        onOpenChange={setQuickOpen}
+        scopeKey={scopeKey}
+        info={info}
+        location={location}
+        onOpenFile={(filePath) => {
+          useSourceCodeStore.getState().openFile(scopeKey, filePath);
+          setShowFiles(false);
+          setPendingTarget(null);
+        }}
+      />
       {narrow ? (
         <>
           <div className="flex shrink-0 items-center gap-1 border-b p-1.5">

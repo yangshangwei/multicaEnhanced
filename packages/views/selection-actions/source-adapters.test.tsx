@@ -181,4 +181,47 @@ describe("selection source adapters", () => {
       },
     }), mocks.scope));
   });
+
+  it("offers Copy path:line and Copy link actions in the source_code selection floating toolbar", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+
+    renderWithI18n(
+      <SourceCodeSelectionSource
+        projectId="proj-1"
+        resourceId="res-1"
+        sourceKind="github_repo"
+        path="src/auth/login.ts"
+        refName="main"
+      >
+        <code>{"line 1\nconst token = sign();\nreturn token;\nline 4"}</code>
+      </SourceCodeSelectionSource>,
+    );
+    const codeEl = document.querySelector("code")!;
+    const textNode = codeEl.firstChild!;
+    const range = document.createRange();
+    range.setStart(textNode, 7);
+    range.setEnd(textNode, 41);
+    const selection = document.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    fireEvent.pointerUp(codeEl);
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy path:line" }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith("src/auth/login.ts:L2-L3");
+    });
+
+    // Re-trigger selection overlay to test Copy link.
+    fireEvent.pointerUp(codeEl);
+    fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenLastCalledWith(
+        expect.stringContaining("/team/projects/proj-1/code?resource=res-1&path=src%2Fauth%2Flogin.ts&ref=main&line=2&endLine=3"),
+      );
+    });
+  });
 });

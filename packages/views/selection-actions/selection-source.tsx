@@ -15,9 +15,10 @@ export interface SelectionActionRequest { action: SelectionAction; excerpt: Sele
 interface CapturedSelection { excerpt: SelectionExcerpt; scope: SelectionScope; range: Range; focus: HTMLElement | null }
 
 /** A registered source owns capture; the core operation store owns the handoff. */
-export function SelectionSource({ source, resolveMetadata, workspaceId, canCapture, inlineActions = false, className, children, onAction }: {
+export function SelectionSource({ source, resolveMetadata, renderExtraActions, workspaceId, canCapture, inlineActions = false, className, children, onAction }: {
   source: SelectionSourceMetadata | null;
   resolveMetadata?: (capture: { text: string; range: Range; root: HTMLElement }) => SelectionSourceMetadata | null;
+  renderExtraActions?: (ctx: { excerpt: SelectionExcerpt; close: () => void }) => ReactNode;
   workspaceId: string | null;
   canCapture?: () => boolean;
   inlineActions?: boolean;
@@ -181,6 +182,7 @@ export function SelectionSource({ source, resolveMetadata, workspaceId, canCaptu
     <Button size="sm" variant="ghost" onClick={() => void launch("quote")}>{t(($) => $.menu.quote)}</Button>
     <Button size="sm" variant="ghost" onClick={() => void launch("ask")}>{t(($) => $.menu.ask)}</Button>
     <Button size="sm" variant="ghost" onClick={() => void launch("create_issue")}>{t(($) => $.menu.create_issue)}</Button>
+    {renderExtraActions?.({ excerpt: current.excerpt, close: () => close(false) })}
     <DropdownMenu open={moreOpen} onOpenChange={setMoreOpen}>
       <DropdownMenuTrigger render={<Button size="sm" variant="ghost" />}>{t(($) => $.menu.more)}</DropdownMenuTrigger>
       <DropdownMenuContent data-selection-action-popup="" align="end">

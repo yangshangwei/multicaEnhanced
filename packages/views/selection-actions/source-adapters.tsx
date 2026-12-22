@@ -1,10 +1,14 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { toast } from "sonner";
 import type { CollaborationComment } from "@multica/core/collaboration";
 import { accountPath, paths, useCurrentWorkspace, useWorkspaceScope } from "@multica/core/paths";
 import type { ChatMessage, SourceCodeKind, TimelineEntry } from "@multica/core/types";
+import { Button } from "@multica/ui/components/ui/button";
+import { copyText } from "@multica/ui/lib/clipboard";
 import { useT } from "../i18n";
+import { buildSourceAbsoluteUrl, formatSourcePathRef } from "../source-code/source-link";
 import { SelectionSource } from "./selection-source";
 
 function safeAccountLocator(input: Parameters<typeof accountPath>[0]): string | undefined {
@@ -215,6 +219,47 @@ export function SourceCodeSelectionSource({
           }),
           visibility: "workspace",
         };
+      }}
+      renderExtraActions={({ excerpt, close }) => {
+        const src = excerpt.source.kind === "source_code" ? excerpt.source : null;
+        const pathRef = formatSourcePathRef(
+          path,
+          src?.startLine ? { start: src.startLine, end: src.endLine } : null,
+          subRepoPath,
+        );
+        const directUrl = excerpt.locatorPath
+          ? buildSourceAbsoluteUrl(excerpt.locatorPath)
+          : null;
+
+        async function handleCopy(text: string) {
+          if (await copyText(text)) {
+            toast.success(t(($) => $.menu.copied));
+            close();
+          } else {
+            toast.error(t(($) => $.menu.copy_failed));
+          }
+        }
+
+        return (
+          <>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void handleCopy(pathRef)}
+            >
+              {t(($) => $.menu.copy_path_ref)}
+            </Button>
+            {directUrl && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => void handleCopy(directUrl)}
+              >
+                {t(($) => $.menu.copy_link)}
+              </Button>
+            )}
+          </>
+        );
       }}
     >
       {children}
