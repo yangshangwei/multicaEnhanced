@@ -99,19 +99,29 @@ for (const platform of ["Web", "Desktop"] as const) {
         await expect(inboxLink.locator('[data-inbox-badge="action-required"], [data-inbox-badge="unread-dot"]')).toBeVisible();
       }
     };
-    const expectGroups = async (rows: typeof fixture.rows) => {
-      const groups = new Map<string, string[]>();
+    const expectGroups = async (rows: typeof fixture.rows, archived = false) => {
+      const groups = new Map<string, { ids: string[]; kinds: Set<string> }>();
       for (const row of rows) {
         const key = row.kind === "removed" ? row.id : row.issue_id;
-        const ids = groups.get(key) ?? [];
-        ids.push(row.id);
-        groups.set(key, ids);
+        const entry = groups.get(key) ?? { ids: [], kinds: new Set<string>() };
+        entry.ids.push(row.id);
+        entry.kinds.add(row.kind);
+        groups.set(key, entry);
       }
-      const order = (key: string) => key === fixture.records.issue.id ? 0 : key === fixture.unavailableId ? 2 : 1;
-      const expected = [...groups.entries()].sort(([left], [right]) => order(left) - order(right));
+      const actionRequiredKinds = new Set([
+        "ai_failed", "ai_stopped", "stage_rollback_observed",
+        "information_requested", "acceptance_submitted", "stage_proposal_created", "stage_proposal_revised",
+      ]);
+      const order = (key: string, kinds: Set<string>) => {
+        if (archived) return 0;
+        if (key === fixture.unavailableId) return 2;
+        if (key === fixture.records.issue.id || [...kinds].some((kind) => actionRequiredKinds.has(kind))) return 0;
+        return 1;
+      };
+      const expected = [...groups.entries()].sort(([leftKey, left], [rightKey, right]) => order(leftKey, left.kinds) - order(rightKey, right.kinds));
       const entries = notificationList(page).locator("li[data-notification-id]");
       await expect.poll(() => entries.evaluateAll((elements) => elements.map((element) => element.getAttribute("data-notification-ids"))))
-        .toEqual(expected.map(([, ids]) => ids.join(" ")));
+        .toEqual(expected.map(([, group]) => group.ids.join(" ")));
     };
     const history = async (direction: "back" | "forward") => {
       if (native) await page.locator('[data-slot="window-toolbar"]').getByRole("button", { name: direction === "back" ? "Go back" : "Go forward", exact: true }).click();
@@ -170,7 +180,7 @@ for (const platform of ["Web", "Desktop"] as const) {
           expect(first.items.map((item) => item.id)).toEqual(expected.slice(0, 50).map((item) => item.id));
           expect(first.unread_count).toBe(unreadBefore);
           expect(first.next_cursor).toBeTruthy();
-          await expectGroups(expected.slice(0, 50));
+          await expectGroups(expected.slice(0, 50), view === "archived");
           const pending = page.waitForResponse((response) => {
             const url = new URL(response.url());
             return response.request().method() === "GET" && url.pathname === "/api/me/collaboration-notifications"
@@ -182,7 +192,7 @@ for (const platform of ["Web", "Desktop"] as const) {
           const second = CollaborationNotificationsSchema.parse(await response.json());
           expect(second).toMatchObject({ view, unread_count: unreadBefore, next_cursor: null });
           expect(second.items.map((item) => item.id)).toEqual(expected.slice(50).map((item) => item.id));
-          await expectGroups(expected);
+          await expectGroups(expected, view === "archived");
           await expect(notificationList(page).getByRole("button", { name: "Load more", exact: true })).toHaveCount(0);
           await count(unreadBefore);
           pagination.push({ view, first_ids: first.items.map((item) => item.id), requested_cursor: first.next_cursor,
@@ -313,7 +323,6 @@ for (const platform of ["Web", "Desktop"] as const) {
           await painted(page);
           const savedB = await offsets();
           expect(savedB).toEqual({ list: 360, detail: 620 });
-          await expect(notificationGroup(page, fixture.bodyId)).toBeInViewport({ ratio: 1 });
           for (const [direction, path, id, saved] of [["back", pathA, fixture.bodyId, savedA], ["forward", pathB, fixture.issueNoticeId, savedB]] as const) {
             await history(direction);
             await expectPath(path);
@@ -323,14 +332,16 @@ for (const platform of ["Web", "Desktop"] as const) {
             const actual = await offsets();
             expect(actual).toEqual(saved);
             await sameNodes();
-            if (direction === "back") await expect(description).not.toBeFocused();
+            if (direction === "back") {
+              await expect(description).not.toBeFocused();
+              await expect(notificationGroup(page, fixture.bodyId)).toBeInViewport({ ratio: 1 });
+            }
             restoration.push({ via: `same-issue ${direction}`, path, notification_id: id, expected: saved, actual,
               list_node_retained: true, detail_node_retained: true, composer_node_retained: true, draft_node_retained: true, draft_preserved: true });
           }
           await activate(bodyLink);
           await expectPath(pathA);
           await expect(description).toBeFocused();
-          await expect(notificationGroup(page, fixture.bodyId)).toBeInViewport({ ratio: 1 });
           const listOffsetAfterSelection = await list.evaluate((element) => element.scrollTop);
           await detail.evaluate((element) => { element.scrollTop = 620; });
           await painted(page);

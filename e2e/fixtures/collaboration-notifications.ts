@@ -16,11 +16,13 @@ export async function openNotificationTarget(page: Page, id: string, path: strin
   await expect(notificationRow(page, id)).toHaveAttribute("data-selected", "true");
 }
 export const notificationViews = (page: Page) => page.getByRole("navigation", { name: "Notification views", exact: true });
-export const inboxAllViewTab = (page: Page) => page.getByRole("tablist", { name: "Inbox views", exact: true })
+export const inboxViewsTablist = (page: Page) => page.getByRole("tablist", { name: "Inbox views", exact: true });
+export const inboxAllViewTab = (page: Page) => inboxViewsTablist(page)
   .getByRole("tab", { name: /^All(?:\s|$)/ });
 export async function ensureInboxAllView(page: Page) {
+  const views = inboxViewsTablist(page);
+  await expect(views.getByRole("tab", { selected: true })).toBeVisible();
   const allTab = inboxAllViewTab(page);
-  await expect(allTab).toBeVisible();
   if ((await allTab.getAttribute("aria-selected")) !== "true") {
     await allTab.click();
     await expect(allTab).toHaveAttribute("aria-selected", "true");
@@ -37,9 +39,18 @@ export async function openCollaborationNotifications(page: Page, view: Collabora
   await expect(navigation.getByRole("link", { name: "Collaboration notifications", exact: true })).toHaveCount(0);
   await link.click();
   await expect(page.getByRole("heading", { name: "Inbox", exact: true })).toBeVisible();
-  await ensureInboxAllView(page);
-  await collaborationMessagesTab(page).click();
-  await expect(collaborationMessagesTab(page)).toHaveAttribute("aria-selected", "true");
+  // Clicking the sidebar Inbox link while already on an explicit Inbox view
+  // triggers automatic entry (`source=null`) which asynchronously replaces the
+  // URL; retry clicking All -> Collaboration if automatic entry lands mid-step.
+  await expect(async () => {
+    await ensureInboxAllView(page);
+    const tab = collaborationMessagesTab(page);
+    await expect(tab).toBeVisible();
+    if ((await tab.getAttribute("aria-selected")) !== "true") {
+      await tab.click();
+    }
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+  }).toPass({ timeout: 15_000 });
   await expect(page.locator('[data-slot="popover-content"]').filter({ has: page.getByText("Notifications", { exact: true }) })).toHaveCount(0);
   const filter = notificationViews(page).getByRole("link", { name: view === "all" ? "All" : view === "archived" ? "Archived" : "Unread", exact: true });
   // Explicit filter navigation leaves an automatic anchor window and clears its selection.

@@ -434,21 +434,19 @@ export function UnifiedActionableView({
     navigation.replace(fallbackPath);
   }, [query.isPending, query.isError, hasActiveFilters, destination, selected, isCompact, navigation]);
 
-  // Automatically mark the active actionable entry as read on view.
+  // Automatically mark the active workspace actionable entry as read on view.
+  // Collaboration notifications require an explicit Mark as read action so
+  // viewing them in Actionable matches the Collaboration inbox contract.
   useEffect(() => {
-    if (!selected) return;
+    if (!selected || selected.source !== "workspace") return;
     if (isCompact && !compactShowDetail) return;
     if (!isActionableUnread(selected)) return;
     const key = actionableItemKey(selected);
     if (autoReadAttemptedRef.current.has(key)) return;
     autoReadAttemptedRef.current.add(key);
 
-    if (selected.source === "workspace") {
-      markInboxRead.mutate({ id: selected.item.id, workspaceId: selected.workspace_id });
-    } else if (selected.notification.issue_id) {
-      updateCollabNotifications.mutate({ issueId: selected.notification.issue_id, action: "read" });
-    }
-  }, [selected, isCompact, compactShowDetail, markInboxRead, updateCollabNotifications]);
+    markInboxRead.mutate({ id: selected.item.id, workspaceId: selected.workspace_id });
+  }, [selected, isCompact, compactShowDetail, markInboxRead]);
 
   function getReasonLabel(entry: UnifiedActionableItem): string {
     if (KNOWN_REASON_KEYS.has(entry.attention_reason)) {

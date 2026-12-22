@@ -13,11 +13,17 @@ describe("scope history", () => {
     const store = useScopeHistoryStore.getState();
     const workspace = inboxPath({ source: "workspace", workspaceId: issue, issueId: issue });
     const collaboration = inboxPath({ source: "collaboration", notificationId: issue });
+    const actionable = inboxPath({ source: "actionable", notificationId: issue });
     store.recordInbox(owner, workspace);
     store.recordInbox(owner, collaboration);
+    store.recordInbox(owner, actionable);
     store.recordInbox(owner, inboxPath());
-    expect(useScopeHistoryStore.getState().recentInboxPath).toBe(collaboration);
-    expect(useScopeHistoryStore.getState().inboxPaths).toEqual({ [`workspace:${issue}`]: workspace, collaboration });
+    expect(useScopeHistoryStore.getState().recentInboxPath).toBe(actionable);
+    expect(useScopeHistoryStore.getState().inboxPaths).toEqual({
+      [`workspace:${issue}`]: workspace,
+      collaboration,
+      actionable,
+    });
     store.recordInbox("other", inboxPath());
     expect(useScopeHistoryStore.getState().recentInboxPath).toBeNull();
     expect(useScopeHistoryStore.getState().inboxPaths).toEqual({});

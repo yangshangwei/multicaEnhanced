@@ -208,24 +208,20 @@ describe("UnifiedActionableView", () => {
     ];
   });
 
-  it("auto-marks selected unread items as read and syncs selection URL on click", async () => {
+  it("auto-marks selected unread workspace items as read without auto-reading collaboration items", async () => {
     renderView();
 
     await waitFor(() => {
       expect(mockMarkRead).toHaveBeenCalledWith({ id: ITEM_ID_1, workspaceId: WS_ID_1 });
     });
 
-    // Click the second (collaboration) item to push its deep link and mark it read.
+    // Click the second (collaboration) item to push its deep link; collaboration
+    // notifications keep their unread state until explicitly marked read.
     fireEvent.click(screen.getByRole("button", { name: new RegExp(`Collab issue ${NOTIF_ID_2}`) }));
     expect(mockPush).toHaveBeenCalledWith(
       expect.stringContaining(`notification=${NOTIF_ID_2}`),
     );
-    await waitFor(() => {
-      expect(mockCollabUpdate).toHaveBeenCalledWith({
-        issueId: COLLAB_ISSUE_ID_2,
-        action: "read",
-      });
-    });
+    expect(mockCollabUpdate).not.toHaveBeenCalled();
   });
 
   it("supports inline Archive and Snooze without nested buttons", async () => {

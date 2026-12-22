@@ -56,7 +56,12 @@ export const useScopeHistoryStore = create<ScopeHistoryState>((set) => ({
       if (!destination.source) return state.inboxOwner === owner ? state : {
         inboxOwner: owner, inboxPaths: {}, recentInboxPath: null, inboxWorkspaceId: null,
       };
-      const key = destination.source === "workspace" ? `workspace:${destination.workspaceId}` : "collaboration";
+      const key =
+        destination.source === "workspace"
+          ? `workspace:${destination.workspaceId}`
+          : destination.source === "actionable"
+            ? "actionable"
+            : "collaboration";
       if (state.inboxOwner === owner && previous[key] === path && state.recentInboxPath === path) return state;
       return { inboxOwner: owner, inboxPaths: { ...previous, [key]: path }, recentInboxPath: path,
         inboxWorkspaceId: destination.workspaceId ?? (state.inboxOwner === owner ? state.inboxWorkspaceId : null) };
