@@ -41,7 +41,8 @@ export async function openCollaborationNotifications(page: Page, view: Collabora
   await expect(page.getByRole("heading", { name: "Inbox", exact: true })).toBeVisible();
   // Clicking the sidebar Inbox link while already on an explicit Inbox view
   // triggers automatic entry (`source=null`) which asynchronously replaces the
-  // URL; retry clicking All -> Collaboration if automatic entry lands mid-step.
+  // URL; retry clicking All -> Collaboration -> filter if automatic entry lands mid-step.
+  const filter = notificationViews(page).getByRole("link", { name: view === "all" ? "All" : view === "archived" ? "Archived" : "Unread", exact: true });
   await expect(async () => {
     await ensureInboxAllView(page);
     const tab = collaborationMessagesTab(page);
@@ -50,12 +51,12 @@ export async function openCollaborationNotifications(page: Page, view: Collabora
       await tab.click();
     }
     await expect(tab).toHaveAttribute("aria-selected", "true");
+    await expect(filter).toBeVisible();
+    // Explicit filter navigation leaves an automatic anchor window and clears its selection.
+    await filter.click();
+    await expect(filter).toHaveAttribute("aria-current", "page");
   }).toPass({ timeout: 15_000 });
   await expect(page.locator('[data-slot="popover-content"]').filter({ has: page.getByText("Notifications", { exact: true }) })).toHaveCount(0);
-  const filter = notificationViews(page).getByRole("link", { name: view === "all" ? "All" : view === "archived" ? "Archived" : "Unread", exact: true });
-  // Explicit filter navigation leaves an automatic anchor window and clears its selection.
-  await filter.click();
-  await expect(filter).toHaveAttribute("aria-current", "page");
   await expect(notificationList(page)).toBeVisible();
   return notificationList(page);
 }

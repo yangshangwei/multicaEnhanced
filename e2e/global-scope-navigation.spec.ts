@@ -583,6 +583,8 @@ for (const platform of ["Web", "Desktop"] as const) {
       await page.keyboard.press("Tab");
       await expect(compactNavigation.getByRole("link", { name: "Inbox", exact: true })).toBeFocused();
       await page.keyboard.press("Tab");
+      await expect(compactNavigation.getByRole("link", { name: "Knowledge", exact: true })).toBeFocused();
+      await page.keyboard.press("Tab");
       await expect(compactStartWork.chat).toBeFocused();
       const compactStartWorkBounds = await expectCompactStartWorkBounds(compactNavigation);
       await testInfo.attach("start-work-compact-en-geometry.json", { body: JSON.stringify(compactStartWorkBounds), contentType: "application/json" });
