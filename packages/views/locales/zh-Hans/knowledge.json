@@ -12,11 +12,33 @@
     "refresh": "刷新知识库",
     "search_placeholder": "搜索知识库...",
     "all_folders": "全部文件夹",
+    "all_knowledge_bases": "全部知识库",
     "all_tags": "全部标签",
     "manage_folders": "管理文件夹",
+    "create_knowledge_base": "创建知识库",
+    "unfiled_notes_section": "未归类笔记",
+    "subfolders_section": "子目录",
+    "notes_section": "笔记",
+    "breadcrumb_label": "知识库路径导航",
     "view_grid": "网格视图",
     "view_list": "列表视图",
     "view_switch": "切换视图"
+  },
+  "card": {
+    "create_kb": "创建知识库",
+    "create_subfolder": "新建子目录",
+    "no_kb_summary": "该知识库暂无概要信息",
+    "actions_label": "{{name}} 的更多操作",
+    "rename": "重命名",
+    "new_subfolder": "新建子目录",
+    "delete": "删除",
+    "rename_hint": "Enter 保存 · Esc 取消",
+    "rename_input_label": "重命名 {{name}}",
+    "rename_confirm": "确认重命名",
+    "rename_cancel": "取消重命名",
+    "double_click_rename_hint": "双击重命名",
+    "note_renamed_toast": "已重命名笔记",
+    "note_deleted_toast": "已删除笔记"
   },
   "nav": {
     "all_notes": "全部笔记",
@@ -111,17 +133,24 @@
   },
   "folder_dialog": {
     "create_title": "新建文件夹",
-    "create_sub_title": "在 \"{{parent}}\" 下新建子文件夹",
+    "create_kb_title": "创建知识库",
+    "create_sub_title": "在 \"{{parent}}\" 下新建子目录",
     "rename_title": "重命名文件夹",
     "name_label": "文件夹名称",
+    "create_kb_name_label": "知识库名称",
     "name_placeholder": "例如：架构决策、排障手册、发布清单",
+    "create_kb_name_placeholder": "例如：架构决策、研发排障手册",
+    "description_label": "概要简介",
+    "description_placeholder": "简要说明这个知识库沉淀的内容范围...",
+    "description_hint": "选填，暂无时显示默认提示",
     "cancel": "取消",
     "create_submit": "创建",
     "rename_submit": "保存",
     "delete_title": "删除文件夹 \"{{name}}\"？",
-    "delete_description": "文件夹内的笔记和子文件夹不会被删除，它们会自动上移到上一级目录。",
+    "delete_description": "文件夹内的笔记和子目录不会被删除，它们会自动上移到上一级目录。",
     "delete_submit": "删除文件夹",
     "created_toast": "已创建文件夹",
+    "kb_created_toast": "已创建知识库",
     "renamed_toast": "已重命名文件夹",
     "deleted_toast": "已删除文件夹"
   },
@@ -178,6 +207,10 @@
   },
   "counts": {
     "notes_other": "{{count}} 篇笔记",
-    "drafts_other": "{{count}} 条待确认草稿"
+    "drafts_other": "{{count}} 条待确认草稿",
+    "knowledge_bases_other": "{{count}} 个知识库",
+    "knowledge_notes_other": "{{count}} 篇知识",
+    "kb_items_other": "{{count}} 个知识",
+    "library_summary": "{{kbLabel}} · {{notesLabel}}"
   }
 }

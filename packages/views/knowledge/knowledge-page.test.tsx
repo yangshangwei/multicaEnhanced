@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderWithI18n } from "../test/i18n";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
@@ -13,7 +13,9 @@ import type {
 import type { AccountKnowledgeDestination } from "@multica/core/paths";
 import {
   buildKnowledgeFolderTree,
+  findKnowledgeFolderNode,
   flattenKnowledgeFolderOptions,
+  getKnowledgeFolderBreadcrumbs,
   DistillToKnowledgeDialog,
   KnowledgeMentionCard,
   KnowledgePage,
@@ -23,6 +25,7 @@ const DOC_1_ID = "11111111-1111-4111-8111-111111111111";
 const DOC_2_ID = "22222222-2222-4222-8222-222222222222";
 const DRAFT_1_ID = "33333333-3333-4333-8333-333333333333";
 const FOLDER_1_ID = "44444444-4444-4444-8444-444444444444";
+const FOLDER_2_ID = "77777777-7777-4777-8777-777777777777";
 const WS_1_ID = "55555555-5555-4555-8555-555555555555";
 const CHAT_1_ID = "66666666-6666-4666-8666-666666666666";
 
@@ -52,6 +55,20 @@ vi.mock("../rich-content", () => ({
     <div data-testid="rich-content">{content}</div>
   ),
 }));
+
+function makeFolder(overrides: Partial<KnowledgeFolder> = {}): KnowledgeFolder {
+  return {
+    id: FOLDER_1_ID,
+    parent_id: null,
+    name: "Database",
+    description: "PostgreSQL migrations and query optimization playbooks",
+    document_count: 1,
+    position: 0,
+    created_at: "2026-12-20T00:00:00Z",
+    updated_at: "2026-12-21T00:00:00Z",
+    ...overrides,
+  };
+}
 
 function makeDoc(overrides: Partial<KnowledgeDocument> = {}): KnowledgeDocument {
   return {
@@ -92,6 +109,21 @@ function makeAdapter(
   };
 }
 
+function makeDestination(
+  overrides: Partial<AccountKnowledgeDestination> = {},
+): AccountKnowledgeDestination {
+  return {
+    view: "knowledge",
+    issueId: null,
+    commentId: null,
+    knowledgeTab: "all",
+    knowledgeDocId: null,
+    knowledgeFolderId: null,
+    knowledgeTag: null,
+    ...overrides,
+  };
+}
+
 function renderWithProviders(ui: React.ReactElement, adapter = makeAdapter()) {
   const qc = new QueryClient({
     defaultOptions: {
@@ -111,40 +143,12 @@ function renderWithProviders(ui: React.ReactElement, adapter = makeAdapter()) {
 }
 
 describe("folder-tree helpers", () => {
-  it("builds nested folder trees and breaks cycles safely", () => {
+  it("builds nested folder trees, resolves breadcrumbs, and breaks cycles safely", () => {
     const folders: KnowledgeFolder[] = [
-      {
-        id: "f-root",
-        parent_id: null,
-        name: "Engineering",
-        position: 0,
-        created_at: "",
-        updated_at: "",
-      },
-      {
-        id: "f-child",
-        parent_id: "f-root",
-        name: "Runbooks",
-        position: 0,
-        created_at: "",
-        updated_at: "",
-      },
-      {
-        id: "f-cycle-a",
-        parent_id: "f-cycle-b",
-        name: "Cycle A",
-        position: 1,
-        created_at: "",
-        updated_at: "",
-      },
-      {
-        id: "f-cycle-b",
-        parent_id: "f-cycle-a",
-        name: "Cycle B",
-        position: 2,
-        created_at: "",
-        updated_at: "",
-      },
+      makeFolder({ id: "f-root", parent_id: null, name: "Engineering", position: 0 }),
+      makeFolder({ id: "f-child", parent_id: "f-root", name: "Runbooks", position: 0 }),
+      makeFolder({ id: "f-cycle-a", parent_id: "f-cycle-b", name: "Cycle A", position: 1 }),
+      makeFolder({ id: "f-cycle-b", parent_id: "f-cycle-a", name: "Cycle B", position: 2 }),
     ];
     const tree = buildKnowledgeFolderTree(folders);
     const flat = flattenKnowledgeFolderOptions(tree);
@@ -154,10 +158,15 @@ describe("folder-tree helpers", () => {
       "Cycle A",
       "Cycle B",
     ]);
+    expect(findKnowledgeFolderNode(tree, "f-child")?.depth).toBe(2);
+    expect(
+      getKnowledgeFolderBreadcrumbs(tree, "f-child").map((n) => n.folder.name),
+    ).toEqual(["Engineering", "Runbooks"]);
   });
 });
 
 describe("KnowledgePage", () => {
+  const rootFolder = makeFolder();
   const activeDoc = makeDoc();
   const mergeDraftDoc = makeDoc({
     id: DRAFT_1_ID,
@@ -180,31 +189,41 @@ describe("KnowledgePage", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    const folders: KnowledgeFolder[] = [
-      {
-        id: FOLDER_1_ID,
-        parent_id: null,
-        name: "Database",
-        position: 0,
-        created_at: "2026-12-20T00:00:00Z",
-        updated_at: "2026-12-20T00:00:00Z",
-      },
-    ];
     const counts: KnowledgeCounts = { active: 1, draft: 1, archived: 0 };
     const tags: KnowledgeTagCount[] = [
       { tag: "postgres", count: 1 },
       { tag: "migrations", count: 1 },
     ];
 
-    mockApi.listKnowledgeFolders.mockResolvedValue(folders);
+    mockApi.listKnowledgeFolders.mockResolvedValue([rootFolder]);
+    mockApi.createKnowledgeFolder.mockImplementation(async (input) =>
+      makeFolder({
+        id: FOLDER_2_ID,
+        parent_id: input.parent_id ?? null,
+        name: input.name,
+        description: input.description ?? "",
+        document_count: 0,
+      }),
+    );
+    mockApi.updateKnowledgeFolder.mockImplementation(async (id, input) =>
+      makeFolder({
+        id,
+        name: input.name ?? rootFolder.name,
+        description: input.description ?? rootFolder.description,
+      }),
+    );
+    mockApi.deleteKnowledgeFolder.mockResolvedValue(undefined);
     mockApi.getKnowledgeCounts.mockResolvedValue(counts);
     mockApi.listKnowledgeTags.mockResolvedValue(tags);
     mockApi.listKnowledgeDocuments.mockImplementation(
-      async (params?: { status?: string }) => {
+      async (params?: { status?: string; folder_id?: string }) => {
         if (params?.status === "draft") {
           return [mergeDraftDoc];
         }
         if (params?.status === "archived") {
+          return [];
+        }
+        if (params?.folder_id === "unfiled") {
           return [];
         }
         return [activeDoc];
@@ -217,6 +236,13 @@ describe("KnowledgePage", () => {
     mockApi.createKnowledgeDocument.mockResolvedValue(
       makeDoc({ id: DOC_2_ID, title: "Untitled note" }),
     );
+    mockApi.updateKnowledgeDocument.mockImplementation(async (id, input) =>
+      makeDoc({
+        id,
+        title: input.title ?? activeDoc.title,
+      }),
+    );
+    mockApi.deleteKnowledgeDocument.mockResolvedValue(undefined);
     mockApi.publishKnowledgeDraft.mockResolvedValue({
       ...mergeDraftDoc,
       status: "active",
@@ -227,31 +253,41 @@ describe("KnowledgePage", () => {
     });
   });
 
-  it("renders gallery overview, toggles grid/list views, opens focused editor, and creates a note", async () => {
-    const destination: AccountKnowledgeDestination = {
-      view: "knowledge",
-      issueId: null,
-      commentId: null,
-      knowledgeTab: "all",
-      knowledgeDocId: null,
-      knowledgeFolderId: null,
-      knowledgeTag: null,
-    };
-
-    renderWithProviders(<KnowledgePage destination={destination} />);
+  it("renders slot-1 dashed create card, knowledge base cards with clean footer, toggles grid/list, and navigates into a knowledge base", async () => {
+    renderWithProviders(<KnowledgePage destination={makeDestination()} />);
 
     expect(await screen.findByText("Build an AI-Native")).toBeInTheDocument();
-    expect(await screen.findByText("Postgres Index Checklist")).toBeInTheDocument();
-    expect(screen.getByText("Database")).toBeInTheDocument();
+    expect(await screen.findByText("1 knowledge base · 1 note")).toBeInTheDocument();
 
+    // Slot 1 is always the dashed Create knowledge base card.
+    const galleryItems = screen.getAllByRole("listitem");
+    expect(within(galleryItems[0]!).getByRole("button", { name: "Create knowledge base" })).toBeInTheDocument();
+    expect(within(galleryItems[1]!).getByRole("button", { name: "Database" })).toBeInTheDocument();
+    expect(screen.getByText("PostgreSQL migrations and query optimization playbooks")).toBeInTheDocument();
+
+    // Footer stays clean with no link-workspace button.
+    expect(screen.queryByText(/link workspace|关联工作区/i)).not.toBeInTheDocument();
+
+    // Toggle to list view and verify list-view create entry exists.
     const listButton = screen.getByRole("button", { name: "List view" });
     const gridButton = screen.getByRole("button", { name: "Grid view" });
     expect(gridButton).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(listButton);
     expect(listButton).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Create knowledge base" })).toBeInTheDocument();
     fireEvent.click(gridButton);
 
-    fireEvent.click(screen.getByText("Postgres Index Checklist"));
+    // Click the Database card body to enter the knowledge base.
+    fireEvent.click(screen.getByText("PostgreSQL migrations and query optimization playbooks"));
+
+    // Inside-folder breadcrumb and notes appear.
+    expect(
+      await screen.findByRole("navigation", { name: "Knowledge base breadcrumb" }),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("Postgres Index Checklist")).toBeInTheDocument();
+
+    // Clicking a note card body opens the focused editor.
+    fireEvent.click(screen.getByText("Always create indexes concurrently in migrations"));
     expect(
       await screen.findByDisplayValue("Postgres Index Checklist"),
     ).toBeInTheDocument();
@@ -259,24 +295,296 @@ describe("KnowledgePage", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Back to Knowledge Base" }),
     );
-    expect(await screen.findByText("Build an AI-Native")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("navigation", { name: "Knowledge base breadcrumb" }),
+    ).toBeInTheDocument();
 
+    // Creating a note inside a folder pre-assigns folder_id.
     fireEvent.click(screen.getByRole("button", { name: "New note" }));
     await waitFor(() => {
-      expect(mockApi.createKnowledgeDocument).toHaveBeenCalledTimes(1);
+      expect(mockApi.createKnowledgeDocument).toHaveBeenCalledWith(
+        expect.objectContaining({
+          folder_id: FOLDER_1_ID,
+        }),
+      );
+    });
+  });
+
+  it("shows the dashed create card even with 0 folders and creates a knowledge base with name and summary", async () => {
+    mockApi.listKnowledgeFolders.mockResolvedValue([]);
+    mockApi.listKnowledgeDocuments.mockResolvedValue([]);
+    mockApi.getKnowledgeCounts.mockResolvedValue({ active: 0, draft: 0, archived: 0 });
+
+    renderWithProviders(<KnowledgePage destination={makeDestination()} />);
+
+    const createCard = await screen.findByRole("button", {
+      name: "Create knowledge base",
+    });
+    fireEvent.click(createCard);
+
+    const nameInput = await screen.findByLabelText(/Knowledge base name/);
+    const summaryInput = screen.getByLabelText("Summary");
+    fireEvent.change(nameInput, { target: { value: "  AI Architecture  " } });
+    fireEvent.change(summaryInput, {
+      target: { value: "  Agent runbooks and design decisions  " },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+
+    await waitFor(() => {
+      expect(mockApi.createKnowledgeFolder).toHaveBeenCalledWith({
+        parent_id: null,
+        name: "AI Architecture",
+        description: "Agent runbooks and design decisions",
+      });
+    });
+  });
+
+  it("supports double-click inline rename without navigating, with Enter, Esc, blur, IME, and empty-input guards", async () => {
+    const { adapter } = renderWithProviders(
+      <KnowledgePage destination={makeDestination()} />,
+    );
+
+    const titleBtn = await screen.findByRole("button", { name: "Database" });
+
+    // Double-click enters inline rename without triggering navigation.
+    fireEvent.doubleClick(titleBtn);
+    expect(adapter.replace).not.toHaveBeenCalled();
+
+    const input = screen.getByRole("textbox", { name: "Rename Database" });
+    expect(input).toHaveFocus();
+
+    // Clicking inside the inline input region must not navigate.
+    fireEvent.click(input);
+    expect(adapter.replace).not.toHaveBeenCalled();
+
+    // IME Enter composition must not submit prematurely.
+    fireEvent.change(input, { target: { value: "Database Core" } });
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true, keyCode: 229 });
+    expect(mockApi.updateKnowledgeFolder).not.toHaveBeenCalled();
+
+    // Escape cancels and reverts without calling API.
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(mockApi.updateKnowledgeFolder).not.toHaveBeenCalled();
+    expect(screen.queryByRole("textbox", { name: "Rename Database" })).not.toBeInTheDocument();
+
+    // Empty / whitespace-only commit reverts without calling API.
+    fireEvent.doubleClick(screen.getByRole("button", { name: "Database" }));
+    const input2 = screen.getByRole("textbox", { name: "Rename Database" });
+    fireEvent.change(input2, { target: { value: "   " } });
+    fireEvent.keyDown(input2, { key: "Enter" });
+    expect(mockApi.updateKnowledgeFolder).not.toHaveBeenCalled();
+
+    // Non-IME Enter commits rename via API.
+    fireEvent.doubleClick(screen.getByRole("button", { name: "Database" }));
+    const input3 = screen.getByRole("textbox", { name: "Rename Database" });
+    fireEvent.change(input3, { target: { value: "Core Databases" } });
+    fireEvent.keyDown(input3, { key: "Enter" });
+    await waitFor(() => {
+      expect(mockApi.updateKnowledgeFolder).toHaveBeenCalledWith(FOLDER_1_ID, {
+        name: "Core Databases",
+      });
+    });
+
+    // Blur commits rename via API.
+    fireEvent.doubleClick(screen.getByRole("button", { name: "Database" }));
+    const input4 = screen.getByRole("textbox", { name: "Rename Database" });
+    fireEvent.change(input4, { target: { value: "Data Platform" } });
+    fireEvent.blur(input4);
+    await waitFor(() => {
+      expect(mockApi.updateKnowledgeFolder).toHaveBeenCalledWith(FOLDER_1_ID, {
+        name: "Data Platform",
+      });
+    });
+
+    // Unchanged trimmed value reverts without calling API.
+    mockApi.updateKnowledgeFolder.mockClear();
+    fireEvent.doubleClick(screen.getByRole("button", { name: "Database" }));
+    const input5 = screen.getByRole("textbox", { name: "Rename Database" });
+    fireEvent.change(input5, { target: { value: "  Database  " } });
+    fireEvent.keyDown(input5, { key: "Enter" });
+    expect(mockApi.updateKnowledgeFolder).not.toHaveBeenCalled();
+
+    // Confirm and cancel icon buttons work without triggering premature blur.
+    fireEvent.doubleClick(screen.getByRole("button", { name: "Database" }));
+    const input6 = screen.getByRole("textbox", { name: "Rename Database" });
+    fireEvent.change(input6, { target: { value: "Temp Name" } });
+    const cancelBtn = screen.getByRole("button", { name: "Cancel rename" });
+    fireEvent.blur(input6, { relatedTarget: cancelBtn });
+    expect(mockApi.updateKnowledgeFolder).not.toHaveBeenCalled();
+    fireEvent.click(cancelBtn);
+    expect(mockApi.updateKnowledgeFolder).not.toHaveBeenCalled();
+
+    fireEvent.doubleClick(screen.getByRole("button", { name: "Database" }));
+    const input7 = screen.getByRole("textbox", { name: "Rename Database" });
+    fireEvent.change(input7, { target: { value: "Storage Engine" } });
+    const confirmBtn = screen.getByRole("button", { name: "Save name" });
+    fireEvent.mouseDown(confirmBtn);
+    fireEvent.click(confirmBtn);
+    await waitFor(() => {
+      expect(mockApi.updateKnowledgeFolder).toHaveBeenCalledWith(FOLDER_1_ID, {
+        name: "Storage Engine",
+      });
+    });
+
+    // Failed rename mutation recovers cleanly and stays re-editable.
+    mockApi.updateKnowledgeFolder.mockRejectedValueOnce(new Error("boom"));
+    fireEvent.doubleClick(screen.getByRole("button", { name: "Database" }));
+    const input8 = screen.getByRole("textbox", { name: "Rename Database" });
+    fireEvent.change(input8, { target: { value: "Will Fail" } });
+    fireEvent.keyDown(input8, { key: "Enter" });
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("textbox", { name: "Rename Database" }),
+      ).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: "Database" })).toBeInTheDocument();
+  });
+
+  it("retains inline rename input focus across asynchronous Chromium-style menu exit transitions", async () => {
+    const exitControl: { finish: (() => void) | null } = { finish: null };
+    const origGetAnimations = Element.prototype.getAnimations;
+    Element.prototype.getAnimations = function (this: Element) {
+      if (
+        this.getAttribute("data-slot") === "dropdown-menu-content" &&
+        this.hasAttribute("data-closed")
+      ) {
+        return [
+          {
+            finished: new Promise<void>((resolve) => {
+              exitControl.finish = resolve;
+            }),
+          } as unknown as Animation,
+        ];
+      }
+      return [];
+    };
+
+    try {
+      renderWithProviders(<KnowledgePage destination={makeDestination()} />);
+      const moreButton = await screen.findByRole("button", {
+        name: "More actions for Database",
+      });
+      fireEvent.click(moreButton);
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
+
+      const renameInput = await screen.findByRole("textbox", {
+        name: "Rename Database",
+      });
+      // Transient blur during menu close must not cancel inline rename.
+      fireEvent.blur(renameInput);
+      expect(
+        screen.getByRole("textbox", { name: "Rename Database" }),
+      ).toBeInTheDocument();
+
+      // Once menu exit animation completes, finalFocus hands focus to the input.
+      exitControl.finish?.();
+      await waitFor(() => {
+        expect(
+          screen.getByRole("textbox", { name: "Rename Database" }),
+        ).toHaveFocus();
+      });
+    } finally {
+      Element.prototype.getAnimations = origGetAnimations;
+    }
+  });
+
+  it("supports top-right more menu for Rename, New subfolder, and Delete without opening the card", async () => {
+    const { adapter } = renderWithProviders(
+      <KnowledgePage destination={makeDestination()} />,
+    );
+
+    const moreButton = await screen.findByRole("button", {
+      name: "More actions for Database",
+    });
+
+    // 1. Menu -> Rename enters inline edit mode without navigating.
+    fireEvent.click(moreButton);
+    expect(adapter.replace).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    const renameInput = await screen.findByRole("textbox", {
+      name: "Rename Database",
+    });
+    expect(renameInput).toHaveFocus();
+    fireEvent.keyDown(renameInput, { key: "Escape" });
+
+    // 2. Menu -> New subfolder opens create dialog with parent_id.
+    fireEvent.click(
+      screen.getByRole("button", { name: "More actions for Database" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "New subfolder" }),
+    );
+    const subNameInput = await screen.findByLabelText(/Folder name/);
+    fireEvent.change(subNameInput, { target: { value: "Indexing" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    await waitFor(() => {
+      expect(mockApi.createKnowledgeFolder).toHaveBeenCalledWith({
+        parent_id: FOLDER_1_ID,
+        name: "Indexing",
+        description: undefined,
+      });
+    });
+
+    // 3. Menu -> Delete opens confirmation AlertDialog and deletes folder.
+    fireEvent.click(
+      screen.getByRole("button", { name: "More actions for Database" }),
+    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    expect(
+      await screen.findByText('Delete folder "Database"?'),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Delete folder" }));
+    await waitFor(() => {
+      expect(mockApi.deleteKnowledgeFolder).toHaveBeenCalledWith(FOLDER_1_ID);
+    });
+  });
+
+  it("renders unfiled active notes at top level and supports note dual-entry rename and delete", async () => {
+    const unfiledNote = makeDoc({
+      id: DOC_2_ID,
+      folder_id: null,
+      title: "Quick Scratchpad",
+      summary: "Unfiled operational note",
+    });
+    mockApi.listKnowledgeDocuments.mockResolvedValue([activeDoc, unfiledNote]);
+    mockApi.getKnowledgeCounts.mockResolvedValue({ active: 2, draft: 0, archived: 0 });
+
+    renderWithProviders(<KnowledgePage destination={makeDestination()} />);
+
+    expect(await screen.findByText("Unfiled notes")).toBeInTheDocument();
+    const noteTitleBtn = screen.getByRole("button", { name: "Quick Scratchpad" });
+
+    // Double-click inline rename on note card.
+    fireEvent.doubleClick(noteTitleBtn);
+    const noteInput = screen.getByRole("textbox", {
+      name: "Rename Quick Scratchpad",
+    });
+    fireEvent.change(noteInput, { target: { value: "Release Scratchpad" } });
+    fireEvent.keyDown(noteInput, { key: "Enter" });
+    await waitFor(() => {
+      expect(mockApi.updateKnowledgeDocument).toHaveBeenCalledWith(DOC_2_ID, {
+        title: "Release Scratchpad",
+      });
+    });
+
+    // Note card `...` -> Delete opens confirmation AlertDialog.
+    fireEvent.click(
+      screen.getByRole("button", { name: "More actions for Quick Scratchpad" }),
+    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    expect(await screen.findByText("Delete this note?")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => {
+      expect(mockApi.deleteKnowledgeDocument).toHaveBeenCalledWith(DOC_2_ID);
     });
   });
 
   it("renders draft review bar with target preview toggle, publish, and merge actions", async () => {
-    const destination: AccountKnowledgeDestination = {
-      view: "knowledge",
-      issueId: null,
-      commentId: null,
+    const destination = makeDestination({
       knowledgeTab: "drafts",
       knowledgeDocId: DRAFT_1_ID,
-      knowledgeFolderId: null,
-      knowledgeTag: null,
-    };
+    });
 
     renderWithProviders(<KnowledgePage destination={destination} />);
 

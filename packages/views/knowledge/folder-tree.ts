@@ -98,3 +98,34 @@ export function flattenKnowledgeFolderOptions(
   walk(nodes, []);
   return result;
 }
+
+export function findKnowledgeFolderNode(
+  nodes: readonly KnowledgeFolderTreeNode[],
+  folderId: string,
+): KnowledgeFolderTreeNode | null {
+  for (const node of nodes) {
+    if (node.folder.id === folderId) return node;
+    const found = findKnowledgeFolderNode(node.children, folderId);
+    if (found) return found;
+  }
+  return null;
+}
+
+export function getKnowledgeFolderBreadcrumbs(
+  nodes: readonly KnowledgeFolderTreeNode[],
+  folderId: string,
+): KnowledgeFolderTreeNode[] {
+  const walk = (
+    list: readonly KnowledgeFolderTreeNode[],
+    trail: KnowledgeFolderTreeNode[],
+  ): KnowledgeFolderTreeNode[] | null => {
+    for (const node of list) {
+      const next = [...trail, node];
+      if (node.folder.id === folderId) return next;
+      const found = walk(node.children, next);
+      if (found) return found;
+    }
+    return null;
+  };
+  return walk(nodes, []) ?? [];
+}

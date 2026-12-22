@@ -21,7 +21,6 @@ import {
 } from "@multica/core/knowledge";
 import { cn } from "@multica/ui/lib/utils";
 import { Button } from "@multica/ui/components/ui/button";
-import { Input } from "@multica/ui/components/ui/input";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -53,6 +52,7 @@ import {
   type FlattenedFolderOption,
   type KnowledgeFolderTreeNode,
 } from "./folder-tree";
+import { KnowledgeFolderDialog } from "./knowledge-folder-dialog";
 
 export interface KnowledgeFolderFilterMenuProps {
   activeFolderId: string | null;
@@ -83,7 +83,6 @@ export function KnowledgeFolderFilterMenu({
 
   const [manageOpen, setManageOpen] = useState(false);
   const [folderModal, setFolderModal] = useState<FolderModalState>(null);
-  const [folderNameInput, setFolderNameInput] = useState("");
   const [deletingFolder, setDeletingFolder] = useState<KnowledgeFolder | null>(
     null,
   );
@@ -93,35 +92,42 @@ export function KnowledgeFolderFilterMenu({
       ? t(($) => $.nav.unfiled)
       : activeFolderId
         ? (flatFolders.find((item) => item.id === activeFolderId)?.name ??
-          t(($) => $.toolbar.all_folders))
-        : t(($) => $.toolbar.all_folders);
+          t(($) => $.toolbar.all_knowledge_bases))
+        : t(($) => $.toolbar.all_knowledge_bases);
 
   const openCreateModal = (parentId: string | null, parentName?: string) => {
-    setFolderNameInput("");
     setFolderModal({ mode: "create", parentId, parentName });
   };
 
   const openRenameModal = (folder: KnowledgeFolder) => {
-    setFolderNameInput(folder.name);
     setFolderModal({ mode: "rename", folder });
   };
 
-  const handleSubmitFolderModal = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = folderNameInput.trim();
-    if (!trimmed || !folderModal) return;
+  const handleSubmitFolderModal = async ({
+    name,
+    description,
+  }: {
+    name: string;
+    description: string;
+  }) => {
+    if (!folderModal) return;
 
     try {
       if (folderModal.mode === "create") {
         await createFolder.mutateAsync({
           parent_id: folderModal.parentId,
-          name: trimmed,
+          name,
+          description: description || undefined,
         });
-        toast.success(t(($) => $.folder_dialog.created_toast));
+        toast.success(
+          folderModal.parentId
+            ? t(($) => $.folder_dialog.created_toast)
+            : t(($) => $.folder_dialog.kb_created_toast),
+        );
       } else {
         await updateFolder.mutateAsync({
           id: folderModal.folder.id,
-          input: { name: trimmed },
+          input: { name },
         });
         toast.success(t(($) => $.folder_dialog.renamed_toast));
       }
@@ -239,7 +245,7 @@ export function KnowledgeFolderFilterMenu({
                 className="size-3.5 text-muted-foreground"
                 aria-hidden="true"
               />
-              <span>{t(($) => $.toolbar.all_folders)}</span>
+              <span>{t(($) => $.toolbar.all_knowledge_bases)}</span>
             </span>
             {activeFolderId === null && (
               <Check className="size-3.5 text-brand" aria-hidden="true" />
@@ -358,71 +364,21 @@ export function KnowledgeFolderFilterMenu({
         </DialogContent>
       </Dialog>
 
-      <Dialog
+      <KnowledgeFolderDialog
         open={folderModal !== null}
+        mode={folderModal?.mode ?? "create"}
+        parentName={
+          folderModal?.mode === "create" ? folderModal.parentName : undefined
+        }
+        initialName={
+          folderModal?.mode === "rename" ? folderModal.folder.name : ""
+        }
+        isSubmitting={createFolder.isPending || updateFolder.isPending}
         onOpenChange={(open) => {
           if (!open) setFolderModal(null);
         }}
-      >
-        <DialogContent
-          className="sm:max-w-sm"
-          showMaximizeButton={false}
-          closeLabel={t(($) => $.folder_dialog.cancel)}
-        >
-          <form onSubmit={handleSubmitFolderModal} className="space-y-4">
-            <DialogHeader>
-              <DialogTitle>
-                {folderModal?.mode === "rename"
-                  ? t(($) => $.folder_dialog.rename_title)
-                  : folderModal?.parentName
-                    ? t(($) => $.folder_dialog.create_sub_title, {
-                        parent: folderModal.parentName,
-                      })
-                    : t(($) => $.folder_dialog.create_title)}
-              </DialogTitle>
-            </DialogHeader>
-            <DialogBody>
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="kb-folder-name"
-                  className="text-label font-medium text-foreground"
-                >
-                  {t(($) => $.folder_dialog.name_label)}
-                </label>
-                <Input
-                  id="kb-folder-name"
-                  autoFocus
-                  value={folderNameInput}
-                  onChange={(e) => setFolderNameInput(e.target.value)}
-                  placeholder={t(($) => $.folder_dialog.name_placeholder)}
-                />
-              </div>
-            </DialogBody>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setFolderModal(null)}
-              >
-                {t(($) => $.folder_dialog.cancel)}
-              </Button>
-              <Button
-                type="submit"
-                variant="default"
-                disabled={
-                  !folderNameInput.trim() ||
-                  createFolder.isPending ||
-                  updateFolder.isPending
-                }
-              >
-                {folderModal?.mode === "rename"
-                  ? t(($) => $.folder_dialog.rename_submit)
-                  : t(($) => $.folder_dialog.create_submit)}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+        onSubmit={handleSubmitFolderModal}
+      />
 
       <AlertDialog
         open={deletingFolder !== null}

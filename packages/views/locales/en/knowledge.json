@@ -12,11 +12,33 @@
     "refresh": "Refresh knowledge base",
     "search_placeholder": "Search knowledge base...",
     "all_folders": "All folders",
+    "all_knowledge_bases": "All knowledge bases",
     "all_tags": "All tags",
     "manage_folders": "Manage folders",
+    "create_knowledge_base": "Create knowledge base",
+    "unfiled_notes_section": "Unfiled notes",
+    "subfolders_section": "Subfolders",
+    "notes_section": "Notes",
+    "breadcrumb_label": "Knowledge base breadcrumb",
     "view_grid": "Grid view",
     "view_list": "List view",
     "view_switch": "Switch view"
+  },
+  "card": {
+    "create_kb": "Create knowledge base",
+    "create_subfolder": "New subfolder",
+    "no_kb_summary": "No summary for this knowledge base yet",
+    "actions_label": "More actions for {{name}}",
+    "rename": "Rename",
+    "new_subfolder": "New subfolder",
+    "delete": "Delete",
+    "rename_hint": "Enter to save · Esc to cancel",
+    "rename_input_label": "Rename {{name}}",
+    "rename_confirm": "Save name",
+    "rename_cancel": "Cancel rename",
+    "double_click_rename_hint": "Double-click to rename",
+    "note_renamed_toast": "Note renamed",
+    "note_deleted_toast": "Note deleted"
   },
   "nav": {
     "all_notes": "All notes",
@@ -111,10 +133,16 @@
   },
   "folder_dialog": {
     "create_title": "Create folder",
+    "create_kb_title": "Create knowledge base",
     "create_sub_title": "Create subfolder in \"{{parent}}\"",
     "rename_title": "Rename folder",
     "name_label": "Folder name",
+    "create_kb_name_label": "Knowledge base name",
     "name_placeholder": "e.g. Architecture, Runbooks, Release notes",
+    "create_kb_name_placeholder": "e.g. Architecture, Engineering Runbooks",
+    "description_label": "Summary",
+    "description_placeholder": "Briefly describe what this knowledge base covers...",
+    "description_hint": "Optional; shows a default placeholder when empty",
     "cancel": "Cancel",
     "create_submit": "Create",
     "rename_submit": "Save",
@@ -122,6 +150,7 @@
     "delete_description": "Notes and subfolders inside this folder will not be deleted — they will move up to the parent level.",
     "delete_submit": "Delete folder",
     "created_toast": "Folder created",
+    "kb_created_toast": "Knowledge base created",
     "renamed_toast": "Folder renamed",
     "deleted_toast": "Folder deleted"
   },
@@ -180,6 +209,13 @@
     "notes_one": "{{count}} note",
     "notes_other": "{{count}} notes",
     "drafts_one": "{{count}} pending draft",
-    "drafts_other": "{{count}} pending drafts"
+    "drafts_other": "{{count}} pending drafts",
+    "knowledge_bases_one": "{{count}} knowledge base",
+    "knowledge_bases_other": "{{count}} knowledge bases",
+    "knowledge_notes_one": "{{count}} note",
+    "knowledge_notes_other": "{{count}} notes",
+    "kb_items_one": "{{count}} note",
+    "kb_items_other": "{{count}} notes",
+    "library_summary": "{{kbLabel}} · {{notesLabel}}"
   }
 }

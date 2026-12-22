@@ -131,4 +131,38 @@ describe("personal knowledge API schemas", () => {
     expect(parsed.source_type).toBe("manual");
     expect(parsed.suggested_action).toBe("create");
   });
+
+  it("defaults missing or malformed folder description and document_count safely", () => {
+    // Older backend payload omitting description and document_count.
+    const legacy = KnowledgeFolderSchema.parse({
+      id: "folder-legacy",
+      parent_id: null,
+      name: "Architecture",
+      position: 0,
+      created_at: "2026-12-20T00:00:00Z",
+      updated_at: "2026-12-20T00:00:00Z",
+    });
+    expect(legacy.description).toBe("");
+    expect(legacy.document_count).toBe(0);
+
+    // Malformed field types coerce to safe defaults instead of throwing.
+    const corrupt = KnowledgeFolderSchema.parse({
+      id: "folder-corrupt",
+      name: "Runbooks",
+      description: 42,
+      document_count: -5,
+    });
+    expect(corrupt.description).toBe("");
+    expect(corrupt.document_count).toBe(0);
+
+    // Valid description and document_count pass through intact.
+    const valid = KnowledgeFolderSchema.parse({
+      id: "folder-ok",
+      name: "Playbooks",
+      description: "Production incident playbooks",
+      document_count: 7,
+    });
+    expect(valid.description).toBe("Production incident playbooks");
+    expect(valid.document_count).toBe(7);
+  });
 });

@@ -4184,6 +4184,8 @@ export const KnowledgeFolderSchema = z.object({
   id: z.string(),
   parent_id: z.string().nullable().default(null),
   name: z.string().default(""),
+  description: z.string().catch("").default(""),
+  document_count: z.number().int().nonnegative().catch(0).default(0),
   position: z.number().default(0),
   created_at: z.string().default(""),
   updated_at: z.string().default(""),
@@ -4278,6 +4280,8 @@ export const EMPTY_KNOWLEDGE_FOLDER = {
   id: "",
   parent_id: null,
   name: "",
+  description: "",
+  document_count: 0,
   position: 0,
   created_at: "",
   updated_at: "",
@@ -4296,4 +4300,50 @@ export const EMPTY_KNOWLEDGE_DISTILL_RESULT = {
   source_ref_id: "",
   source_title: "",
   llm_fallback: true,
+};
+
+export const KnowledgeDistillationJobStatusSchema = z
+  .enum(["queued", "running", "completed", "skipped", "failed"])
+  .catch("failed");
+
+export const KnowledgeDistillationTriggerModeSchema = z
+  .enum(["auto", "manual"])
+  .catch("auto");
+
+export const KnowledgeDistillationJobSchema = z
+  .object({
+    id: z.string(),
+    source_type: KnowledgeSourceTypeSchema.default("manual"),
+    source_workspace_id: z.string().default(""),
+    source_ref_id: z.string().default(""),
+    source_message_count: z.number().int().nonnegative().catch(0).default(0),
+    trigger_mode: KnowledgeDistillationTriggerModeSchema.default("auto"),
+    status: KnowledgeDistillationJobStatusSchema.default("queued"),
+    result_document_id: z.string().nullable().catch(null).default(null),
+    error_code: z.string().catch("").default(""),
+    created_at: z.string().catch("").default(""),
+    updated_at: z.string().catch("").default(""),
+    completed_at: z.string().nullable().catch(null).default(null),
+  })
+  .loose();
+
+export const ListKnowledgeDistillationJobsResponseSchema = z
+  .object({
+    jobs: z.array(KnowledgeDistillationJobSchema).catch([]).default([]),
+  })
+  .loose();
+
+export const EMPTY_KNOWLEDGE_DISTILLATION_JOB = {
+  id: "",
+  source_type: "manual" as const,
+  source_workspace_id: "",
+  source_ref_id: "",
+  source_message_count: 0,
+  trigger_mode: "auto" as const,
+  status: "failed" as const,
+  result_document_id: null,
+  error_code: "",
+  created_at: "",
+  updated_at: "",
+  completed_at: null,
 };

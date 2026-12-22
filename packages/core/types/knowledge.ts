@@ -10,6 +10,8 @@ export interface KnowledgeFolder {
   id: string;
   parent_id: string | null;
   name: string;
+  description: string;
+  document_count: number;
   position: number;
   created_at: string;
   updated_at: string;
@@ -68,12 +70,14 @@ export interface KnowledgeDistillResult {
 export interface CreateKnowledgeFolderRequest {
   parent_id?: string | null;
   name: string;
+  description?: string;
   position?: number;
 }
 
 export interface UpdateKnowledgeFolderRequest {
   parent_id?: string | null;
   name?: string;
+  description?: string;
   position?: number;
 }
 
@@ -132,4 +136,34 @@ export interface DistillKnowledgeRequest {
   source_type: Exclude<KnowledgeSourceType, "manual">;
   source_workspace_id: string;
   source_ref_id: string;
+}
+
+export type KnowledgeDistillationJobStatus =
+  | "queued"
+  | "running"
+  | "completed"
+  | "skipped"
+  | "failed";
+
+export type KnowledgeDistillationTriggerMode = "auto" | "manual";
+
+export interface KnowledgeDistillationJob {
+  id: string;
+  source_type: KnowledgeSourceType;
+  source_workspace_id: string;
+  source_ref_id: string;
+  source_message_count: number;
+  trigger_mode: KnowledgeDistillationTriggerMode;
+  status: KnowledgeDistillationJobStatus;
+  result_document_id: string | null;
+  error_code: string;
+  created_at: string;
+  updated_at: string;
+  completed_at: string | null;
+}
+
+export interface ListKnowledgeDistillationJobsParams {
+  status?: KnowledgeDistillationJobStatus;
+  limit?: number;
+  offset?: number;
 }

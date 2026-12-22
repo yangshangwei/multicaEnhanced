@@ -1,17 +1,31 @@
 "use client";
 
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BookOpen,
   FileText,
   Folder,
   GitBranch,
   Inbox,
+  MoreHorizontal,
+  Pencil,
   Sparkles,
+  Trash2,
 } from "lucide-react";
 import type { KnowledgeDocument } from "@multica/core/types";
 import { Badge } from "@multica/ui/components/ui/badge";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@multica/ui/components/ui/dropdown-menu";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
+import { InlineRenameTitle } from "./inline-rename-title";
+
+const MAX_KNOWLEDGE_DOC_TITLE_LENGTH = 240;
 
 export interface KnowledgeCardProps {
   doc: KnowledgeDocument;
@@ -19,6 +33,8 @@ export interface KnowledgeCardProps {
   sourceLabel: string;
   formattedDate: string;
   onSelect: (docId: string) => void;
+  onRename?: (docId: string, nextTitle: string) => Promise<void>;
+  onDelete?: (doc: KnowledgeDocument) => void;
 }
 
 function DocumentIconTile({
@@ -54,8 +70,145 @@ function DocumentIconTile({
   );
 }
 
+type PendingMenuAction = "rename" | "dialog" | null;
+
+function DocumentMoreMenu({
+  doc,
+  title,
+  hidden = false,
+  menuOpen,
+  onMenuOpenChange,
+  onRequestRename,
+  onDelete,
+  pendingMenuActionRef,
+  renameInputRef,
+  className,
+}: {
+  doc: KnowledgeDocument;
+  title: string;
+  hidden?: boolean;
+  menuOpen: boolean;
+  onMenuOpenChange: (open: boolean) => void;
+  onRequestRename?: () => void;
+  onDelete?: (doc: KnowledgeDocument) => void;
+  pendingMenuActionRef: React.MutableRefObject<PendingMenuAction>;
+  renameInputRef: React.MutableRefObject<HTMLInputElement | null>;
+  className?: string;
+}) {
+  const { t } = useT("knowledge");
+  const clearTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (clearTimerRef.current !== null) {
+        window.clearTimeout(clearTimerRef.current);
+      }
+    };
+  }, []);
+
+  if (!onRequestRename && !onDelete) return null;
+
+  const armPendingAction = (action: Exclude<PendingMenuAction, null>) => {
+    pendingMenuActionRef.current = action;
+    if (clearTimerRef.current !== null) {
+      window.clearTimeout(clearTimerRef.current);
+    }
+    // Safety net in case the menu popup is unmounted before finalFocus fires.
+    clearTimerRef.current = window.setTimeout(() => {
+      clearTimerRef.current = null;
+      if (pendingMenuActionRef.current === action) {
+        pendingMenuActionRef.current = null;
+      }
+    }, 300);
+  };
+
+  return (
+    <DropdownMenu open={menuOpen} onOpenChange={onMenuOpenChange}>
+      <DropdownMenuTrigger
+        render={
+          <button
+            type="button"
+            tabIndex={hidden ? -1 : undefined}
+            aria-hidden={hidden || undefined}
+            aria-label={t(($) => $.card.actions_label, { name: title })}
+            onClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+            className={cn(
+              "inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-transparent text-faint-foreground transition-colors",
+              "hover:border-surface-border hover:bg-surface-hover hover:text-foreground",
+              "focus-visible:border-ring focus-visible:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "group-hover:text-muted-foreground pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:text-muted-foreground",
+              menuOpen &&
+                "border-surface-border bg-surface-hover text-foreground",
+              hidden && "hidden",
+              className,
+            )}
+          >
+            <MoreHorizontal className="size-4" aria-hidden="true" />
+          </button>
+        }
+      />
+      <DropdownMenuContent
+        align="end"
+        className="min-w-36"
+        finalFocus={() => {
+          const action = pendingMenuActionRef.current;
+          pendingMenuActionRef.current = null;
+          if (clearTimerRef.current !== null) {
+            window.clearTimeout(clearTimerRef.current);
+            clearTimerRef.current = null;
+          }
+          if (action === "rename") {
+            // Hand focus to the inline rename input only after Base UI finishes
+            // its popup exit animation in Chromium.
+            const input = renameInputRef.current;
+            if (input) {
+              input.focus();
+              input.select();
+            }
+            return false;
+          }
+          if (action === "dialog") {
+            return false;
+          }
+          return true;
+        }}
+      >
+        {onRequestRename && (
+          <DropdownMenuItem
+            className="pointer-coarse:min-h-11"
+            onClick={() => {
+              armPendingAction("rename");
+              onRequestRename();
+            }}
+          >
+            <Pencil className="size-3.5" aria-hidden="true" />
+            <span>{t(($) => $.card.rename)}</span>
+          </DropdownMenuItem>
+        )}
+
+        {onRequestRename && onDelete && <DropdownMenuSeparator />}
+
+        {onDelete && (
+          <DropdownMenuItem
+            variant="destructive"
+            className="pointer-coarse:min-h-11"
+            onClick={() => {
+              armPendingAction("dialog");
+              onDelete(doc);
+            }}
+          >
+            <Trash2 className="size-3.5" aria-hidden="true" />
+            <span>{t(($) => $.card.delete)}</span>
+          </DropdownMenuItem>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 /**
- * Double-layered paper-tray card for the knowledge base gallery grid.
+ * Double-layered paper-tray card for individual knowledge notes in grid view.
  */
 export function KnowledgeGridCard({
   doc,
@@ -63,57 +216,122 @@ export function KnowledgeGridCard({
   sourceLabel,
   formattedDate,
   onSelect,
+  onRename,
+  onDelete,
 }: KnowledgeCardProps) {
   const { t } = useT("knowledge");
+  const [isRenaming, setIsRenaming] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const pendingMenuActionRef = useRef<PendingMenuAction>(null);
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+
   const title = doc.title || t(($) => $.list.untitled);
   const summary = doc.summary.trim();
 
+  const handleOpen = useCallback(() => {
+    if (isRenaming || menuOpen) return;
+    onSelect(doc.id);
+  }, [doc.id, isRenaming, menuOpen, onSelect]);
+
+  const handleCommitRename = useCallback(
+    async (nextTitle: string) => {
+      if (!onRename) return;
+      await onRename(doc.id, nextTitle);
+      setIsRenaming(false);
+    },
+    [doc.id, onRename],
+  );
+
   return (
-    <button
-      type="button"
-      onClick={() => onSelect(doc.id)}
+    <article
+      onClick={handleOpen}
       className={cn(
-        "group flex h-full w-full flex-col rounded-2xl border border-surface-border bg-app-shell/55 p-1.5 text-left transition-colors duration-150",
-        "hover:border-ring/50 hover:bg-app-shell/85 dark:bg-page-canvas dark:hover:bg-surface-hover/70",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface",
+        "group relative flex h-full min-h-48 w-full cursor-pointer flex-col rounded-2xl border bg-app-shell/55 p-1.5 text-left transition-colors duration-150 dark:bg-page-canvas",
+        isRenaming
+          ? "border-brand/55 ring-3 ring-brand/10"
+          : "border-surface-border hover:border-ring/50 hover:bg-app-shell/85 dark:hover:bg-surface-hover/70",
       )}
     >
       <div className="flex flex-1 flex-col gap-3 rounded-xl border border-border bg-surface p-4">
         <div className="flex items-start gap-3">
           <DocumentIconTile doc={doc} />
           <div className="min-w-0 flex-1 space-y-1">
-            <h3 className="line-clamp-1 text-body-lg font-semibold text-foreground">
-              {title}
-            </h3>
-            <div className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
-              {folderName ? (
-                <Folder
-                  className="size-3 shrink-0 text-faint-foreground"
-                  aria-hidden="true"
+            <div className="flex items-start justify-between gap-1.5">
+              <div className="min-w-0 flex-1">
+                <InlineRenameTitle
+                  value={title}
+                  editing={isRenaming}
+                  canRename={Boolean(onRename)}
+                  maxLength={MAX_KNOWLEDGE_DOC_TITLE_LENGTH}
+                  inputRef={renameInputRef}
+                  shouldIgnoreBlur={() =>
+                    pendingMenuActionRef.current === "rename"
+                  }
+                  onOpen={handleOpen}
+                  onStartEdit={() => setIsRenaming(true)}
+                  onCommit={handleCommitRename}
+                  onCancel={() => setIsRenaming(false)}
                 />
-              ) : (
-                <Inbox
-                  className="size-3 shrink-0 text-faint-foreground"
-                  aria-hidden="true"
+              </div>
+
+              {(onRename || onDelete) && (
+                <DocumentMoreMenu
+                  doc={doc}
+                  title={title}
+                  hidden={isRenaming}
+                  menuOpen={menuOpen}
+                  onMenuOpenChange={setMenuOpen}
+                  onRequestRename={
+                    onRename ? () => setIsRenaming(true) : undefined
+                  }
+                  onDelete={onDelete}
+                  pendingMenuActionRef={pendingMenuActionRef}
+                  renameInputRef={renameInputRef}
+                  className="-mt-0.5 -mr-1"
                 />
               )}
-              <span className="truncate">
-                {folderName ?? t(($) => $.nav.unfiled)}
-              </span>
-              <span aria-hidden="true" className="text-faint-foreground">
-                ·
-              </span>
-              <span className="shrink-0">{sourceLabel}</span>
             </div>
+
+            {isRenaming ? (
+              <p className="truncate text-caption text-faint-foreground">
+                {t(($) => $.card.rename_hint)}
+              </p>
+            ) : (
+              <div className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
+                {folderName ? (
+                  <Folder
+                    className="size-3 shrink-0 text-faint-foreground"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Inbox
+                    className="size-3 shrink-0 text-faint-foreground"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="truncate">
+                  {folderName ?? t(($) => $.nav.unfiled)}
+                </span>
+                <span aria-hidden="true" className="text-faint-foreground">
+                  ·
+                </span>
+                <span className="shrink-0">{sourceLabel}</span>
+              </div>
+            )}
           </div>
         </div>
 
-        <p className="line-clamp-2 min-h-10 text-label text-muted-foreground">
+        <p
+          className={cn(
+            "line-clamp-2 min-h-10 text-label",
+            summary ? "text-muted-foreground" : "text-faint-foreground",
+          )}
+        >
           {summary || t(($) => $.list.no_summary)}
         </p>
       </div>
 
-      <div className="flex items-center justify-between gap-2 px-2.5 pt-2 pb-1">
+      <div className="flex min-h-7 items-center justify-between gap-2 px-2.5 pt-2 pb-1">
         <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
           {doc.status === "draft" ? (
             doc.suggested_action === "merge" ? (
@@ -131,30 +349,21 @@ export function KnowledgeGridCard({
                 {t(($) => $.list.badge_new_suggested)}
               </Badge>
             )
-          ) : (
-            doc.tags.slice(0, 2).map((tag) => (
-              <span
-                key={tag}
-                className="truncate text-micro font-medium text-muted-foreground"
-              >
-                #{tag}
-              </span>
-            ))
-          )}
+          ) : null}
         </div>
 
         {formattedDate && (
-          <span className="shrink-0 text-caption text-muted-foreground tabular-nums">
+          <span className="ml-auto shrink-0 text-caption text-muted-foreground tabular-nums">
             {t(($) => $.list.updated_at, { date: formattedDate })}
           </span>
         )}
       </div>
-    </button>
+    </article>
   );
 }
 
 /**
- * Compact horizontal row for the knowledge base list view.
+ * Compact horizontal row for individual knowledge notes in list view.
  */
 export function KnowledgeListRow({
   doc,
@@ -162,19 +371,40 @@ export function KnowledgeListRow({
   sourceLabel,
   formattedDate,
   onSelect,
+  onRename,
+  onDelete,
 }: KnowledgeCardProps) {
   const { t } = useT("knowledge");
+  const [isRenaming, setIsRenaming] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const pendingMenuActionRef = useRef<PendingMenuAction>(null);
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+
   const title = doc.title || t(($) => $.list.untitled);
   const summary = doc.summary.trim();
 
+  const handleOpen = useCallback(() => {
+    if (isRenaming || menuOpen) return;
+    onSelect(doc.id);
+  }, [doc.id, isRenaming, menuOpen, onSelect]);
+
+  const handleCommitRename = useCallback(
+    async (nextTitle: string) => {
+      if (!onRename) return;
+      await onRename(doc.id, nextTitle);
+      setIsRenaming(false);
+    },
+    [doc.id, onRename],
+  );
+
   return (
-    <button
-      type="button"
-      onClick={() => onSelect(doc.id)}
+    <article
+      onClick={handleOpen}
       className={cn(
-        "group flex w-full items-center gap-3.5 rounded-xl border border-surface-border bg-surface px-4 py-3 text-left transition-colors duration-150",
-        "hover:border-ring/50 hover:bg-surface-hover/70",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface",
+        "group flex w-full cursor-pointer items-center gap-3.5 rounded-xl border bg-surface px-4 py-3 text-left transition-colors duration-150",
+        isRenaming
+          ? "border-brand/55 ring-2 ring-brand/10"
+          : "border-surface-border hover:border-ring/50 hover:bg-surface-hover/70",
         "pointer-coarse:min-h-14",
       )}
     >
@@ -182,10 +412,23 @@ export function KnowledgeListRow({
 
       <div className="min-w-0 flex-1 space-y-0.5">
         <div className="flex flex-wrap items-center gap-2">
-          <h3 className="truncate text-body font-semibold text-foreground">
-            {title}
-          </h3>
-          {doc.status === "draft" &&
+          <div className="min-w-0 flex-1">
+            <InlineRenameTitle
+              value={title}
+              editing={isRenaming}
+              canRename={Boolean(onRename)}
+              maxLength={MAX_KNOWLEDGE_DOC_TITLE_LENGTH}
+              titleClassName="truncate text-body font-semibold text-foreground"
+              inputRef={renameInputRef}
+              shouldIgnoreBlur={() => pendingMenuActionRef.current === "rename"}
+              onOpen={handleOpen}
+              onStartEdit={() => setIsRenaming(true)}
+              onCommit={handleCommitRename}
+              onCancel={() => setIsRenaming(false)}
+            />
+          </div>
+          {!isRenaming &&
+            doc.status === "draft" &&
             (doc.suggested_action === "merge" ? (
               <Badge
                 variant="outline"
@@ -202,8 +445,19 @@ export function KnowledgeListRow({
               </Badge>
             ))}
         </div>
-        <p className="line-clamp-1 text-caption text-muted-foreground">
-          {summary || t(($) => $.list.no_summary)}
+        <p
+          className={cn(
+            "line-clamp-1 text-caption",
+            isRenaming
+              ? "text-faint-foreground"
+              : summary
+                ? "text-muted-foreground"
+                : "text-faint-foreground",
+          )}
+        >
+          {isRenaming
+            ? t(($) => $.card.rename_hint)
+            : summary || t(($) => $.list.no_summary)}
         </p>
       </div>
 
@@ -232,6 +486,20 @@ export function KnowledgeListRow({
           {t(($) => $.list.updated_at, { date: formattedDate })}
         </span>
       )}
-    </button>
+
+      {(onRename || onDelete) && (
+        <DocumentMoreMenu
+          doc={doc}
+          title={title}
+          hidden={isRenaming}
+          menuOpen={menuOpen}
+          onMenuOpenChange={setMenuOpen}
+          onRequestRename={onRename ? () => setIsRenaming(true) : undefined}
+          onDelete={onDelete}
+          pendingMenuActionRef={pendingMenuActionRef}
+          renameInputRef={renameInputRef}
+        />
+      )}
+    </article>
   );
 }

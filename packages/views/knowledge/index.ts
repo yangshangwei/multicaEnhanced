@@ -10,7 +10,9 @@ export {
 } from "./distill-to-knowledge-dialog";
 export {
   buildKnowledgeFolderTree,
+  findKnowledgeFolderNode,
   flattenKnowledgeFolderOptions,
+  getKnowledgeFolderBreadcrumbs,
   MAX_KNOWLEDGE_FOLDER_DEPTH,
   type KnowledgeFolderTreeNode,
   type FlattenedFolderOption,

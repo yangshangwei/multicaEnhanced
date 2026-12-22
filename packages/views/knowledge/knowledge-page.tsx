@@ -9,9 +9,11 @@ import {
   BookOpen,
   Check,
   ChevronDown,
+  ChevronRight,
   Copy,
   Eye,
   FileText,
+  FolderPlus,
   GitMerge,
   Hash,
   LayoutGrid,
@@ -33,6 +35,7 @@ import {
 import type {
   KnowledgeDocument,
   KnowledgeDocumentStatus,
+  KnowledgeFolder,
   KnowledgeSourceType,
 } from "@multica/core/types";
 import {
@@ -43,11 +46,14 @@ import {
   knowledgeKeys,
   knowledgeTagsOptions,
   useCreateKnowledgeDocument,
+  useCreateKnowledgeFolder,
   useDeleteKnowledgeDocument,
+  useDeleteKnowledgeFolder,
   useKnowledgeViewStore,
   useMergeKnowledgeDraft,
   usePublishKnowledgeDraft,
   useUpdateKnowledgeDocument,
+  useUpdateKnowledgeFolder,
 } from "@multica/core/knowledge";
 import { cn } from "@multica/ui/lib/utils";
 import { copyText } from "@multica/ui/lib/clipboard";
@@ -89,11 +95,21 @@ import { RichContent } from "../rich-content";
 import { useT } from "../i18n";
 import {
   buildKnowledgeFolderTree,
+  findKnowledgeFolderNode,
   flattenKnowledgeFolderOptions,
+  getKnowledgeFolderBreadcrumbs,
+  MAX_KNOWLEDGE_FOLDER_DEPTH,
 } from "./folder-tree";
 import { KnowledgeFolderFilterMenu } from "./folder-manager-menu";
 import { KnowledgeHeroIllustration } from "./knowledge-hero-illustration";
 import { KnowledgeGridCard, KnowledgeListRow } from "./knowledge-card";
+import {
+  CreateKnowledgeBaseCard,
+  CreateKnowledgeBaseListRow,
+  KnowledgeFolderGridCard,
+  KnowledgeFolderListRow,
+} from "./knowledge-folder-card";
+import { KnowledgeFolderDialog } from "./knowledge-folder-dialog";
 
 const UNFILED_SELECT_VALUE = "__unfiled__";
 const UUID_PATTERN =
@@ -215,9 +231,18 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
   }, [searchInput]);
 
   const status = tabToStatus(activeTab);
+  const hasActiveFilters = Boolean(
+    debouncedQuery || (activeTab === "all" && activeFolderId) || activeTag,
+  );
+  const isFolderGalleryMode = activeTab === "all" && !hasActiveFilters;
 
   const { data: countsData } = useQuery(knowledgeCountsOptions());
-  const { data: foldersData } = useQuery(knowledgeFoldersOptions());
+  const {
+    data: foldersData,
+    isLoading: foldersLoading,
+    isError: foldersError,
+    refetch: refetchFolders,
+  } = useQuery(knowledgeFoldersOptions());
   const { data: tagsData } = useQuery(knowledgeTagsOptions(status));
   const {
     data: docsData,
@@ -228,8 +253,11 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
   } = useQuery(
     knowledgeDocumentsOptions({
       status,
-      folder_id:
-        activeTab === "all" && activeFolderId ? activeFolderId : undefined,
+      folder_id: isFolderGalleryMode
+        ? "unfiled"
+        : activeTab === "all" && activeFolderId
+          ? activeFolderId
+          : undefined,
       tag: activeTag ?? undefined,
       q: debouncedQuery || undefined,
       limit: 200,
@@ -255,6 +283,25 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
     return map;
   }, [foldersData]);
 
+  const activeFolderNode = useMemo(() => {
+    if (activeTab !== "all" || !activeFolderId || activeFolderId === "unfiled") {
+      return null;
+    }
+    return findKnowledgeFolderNode(folderTree, activeFolderId);
+  }, [activeFolderId, activeTab, folderTree]);
+
+  const folderBreadcrumbs = useMemo(() => {
+    if (activeTab !== "all" || !activeFolderId || activeFolderId === "unfiled") {
+      return [];
+    }
+    return getKnowledgeFolderBreadcrumbs(folderTree, activeFolderId);
+  }, [activeFolderId, activeTab, folderTree]);
+
+  const unfiledActiveDocs = useMemo(
+    () => documents.filter((doc) => !doc.folder_id),
+    [documents],
+  );
+
   const {
     data: detailDoc,
     isLoading: detailLoading,
@@ -271,11 +318,117 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
     return documents.find((doc) => doc.id === selectedDocId) ?? null;
   }, [detailDoc, documents, selectedDocId]);
 
+  const createFolder = useCreateKnowledgeFolder();
+  const updateFolder = useUpdateKnowledgeFolder();
+  const deleteFolder = useDeleteKnowledgeFolder();
   const createDoc = useCreateKnowledgeDocument();
   const updateDoc = useUpdateKnowledgeDocument();
   const deleteDoc = useDeleteKnowledgeDocument();
   const publishDraft = usePublishKnowledgeDraft();
   const mergeDraft = useMergeKnowledgeDraft();
+
+  const [createFolderTarget, setCreateFolderTarget] = useState<{
+    parentId: string | null;
+    parentName?: string;
+  } | null>(null);
+  const [deletingFolder, setDeletingFolder] = useState<KnowledgeFolder | null>(
+    null,
+  );
+  const [deletingDoc, setDeletingDoc] = useState<KnowledgeDocument | null>(
+    null,
+  );
+
+  const handleCreateFolderSubmit = async ({
+    name,
+    description,
+  }: {
+    name: string;
+    description: string;
+  }) => {
+    if (!createFolderTarget) return;
+    try {
+      await createFolder.mutateAsync({
+        parent_id: createFolderTarget.parentId,
+        name,
+        description: description || undefined,
+      });
+      toast.success(
+        createFolderTarget.parentId
+          ? t(($) => $.folder_dialog.created_toast)
+          : t(($) => $.folder_dialog.kb_created_toast),
+      );
+      setCreateFolderTarget(null);
+    } catch {
+      toast.error(t(($) => $.errors.folder_failed));
+    }
+  };
+
+  const handleRenameFolder = useCallback(
+    async (folderId: string, nextName: string) => {
+      try {
+        await updateFolder.mutateAsync({
+          id: folderId,
+          input: { name: nextName },
+        });
+        toast.success(t(($) => $.folder_dialog.renamed_toast));
+      } catch (err) {
+        toast.error(t(($) => $.errors.folder_failed));
+        throw err;
+      }
+    },
+    [t, updateFolder],
+  );
+
+  const handleConfirmDeleteFolder = async () => {
+    if (!deletingFolder) return;
+    try {
+      await deleteFolder.mutateAsync(deletingFolder.id);
+      if (
+        activeFolderId === deletingFolder.id ||
+        folderBreadcrumbs.some((node) => node.folder.id === deletingFolder.id)
+      ) {
+        navigateKnowledge({
+          folderId: deletingFolder.parent_id ?? null,
+          docId: null,
+        });
+      }
+      toast.success(t(($) => $.folder_dialog.deleted_toast));
+      setDeletingFolder(null);
+    } catch {
+      toast.error(t(($) => $.errors.folder_failed));
+    }
+  };
+
+  const handleRenameDoc = useCallback(
+    async (docId: string, nextTitle: string) => {
+      try {
+        await updateDoc.mutateAsync({
+          id: docId,
+          input: { title: nextTitle },
+        });
+        toast.success(t(($) => $.card.note_renamed_toast));
+      } catch (err) {
+        toast.error(t(($) => $.errors.save_failed));
+        throw err;
+      }
+    },
+    [t, updateDoc],
+  );
+
+  const handleConfirmDeleteDoc = async () => {
+    if (!deletingDoc) return;
+    try {
+      await deleteDoc.mutateAsync(deletingDoc.id);
+      toast.success(
+        deletingDoc.status === "draft"
+          ? t(($) => $.draft_review.discarded_toast)
+          : t(($) => $.card.note_deleted_toast),
+      );
+      setDeletingDoc(null);
+    } catch {
+      toast.error(t(($) => $.errors.delete_failed));
+    }
+  };
 
   const handleRefresh = async () => {
     if (isRefreshing) return;
@@ -319,10 +472,16 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
     [t],
   );
 
-  const hasActiveFilters = Boolean(
-    debouncedQuery || (activeTab === "all" && activeFolderId) || activeTag,
+  const isInsideFolder =
+    activeTab === "all" &&
+    Boolean(activeFolderId && activeFolderId !== "unfiled") &&
+    !activeTag &&
+    !debouncedQuery;
+  const showHero = isFolderGalleryMode;
+  const childSubfolders = activeFolderNode?.children ?? [];
+  const canNestCurrentFolder = Boolean(
+    activeFolderNode && activeFolderNode.depth < MAX_KNOWLEDGE_FOLDER_DEPTH,
   );
-  const showHero = activeTab === "all" && !hasActiveFilters;
 
   if (selectedDocId) {
     return (
@@ -724,17 +883,32 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
                 </Badge>
               )}
 
-              {!docsLoading && !docsError && (
-                <span className="text-caption text-muted-foreground tabular-nums">
-                  {activeTab === "drafts"
-                    ? t(($) => $.counts.drafts, {
-                        count: documents.length,
-                      })
-                    : t(($) => $.counts.notes, {
-                        count: documents.length,
+              {isFolderGalleryMode
+                ? !foldersLoading &&
+                  !foldersError && (
+                    <span className="text-caption text-muted-foreground tabular-nums">
+                      {t(($) => $.counts.library_summary, {
+                        kbLabel: t(($) => $.counts.knowledge_bases, {
+                          count: folderTree.length,
+                        }),
+                        notesLabel: t(($) => $.counts.knowledge_notes, {
+                          count: counts.active,
+                        }),
                       })}
-                </span>
-              )}
+                    </span>
+                  )
+                : !docsLoading &&
+                  !docsError && (
+                    <span className="text-caption text-muted-foreground tabular-nums">
+                      {activeTab === "drafts"
+                        ? t(($) => $.counts.drafts, {
+                            count: documents.length,
+                          })
+                        : t(($) => $.counts.notes, {
+                            count: documents.length,
+                          })}
+                    </span>
+                  )}
             </div>
 
             <div
@@ -775,8 +949,257 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
             </div>
           </section>
 
-          {/* Document Catalog Content */}
-          {docsLoading ? (
+          {/* Breadcrumb navigation when browsing inside a knowledge base */}
+          {isInsideFolder && (
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-page-canvas/60 px-3.5 py-2">
+              <nav
+                aria-label={t(($) => $.toolbar.breadcrumb_label)}
+                className="flex min-w-0 flex-wrap items-center gap-1.5 text-label"
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigateKnowledge({ folderId: null, docId: null })
+                  }
+                  className="rounded-md px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground pointer-coarse:min-h-11"
+                >
+                  {t(($) => $.toolbar.all_knowledge_bases)}
+                </button>
+                {folderBreadcrumbs.map((crumb, index) => {
+                  const isLast = index === folderBreadcrumbs.length - 1;
+                  return (
+                    <span
+                      key={crumb.folder.id}
+                      className="inline-flex min-w-0 items-center gap-1.5"
+                    >
+                      <ChevronRight
+                        className="size-3.5 shrink-0 text-faint-foreground"
+                        aria-hidden="true"
+                      />
+                      {isLast ? (
+                        <span
+                          aria-current="page"
+                          className="truncate px-1 font-semibold text-foreground"
+                        >
+                          {crumb.folder.name}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            navigateKnowledge({
+                              folderId: crumb.folder.id,
+                              docId: null,
+                            })
+                          }
+                          className="truncate rounded-md px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground pointer-coarse:min-h-11"
+                        >
+                          {crumb.folder.name}
+                        </button>
+                      )}
+                    </span>
+                  );
+                })}
+              </nav>
+
+              {canNestCurrentFolder && activeFolderNode && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() =>
+                    setCreateFolderTarget({
+                      parentId: activeFolderNode.folder.id,
+                      parentName: activeFolderNode.folder.name,
+                    })
+                  }
+                  className="shrink-0 gap-1 pointer-coarse:min-h-11"
+                >
+                  <FolderPlus className="size-3.5" aria-hidden="true" />
+                  <span>{t(($) => $.card.create_subfolder)}</span>
+                </Button>
+              )}
+            </div>
+          )}
+
+          {/* Main Catalog Content */}
+          {isFolderGalleryMode ? (
+            foldersLoading ? (
+              viewMode === "grid" ? (
+                <div
+                  className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3"
+                  role="status"
+                >
+                  {Array.from({ length: 6 }).map((_, idx) => (
+                    <div
+                      key={idx}
+                      className="rounded-2xl border border-surface-border bg-app-shell/55 p-1.5 dark:bg-page-canvas"
+                    >
+                      <Skeleton className="h-36 w-full rounded-xl" />
+                      <div className="flex justify-end px-2.5 pt-2 pb-1">
+                        <Skeleton className="h-3.5 w-28 rounded" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="space-y-2.5" role="status">
+                  {Array.from({ length: 5 }).map((_, idx) => (
+                    <Skeleton key={idx} className="h-16 w-full rounded-xl" />
+                  ))}
+                </div>
+              )
+            ) : foldersError ? (
+              <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-surface-border bg-page-canvas px-6 py-12 text-center">
+                <p className="text-body text-muted-foreground">
+                  {t(($) => $.errors.load_failed)}
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void refetchFolders()}
+                >
+                  {t(($) => $.errors.retry)}
+                </Button>
+              </div>
+            ) : (
+              <div className="space-y-8">
+                {viewMode === "grid" ? (
+                  <ul className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                    <li className="min-w-0">
+                      <CreateKnowledgeBaseCard
+                        onClick={() =>
+                          setCreateFolderTarget({ parentId: null })
+                        }
+                      />
+                    </li>
+                    {folderTree.map((node) => (
+                      <li key={node.folder.id} className="min-w-0">
+                        <KnowledgeFolderGridCard
+                          folder={node.folder}
+                          canNest={node.depth < MAX_KNOWLEDGE_FOLDER_DEPTH}
+                          formattedDate={formatFullDate(
+                            node.folder.updated_at,
+                            i18n?.language,
+                          )}
+                          onOpen={(folderId) =>
+                            navigateKnowledge({
+                              tab: "all",
+                              folderId,
+                              docId: null,
+                            })
+                          }
+                          onRename={handleRenameFolder}
+                          onCreateSubfolder={(folder) =>
+                            setCreateFolderTarget({
+                              parentId: folder.id,
+                              parentName: folder.name,
+                            })
+                          }
+                          onDelete={setDeletingFolder}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <ul className="space-y-2.5">
+                    <li className="min-w-0">
+                      <CreateKnowledgeBaseListRow
+                        onClick={() =>
+                          setCreateFolderTarget({ parentId: null })
+                        }
+                      />
+                    </li>
+                    {folderTree.map((node) => (
+                      <li key={node.folder.id} className="min-w-0">
+                        <KnowledgeFolderListRow
+                          folder={node.folder}
+                          canNest={node.depth < MAX_KNOWLEDGE_FOLDER_DEPTH}
+                          formattedDate={formatFullDate(
+                            node.folder.updated_at,
+                            i18n?.language,
+                          )}
+                          onOpen={(folderId) =>
+                            navigateKnowledge({
+                              tab: "all",
+                              folderId,
+                              docId: null,
+                            })
+                          }
+                          onRename={handleRenameFolder}
+                          onCreateSubfolder={(folder) =>
+                            setCreateFolderTarget({
+                              parentId: folder.id,
+                              parentName: folder.name,
+                            })
+                          }
+                          onDelete={setDeletingFolder}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                {!docsLoading && !docsError && unfiledActiveDocs.length > 0 && (
+                  <section
+                    aria-label={t(($) => $.toolbar.unfiled_notes_section)}
+                    className="space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="text-label font-semibold text-muted-foreground">
+                        {t(($) => $.toolbar.unfiled_notes_section)}
+                      </h2>
+                      <span className="text-caption text-muted-foreground tabular-nums">
+                        {t(($) => $.counts.notes, {
+                          count: unfiledActiveDocs.length,
+                        })}
+                      </span>
+                    </div>
+                    {viewMode === "grid" ? (
+                      <ul className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                        {unfiledActiveDocs.map((doc) => (
+                          <li key={doc.id} className="min-w-0">
+                            <KnowledgeGridCard
+                              doc={doc}
+                              folderName={null}
+                              sourceLabel={sourceLabel(doc.source_type)}
+                              formattedDate={formatFullDate(
+                                doc.updated_at,
+                                i18n?.language,
+                              )}
+                              onSelect={(docId) => navigateKnowledge({ docId })}
+                              onRename={handleRenameDoc}
+                              onDelete={setDeletingDoc}
+                            />
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <ul className="space-y-2.5">
+                        {unfiledActiveDocs.map((doc) => (
+                          <li key={doc.id} className="min-w-0">
+                            <KnowledgeListRow
+                              doc={doc}
+                              folderName={null}
+                              sourceLabel={sourceLabel(doc.source_type)}
+                              formattedDate={formatFullDate(
+                                doc.updated_at,
+                                i18n?.language,
+                              )}
+                              onSelect={(docId) => navigateKnowledge({ docId })}
+                              onRename={handleRenameDoc}
+                              onDelete={setDeletingDoc}
+                            />
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+                )}
+              </div>
+            )
+          ) : docsLoading ? (
             viewMode === "grid" ? (
               <div
                 className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3"
@@ -815,109 +1238,295 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
                 {t(($) => $.errors.retry)}
               </Button>
             </div>
-          ) : documents.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-surface-border bg-page-canvas/70 px-6 py-14 text-center">
-              <div className="flex size-11 items-center justify-center rounded-xl border border-surface-border bg-surface text-muted-foreground shadow-[var(--surface-shadow)]">
-                {activeTab === "drafts" ? (
-                  <Sparkles className="size-5" aria-hidden="true" />
-                ) : (
-                  <BookOpen className="size-5" aria-hidden="true" />
-                )}
-              </div>
-              <h2 className="mt-4 text-title-sm font-medium text-foreground">
-                {hasActiveFilters
-                  ? t(($) => $.list.empty_search_title)
-                  : activeTab === "drafts"
-                    ? t(($) => $.list.empty_drafts_title)
-                    : activeTab === "archived"
-                      ? t(($) => $.list.empty_archived_title)
-                      : t(($) => $.list.empty_active_title)}
-              </h2>
-              <p className="mt-1.5 max-w-md text-body text-muted-foreground">
-                {hasActiveFilters
-                  ? t(($) => $.list.empty_search_description)
-                  : activeTab === "drafts"
-                    ? t(($) => $.list.empty_drafts_description)
-                    : activeTab === "archived"
-                      ? t(($) => $.list.empty_archived_description)
-                      : t(($) => $.list.empty_active_description)}
-              </p>
-              <div className="mt-5">
-                {hasActiveFilters ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setSearchInput("");
-                      navigateKnowledge({
-                        folderId: null,
-                        tag: null,
-                        docId: null,
-                      });
-                    }}
-                  >
-                    {t(($) => $.list.reset_filters)}
-                  </Button>
-                ) : activeTab === "all" ? (
-                  <Button
-                    type="button"
-                    variant="default"
-                    size="sm"
-                    onClick={handleCreateNote}
-                    disabled={createDoc.isPending}
-                  >
-                    <Plus className="size-3.5" aria-hidden="true" />
-                    <span>{t(($) => $.list.new_note)}</span>
-                  </Button>
-                ) : null}
-              </div>
-            </div>
-          ) : viewMode === "grid" ? (
-            <ul className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              {documents.map((doc) => (
-                <li key={doc.id} className="min-w-0">
-                  <KnowledgeGridCard
-                    doc={doc}
-                    folderName={
-                      doc.folder_id
-                        ? (folderNameById.get(doc.folder_id) ?? null)
-                        : null
-                    }
-                    sourceLabel={sourceLabel(doc.source_type)}
-                    formattedDate={formatFullDate(
-                      doc.updated_at,
-                      i18n?.language,
-                    )}
-                    onSelect={(docId) => navigateKnowledge({ docId })}
-                  />
-                </li>
-              ))}
-            </ul>
           ) : (
-            <ul className="space-y-2.5">
-              {documents.map((doc) => (
-                <li key={doc.id} className="min-w-0">
-                  <KnowledgeListRow
-                    doc={doc}
-                    folderName={
-                      doc.folder_id
-                        ? (folderNameById.get(doc.folder_id) ?? null)
-                        : null
-                    }
-                    sourceLabel={sourceLabel(doc.source_type)}
-                    formattedDate={formatFullDate(
-                      doc.updated_at,
-                      i18n?.language,
-                    )}
-                    onSelect={(docId) => navigateKnowledge({ docId })}
-                  />
-                </li>
-              ))}
-            </ul>
+            <div className="space-y-8">
+              {isInsideFolder && childSubfolders.length > 0 && (
+                <section
+                  aria-label={t(($) => $.toolbar.subfolders_section)}
+                  className="space-y-3"
+                >
+                  <h2 className="text-label font-semibold text-muted-foreground">
+                    {t(($) => $.toolbar.subfolders_section)}
+                  </h2>
+                  {viewMode === "grid" ? (
+                    <ul className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                      {childSubfolders.map((node) => (
+                        <li key={node.folder.id} className="min-w-0">
+                          <KnowledgeFolderGridCard
+                            folder={node.folder}
+                            isSubfolder
+                            canNest={node.depth < MAX_KNOWLEDGE_FOLDER_DEPTH}
+                            formattedDate={formatFullDate(
+                              node.folder.updated_at,
+                              i18n?.language,
+                            )}
+                            onOpen={(folderId) =>
+                              navigateKnowledge({
+                                tab: "all",
+                                folderId,
+                                docId: null,
+                              })
+                            }
+                            onRename={handleRenameFolder}
+                            onCreateSubfolder={(folder) =>
+                              setCreateFolderTarget({
+                                parentId: folder.id,
+                                parentName: folder.name,
+                              })
+                            }
+                            onDelete={setDeletingFolder}
+                          />
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <ul className="space-y-2.5">
+                      {childSubfolders.map((node) => (
+                        <li key={node.folder.id} className="min-w-0">
+                          <KnowledgeFolderListRow
+                            folder={node.folder}
+                            isSubfolder
+                            canNest={node.depth < MAX_KNOWLEDGE_FOLDER_DEPTH}
+                            formattedDate={formatFullDate(
+                              node.folder.updated_at,
+                              i18n?.language,
+                            )}
+                            onOpen={(folderId) =>
+                              navigateKnowledge({
+                                tab: "all",
+                                folderId,
+                                docId: null,
+                              })
+                            }
+                            onRename={handleRenameFolder}
+                            onCreateSubfolder={(folder) =>
+                              setCreateFolderTarget({
+                                parentId: folder.id,
+                                parentName: folder.name,
+                              })
+                            }
+                            onDelete={setDeletingFolder}
+                          />
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              )}
+
+              {documents.length === 0 ? (
+                !(isInsideFolder && childSubfolders.length > 0) && (
+                  <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-surface-border bg-page-canvas/70 px-6 py-14 text-center">
+                    <div className="flex size-11 items-center justify-center rounded-xl border border-surface-border bg-surface text-muted-foreground shadow-[var(--surface-shadow)]">
+                      {activeTab === "drafts" ? (
+                        <Sparkles className="size-5" aria-hidden="true" />
+                      ) : (
+                        <BookOpen className="size-5" aria-hidden="true" />
+                      )}
+                    </div>
+                    <h2 className="mt-4 text-title-sm font-medium text-foreground">
+                      {isInsideFolder
+                        ? t(($) => $.list.empty_active_title)
+                        : hasActiveFilters
+                          ? t(($) => $.list.empty_search_title)
+                          : activeTab === "drafts"
+                            ? t(($) => $.list.empty_drafts_title)
+                            : activeTab === "archived"
+                              ? t(($) => $.list.empty_archived_title)
+                              : t(($) => $.list.empty_active_title)}
+                    </h2>
+                    <p className="mt-1.5 max-w-md text-body text-muted-foreground">
+                      {isInsideFolder
+                        ? t(($) => $.list.empty_active_description)
+                        : hasActiveFilters
+                          ? t(($) => $.list.empty_search_description)
+                          : activeTab === "drafts"
+                            ? t(($) => $.list.empty_drafts_description)
+                            : activeTab === "archived"
+                              ? t(($) => $.list.empty_archived_description)
+                              : t(($) => $.list.empty_active_description)}
+                    </p>
+                    <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                      {isInsideFolder ? (
+                        <Button
+                          type="button"
+                          variant="default"
+                          size="sm"
+                          onClick={handleCreateNote}
+                          disabled={createDoc.isPending}
+                        >
+                          <Plus className="size-3.5" aria-hidden="true" />
+                          <span>{t(($) => $.list.new_note)}</span>
+                        </Button>
+                      ) : hasActiveFilters ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setSearchInput("");
+                            navigateKnowledge({
+                              folderId: null,
+                              tag: null,
+                              docId: null,
+                            });
+                          }}
+                        >
+                          {t(($) => $.list.reset_filters)}
+                        </Button>
+                      ) : activeTab === "all" ? (
+                        <Button
+                          type="button"
+                          variant="default"
+                          size="sm"
+                          onClick={handleCreateNote}
+                          disabled={createDoc.isPending}
+                        >
+                          <Plus className="size-3.5" aria-hidden="true" />
+                          <span>{t(($) => $.list.new_note)}</span>
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                )
+              ) : (
+                <section
+                  aria-label={t(($) => $.toolbar.notes_section)}
+                  className="space-y-3"
+                >
+                  {isInsideFolder && childSubfolders.length > 0 && (
+                    <h2 className="text-label font-semibold text-muted-foreground">
+                      {t(($) => $.toolbar.notes_section)}
+                    </h2>
+                  )}
+                  {viewMode === "grid" ? (
+                    <ul className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                      {documents.map((doc) => (
+                        <li key={doc.id} className="min-w-0">
+                          <KnowledgeGridCard
+                            doc={doc}
+                            folderName={
+                              doc.folder_id
+                                ? (folderNameById.get(doc.folder_id) ?? null)
+                                : null
+                            }
+                            sourceLabel={sourceLabel(doc.source_type)}
+                            formattedDate={formatFullDate(
+                              doc.updated_at,
+                              i18n?.language,
+                            )}
+                            onSelect={(docId) => navigateKnowledge({ docId })}
+                            onRename={handleRenameDoc}
+                            onDelete={setDeletingDoc}
+                          />
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <ul className="space-y-2.5">
+                      {documents.map((doc) => (
+                        <li key={doc.id} className="min-w-0">
+                          <KnowledgeListRow
+                            doc={doc}
+                            folderName={
+                              doc.folder_id
+                                ? (folderNameById.get(doc.folder_id) ?? null)
+                                : null
+                            }
+                            sourceLabel={sourceLabel(doc.source_type)}
+                            formattedDate={formatFullDate(
+                              doc.updated_at,
+                              i18n?.language,
+                            )}
+                            onSelect={(docId) => navigateKnowledge({ docId })}
+                            onRename={handleRenameDoc}
+                            onDelete={setDeletingDoc}
+                          />
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              )}
+            </div>
           )}
         </div>
       </main>
+
+      <KnowledgeFolderDialog
+        open={createFolderTarget !== null}
+        mode="create"
+        parentName={createFolderTarget?.parentName}
+        isSubmitting={createFolder.isPending}
+        onOpenChange={(open) => {
+          if (!open) setCreateFolderTarget(null);
+        }}
+        onSubmit={handleCreateFolderSubmit}
+      />
+
+      <AlertDialog
+        open={deletingFolder !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeletingFolder(null);
+        }}
+      >
+        <AlertDialogContent showMaximizeButton={false}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t(($) => $.folder_dialog.delete_title, {
+                name: deletingFolder?.name ?? "",
+              })}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t(($) => $.folder_dialog.delete_description)}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>
+              {t(($) => $.folder_dialog.cancel)}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={handleConfirmDeleteFolder}
+              disabled={deleteFolder.isPending}
+            >
+              {t(($) => $.folder_dialog.delete_submit)}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={deletingDoc !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeletingDoc(null);
+        }}
+      >
+        <AlertDialogContent showMaximizeButton={false}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t(($) => $.editor.delete_confirm_title)}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t(($) => $.editor.delete_confirm_description, {
+                title: deletingDoc?.title || t(($) => $.list.untitled),
+              })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>
+              {t(($) => $.editor.delete_confirm_cancel)}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={handleConfirmDeleteDoc}
+              disabled={deleteDoc.isPending}
+            >
+              {t(($) => $.editor.delete_confirm_submit)}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
