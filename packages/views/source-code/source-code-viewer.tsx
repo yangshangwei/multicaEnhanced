@@ -99,7 +99,7 @@ export function SourceCodeViewer({ scopeKey, info, location, file, navigation, o
           >
             <Search className="size-3" aria-hidden="true" />
             <span className="hidden @md:inline">{t(($) => $.sourceCode.quickOpenButton)}</span>
-            <kbd className="rounded border border-border bg-muted px-1 font-mono text-micro text-muted-foreground">⌘P</kbd>
+            <kbd className="rounded border border-border bg-muted px-1 font-mono text-micro text-muted-foreground" aria-hidden="true">{"⌘P"}</kbd>
           </Button>
         )}
         <span className={cn("flex items-center gap-1.5 px-1 text-caption text-muted-foreground", !onOpenQuickOpen && "ml-auto")} title={t(($) => $.sourceCode.readOnly)}>

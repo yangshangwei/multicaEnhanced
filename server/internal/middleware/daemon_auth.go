@@ -79,15 +79,15 @@ func WithDaemonContext(ctx context.Context, workspaceID, daemonID string) contex
 func DaemonAuth(queries *db.Queries, patCache *auth.PATCache, daemonCache *auth.DaemonTokenCache, cloudPAT *auth.CloudPATVerifier) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// X-Actor-Source is server-set only — strip any
-			// client-supplied value before any branch can re-stamp
-			// it. This mirrors what Auth middleware does (see auth.go
-			// "X-Actor-Source is server-set only..." comment) and
-			// keeps the contract uniform across both middlewares: a
-			// downstream guard like handler.RequireHumanActor can
-			// trust this header regardless of which auth path the
-			// request arrived on.
+			// X-Actor-Source, X-User-ID, and X-User-Email are server-set only —
+			// strip any client-supplied values before any branch runs. Without
+			// stripping X-User-ID here, a client presenting an mdt_ daemon token
+			// (which binds DaemonWorkspaceID/DaemonID in context and leaves
+			// X-User-ID unset) could smuggle a forged X-User-ID into downstream
+			// handlers such as DaemonWebSocket.
 			r.Header.Del("X-Actor-Source")
+			r.Header.Del("X-User-ID")
+			r.Header.Del("X-User-Email")
 
 			authHeader := r.Header.Get("Authorization")
 			if authHeader == "" {

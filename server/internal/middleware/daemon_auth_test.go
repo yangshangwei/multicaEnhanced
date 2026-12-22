@@ -323,3 +323,47 @@ func TestDaemonAuth_MCN_OwnerNotInLocalDB(t *testing.T) {
 		t.Fatalf("expected 401 when local user is missing, got %d", w.Code)
 	}
 }
+
+// TestDaemonAuth_StripsForgedUserHeadersOnDaemonToken verifies that an mdt_
+// daemon token cannot smuggle client-supplied X-User-ID or X-User-Email headers
+// into downstream handlers (such as DaemonWebSocket).
+func TestDaemonAuth_StripsForgedUserHeadersOnDaemonToken(t *testing.T) {
+	rdb := newRedisTestClient(t)
+	cache := auth.NewDaemonTokenCache(rdb)
+	if cache == nil {
+		t.Fatal("expected non-nil cache")
+	}
+
+	const rawToken = "mdt_strip_forged_headers_test_token"
+	hash := auth.HashToken(rawToken)
+	cache.Set(context.Background(), hash, auth.DaemonTokenIdentity{
+		WorkspaceID: "ws-bound",
+		DaemonID:    "daemon-bound",
+	}, auth.AuthCacheTTL)
+
+	var gotUserID, gotUserEmail, gotWS string
+	mw := DaemonAuth(nil, nil, cache, nil)
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotUserID = r.Header.Get("X-User-ID")
+		gotUserEmail = r.Header.Get("X-User-Email")
+		gotWS = DaemonWorkspaceIDFromContext(r.Context())
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req := httptest.NewRequest("GET", "/api/daemon/ws", nil)
+	req.Header.Set("Authorization", "Bearer "+rawToken)
+	req.Header.Set("X-User-ID", "00000000-0000-0000-0000-000000000099")
+	req.Header.Set("X-User-Email", "victim@example.com")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if gotWS != "ws-bound" {
+		t.Fatalf("expected bound workspace ws-bound, got %q", gotWS)
+	}
+	if gotUserID != "" || gotUserEmail != "" {
+		t.Fatalf("forged user headers survived DaemonAuth: X-User-ID=%q X-User-Email=%q", gotUserID, gotUserEmail)
+	}
+}

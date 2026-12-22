@@ -17,6 +17,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -392,7 +393,7 @@ func (h *Handler) resolveKnowledgeReadAccess(w http.ResponseWriter, r *http.Requ
 		return pgtype.UUID{}, false, false
 	}
 	if task.RuntimeID.Valid {
-		rt, rtErr := h.Queries.GetAgentRuntime(r.Context(), task.RuntimeID)
+		rt, rtErr := h.getAgentRuntime(r.Context(), obsmetrics.RuntimeLookupSourceTask, task.RuntimeID)
 		if rtErr != nil || rt.WorkspaceID.Bytes != tokenWSID.Bytes || !rt.OwnerID.Valid || rt.OwnerID.Bytes != tokenOwnerUUID.Bytes {
 			writeError(w, http.StatusForbidden, "personal knowledge access denied for mismatched runtime context")
 			return pgtype.UUID{}, false, false

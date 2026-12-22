@@ -215,9 +215,11 @@ export function formatMarkdownKnowledgeExport(
  * Builds a cross-platform safe `.md` filename from a note title.
  */
 export function buildKnowledgeExportFilename(title: string): string {
-  const sanitized = title
-    .trim()
-    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "-")
+  const withoutControls = Array.from(title.trim(), (ch) =>
+    ch.charCodeAt(0) <= 0x1f ? "/" : ch,
+  ).join("");
+  const sanitized = withoutControls
+    .replace(/[\\/:*?"<>|]+/g, "-")
     .replace(/\s+/g, " ")
     .replace(/^-+|-+$/g, "")
     .slice(0, 80)

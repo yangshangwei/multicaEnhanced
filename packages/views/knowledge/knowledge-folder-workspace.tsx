@@ -79,13 +79,13 @@ import {
   type FlattenedFolderOption,
   type KnowledgeFolderTreeNode,
 } from "./folder-tree";
+import {
+  sanitizeMentionLabel,
+  UNFILED_SELECT_VALUE,
+  useKnowledgeDocDraft,
+} from "./use-knowledge-doc-draft";
 
 const EMPTY_DOC_TABS: readonly string[] = [];
-const UNFILED_SELECT_VALUE = "__unfiled__";
-
-function sanitizeMentionLabel(title: string): string {
-  return title.replaceAll("[", "(").replaceAll("]", ")").trim() || "Knowledge";
-}
 
 function escapeRegExp(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -1324,106 +1324,30 @@ function KnowledgeWorkspaceDocPane({
   const { t } = useT("knowledge");
 
   const [mode, setMode] = useState<"preview" | "edit">(initialMode);
-  const [title, setTitle] = useState(doc?.title ?? "");
-  const [summary, setSummary] = useState(doc?.summary ?? "");
-  const [content, setContent] = useState(doc?.content ?? "");
-  const [tags, setTags] = useState<string[]>(doc?.tags ?? []);
-  const [tagInput, setTagInput] = useState("");
-  const [folderId, setFolderId] = useState<string>(
-    doc?.folder_id ?? UNFILED_SELECT_VALUE,
-  );
-  const [copiedRef, setCopiedRef] = useState(false);
-
-  // Sync local draft fields when document detail hydrates after initial mount.
-  const syncedRevisionRef = useRef<string | null>(
-    doc ? `${doc.id}:${doc.updated_at}` : null,
-  );
-  useEffect(() => {
-    if (!doc) return;
-    const rev = `${doc.id}:${doc.updated_at}`;
-    if (syncedRevisionRef.current === null) {
-      syncedRevisionRef.current = rev;
-      setTitle(doc.title);
-      setSummary(doc.summary);
-      setContent(doc.content);
-      setTags(doc.tags);
-      setFolderId(doc.folder_id ?? UNFILED_SELECT_VALUE);
-    }
-  }, [doc]);
-
-  const isDirty = Boolean(
-    doc &&
-      (title !== doc.title ||
-        summary !== doc.summary ||
-        content !== doc.content ||
-        (folderId === UNFILED_SELECT_VALUE ? null : folderId) !==
-          doc.folder_id ||
-        tags.join("\0") !== doc.tags.join("\0")),
-  );
-
-  const buildPayload = useCallback(
-    () => ({
-      folder_id: folderId === UNFILED_SELECT_VALUE ? null : folderId,
-      title: title.trim() || t(($) => $.list.untitled),
-      summary: summary.trim(),
-      content,
-      tags,
-    }),
-    [content, folderId, summary, t, tags, title],
-  );
-
-  const handleManualSave = useCallback(async () => {
-    if (!doc || !isDirty) return;
-    try {
-      await onSave(buildPayload());
-    } catch {
-      toast.error(t(($) => $.errors.save_failed));
-    }
-  }, [buildPayload, doc, isDirty, onSave, t]);
-
-  const autosaveTimerRef = useRef<number | null>(null);
-  useEffect(() => {
-    if (!doc || !isDirty) return;
-    autosaveTimerRef.current = window.setTimeout(() => {
-      void handleManualSave();
-    }, 1000);
-    return () => {
-      if (autosaveTimerRef.current !== null) {
-        window.clearTimeout(autosaveTimerRef.current);
-      }
-    };
-  }, [doc, handleManualSave, isDirty]);
-
-  const folderSelectItems = useMemo(() => {
-    const map: Record<string, string> = {
-      [UNFILED_SELECT_VALUE]: t(($) => $.editor.folder_none),
-    };
-    for (const opt of flatFolders) {
-      map[opt.id] = opt.label;
-    }
-    return map;
-  }, [flatFolders, t]);
-
-  const handleAddTag = () => {
-    const cleaned = tagInput.trim().toLowerCase();
-    if (!cleaned) return;
-    if (!tags.includes(cleaned)) {
-      setTags((prev) => [...prev, cleaned]);
-    }
-    setTagInput("");
-  };
-
-  const handleCopyMention = async () => {
-    if (!doc) return;
-    const label = sanitizeMentionLabel(title || doc.title);
-    const md = `[@${label}](mention://knowledge/${doc.id})`;
-    const ok = await copyText(md);
-    if (ok) {
-      setCopiedRef(true);
-      toast.success(t(($) => $.editor.reference_copied));
-      window.setTimeout(() => setCopiedRef(false), 1800);
-    }
-  };
+  const {
+    title,
+    setTitle,
+    summary,
+    setSummary,
+    content,
+    setContent,
+    tags,
+    setTags,
+    tagInput,
+    setTagInput,
+    folderId,
+    setFolderId,
+    copiedRef,
+    isDirty,
+    folderSelectItems,
+    handleManualSave,
+    handleAddTag,
+    handleCopyMention,
+  } = useKnowledgeDocDraft({
+    doc,
+    flatFolders,
+    onSave,
+  });
 
   return (
     <>

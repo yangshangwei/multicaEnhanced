@@ -69,6 +69,8 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cloudPAT *auth.CloudPATV
 			// to convince a downstream handler that its request came
 			// from a non-task-token path.
 			r.Header.Del("X-Actor-Source")
+			r.Header.Del("X-User-ID")
+			r.Header.Del("X-User-Email")
 			r = r.WithContext(auth.WithVerifiedTaskToken(r.Context(), db.TaskToken{}))
 			r = r.WithContext(auth.WithAuthenticatedPrincipal(r.Context(), auth.AuthenticatedPrincipal{}))
 			if auth.PasswordMode() {

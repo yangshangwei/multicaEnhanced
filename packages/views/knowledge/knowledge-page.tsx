@@ -62,7 +62,6 @@ import {
   useUpdateKnowledgeFolder,
 } from "@multica/core/knowledge";
 import { cn } from "@multica/ui/lib/utils";
-import { copyText } from "@multica/ui/lib/clipboard";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { Textarea } from "@multica/ui/components/ui/textarea";
@@ -118,6 +117,10 @@ import {
 import { KnowledgeFolderDialog } from "./knowledge-folder-dialog";
 import { KnowledgeFolderWorkspace } from "./knowledge-folder-workspace";
 import { DistillationJobsSheet } from "./distillation-jobs-sheet";
+import {
+  UNFILED_SELECT_VALUE,
+  useKnowledgeDocDraft,
+} from "./use-knowledge-doc-draft";
 
 const MAX_MARKDOWN_IMPORT_BYTES = 5 * 1024 * 1024;
 
@@ -142,7 +145,6 @@ function downloadMarkdownDocument(input: {
   return filename;
 }
 
-const UNFILED_SELECT_VALUE = "__unfiled__";
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -166,10 +168,6 @@ function formatFullDate(iso: string, language?: string): string {
   } catch {
     return date.toLocaleDateString();
   }
-}
-
-function sanitizeMentionLabel(title: string): string {
-  return title.replaceAll("[", "(").replaceAll("]", ")").trim() || "Knowledge";
 }
 
 export interface KnowledgePageProps {
@@ -1896,68 +1894,34 @@ function KnowledgeDocumentEditorPane({
   isMutating,
 }: KnowledgeDocumentEditorPaneProps) {
   const { t } = useT("knowledge");
-  const [title, setTitle] = useState(doc.title);
-  const [summary, setSummary] = useState(doc.summary);
-  const [content, setContent] = useState(doc.content);
-  const [tags, setTags] = useState<string[]>(doc.tags);
-  const [tagInput, setTagInput] = useState("");
-  const [folderId, setFolderId] = useState<string>(
-    doc.folder_id ?? UNFILED_SELECT_VALUE,
-  );
+  const {
+    title,
+    setTitle,
+    summary,
+    setSummary,
+    content,
+    setContent,
+    tags,
+    setTags,
+    tagInput,
+    setTagInput,
+    folderId,
+    setFolderId,
+    copiedRef,
+    isDirty,
+    folderSelectItems,
+    buildPayload,
+    handleManualSave,
+    handleAddTag,
+    handleCopyMention,
+  } = useKnowledgeDocDraft({
+    doc,
+    flatFolders,
+    onSave,
+  });
   const [mode, setMode] = useState<"edit" | "preview">("edit");
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [showTargetPreview, setShowTargetPreview] = useState(false);
-  const [copiedRef, setCopiedRef] = useState(false);
-
-  const isDirty =
-    title !== doc.title ||
-    summary !== doc.summary ||
-    content !== doc.content ||
-    (folderId === UNFILED_SELECT_VALUE ? null : folderId) !== doc.folder_id ||
-    tags.join("\0") !== doc.tags.join("\0");
-
-  const buildPayload = useCallback(
-    () => ({
-      folder_id: folderId === UNFILED_SELECT_VALUE ? null : folderId,
-      title: title.trim() || t(($) => $.list.untitled),
-      summary: summary.trim(),
-      content,
-      tags,
-    }),
-    [content, folderId, summary, t, tags, title],
-  );
-
-  const handleManualSave = useCallback(async () => {
-    if (!isDirty) return;
-    try {
-      await onSave(buildPayload());
-    } catch {
-      toast.error(t(($) => $.errors.save_failed));
-    }
-  }, [buildPayload, isDirty, onSave, t]);
-
-  const autosaveTimerRef = useRef<number | null>(null);
-  useEffect(() => {
-    if (!isDirty) return;
-    autosaveTimerRef.current = window.setTimeout(() => {
-      void handleManualSave();
-    }, 1000);
-    return () => {
-      if (autosaveTimerRef.current !== null) {
-        window.clearTimeout(autosaveTimerRef.current);
-      }
-    };
-  }, [isDirty, handleManualSave]);
-
-  const folderSelectItems = useMemo(() => {
-    const map: Record<string, string> = {
-      [UNFILED_SELECT_VALUE]: t(($) => $.editor.folder_none),
-    };
-    for (const opt of flatFolders) {
-      map[opt.id] = opt.label;
-    }
-    return map;
-  }, [flatFolders, t]);
 
   const suggestedTargetId =
     doc.status === "draft" && doc.suggested_action === "merge"
@@ -1970,26 +1934,6 @@ function KnowledgeDocumentEditorPane({
       enabled: Boolean(suggestedTargetId),
       retry: false,
     });
-
-  const handleAddTag = () => {
-    const cleaned = tagInput.trim().toLowerCase();
-    if (!cleaned) return;
-    if (!tags.includes(cleaned)) {
-      setTags((prev) => [...prev, cleaned]);
-    }
-    setTagInput("");
-  };
-
-  const handleCopyMention = async () => {
-    const label = sanitizeMentionLabel(title || doc.title);
-    const md = `[@${label}](mention://knowledge/${doc.id})`;
-    const ok = await copyText(md);
-    if (ok) {
-      setCopiedRef(true);
-      toast.success(t(($) => $.editor.reference_copied));
-      window.setTimeout(() => setCopiedRef(false), 1800);
-    }
-  };
 
   return (
     <>

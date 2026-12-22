@@ -57,6 +57,14 @@ func (h *Handler) DaemonWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		workspaceIDs = []string{source.WorkspaceID}
+	} else if boundWS := middleware.DaemonWorkspaceIDFromContext(r.Context()); boundWS != "" {
+		for _, workspaceID := range workspaceIDs {
+			if workspaceID != boundWS {
+				writeError(w, http.StatusForbidden, "bound daemon workspace mismatch")
+				return
+			}
+		}
+		workspaceIDs = []string{boundWS}
 	}
 	primaryWorkspaceID := ""
 	if len(workspaceIDs) > 0 {
