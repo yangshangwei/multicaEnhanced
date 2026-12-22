@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { RESOURCES } from "@multica/views/locales";
+import { useWindowOverlayStore } from "@/stores/window-overlay-store";
 
 /**
  * Regression guard for MUL-6231 / #7021: deleting the last workspace blanked
@@ -91,44 +92,53 @@ vi.mock("@multica/views/platform", () => ({
 // Each workspace-scoped component gets a marker so the assertions can tell
 // which of them the shell decided to mount.
 vi.mock("@multica/views/layout", () => ({
-  AppSidebar: ({ navigationWorkspace, onWorkspaceSelect, workspaceListUnavailable, onRetryWorkspaces, personalAppearanceSlot }: {
-    personalAppearanceSlot?: ReactNode;
+  AppSidebar: ({ navigationWorkspace, onWorkspaceSelect, workspaceListUnavailable, onRetryWorkspaces, personalExtraTabs }: {
+    personalExtraTabs?: readonly { value: string; label: string }[];
     navigationWorkspace?: { slug: string } | null;
     onWorkspaceSelect?: (slug: string) => void;
     workspaceListUnavailable?: boolean;
     onRetryWorkspaces?: () => void;
-  }) => <nav data-testid="app-sidebar" data-navigation-workspace={navigationWorkspace?.slug ?? "none"}>
-    {personalAppearanceSlot}
+  }) => <nav
+    data-testid="app-sidebar"
+    data-navigation-workspace={navigationWorkspace?.slug ?? "none"}
+    data-personal-extra-tabs={personalExtraTabs?.map((tab) => tab.value).join(",") ?? ""}
+  >
+    {personalExtraTabs?.some((tab) => tab.value === "appearance") && (
+      <div data-testid="personal-appearance" />
+    )}
     <button type="button" onClick={() => onWorkspaceSelect?.("other")}>Resume other workspace</button>
     {workspaceListUnavailable && <button type="button" onClick={onRetryWorkspaces}>Retry workspaces</button>}
   </nav>,
-  GlobalShortcuts: () => <div data-testid="global-shortcuts" />,
+  GlobalShortcuts: ({ navigationWorkspace }: { navigationWorkspace?: { slug: string } | null }) => (
+    <div data-testid="global-shortcuts" data-navigation-workspace={navigationWorkspace?.slug ?? "none"} />
+  ),
   NavigationProgress: () => <div data-testid="navigation-progress" />,
 }));
 
-vi.mock("@multica/views/selection-actions/host", () => ({ SelectionActionHost: () => null }));
+vi.mock("@multica/views/selection-actions/host", () => ({
+  SelectionActionHost: () => <div data-testid="selection-action-host" />,
+}));
 vi.mock("@multica/views/modals/registry", () => ({
-  ModalRegistry: () => <div data-testid="modal-registry" />,
+  ModalRegistry: () => {
+    const resolved = state.activeScope !== "account" && state.wsList?.some((w) => w.slug === state.currentSlug);
+    if (!resolved) {
+      throw new Error("ModalRegistry must stay gated to an active workspace");
+    }
+    return <div data-testid="modal-registry" />;
+  },
   FeedbackModalHost: () => <div data-testid="feedback-modal-host" />,
 }));
 
-// Stands in for the real SearchCommand, which calls useWorkspaceId() at the
-// top of its body. Mounting it without a resolvable workspace is precisely
-// the crash this gate prevents, so the stub throws the same way.
+// SearchCommand uses useOptionalWorkspaceId() and mounts across both account and
+// workspace scopes without throwing when no workspace is active.
 vi.mock("@multica/views/search", () => ({
-  SearchCommand: () => {
-    const resolved = state.wsList?.some((w) => w.slug === state.currentSlug);
-    if (!resolved) {
-      throw new Error(
-        "useWorkspaceId: no workspace selected — ensure component renders inside a workspace route",
-      );
-    }
-    return <div data-testid="search-command" />;
-  },
-  SearchTrigger: () => null,
+  SearchCommand: ({ navigationWorkspace }: { navigationWorkspace?: { slug: string } | null }) => (
+    <div data-testid="search-command" data-navigation-workspace={navigationWorkspace?.slug ?? "none"} />
+  ),
+  SearchTrigger: () => <button type="button" data-testid="search-trigger">Search</button>,
 }));
 
-vi.mock("@multica/views/chat", () => ({
+vi.mock("@multica/views/chat/floating-chat", () => ({
   FloatingChat: () => <div data-testid="floating-chat" />,
 }));
 
@@ -173,21 +183,28 @@ beforeEach(() => {
   state.workspaceError = false;
   state.switchWorkspace.mockClear();
   state.retryWorkspaceList.mockClear();
+  useWindowOverlayStore.setState({ overlay: null });
 });
 
 describe("DesktopShell workspace gating", () => {
-  it("drops workspace chrome before a late route mirror clears on account entry", () => {
+  it("drops workspace-only chrome while keeping root SearchCommand and GlobalShortcuts on account entry", () => {
     state.activeScope = "account";
 
     const { queryByTestId } = renderShell();
 
     expect(queryByTestId("tab-content")).not.toBeNull();
     expect(queryByTestId("app-sidebar")).not.toBeNull();
+    expect(queryByTestId("app-sidebar")).toHaveAttribute(
+      "data-personal-extra-tabs",
+      "appearance,daemon,ai-services,server,updates",
+    );
     expect(queryByTestId("personal-appearance")).not.toBeNull();
-    expect(queryByTestId("search-command")).toBeNull();
-    expect(queryByTestId("global-shortcuts")).toBeNull();
+    expect(queryByTestId("search-command")).not.toBeNull();
+    expect(queryByTestId("global-shortcuts")).not.toBeNull();
     expect(queryByTestId("feedback-modal-host")).not.toBeNull();
     expect(queryByTestId("modal-registry")).toBeNull();
+    expect(queryByTestId("floating-chat")).toBeNull();
+    expect(queryByTestId("selection-action-host")).toBeNull();
   });
 
   it("keeps the sidebar toggle and top-row native clearance in account scope", () => {
@@ -210,6 +227,7 @@ describe("DesktopShell workspace gating", () => {
     expect(queryByTestId("modal-registry")).not.toBeNull();
     expect(queryByTestId("feedback-modal-host")).toBeNull();
     expect(queryByTestId("floating-chat")).not.toBeNull();
+    expect(queryByTestId("selection-action-host")).not.toBeNull();
   });
 
   it("drops workspace-scoped chrome when the singleton still points at a deleted workspace", () => {
@@ -221,10 +239,11 @@ describe("DesktopShell workspace gating", () => {
 
     expect(queryByTestId("app-sidebar")).not.toBeNull();
     expect(queryByTestId("personal-appearance")).not.toBeNull();
-    expect(queryByTestId("search-command")).toBeNull();
-    expect(queryByTestId("global-shortcuts")).toBeNull();
+    expect(queryByTestId("search-command")).toHaveAttribute("data-navigation-workspace", "none");
+    expect(queryByTestId("global-shortcuts")).toHaveAttribute("data-navigation-workspace", "none");
     expect(queryByTestId("modal-registry")).toBeNull();
     expect(queryByTestId("floating-chat")).toBeNull();
+    expect(queryByTestId("selection-action-host")).toBeNull();
   });
 
   it("keeps TabContent mounted with no workspace so the tab router can still resolve one", () => {
@@ -256,7 +275,8 @@ describe("DesktopShell workspace gating", () => {
     const { getByTestId, getByRole, queryByTestId } = renderShell();
     expect(getByTestId("workspace-context")).toHaveAttribute("data-workspace-slug", "none");
     expect(getByTestId("app-sidebar")).toHaveAttribute("data-navigation-workspace", "other");
-    expect(queryByTestId("search-command")).toBeNull();
+    expect(getByTestId("search-command")).toHaveAttribute("data-navigation-workspace", "other");
+    expect(getByTestId("global-shortcuts")).toHaveAttribute("data-navigation-workspace", "other");
     expect(queryByTestId("modal-registry")).toBeNull();
     fireEvent.click(getByRole("button", { name: "Resume other workspace" }));
     expect(state.switchWorkspace).toHaveBeenCalledExactlyOnceWith("other");
@@ -275,7 +295,8 @@ describe("DesktopShell workspace gating", () => {
     const { getByTestId, queryByTestId } = renderShell();
     expect(getByTestId("app-sidebar")).toHaveAttribute("data-navigation-workspace", "none");
     expect(getByTestId("tab-content")).toBeInTheDocument();
-    expect(queryByTestId("search-command")).toBeNull();
+    expect(getByTestId("search-command")).toHaveAttribute("data-navigation-workspace", "none");
+    expect(queryByTestId("modal-registry")).toBeNull();
   });
 
   it("retains account navigation and independent retry when the workspace directory fails", async () => {
@@ -302,7 +323,7 @@ describe("DesktopShell workspace gating", () => {
     expect(renderShell().queryByTestId("navigation-progress")).not.toBeNull();
   });
 
-  it("drops chrome for a slug belonging to a workspace the user lost access to", () => {
+  it("drops workspace-only chrome for a slug belonging to a workspace the user lost access to", () => {
     state.currentSlug = "gone";
     state.wsList = [{ id: "ws-1", slug: "acme", name: "Acme" }];
 
@@ -310,6 +331,17 @@ describe("DesktopShell workspace gating", () => {
 
     expect(queryByTestId("app-sidebar")).not.toBeNull();
     expect(queryByTestId("personal-appearance")).not.toBeNull();
+    expect(queryByTestId("modal-registry")).toBeNull();
+    expect(queryByTestId("floating-chat")).toBeNull();
+    expect(queryByTestId("selection-action-host")).toBeNull();
+  });
+
+  it("unmounts GlobalShortcuts and SearchCommand while a blocking WindowOverlay covers the window", () => {
+    useWindowOverlayStore.setState({ overlay: { type: "password-change" } });
+
+    const { queryByTestId } = renderShell();
+
+    expect(queryByTestId("global-shortcuts")).toBeNull();
     expect(queryByTestId("search-command")).toBeNull();
   });
 });

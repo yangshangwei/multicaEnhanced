@@ -8,8 +8,12 @@ import { NotificationsTab } from "./notifications-tab";
 
 const api = vi.hoisted(() => ({ getNotificationPreferences: vi.fn() }));
 const mutate = vi.hoisted(() => vi.fn());
+const workspaceIdRef = vi.hoisted(() => ({ current: "ws-1" as string | undefined }));
 vi.mock("@multica/core/api", () => ({ api }));
-vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
+vi.mock("@multica/core/hooks", () => ({
+  useWorkspaceId: () => workspaceIdRef.current ?? "",
+  useOptionalWorkspaceId: () => workspaceIdRef.current,
+}));
 vi.mock("@multica/core/notification-preferences/mutations", () => ({
   useUpdateNotificationPreferences: () => ({ mutate }),
 }));
@@ -24,6 +28,7 @@ function mount() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  workspaceIdRef.current = "ws-1";
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
 });
 afterEach(() => { cleanup(); client.clear(); });
@@ -74,5 +79,15 @@ describe("Notification preference recovery", () => {
     expect(screen.getAllByRole("switch")).toHaveLength(7);
     for (const control of screen.getAllByRole("switch")) expect(control).toBeChecked();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("renders a workspace-required notice without issuing workspace requests outside a workspace route", () => {
+    workspaceIdRef.current = undefined;
+    mount();
+    expect(
+      screen.getByText(/Inbox notification preferences are configured per workspace/),
+    ).toBeVisible();
+    expect(api.getNotificationPreferences).not.toHaveBeenCalled();
+    expect(screen.queryByRole("switch")).toBeNull();
   });
 });

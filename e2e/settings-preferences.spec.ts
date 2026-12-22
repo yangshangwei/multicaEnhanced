@@ -50,7 +50,7 @@ test.use({ viewport: { width: 1440, height: 1000 }, trace: "retain-on-failure" }
 async function openPreferences(page: Page, slug: string) {
   await page.getByRole("link", { name: "Settings", exact: true }).click();
   await expect(page).toHaveURL(`/${slug}/settings`);
-  await expect(page.getByRole("tab", { name: "Profile", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "General", exact: true })).toHaveAttribute("aria-selected", "true");
   await page.getByRole("tab", { name: "Preferences", exact: true }).click();
   await expect(page).toHaveURL(`/${slug}/settings?tab=preferences`);
   await expect(page.getByRole("tab", { name: "Preferences", exact: true })).toHaveAttribute("aria-selected", "true");
@@ -60,7 +60,8 @@ async function openPreferences(page: Page, slug: string) {
 test("grouped settings remain reachable from the sidebar and floating chat survives navigation and reload", async ({ page, preferences }) => {
   const { slug } = preferences;
   await page.getByRole("link", { name: "Settings", exact: true }).click();
-  await expect(page.getByRole("tab", { name: "Profile", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "General", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tabpanel").getByRole("heading", { name: "General", exact: true })).toBeVisible();
   const navigation = page.getByRole("tablist");
   for (const group of ["Personal", "Workspace", "Issues", "Connections"]) {
     await expect(navigation.getByText(group, { exact: true })).toBeVisible();
@@ -68,7 +69,7 @@ test("grouped settings remain reachable from the sidebar and floating chat survi
 
   // Visit one real page from each non-personal group before returning to
   // Preferences. The navigation definition's exhaustive matrix is unit tested.
-  for (const [label, tab] of [["General", "workspace"], ["Issue Statuses", "issue-statuses"], ["Repositories", "repositories"]]) {
+  for (const [label, tab] of [["Members", "members"], ["Issue Statuses", "issue-statuses"], ["Repositories", "repositories"]]) {
     await page.getByRole("tab", { name: label, exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`tab=${tab}(?:&|$)`));
     await expect(page.getByRole("tabpanel").getByRole("heading", { name: label, exact: true })).toBeVisible();

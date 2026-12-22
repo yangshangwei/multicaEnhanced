@@ -27,8 +27,10 @@ vi.mock("../navigation", async (importOriginal) => ({
   useNavigation: () => ({ pathname: mocks.path, searchParams: new URLSearchParams(), hash: "" }),
 }));
 vi.mock("sonner", () => ({ toast: mocks.notices }));
-// General preferences have their own account-independence/serialization suite.
+// General preferences, notifications, and tokens have their own dedicated test suites.
 vi.mock("../settings/components/personal-preferences", () => ({ PersonalPreferences: () => <p>General personal preferences</p> }));
+vi.mock("../settings/components/notifications-tab", () => ({ NotificationsTab: () => <p>Account notifications settings</p> }));
+vi.mock("../settings/components/tokens-tab", () => ({ TokensTab: () => <p>Account API tokens settings</p> }));
 vi.mock("@multica/core/hooks/use-file-upload", () => ({ useFileUpload: () => ({ upload: async () => ({ link: "/avatar.png" }) }) }));
 // Keep actual crop Dialog and upload control; canvas geometry has canonical pure tests.
 vi.mock("../common/avatar-crop", () => ({
@@ -47,7 +49,7 @@ vi.mock("react-easy-crop", async () => {
   return { default: TestCropper };
 });
 
-import { PersonalSettingsPanel, type PersonalSettingsSection } from "./personal-settings-panel";
+import { PersonalSettingsPanel, type PersonalSettingsExtraTab, type PersonalSettingsSection } from "./personal-settings-panel";
 
 const account: User = {
   id: "user-1", name: "Alex", email: "alex@example.com", avatar_url: null,
@@ -63,11 +65,24 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function Harness({ initial = "profile", appearance = false }: { initial?: PersonalSettingsSection; appearance?: boolean }) {
+function Harness({
+  initial = "profile",
+  appearance = false,
+  extraTabs,
+}: {
+  initial?: PersonalSettingsSection;
+  appearance?: boolean;
+  extraTabs?: readonly PersonalSettingsExtraTab[];
+}) {
   const [section, setSection] = useState<PersonalSettingsSection | null>(initial);
   return <>
     <button onClick={() => setSection("profile")}>Open profile</button>
-    <PersonalSettingsPanel section={section} onClose={() => setSection(null)} appearanceSlot={appearance ? <p>Native appearance controls</p> : undefined} />
+    <PersonalSettingsPanel
+      section={section}
+      onClose={() => setSection(null)}
+      appearanceSlot={appearance ? <p>Native appearance controls</p> : undefined}
+      extraTabs={extraTabs}
+    />
   </>;
 }
 
@@ -255,6 +270,77 @@ describe("PersonalSettingsPanel", () => {
     await act(async () => pending.resolve({ ...account, avatar_url: "/avatar.png" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit avatar" })).not.toBeInTheDocument());
     expect(screen.getByRole("dialog", { name: "Personal settings" })).toBeVisible();
+  });
+
+  it("exposes account notifications and API tokens lazily without a workspace provider", async () => {
+    const user = userEvent.setup();
+    renderWithI18n(<Harness initial="preferences" />);
+    expect(await screen.findByRole("dialog", { name: "Personal settings" })).toBeVisible();
+    expect(screen.queryByText("Account notifications settings")).not.toBeInTheDocument();
+    expect(screen.queryByText("Account API tokens settings")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Notifications" }));
+    expect(await screen.findByText("Account notifications settings")).toBeVisible();
+
+    await user.click(screen.getByRole("tab", { name: "API Tokens" }));
+    expect(await screen.findByText("Account API tokens settings")).toBeVisible();
+  });
+
+  it("renders injected desktop machine-level extraTabs lazily on selection and preserves profile leave guard", async () => {
+    const user = userEvent.setup();
+    const renderDaemon = vi.fn(() => <p>Desktop daemon settings</p>);
+    const renderServer = vi.fn(() => <p>Desktop server settings</p>);
+    const extraTabs: PersonalSettingsExtraTab[] = [
+      { value: "appearance", label: "Appearance", content: () => <p>Desktop appearance settings</p> },
+      { value: "daemon", label: "Daemon", content: renderDaemon },
+      { value: "server", label: "Server", content: renderServer },
+    ];
+    renderWithI18n(<Harness initial="profile" extraTabs={extraTabs} />);
+    const name = await screen.findByRole("textbox", { name: "Name" });
+    expect(renderDaemon).not.toHaveBeenCalled();
+    expect(renderServer).not.toHaveBeenCalled();
+
+    // Unsaved profile edit is flushed before switching to an injected Desktop tab.
+    fireEvent.change(name, { target: { value: "Edited before daemon" } });
+    await user.click(screen.getByRole("tab", { name: "Daemon" }));
+    await waitFor(() =>
+      expect(mocks.updateMe).toHaveBeenCalledWith({
+        name: "Edited before daemon",
+        profile_description: "Original profile",
+      }),
+    );
+    expect(await screen.findByText("Desktop daemon settings")).toBeVisible();
+    expect(renderDaemon).toHaveBeenCalled();
+    expect(renderServer).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("tab", { name: "Server" }));
+    expect(await screen.findByText("Desktop server settings")).toBeVisible();
+    expect(renderServer).toHaveBeenCalled();
+  });
+
+  it("still enforces the profile leave guard after falling back from a removed extra tab", async () => {
+    const user = userEvent.setup();
+    const daemonTab: PersonalSettingsExtraTab = {
+      value: "daemon",
+      label: "Daemon",
+      content: () => <p>Desktop daemon settings</p>,
+    };
+    const view = renderWithI18n(<Harness initial="profile" extraTabs={[daemonTab]} />);
+    await user.click(await screen.findByRole("tab", { name: "Daemon" }));
+    expect(await screen.findByText("Desktop daemon settings")).toBeVisible();
+
+    // Removing the active extra tab falls back to Profile; edits there must still flush on leave.
+    view.rerender(<Harness initial="profile" extraTabs={[]} />);
+    const name = await screen.findByRole("textbox", { name: "Name" });
+    fireEvent.change(name, { target: { value: "Edited after fallback" } });
+    await user.click(screen.getByRole("tab", { name: "Notifications" }));
+    await waitFor(() =>
+      expect(mocks.updateMe).toHaveBeenCalledWith({
+        name: "Edited after fallback",
+        profile_description: "Original profile",
+      }),
+    );
+    expect(await screen.findByText("Account notifications settings")).toBeVisible();
   });
 
   it("closes on a complete route change without starting a workspace navigation", async () => {

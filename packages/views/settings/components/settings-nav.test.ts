@@ -36,11 +36,11 @@ describe("visibleSettingsNavGroups", () => {
       ["profile", "preferences", "notifications", "shortcuts", "tokens"],
       ["workspace", "members", "labels", "triage", "iterations"],
       ["issue-statuses", "properties", "quick-actions"],
-      ["repositories", "integrations", "mcp"],
+      ["repositories", "integrations"],
     ]);
   });
 
-  it("keeps every historical ?tab= value stable", () => {
+  it("keeps every historical ?tab= value stable while omitting duplicate mcp", () => {
     const groups = visibleSettingsNavGroups(SETTINGS_NAV_GROUPS, {});
     const values = groups.flatMap((g) => g.items.map((i) => i.value));
 
@@ -60,10 +60,10 @@ describe("visibleSettingsNavGroups", () => {
       "quick-actions",
       "repositories",
       "integrations",
-      "mcp",
     ]) {
       expect(values).toContain(legacy);
     }
+    expect(values).not.toContain("mcp");
   });
 
   it("gates billing and plugins behind their feature flags", () => {
@@ -76,7 +76,7 @@ describe("visibleSettingsNavGroups", () => {
       ["profile", "preferences", "notifications", "shortcuts", "tokens"],
       ["workspace", "members", "labels", "triage", "iterations", "billing"],
       ["issue-statuses", "properties", "quick-actions"],
-      ["repositories", "integrations", "mcp", "plugins"],
+      ["repositories", "integrations", "plugins"],
     ]);
   });
 
@@ -124,12 +124,16 @@ describe("settings destination normalization", () => {
   const valid = new Set(visibleSettingsNavGroups(SETTINGS_NAV_GROUPS, flags).flatMap((group) => group.items.map((entry) => entry.value)));
 
   it.each([
-    [null, "profile"], ["unknown", "profile"], ["github", "integrations"],
-    ["lark", "integrations"], ["billing", "workspace"], ["plugins", "profile"],
-    ["issue-statuses", "issue-statuses"], ["mcp", "mcp"],
+    [null, "workspace"], ["unknown", "workspace"], ["github", "integrations"],
+    ["lark", "integrations"], ["billing", "workspace"], ["plugins", "workspace"],
+    ["issue-statuses", "issue-statuses"], ["mcp", "workspace"], ["profile", "profile"],
   ])("keeps page and guide aligned for %s", (requested, expected) => {
     expect(resolveSettingsTab(requested, valid, false)).toBe(expected);
     expect(resolveSettingsGuideTab(requested, flags).variant).toBe(expected);
+  });
+
+  it("falls back to profile when workspace is not in validTabs", () => {
+    expect(resolveSettingsTab(null, new Set(["profile", "preferences"]), false)).toBe("profile");
   });
 
   it("recognizes enabled destinations and only describes explicitly supplied desktop guides", () => {
@@ -142,6 +146,6 @@ describe("settings destination normalization", () => {
     ];
     expect(resolveSettingsGuideTab("appearance", enabled, desktop)).toEqual({ variant: "appearance", label: "Desktop appearance" });
     expect(resolveSettingsGuideTab("extension", enabled, desktop)).toEqual({ variant: "overview" });
-    expect(resolveSettingsGuideTab("appearance", enabled)).toEqual({ variant: "profile" });
+    expect(resolveSettingsGuideTab("appearance", enabled)).toEqual({ variant: "workspace" });
   });
 });

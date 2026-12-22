@@ -55,7 +55,7 @@ describe("shared sidebar navigation preference hook", () => {
     act(() => settings.result.current.setPinnedEntryIds(["skills", "myIssues"]));
     expect(sidebar.result.current.pinnedEntryIds).toEqual(["skills", "myIssues"]);
     act(() => settings.result.current.resetPinnedEntryIds());
-    expect(sidebar.result.current.pinnedEntryIds).toEqual(["chat", "myIssues", "projects", "agents"]);
+    expect(sidebar.result.current.pinnedEntryIds).toEqual(["chat", "myIssues", "issues", "projects", "agents"]);
     expect(sidebar.result.current.mode).toBe("simple");
   });
 

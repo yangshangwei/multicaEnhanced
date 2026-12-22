@@ -14,7 +14,7 @@ import { SearchTrigger } from "../search/search-trigger";
 import { useCurrentPageGuide } from "../help/use-current-page-guide";
 import type { PageGuideContext } from "../help/page-guide-catalog";
 import type { SettingsGuideTab } from "../settings/components/settings-nav";
-import type { PersonalSettingsSection } from "./personal-settings-panel";
+import type { PersonalSettingsExtraTab, PersonalSettingsSection } from "./personal-settings-panel";
 import { NavigationGroup } from "./sidebar-navigation-group";
 import { SidebarPinList, SortablePinItem, type PinMoveActions } from "./sidebar-pins";
 import {
@@ -503,6 +503,7 @@ interface AppSidebarProps {
   searchSlot?: React.ReactNode;
   versionSlot?: React.ReactNode;
   personalAppearanceSlot?: React.ReactNode;
+  personalExtraTabs?: readonly PersonalSettingsExtraTab[];
   pageGuideSettingsTabs?: readonly SettingsGuideTab[];
   headerClassName?: string;
   headerStyle?: React.CSSProperties;
@@ -518,6 +519,7 @@ export function AppSidebar({
   searchSlot,
   versionSlot,
   personalAppearanceSlot,
+  personalExtraTabs,
   headerClassName,
   headerStyle,
   navigationWorkspace,
@@ -736,7 +738,10 @@ export function AppSidebar({
       versionSlot={versionSlot}
       pageGuide={pageGuide}
       onPageIntroduction={openPageIntroduction}
-      appearanceAvailable={personalAppearanceSlot != null}
+      appearanceAvailable={
+        personalAppearanceSlot != null ||
+        Boolean(personalExtraTabs?.some((tab) => tab.value === "appearance"))
+      }
       onOpenSettings={openPersonalSettings}
       onFeedback={openFeedback}
       returnFocus={personalReturnFocus}
@@ -936,6 +941,7 @@ export function AppSidebar({
             section={personalSection}
             onClose={() => setPersonalSection(null)}
             appearanceSlot={personalAppearanceSlot}
+            extraTabs={personalExtraTabs}
             finalFocus={personalReturnFocus}
           />
         </Suspense>

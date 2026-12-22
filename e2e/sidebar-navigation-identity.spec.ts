@@ -173,7 +173,7 @@ for (const platform of ["Web", "Desktop"] as const) {
         await expect(navigation(page).getByRole("link", { name: "MCP", exact: true })).toHaveCount(0);
         const differentServer = await readPreferences(page);
         const alternateOwner = JSON.stringify([alternate.origin, first.viewer.id]);
-        expect(differentServer[alternateOwner]).toEqual({ mode: "simple", simpleModeHintSeen: false, pinnedEntryIds: ["chat", "myIssues", "projects", "agents", "collaboration"] });
+        expect(differentServer[alternateOwner]).toEqual({ mode: "simple", simpleModeHintSeen: false, pinnedEntryIds: ["chat", "myIssues", "issues", "projects", "agents"] });
         expect(differentServer[originalOwner]).toEqual(before[originalOwner]);
         await logout(page);
         await native.app.close();

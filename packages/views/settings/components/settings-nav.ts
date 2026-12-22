@@ -3,7 +3,6 @@ import {
   Bell,
   Inbox,
   Blocks,
-  Cable,
   CircleDot,
   Repeat,
   CreditCard,
@@ -129,7 +128,6 @@ export const SETTINGS_NAV_GROUPS: readonly SettingsNavGroupDef[] = [
     items: [
       { key: "repositories", icon: FolderGit2 },
       { key: "integrations", icon: Plug },
-      { key: "mcp", icon: Cable },
       { key: "plugins", icon: Blocks, flag: PLUGINS_V1_FLAG },
     ],
   },
@@ -187,7 +185,8 @@ export function resolveSettingsTab(
   const candidate = requested === "billing" && !billingEnabled
     ? "workspace"
     : requested ? LEGACY_WORKSPACE_TAB_REDIRECTS[requested] ?? requested : null;
-  return candidate && validTabs.has(candidate) ? candidate : "profile";
+  if (candidate && validTabs.has(candidate)) return candidate;
+  return validTabs.has("workspace") ? "workspace" : "profile";
 }
 
 export function resolveSettingsGuideTab(

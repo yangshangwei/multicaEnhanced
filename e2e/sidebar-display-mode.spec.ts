@@ -310,7 +310,7 @@ for (const platform of ["Web", "Desktop"] as const) {
       const commentNode = await comment.elementHandle();
       const originalUrl = page.url();
       await mode(page, "Simple");
-      await expect(moreButton(page)).toHaveAttribute("aria-current", "location");
+      await expect(nav(page).getByRole("link", { name: "Issues", exact: true })).toHaveAttribute("aria-current", "location");
       await expect(comment).toHaveText(draft);
       expect(await commentNode!.evaluate((node) => node.isConnected)).toBe(true);
       expect(page.url()).toBe(originalUrl);
@@ -380,7 +380,7 @@ for (const platform of ["Web", "Desktop"] as const) {
       expect(Object.keys(stored.state.navigationByOwner)).toHaveLength(1);
       const owner = Object.keys(stored.state.navigationByOwner)[0]!;
       expect(JSON.parse(owner)).toEqual([platform === "Desktop" ? apiUrl : (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/+$/, ""), fixture.viewer.id]);
-      expect(stored.state.navigationByOwner[owner]).toEqual({ mode: "simple", simpleModeHintSeen: true, pinnedEntryIds: ["chat", "myIssues", "projects", "agents", "collaboration"] });
+      expect(stored.state.navigationByOwner[owner]).toEqual({ mode: "simple", simpleModeHintSeen: true, pinnedEntryIds: ["chat", "myIssues", "issues", "projects", "agents"] });
       await page.reload();
       await expect(moreButton(page)).toBeVisible();
       expect((await preferences(page)).state.navigationByOwner[owner]).toEqual(stored.state.navigationByOwner[owner]);
