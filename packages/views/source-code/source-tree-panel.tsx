@@ -75,7 +75,7 @@ export function SourceTreePanel(props: TreeProps) {
       directory &&
       !location.subRepoPath &&
       info.is_parent_directory &&
-      (match.is_git_repo || info.sub_repos.some((repo) => repo.path === match.path));
+      info.sub_repos.some((repo) => repo.path === match.path);
     if (git) {
       state.selectSubRepo(scopeKey, match.path);
     } else if (!directory) {

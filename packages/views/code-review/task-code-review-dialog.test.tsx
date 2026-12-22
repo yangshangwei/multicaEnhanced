@@ -1523,7 +1523,7 @@ describe("TaskCodeReviewDialog", () => {
 
   it("tracks viewed progress, filters unviewed/commented files, supports j/k/v/n/p shortcuts, and shows linked PR state", async () => {
     getTaskCodeReviewFileDiff.mockResolvedValue({
-      file_id: "fr-1",
+      id: "fr-1",
       path: "src/alpha.ts",
       status: "modified",
       additions: 5,
