@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
+import { issueKeys } from "@multica/core/issues/queries";
 import { WorkspaceSlugProvider } from "@multica/core/paths";
 import { buildIssueStatusCatalog } from "@multica/core/issue-statuses";
 import type { InboxItem, IssueStatusEntry } from "@multica/core/types";
@@ -583,3 +585,58 @@ describe("InboxListItem status glyph", () => {
     expect(icon.getAttribute("data-color")).toBe("");
   });
 });
+
+// Timer dwell/cancel matrix lives in packages/core/hooks/use-intent-prefetch.test.ts.
+describe("InboxListItem intent prefetch wiring", () => {
+  it("prefetches target issue detail and timeline on focus/pointerDown when QueryClient is present", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const prefetchSpy = vi.spyOn(qc, "prefetchQuery").mockResolvedValue(undefined);
+
+    render(
+      <QueryClientProvider client={qc}>
+        <WorkspaceSlugProvider slug="acme">
+          <NavigationProvider value={makeAdapter()}>
+            <InboxListItem
+              item={item({ workspace_id: "ws-9", issue_id: "issue-9" })}
+              view="inbox"
+              isSelected={false}
+              onClick={vi.fn()}
+              onAction={vi.fn()}
+            />
+          </NavigationProvider>
+        </WorkspaceSlugProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.pointerDown(screen.getByRole("listitem"));
+
+    const keys = prefetchSpy.mock.calls.map(([opts]) => opts.queryKey);
+    expect(keys).toContainEqual(issueKeys.detail("ws-9", "issue-9"));
+    expect(keys).toContainEqual(issueKeys.timeline("issue-9", "ws-9"));
+  });
+
+  it("skips prefetching for notifications without a target issue", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const prefetchSpy = vi.spyOn(qc, "prefetchQuery").mockResolvedValue(undefined);
+
+    render(
+      <QueryClientProvider client={qc}>
+        <WorkspaceSlugProvider slug="acme">
+          <NavigationProvider value={makeAdapter()}>
+            <InboxListItem
+              item={item({ issue_id: null })}
+              view="inbox"
+              isSelected={false}
+              onClick={vi.fn()}
+              onAction={vi.fn()}
+            />
+          </NavigationProvider>
+        </WorkspaceSlugProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.pointerDown(screen.getByRole("listitem"));
+    expect(prefetchSpy).not.toHaveBeenCalled();
+  });
+});
+

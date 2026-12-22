@@ -1,6 +1,9 @@
 "use client";
 
-import { useCallback, useId, useRef } from "react";
+import { useCallback, useContext, useId, useRef } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
+import { useIntentPrefetch } from "@multica/core/hooks/use-intent-prefetch";
+import { issueDetailOptions, issueTimelineOptions } from "@multica/core/issues/queries";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { StatusIcon } from "../../issues/components";
 import { statusPillClassName } from "../../issues/components/status-pill";
@@ -85,6 +88,15 @@ export function InboxListItem({
   const slug = useWorkspaceSlug();
   const issueHref = slug ? getInboxDestination(item, paths.workspace(slug)) : null;
   const intentNavigate = useIntentNavigate();
+  const queryClient = useContext(QueryClientContext);
+  const prefetchTargetIssue = useCallback(() => {
+    if (!queryClient || !item.issue_id || !item.workspace_id) return;
+    void queryClient.prefetchQuery(issueDetailOptions(item.workspace_id, item.issue_id));
+    void queryClient.prefetchQuery(issueTimelineOptions(item.issue_id, item.workspace_id));
+  }, [queryClient, item.workspace_id, item.issue_id]);
+  const prefetchHandlers = useIntentPrefetch(prefetchTargetIssue, {
+    enabled: Boolean(queryClient && item.issue_id && item.workspace_id),
+  });
   const displayTitle = getInboxDisplayTitle(item);
   const detailId = useId();
   const timeId = useId();
@@ -146,6 +158,10 @@ export function InboxListItem({
       role="listitem"
       aria-posinset={position}
       aria-setsize={totalCount}
+      onPointerEnter={prefetchHandlers.onPointerEnter}
+      onPointerLeave={prefetchHandlers.onPointerLeave}
+      onFocus={prefetchHandlers.onFocus}
+      onPointerDown={prefetchHandlers.onPointerDown}
       onClick={(e) => {
         if (e.defaultPrevented) return;
         const control = e.target instanceof Element ? e.target.closest("button, a, input, [role=button]") : null;

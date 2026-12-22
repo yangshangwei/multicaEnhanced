@@ -14,6 +14,8 @@ const TEST_RESOURCES = {
 const mocks = vi.hoisted(() => ({
   questionnaire: {} as Record<string, unknown>,
   saveQuestionnaire: vi.fn(),
+  completeOnboarding: vi.fn(),
+  createWorkspaceMutate: vi.fn(),
   sessionScope: "session-1",
   logout: vi.fn(),
 }));
@@ -31,7 +33,7 @@ vi.mock("@multica/core/api", () => ({
 }));
 
 vi.mock("@multica/core/workspace/mutations", () => ({
-  useCreateWorkspace: () => ({ mutate: vi.fn(), isPending: false }),
+  useCreateWorkspace: () => ({ mutate: mocks.createWorkspaceMutate, isPending: false }),
 }));
 
 vi.mock("@multica/core/auth", () => ({
@@ -43,7 +45,7 @@ vi.mock("@multica/core/auth", () => ({
 }));
 
 // Returning one workspace proves new-workspace mode does not offer to
-// continue with it.
+// continue with it, while first_run mode still sees it.
 vi.mock("@multica/core/workspace", () => {
   return {
     useWorkspaceList: () => ({
@@ -60,6 +62,7 @@ vi.mock("@multica/core/onboarding", async () => {
   return {
     ...actual,
     useBootstrapMika: () => ({ mutateAsync: vi.fn() }),
+    completeOnboarding: mocks.completeOnboarding,
     saveQuestionnaire: mocks.saveQuestionnaire,
   };
 });
@@ -74,15 +77,17 @@ function renderFlow(props: Record<string, unknown>) {
   );
 }
 
-describe("OnboardingFlow — new-workspace mode", () => {
+describe("OnboardingFlow — first-run and new-workspace modes", () => {
   beforeEach(() => {
     mocks.questionnaire = {};
     mocks.sessionScope = "session-1";
     mocks.saveQuestionnaire.mockReset().mockResolvedValue(undefined);
+    mocks.completeOnboarding.mockReset().mockResolvedValue(undefined);
+    mocks.createWorkspaceMutate.mockReset();
     mocks.logout.mockReset();
   });
 
-  it.each(["first_run", "new_workspace"])("keeps one logout in the welcome header for %s", async (mode) => {
+  it.each(["first_run", "new_workspace"])("keeps one logout in the header for %s", async (mode) => {
     const user = userEvent.setup();
     renderFlow({ mode, onCancel: vi.fn() });
     const header = screen.getByRole("banner");
@@ -97,11 +102,64 @@ describe("OnboardingFlow — new-workspace mode", () => {
     expect(mocks.logout).toHaveBeenCalledOnce();
   });
 
-  it("does not send queued answers using a replacement session", async () => {
+  it("opens new_workspace directly on the single-step workspace form without onboarding chrome", () => {
+    const { container } = renderFlow({ mode: "new_workspace", onCancel: vi.fn() });
+
+    expect(screen.getByLabelText("Workspace name")).toBeInTheDocument();
+    expect(screen.getByLabelText("URL")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start setup" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("radiogroup", { name: "What's your role in the development process?" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: /Existing/i })).not.toBeInTheDocument();
+    expect(container.querySelector('[aria-current="step"]')).toBeNull();
+  });
+
+  it("does not offer cancellation in new_workspace mode without a return destination", () => {
+    renderFlow({ mode: "new_workspace" });
+    expect(screen.getByLabelText("Workspace name")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+  });
+
+  it("cancels from the single-step new_workspace header", async () => {
+    const user = userEvent.setup();
+    const onCancel = vi.fn();
+    renderFlow({ mode: "new_workspace", onCancel });
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("creates a workspace in 1 step and navigates directly to issues in new_workspace mode", async () => {
+    const user = userEvent.setup();
+    const onComplete = vi.fn();
+    const created = { id: "ws-new", name: "Second Lab", slug: "second-lab" };
+    mocks.createWorkspaceMutate.mockImplementation(
+      (_payload: unknown, options?: { onSuccess?: (ws: typeof created) => void }) => {
+        options?.onSuccess?.(created);
+      },
+    );
+
+    renderFlow({ mode: "new_workspace", onCancel: vi.fn(), onComplete });
+
+    await user.type(screen.getByLabelText("Workspace name"), "Second Lab");
+    await user.click(screen.getByRole("button", { name: "Create Second Lab" }));
+
+    expect(mocks.createWorkspaceMutate).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "Second Lab", slug: "second-lab" }),
+      expect.objectContaining({ onSuccess: expect.any(Function) }),
+    );
+    expect(onComplete).toHaveBeenCalledWith(created, { kind: "issues" });
+    expect(mocks.completeOnboarding).not.toHaveBeenCalled();
+    expect(mocks.saveQuestionnaire).not.toHaveBeenCalled();
+  });
+
+  it("does not send queued answers using a replacement session in first_run mode", async () => {
     let release!: () => void;
     mocks.saveQuestionnaire.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
     const user = userEvent.setup();
-    renderFlow({ mode: "new_workspace", onCancel: vi.fn() });
+    renderFlow({ mode: "first_run" });
     await user.click(screen.getByRole("button", { name: "Start setup" }));
     await user.click(screen.getByRole("radio", { name: "Engineer" }));
     await user.click(screen.getByRole("checkbox", { name: /code & test with agents/i }));
@@ -110,7 +168,7 @@ describe("OnboardingFlow — new-workspace mode", () => {
     expect(mocks.saveQuestionnaire).toHaveBeenCalledTimes(1);
   });
 
-  it("serializes whole-questionnaire snapshots so later answers cannot be overwritten", async () => {
+  it("serializes whole-questionnaire snapshots in first_run mode so later answers cannot be overwritten", async () => {
     let releaseFirst!: () => void;
     const persisted: Record<string, unknown>[] = [];
     mocks.saveQuestionnaire.mockImplementationOnce(async (answers) => {
@@ -118,7 +176,7 @@ describe("OnboardingFlow — new-workspace mode", () => {
       persisted.push(answers);
     }).mockImplementation(async (answers) => { persisted.push(answers); });
     const user = userEvent.setup();
-    renderFlow({ mode: "new_workspace", onCancel: vi.fn() });
+    renderFlow({ mode: "first_run" });
     await user.click(screen.getByRole("button", { name: "Start setup" }));
     await user.click(screen.getByRole("radio", { name: "Engineer" }));
     await user.click(screen.getByRole("checkbox", { name: /code & test with agents/i }));
@@ -130,10 +188,10 @@ describe("OnboardingFlow — new-workspace mode", () => {
     expect(persisted.at(-1)).toMatchObject({ role: "designer", use_case: ["ship_code"] });
   });
 
-  it("persists each selection once when React checks state updater purity", async () => {
+  it("persists each selection once in first_run mode when React checks state updater purity", async () => {
     const user = userEvent.setup();
     render(<StrictMode><I18nProvider locale="en" resources={TEST_RESOURCES}>
-      <OnboardingFlow mode="new_workspace" onComplete={vi.fn()} />
+      <OnboardingFlow mode="first_run" onComplete={vi.fn()} />
     </I18nProvider></StrictMode>);
     await user.click(screen.getByRole("button", { name: "Start setup" }));
     await user.click(screen.getByRole("radio", { name: "Engineer" }));
@@ -141,72 +199,40 @@ describe("OnboardingFlow — new-workspace mode", () => {
     expect(mocks.saveQuestionnaire).toHaveBeenCalledTimes(2);
   });
 
-  it("starts at Welcome and advances to About you", async () => {
-    const user = userEvent.setup();
-    const { container } = renderFlow({ mode: "new_workspace", onCancel: vi.fn() });
-
-    expect(screen.getByRole("button", { name: "Start setup" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: enOnboarding.welcome.skip_existing })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Start setup" }));
-
-    expect(screen.getByRole("radiogroup", {
-      name: "What's your role in the development process?",
-    })).toBeInTheDocument();
-    expect(container.querySelector('[aria-current="step"]')).toHaveTextContent("About you");
-    expect(
-      screen.queryByRole("heading", { name: /Name your workspace/i }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("pre-fills saved answers and continues to workspace creation", async () => {
+  it("starts first_run at Welcome, pre-fills saved answers, and advances to workspace", async () => {
     const user = userEvent.setup();
     mocks.questionnaire = { role: "engineer", use_case: ["ship_code"] };
-    renderFlow({ mode: "new_workspace", onCancel: vi.fn() });
+    const { container } = renderFlow({ mode: "first_run" });
+
+    expect(screen.getByRole("button", { name: "Start setup" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: enOnboarding.welcome.skip_existing })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Start setup" }));
 
+    expect(container.querySelector('[aria-current="step"]')).toHaveTextContent("About you");
     expect(screen.getByRole("radio", { name: "Engineer" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: /code & test with agents/i })).toBeChecked();
     await user.click(screen.getByRole("button", { name: /^Continue$/i }));
 
-    expect(screen.getByLabelText("Workspace name")).toBeInTheDocument();
-    expect(screen.queryByRole("radio", { name: /Existing/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /Existing/i })).toBeInTheDocument();
   });
 
-  it("allows explicitly skipping About you before creating a workspace", async () => {
+  it("allows explicitly skipping About you in first_run mode", async () => {
     const user = userEvent.setup();
-    renderFlow({ mode: "new_workspace", onCancel: vi.fn() });
+    renderFlow({ mode: "first_run" });
     await user.click(screen.getByRole("button", { name: "Start setup" }));
 
     await user.click(screen.getByRole("button", { name: /^Skip$/i }));
 
-    expect(screen.getByLabelText("Workspace name")).toBeInTheDocument();
-    expect(screen.queryByRole("radio", { name: /Existing/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /Existing/i })).toBeInTheDocument();
     expect(mocks.saveQuestionnaire).toHaveBeenCalledWith(expect.objectContaining({
       role_skipped: true,
       use_case_skipped: true,
     }));
   });
 
-  it("does not offer cancellation without a return destination", () => {
-    renderFlow({ mode: "new_workspace" });
-    expect(screen.getByRole("button", { name: "Start setup" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
-  });
-
-  it("cancels from Welcome", async () => {
+  it.each(["back", "rail"])("returns from workspace to About you via %s in first_run mode and keeps answers", async (navigation) => {
     const user = userEvent.setup();
-    const onCancel = vi.fn();
-    renderFlow({ mode: "new_workspace", onCancel });
-
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
-
-    expect(onCancel).toHaveBeenCalledTimes(1);
-  });
-
-  it.each(["back", "rail"])("returns from workspace to About you via %s and keeps answers", async (navigation) => {
-    const user = userEvent.setup();
-    const onCancel = vi.fn();
-    renderFlow({ mode: "new_workspace", onCancel });
+    renderFlow({ mode: "first_run" });
     await user.click(screen.getByRole("button", { name: "Start setup" }));
     await user.click(screen.getByRole("radio", { name: "Engineer" }));
     await user.click(screen.getByRole("button", { name: /^Continue$/i }));
@@ -216,25 +242,17 @@ describe("OnboardingFlow — new-workspace mode", () => {
       : screen.getByRole("button", { name: /About you/i }));
 
     expect(screen.getByRole("radio", { name: "Engineer" })).toBeChecked();
-    expect(onCancel).not.toHaveBeenCalled();
   });
 
-  it.each(["first_run", "new_workspace"])("returns to Welcome from About you in %s mode", async (mode) => {
+  it("returns to Welcome from About you in first_run mode", async () => {
     const user = userEvent.setup();
-    const onCancel = vi.fn();
-    renderFlow({ mode, onCancel });
+    renderFlow({ mode: "first_run" });
 
-    const skipExisting = screen.queryByRole("button", { name: enOnboarding.welcome.skip_existing });
-    if (mode === "first_run") {
-      expect(skipExisting).toBeInTheDocument();
-    } else {
-      expect(skipExisting).not.toBeInTheDocument();
-    }
+    expect(screen.getByRole("button", { name: enOnboarding.welcome.skip_existing })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Start setup" }));
     expect(screen.getByRole("radio", { name: "Engineer" })).toBeInTheDocument();
     await user.click(screen.getAllByRole("button", { name: "Back" })[0]!);
 
     expect(screen.getByRole("button", { name: "Start setup" })).toBeInTheDocument();
-    expect(onCancel).not.toHaveBeenCalled();
   });
 });

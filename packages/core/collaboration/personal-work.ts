@@ -7,12 +7,13 @@ import type { CollaborationIssue } from "./schema";
 import { validatePersonalWorkInputsResult, type PersonalWorkCreationInput, type PersonalWorkInputsCreationInput, type PersonalWorkIssue } from "./personal-work-schema";
 import { PersonalWorkCreationDraftSchema, readPersonalWorkCreations, removePersonalWorkCreation, savePersonalWorkCreation, type PersonalWorkCreationDraft } from "./personal-work-draft";
 import { issueKeys } from "../issues/queries";
+import { collaborationPollingInterval } from "./polling";
 
 export const personalWorkKeys = {
   issue: (scope: CollaborationScope, issueId: string) => [...collaborationKeys.issue(scope, issueId), "personal-work"] as const,
   source: (scope: CollaborationScope, workspaceId: string, issueId: string) => [...collaborationKeys.scope(scope), "personal-work-source", workspaceId.toLowerCase(), issueId.toLowerCase()] as const,
 };
-const fresh = { staleTime: 0, retry: false, refetchOnMount: "always" as const, refetchOnWindowFocus: "always" as const, refetchOnReconnect: "always" as const, refetchInterval: 15_000 };
+const fresh = { staleTime: 0, retry: false, refetchOnMount: "always" as const, refetchOnWindowFocus: "always" as const, refetchOnReconnect: "always" as const, refetchInterval: collaborationPollingInterval, refetchIntervalInBackground: false };
 
 async function readPersonalWork<T>(client: QueryClient, scope: CollaborationScope, issueId: string | null, load: () => Promise<T>) {
   const epoch = issueId ? collaborationAccessEpoch(client, scope, issueId) : null;

@@ -1,14 +1,25 @@
-import { PasswordForm } from "@multica/views/auth";
+import { lazy, Suspense } from "react";
 import { DragStrip } from "@multica/views/platform";
+import { PageLoading } from "@multica/views/common/page-loading";
 import { useQuery } from "@tanstack/react-query";
-import { InvitePage } from "@multica/views/invite";
-import { InvitationsPage } from "@multica/views/invitations";
-import { OnboardingFlow } from "@multica/views/onboarding";
 import { useNavigation } from "@multica/views/navigation";
 import { paths } from "@multica/core/paths";
 import { workspaceListOptions } from "@multica/core/workspace/queries";
 import { useWindowOverlayStore } from "@/stores/window-overlay-store";
 import { useLocalRuntimesPending } from "../platform/use-local-runtimes-pending";
+
+const PasswordForm = lazy(() =>
+  import("@multica/views/auth").then((m) => ({ default: m.PasswordForm })),
+);
+const InvitePage = lazy(() =>
+  import("@multica/views/invite").then((m) => ({ default: m.InvitePage })),
+);
+const InvitationsPage = lazy(() =>
+  import("@multica/views/invitations").then((m) => ({ default: m.InvitationsPage })),
+);
+const OnboardingFlow = lazy(() =>
+  import("@multica/views/onboarding").then((m) => ({ default: m.OnboardingFlow })),
+);
 
 /**
  * Window-level transition overlay: renders above the tab system when the
@@ -31,7 +42,19 @@ import { useLocalRuntimesPending } from "../platform/use-local-runtimes-pending"
 export function WindowOverlay() {
   const overlay = useWindowOverlayStore((s) => s.overlay);
   if (!overlay) return null;
-  if (overlay.type === "account-setup" || overlay.type === "password-change") return <div className="fixed inset-0 z-50 flex flex-col overflow-auto bg-background"><DragStrip /><PasswordForm mode={overlay.type === "account-setup" ? "setup" : "change"} onSuccess={() => useWindowOverlayStore.getState().close()} /></div>;
+  if (overlay.type === "account-setup" || overlay.type === "password-change") {
+    return (
+      <div className="fixed inset-0 z-50 flex flex-col overflow-auto bg-background">
+        <DragStrip />
+        <Suspense fallback={<PageLoading desktop />}>
+          <PasswordForm
+            mode={overlay.type === "account-setup" ? "setup" : "change"}
+            onSuccess={() => useWindowOverlayStore.getState().close()}
+          />
+        </Suspense>
+      </div>
+    );
+  }
   return <WindowOverlayInner />;
 }
 
@@ -53,27 +76,26 @@ function WindowOverlayInner() {
 
   // The daemon's PATH probe runs once at boot, so a newly-installed CLI
   // (Claude / Codex / Cursor) does not show up until the daemon is bounced.
-  // Both onboarding entries need this — creating a second workspace hits the
-  // same runtime step.
+  // First-run onboarding uses this when the user hits Refresh on the runtime step.
   const restartDaemon = async () => {
     await window.daemonAPI?.restart?.();
   };
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col overflow-auto bg-background">
-      {/* Creating a workspace starts with the same welcome intro:
-          a second workspace still needs its own runtime and
-          its own Mika, so running one flow keeps the two from drifting. */}
+      <Suspense fallback={<PageLoading desktop />}>
+      {/* Single-step workspace creation for existing users: skips Welcome,
+          About you, and Runtime steps and opens the new workspace's issues. */}
       {overlay.type === "new-workspace" && (
         <OnboardingFlow
           mode="new_workspace"
           onCancel={onBack}
-          onRuntimeRefresh={restartDaemon}
-          runtimesPending={runtimesPending}
           onComplete={(ws, destination) => {
             close();
             if (ws && destination?.kind === "projects") {
               push(paths.workspace(ws.slug).projects());
+            } else if (ws && destination?.kind === "issues") {
+              push(paths.workspace(ws.slug).issues());
             } else if (ws && destination?.kind === "chat") {
               push(paths.workspace(ws.slug).chatSession(destination.sessionId));
             } else if (ws && destination?.kind === "issue") {
@@ -116,6 +138,7 @@ function WindowOverlayInner() {
           runtimesPending={runtimesPending}
         />
       )}
+      </Suspense>
     </div>
   );
 }

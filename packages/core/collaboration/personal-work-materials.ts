@@ -2,6 +2,7 @@ import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import { getApi } from "../api";
 import { RECOVERY_REQUEST_TIMEOUT_MS, withRequestDeadline } from "../api/request-lifecycle";
 import { collaborationKeys, CollaborationUnavailableError, protectCollaborationRead, type CollaborationScope } from "./access";
+import { collaborationPollingInterval } from "./polling";
 import { readKnowledgeSourceText, type KnowledgeSourceSelection } from "./knowledge-sources";
 import { personalWorkPlainText } from "./personal-work-draft";
 import { PersonalWorkSourceRefsSchema, type PersonalWorkSourceRef } from "./personal-work-schema";
@@ -13,7 +14,7 @@ export interface PersonalWorkMaterial { reference: PersonalWorkSourceRef; conten
 export function personalWorkMaterialsOptions(client: QueryClient, scope: CollaborationScope, issueId: string, selected: readonly PersonalWorkMaterialSelection[]) {
   return queryOptions({
     queryKey: [...collaborationKeys.issue(scope, issueId), "personal-work-materials", selected] as const,
-    staleTime: 0, gcTime: 0, retry: false, refetchOnWindowFocus: "always", refetchOnReconnect: "always", refetchInterval: 15_000,
+    staleTime: 0, gcTime: 0, retry: false, refetchOnWindowFocus: "always", refetchOnReconnect: "always", refetchInterval: collaborationPollingInterval, refetchIntervalInBackground: false,
     queryFn: ({ signal }) => protectCollaborationRead(client, scope, issueId, () => withRequestDeadline({ timeoutMs: RECOVERY_REQUEST_TIMEOUT_MS }, signal, async (readSignal) => {
       PersonalWorkSourceRefsSchema.parse(selected.map(({ issue_id, ...reference }) => {
         if (issue_id !== issueId) throw new CollaborationUnavailableError();

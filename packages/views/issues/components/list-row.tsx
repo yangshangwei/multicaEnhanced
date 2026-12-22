@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, type Ref } from "react";
+import { memo, useCallback, type Ref } from "react";
 import { useSortable, defaultAnimateLayoutChanges } from "@dnd-kit/sortable";
 import type { AnimateLayoutChanges } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -13,9 +13,11 @@ import { ActorAvatar } from "../../common/actor-avatar";
 import { SourceCollaborationAccount } from "../../collaboration/source-bridge";
 import { PropertyIcon } from "../../common/property-icon";
 import { useWorkspacePaths } from "@multica/core/paths";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useViewStore } from "@multica/core/issues/stores/view-store-context";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useIntentPrefetch } from "@multica/core/hooks/use-intent-prefetch";
+import { issueDetailOptions, issueTimelineOptions } from "@multica/core/issues/queries";
 import { propertyListOptions } from "@multica/core/properties";
 import { CustomPropertyValueDisplay } from "./pickers/custom-property-picker";
 import { ProjectIcon } from "../../projects/components/project-icon";
@@ -66,6 +68,14 @@ function ListRowContent({
   const storeProperties = useViewStore((s) => s.cardProperties);
   const cardPropertyIds = useViewStore((s) => s.cardPropertyIds);
   const rowWsId = useWorkspaceId();
+  const queryClient = useQueryClient();
+  const prefetchIssue = useCallback(() => {
+    void queryClient.prefetchQuery(issueDetailOptions(rowWsId, issue.id));
+    void queryClient.prefetchQuery(issueTimelineOptions(issue.id, rowWsId));
+  }, [queryClient, rowWsId, issue.id]);
+  const prefetchHandlers = useIntentPrefetch(prefetchIssue, {
+    enabled: !isDragging,
+  });
   const { data: workspaceProperties = [] } = useQuery(propertyListOptions(rowWsId));
   const cardCustomProperties = cardPropertyIds
     .map((id) => workspaceProperties.find((p) => p.id === id))
@@ -110,6 +120,7 @@ function ListRowContent({
           href={p.issueDetail(issue.id)}
           newTabTitle={issue.identifier}
           className={`flex flex-1 items-center gap-2 min-w-0 ${isDragging ? "pointer-events-none" : ""}`}
+          {...prefetchHandlers}
         >
           <span className="w-16 shrink-0 text-caption text-muted-foreground">
             {issue.identifier}

@@ -3,12 +3,14 @@
 import {
   createContext,
   use,
+  useContext,
   useEffect,
   useState,
   useCallback,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { WSClient, type WSSubscriptionScope } from "../api/ws-client";
 import type { WSEventType, StorageAdapter } from "../types";
 import type { ClientIdentity } from "../platform/types";
@@ -19,6 +21,11 @@ import {
   subscribeToCurrentSlug,
 } from "../platform/workspace-storage";
 import { createLogger } from "../logger";
+import {
+  releaseRealtimeConnectionOwner,
+  setRealtimeConnectionState,
+  subscribeRealtimeConnectionState,
+} from "./connection-state";
 import { useRealtimeSync, type RealtimeSyncStores } from "./use-realtime-sync";
 
 type EventHandler = (payload: unknown, actorId?: string, actorType?: string) => void;
@@ -72,6 +79,23 @@ export function WSProvider({
     () => null,
   );
   const [wsClient, setWsClient] = useState<WSClient | null>(null);
+  const queryClient = useContext(QueryClientContext);
+
+  // Re-evaluate collaboration query polling timers whenever WS connectivity
+  // flips so queries immediately fall back to 15s polling on disconnect and
+  // stop polling on reconnect without issuing extra refetches.
+  useEffect(() => {
+    if (!queryClient) return;
+    return subscribeRealtimeConnectionState(() => {
+      for (const query of queryClient.getQueryCache().findAll({
+        predicate: (entry) => entry.queryKey[0] === "collaboration",
+      })) {
+        for (const observer of query.observers) {
+          observer.onQueryUpdate();
+        }
+      }
+    });
+  }, [queryClient]);
 
   // Depend on identity primitives instead of the object reference so a parent
   // re-render that passes a new `{ platform, version, os }` literal does not
@@ -102,6 +126,12 @@ export function WSProvider({
           : undefined,
     });
     ws.setAuth(token, wsSlug);
+    const unsubAuthenticated = ws.onAuthenticated(() => {
+      setRealtimeConnectionState(ws, true);
+    });
+    const unsubDisconnected = ws.onDisconnected(() => {
+      setRealtimeConnectionState(ws, false);
+    });
     setWsClient(ws);
     ws.connect();
     const unsubscribe = authStore.subscribe((state) => {
@@ -110,7 +140,10 @@ export function WSProvider({
 
     return () => {
       unsubscribe();
+      unsubAuthenticated();
+      unsubDisconnected();
       ws.disconnect();
+      releaseRealtimeConnectionOwner(ws);
       setWsClient(null);
     };
   }, [

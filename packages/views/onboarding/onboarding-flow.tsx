@@ -1,7 +1,11 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useRef, useState } from "react";
+import { X } from "lucide-react";
 import { toast } from "sonner";
+import { Button } from "@multica/ui/components/ui/button";
+import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
+import { DragStrip } from "@multica/views/platform";
 import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import {
@@ -104,8 +108,9 @@ interface OnboardingFlowProps {
     workspace?: Workspace,
     destination?: OnboardingDestination,
   ) => void;
-  /** "new_workspace" starts at Welcome, pre-fills saved questionnaire answers,
-   *  and always creates a workspace rather than continuing with an existing one. */
+  /** "new_workspace" skips first-run onboarding (Welcome, About you, Runtime)
+   *  and opens directly on a single-step workspace creation form that lands in
+   *  the new workspace's issue list. */
   mode?: OnboardingMode;
   /** Required in "new_workspace" mode: first-run onboarding has no way out
    *  except signing out, but someone creating a second workspace must be able
@@ -151,25 +156,27 @@ function OnboardingStepFlow({
   const answerWrites = useRef<Promise<void>>(Promise.resolve());
 
   const isNewWorkspace = mode === "new_workspace";
-  const [step, setStep] = useState<OnboardingStep>("welcome");
+  const [step, setStep] = useState<OnboardingStep>(() =>
+    isNewWorkspace ? "workspace" : "welcome",
+  );
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   // Raised by whichever step has a request in flight; locks Back and the
   // rail. Only the workspace step sets it today.
   const [stepBusy, setStepBusy] = useState(false);
   const bootstrapMika = useBootstrapMika(workspace?.id ?? "");
 
-  // Fetched at Step 0 + Step 2. Step 2 uses it to detect a pre-existing
-  // workspace from an earlier abandoned onboarding (so StepWorkspace shows
-  // "Continue with {name}" instead of CreateWorkspaceForm — avoiding the
-  // slug conflict that creation would hit). Step 0 uses it to decide
-  // whether to render the "I've done this before" skip button — only
-  // shown when the user already has at least one workspace, otherwise
-  // skipping would land them in limbo.
+  // Fetched at Step 0 + Step 2 in first_run mode. Step 2 uses it to detect a
+  // pre-existing workspace from an earlier abandoned onboarding (so
+  // StepWorkspace shows "Continue with {name}" instead of CreateWorkspaceForm
+  // — avoiding the slug conflict that creation would hit). Step 0 uses it to
+  // decide whether to render the "I've done this before" skip button — only
+  // shown when the user already has at least one workspace, otherwise skipping
+  // would land them in limbo.
   const { workspaces, ready: workspacesReady } = useWorkspaceList({
-    enabled: step === "welcome" || step === "workspace",
+    enabled: !isNewWorkspace && (step === "welcome" || step === "workspace"),
   });
   const existingWorkspace = isNewWorkspace
-    ? workspace
+    ? null
     : (workspace ?? workspaces[0] ?? null);
   const canSkipWelcome = !isNewWorkspace && workspacesReady && workspaces.length > 0;
 
@@ -245,6 +252,10 @@ function OnboardingStepFlow({
   const handleWorkspaceCreated = useCallback(
     (ws: Workspace) => {
       setWorkspace(ws);
+      if (isNewWorkspace) {
+        onComplete(ws, { kind: "issues" });
+        return;
+      }
       // Deliberately NOT setCurrentWorkspace: that singleton is also written by
       // the desktop tab system, which reclaims it whenever the new workspace
       // has no tab group yet. Racing it sent the rest of this flow — Mika, the
@@ -253,7 +264,7 @@ function OnboardingStepFlow({
       // once, on the navigation in onComplete.
       advanceFrom("workspace");
     },
-    [advanceFrom],
+    [advanceFrom, isNewWorkspace, onComplete],
   );
 
   const handleRuntimeNext = useCallback(
@@ -341,6 +352,50 @@ function OnboardingStepFlow({
   // are locked. Same invariant `runtimeStepBack` enforces.
   const handleStepChange = isNewWorkspace && workspace ? undefined : setStep;
 
+  if (isNewWorkspace) {
+    return (
+      <div className="animate-onboarding-enter flex h-full min-h-0 flex-col bg-background">
+        <DragStrip />
+        <header className="flex shrink-0 items-center justify-between gap-3 px-6 pt-4 sm:px-10">
+          <span
+            role="img"
+            aria-label={t(($) => $.step_nav.wordmark)}
+            className="flex shrink-0 items-center"
+          >
+            <MulticaIcon className="size-5 shrink-0 text-foreground" noSpin />
+          </span>
+          <div
+            className="flex items-center gap-2"
+            style={{ WebkitAppRegion: "no-drag" } as CSSProperties}
+          >
+            {onCancel && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={onCancel}
+                disabled={stepBusy}
+              >
+                {t(($) => $.common.cancel)}
+                <X className="size-4" aria-hidden />
+              </Button>
+            )}
+            {headerTrailing}
+          </div>
+        </header>
+        <main className="min-h-0 min-w-0 flex-1 overflow-y-auto px-6 py-8 sm:px-10 lg:px-14 lg:py-10">
+          <div className="mx-auto flex min-h-full w-full max-w-[28rem] flex-col">
+            <StepWorkspace
+              existing={null}
+              onCreated={handleWorkspaceCreated}
+              onBusyChange={setStepBusy}
+            />
+          </div>
+        </main>
+      </div>
+    );
+  }
+
   // ONE shell for the whole flow, rendered here rather than by each step.
   // Every step used to render its own <StepShell>, and because each step is a
   // different component type React tore the shell down and built a new one on
@@ -422,6 +477,7 @@ export type OnboardingMode = "first_run" | "new_workspace";
 
 export type OnboardingDestination =
   | { kind: "projects" }
+  | { kind: "issues" }
   | { kind: "issue"; issueId: string }
   | {
       kind: "chat";

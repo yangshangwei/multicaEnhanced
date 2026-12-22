@@ -291,6 +291,11 @@ export class WSClient {
     if (this.scopes.has(JSON.stringify([scope, id]))) this.sendScope("subscribe", scope, id);
   }
 
+  /** True while the current socket has completed authentication. */
+  isConnected(): boolean {
+    return this.authenticated;
+  }
+
   onAuthenticated(callback: () => void) {
     this.onAuthenticatedCallbacks.add(callback);
     if (this.authenticated) callback();

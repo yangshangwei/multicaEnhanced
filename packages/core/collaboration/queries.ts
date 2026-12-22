@@ -6,9 +6,10 @@ import { withQueryAccessBoundary } from "../query-access";
 import { useAuthStore } from "../auth";
 import type { AccountView } from "../paths/account";
 import { CollaborationUnavailableError, collaborationKeys, collaborationScope, protectCollaborationRead, retainCollaborationScope, type CollaborationScope } from "./access";
+import { collaborationPollingInterval } from "./polling";
 import type { CollaborationStatusAction } from "./schema";
 
-const freshness = { staleTime: 0, retry: false, refetchOnMount: "always" as const, refetchOnWindowFocus: "always" as const, refetchOnReconnect: "always" as const, refetchInterval: 15_000, refetchIntervalInBackground: false };
+const freshness = { staleTime: 0, retry: false, refetchOnMount: "always" as const, refetchOnWindowFocus: "always" as const, refetchOnReconnect: "always" as const, refetchInterval: collaborationPollingInterval, refetchIntervalInBackground: false };
 
 export function useCollaborationScope(): CollaborationScope {
   const client = useQueryClient();

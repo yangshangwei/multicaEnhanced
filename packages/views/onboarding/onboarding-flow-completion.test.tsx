@@ -72,13 +72,13 @@ beforeEach(() => {
   mocks.saveQuestionnaire.mockResolvedValue(undefined);
 });
 
-describe("new workspace completion", () => {
+describe("first-run onboarding completion", () => {
   it.each(["Use runtime", "Skip runtime"])("waits for the latest questionnaire before completing through %s", async (choice) => {
     let release!: () => void;
     mocks.saveQuestionnaire.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
     const user = userEvent.setup();
     const onComplete = vi.fn();
-    renderWithI18n(<OnboardingFlow mode="new_workspace" onComplete={onComplete} />);
+    renderWithI18n(<OnboardingFlow mode="first_run" onComplete={onComplete} />);
     await user.click(screen.getByRole("button", { name: /Start setup/ }));
     await user.click(screen.getByRole("button", { name: "Continue questionnaire" }));
     await user.click(screen.getByRole("button", { name: "Create workspace" }));
@@ -94,7 +94,7 @@ describe("new workspace completion", () => {
   it("keeps runtime-skip completion available for retry when the final questionnaire save fails", async () => {
     const user = userEvent.setup();
     const onComplete = vi.fn();
-    renderWithI18n(<OnboardingFlow mode="new_workspace" onComplete={onComplete} />);
+    renderWithI18n(<OnboardingFlow mode="first_run" onComplete={onComplete} />);
     await user.click(screen.getByRole("button", { name: /Start setup/ }));
     await user.click(screen.getByRole("button", { name: "Continue questionnaire" }));
     await user.click(screen.getByRole("button", { name: "Create workspace" }));
@@ -114,13 +114,11 @@ describe("new workspace completion", () => {
   ] as const)("keeps the assistant available and lands on Projects after connecting a runtime ($locale)", async ({ locale, language, title }) => {
     const user = userEvent.setup();
     const onComplete = vi.fn();
-    renderWithI18n(<OnboardingFlow mode="new_workspace" onComplete={onComplete} />, { locale });
+    renderWithI18n(<OnboardingFlow mode="first_run" onComplete={onComplete} />, { locale });
 
     await user.click(screen.getByRole("button", { name: /Start setup|开始设置/ }));
     await user.click(screen.getByRole("button", { name: "Continue questionnaire" }));
     await user.click(screen.getByRole("button", { name: "Create workspace" }));
-    expect(screen.queryByRole("button", { name: "Back" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Return to About you" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Use runtime" }));
 
     await waitFor(() => expect(onComplete).toHaveBeenCalledWith(mocks.workspace, { kind: "projects" }));
@@ -131,7 +129,7 @@ describe("new workspace completion", () => {
   it("lands on Projects when the runtime is skipped", async () => {
     const user = userEvent.setup();
     const onComplete = vi.fn();
-    renderWithI18n(<OnboardingFlow mode="new_workspace" onComplete={onComplete} />);
+    renderWithI18n(<OnboardingFlow mode="first_run" onComplete={onComplete} />);
 
     await user.click(screen.getByRole("button", { name: /Start setup|开始设置/ }));
     await user.click(screen.getByRole("button", { name: "Continue questionnaire" }));
@@ -142,5 +140,24 @@ describe("new workspace completion", () => {
     expect(mocks.bootstrapMika).not.toHaveBeenCalled();
     expect(mocks.completeOnboarding).toHaveBeenCalledWith("runtime_skipped", "new-workspace");
     expect(mocks.welcome).toHaveBeenCalledWith({ workspaceId: "new-workspace", choice: "skip" });
+  });
+});
+
+describe("new workspace 1-step completion", () => {
+  it("lands directly on Issues after creation without questionnaire, runtime, or welcome side effects", async () => {
+    const user = userEvent.setup();
+    const onComplete = vi.fn();
+    renderWithI18n(<OnboardingFlow mode="new_workspace" onComplete={onComplete} />);
+
+    expect(screen.queryByRole("button", { name: /Start setup/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Continue questionnaire" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Create workspace" }));
+
+    expect(onComplete).toHaveBeenCalledWith(mocks.workspace, { kind: "issues" });
+    expect(mocks.saveQuestionnaire).not.toHaveBeenCalled();
+    expect(mocks.bootstrapMika).not.toHaveBeenCalled();
+    expect(mocks.completeOnboarding).not.toHaveBeenCalled();
+    expect(mocks.welcome).not.toHaveBeenCalled();
   });
 });

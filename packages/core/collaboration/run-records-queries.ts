@@ -1,6 +1,7 @@
 import { infiniteQueryOptions, replaceEqualDeep, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { getApi } from "../api";
 import { collaborationKeys, CollaborationUnavailableError, protectCollaborationRead, type CollaborationScope } from "./access";
+import { collaborationPollingInterval } from "./polling";
 import type { CollaborationRunRecords } from "./run-records-schema";
 
 function shareRecordedPages(previous: unknown, next: unknown): unknown {
@@ -37,7 +38,7 @@ export function collaborationRunRecordsOptions(client: QueryClient, scope: Colla
   return infiniteQueryOptions({
     queryKey: [...collaborationKeys.issue(scope, issueId), "run", runId.toLowerCase(), "records"],
     staleTime: 0, retry: false, refetchOnMount: "always", refetchOnWindowFocus: "always", refetchOnReconnect: "always",
-    refetchInterval: 15_000, refetchIntervalInBackground: false,
+    refetchInterval: collaborationPollingInterval, refetchIntervalInBackground: false,
     structuralSharing: shareRecordedPages,
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam, signal }) => protectCollaborationRead(client, scope, issueId, async () => {

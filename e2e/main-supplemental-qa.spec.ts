@@ -163,26 +163,15 @@ test("manual issue status, priority and comment persist through refresh and conf
   } finally { await api.deleteFeatureWorkspace(workspace.id); }
 });
 
-test("an onboarded member creates another workspace through Welcome, About you and runtime", async ({ page }, info) => {
+test("an onboarded member creates another workspace in 1 step and lands on issues", async ({ page }, info) => {
   const { api, workspace, suffix } = await account("workspace");
   let additional: TestWorkspace | undefined;
   try {
     await authenticate(page, api);
     await page.goto("/workspaces/new", { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("button", { name: "Continue on web", exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Continue on web", exact: true }).click();
-    await expect(page.locator('[aria-current="step"]').filter({ hasText: "About you" })).toBeVisible();
-    await expect(page.getByRole("radio", { name: "Engineer", exact: true })).toBeVisible();
-    await expect(page.getByRole("textbox", { name: "Workspace name", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("textbox", { name: "Workspace name", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Continue on web", exact: true })).toHaveCount(0);
-    await page.getByRole("radio", { name: "Engineer", exact: true }).click();
-    await page.getByRole("checkbox", { name: /Code & test with agents/i }).click();
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await expect(page.locator('[aria-current="step"]').filter({ hasText: "Workspace" })).toBeVisible();
-    await page.getByRole("button", { name: "Back", exact: true }).click();
-    await expect(page.getByRole("radio", { name: "Engineer", exact: true })).toBeChecked();
-    await expect(page.getByRole("checkbox", { name: /Code & test with agents/i })).toBeChecked();
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(page.locator('[aria-current="step"]')).toHaveCount(0);
     await page.getByRole("textbox", { name: "Workspace name", exact: true }).fill(`Additional ${suffix}`);
     await page.getByRole("textbox", { name: "URL", exact: true }).fill(`additional-${suffix}`);
     const created = page.waitForResponse((response) => matches(response, "/api/workspaces"));
@@ -191,15 +180,9 @@ test("an onboarded member creates another workspace through Welcome, About you a
     expect(response.status()).toBe(201);
     additional = await response.json() as TestWorkspace;
     expect(additional.id).not.toBe(workspace.id);
-    await expect(page.locator('[aria-current="step"]').filter({ hasText: "Connect a runtime" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Back", exact: true })).toHaveCount(0);
-    const completed = page.waitForResponse((result) => matches(result, "/api/me/onboarding/complete"));
-    await page.getByRole("button", { name: "Skip for now", exact: true }).click();
-    expect((await completed).ok()).toBe(true);
-    await expect(page).toHaveURL(new RegExp(`/${additional.slug}/projects$`), { timeout: 30_000 });
+    await expect(page).toHaveURL(new RegExp(`/${additional.slug}/issues$`), { timeout: 30_000 });
     expect((await api.getWorkspaces()).map((item) => item.id)).toEqual(expect.arrayContaining([workspace.id, additional.id]));
-    await expect.poll(() => api.requestJSON("/api/me")).toMatchObject({ onboarding_questionnaire: { role: "engineer", use_case: ["ship_code"] } });
-    await page.screenshot({ path: info.outputPath("additional-workspace-projects.png") });
+    await page.screenshot({ path: info.outputPath("additional-workspace-issues.png") });
   } finally {
     if (additional) {
       api.setWorkspaceId(additional.id);

@@ -6,8 +6,9 @@ import { inboxKeys } from "../inbox/queries";
 import type { CollaborationNotificationView } from "./notification-view";
 import { parseCollaborationNotificationWindow, compareNotificationPosition, notificationWindowCoordinate, type CollaborationNotificationWindow } from "./notification-window";
 import { withQueryAccessBoundary } from "../query-access";
+import { collaborationPollingInterval } from "./polling";
 
-const freshness = { staleTime: 0, retry: false, refetchOnMount: "always" as const, refetchOnWindowFocus: "always" as const, refetchOnReconnect: "always" as const, refetchInterval: 15_000 };
+const freshness = { staleTime: 0, retry: false, refetchOnMount: "always" as const, refetchOnWindowFocus: "always" as const, refetchOnReconnect: "always" as const, refetchInterval: collaborationPollingInterval, refetchIntervalInBackground: false };
 export function collaborationActivityOptions(client: QueryClient, scope: CollaborationScope, issueId: string) {
   return infiniteQueryOptions({
     queryKey: [...collaborationKeys.issue(scope, issueId), "activity"], ...freshness,

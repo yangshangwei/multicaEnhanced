@@ -100,6 +100,11 @@ describe("desktop-only skin integration", () => {
     expect(desktop).toContain('@import "@multica/ui/styles/desktop-skins.css"');
   });
 
+  it("scans packages/ui .ts and .tsx sources in desktop globals.css so utility classes in .ts files are built", () => {
+    const desktop = readFileSync(resolve(root, "apps/desktop/src/renderer/src/globals.css"), "utf8");
+    expect(desktop).toContain('@source "../../../../../packages/ui/**/*.{ts,tsx}";');
+  });
+
   it.each(["light", "dark"])("keeps Glass %s chrome readable over its strongest tints", (mode) => {
     const color = colors("glass", mode);
     const tint = color("--skin-glass-shell");
