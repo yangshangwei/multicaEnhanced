@@ -19,7 +19,15 @@ export {
   useDistillKnowledge,
   useRetryKnowledgeDistillationJob,
 } from "./mutations";
-export { useKnowledgeViewStore, type KnowledgeViewMode } from "./store";
+export {
+  useKnowledgeViewStore,
+  createKnowledgeViewStore,
+  clampKnowledgeTreeSidebarWidth,
+  KNOWLEDGE_TREE_SIDEBAR_MIN_WIDTH,
+  KNOWLEDGE_TREE_SIDEBAR_MAX_WIDTH,
+  KNOWLEDGE_TREE_SIDEBAR_DEFAULT_WIDTH,
+  type KnowledgeViewMode,
+} from "./store";
 export {
   parseMarkdownKnowledgeImport,
   formatMarkdownKnowledgeExport,

@@ -116,6 +116,7 @@ import {
   KnowledgeFolderListRow,
 } from "./knowledge-folder-card";
 import { KnowledgeFolderDialog } from "./knowledge-folder-dialog";
+import { KnowledgeFolderWorkspace } from "./knowledge-folder-workspace";
 import { DistillationJobsSheet } from "./distillation-jobs-sheet";
 
 const MAX_MARKDOWN_IMPORT_BYTES = 5 * 1024 * 1024;
@@ -182,6 +183,9 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
 
   const viewMode = useKnowledgeViewStore((s) => s.viewMode);
   const setViewMode = useKnowledgeViewStore((s) => s.setViewMode);
+  const removeDocFromAllTabs = useKnowledgeViewStore(
+    (s) => s.removeDocFromAllTabs,
+  );
 
   const [fallbackState, setFallbackState] = useState<{
     tab: KnowledgeTab;
@@ -254,7 +258,11 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [jobsSheetOpen, setJobsSheetOpen] = useState(false);
   const [isImportingMarkdown, setIsImportingMarkdown] = useState(false);
+  const [workspaceEditorMode, setWorkspaceEditorMode] = useState<
+    "preview" | "edit"
+  >("preview");
   const importInputRef = useRef<HTMLInputElement | null>(null);
+  const importTargetFolderIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -277,29 +285,7 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
     refetch: refetchFolders,
   } = useQuery(knowledgeFoldersOptions());
   const { data: tagsData } = useQuery(knowledgeTagsOptions(status));
-  const {
-    data: docsData,
-    isLoading: docsLoading,
-    isFetching: docsFetching,
-    isError: docsError,
-    refetch: refetchDocs,
-  } = useQuery(
-    knowledgeDocumentsOptions({
-      status,
-      folder_id: isFolderGalleryMode
-        ? "unfiled"
-        : activeTab === "all" && activeFolderId
-          ? activeFolderId
-          : undefined,
-      tag: activeTag ?? undefined,
-      q: debouncedQuery || undefined,
-      limit: 200,
-    }),
-  );
 
-  const documents = useMemo(() => docsData ?? [], [docsData]);
-  const counts = countsData ?? { active: 0, draft: 0, archived: 0 };
-  const tags = useMemo(() => tagsData ?? [], [tagsData]);
   const folderTree = useMemo(
     () => buildKnowledgeFolderTree(foldersData ?? []),
     [foldersData],
@@ -329,6 +315,38 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
     }
     return getKnowledgeFolderBreadcrumbs(folderTree, activeFolderId);
   }, [activeFolderId, activeTab, folderTree]);
+
+  const rootKbNode = folderBreadcrumbs[0] ?? activeFolderNode;
+  const isInsideFolderWorkspace =
+    activeTab === "all" && Boolean(rootKbNode) && !activeTag && !debouncedQuery;
+
+  const {
+    data: docsData,
+    isLoading: docsLoading,
+    isFetching: docsFetching,
+    isError: docsError,
+    refetch: refetchDocs,
+  } = useQuery(
+    knowledgeDocumentsOptions({
+      status,
+      // When inside a knowledge base tree workspace, fetch all active docs
+      // across the library so nested subfolders populate without extra queries.
+      folder_id: isFolderGalleryMode
+        ? "unfiled"
+        : isInsideFolderWorkspace
+          ? undefined
+          : activeTab === "all" && activeFolderId
+            ? activeFolderId
+            : undefined,
+      tag: isInsideFolderWorkspace ? undefined : (activeTag ?? undefined),
+      q: isInsideFolderWorkspace ? undefined : debouncedQuery || undefined,
+      limit: 200,
+    }),
+  );
+
+  const documents = useMemo(() => docsData ?? [], [docsData]);
+  const counts = countsData ?? { active: 0, draft: 0, archived: 0 };
+  const tags = useMemo(() => tagsData ?? [], [tagsData]);
 
   const unfiledActiveDocs = useMemo(
     () => documents.filter((doc) => !doc.folder_id),
@@ -364,6 +382,9 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
     parentId: string | null;
     parentName?: string;
   } | null>(null);
+  const [renamingFolder, setRenamingFolder] = useState<KnowledgeFolder | null>(
+    null,
+  );
   const [deletingFolder, setDeletingFolder] = useState<KnowledgeFolder | null>(
     null,
   );
@@ -412,6 +433,21 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
     [t, updateFolder],
   );
 
+  const handleRenameFolderDialogSubmit = async ({
+    name,
+  }: {
+    name: string;
+    description: string;
+  }) => {
+    if (!renamingFolder) return;
+    try {
+      await handleRenameFolder(renamingFolder.id, name);
+      setRenamingFolder(null);
+    } catch {
+      // Error toast already handled by handleRenameFolder.
+    }
+  };
+
   const handleConfirmDeleteFolder = async () => {
     if (!deletingFolder) return;
     try {
@@ -450,8 +486,17 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
 
   const handleConfirmDeleteDoc = async () => {
     if (!deletingDoc) return;
+    const deletedId = deletingDoc.id;
     try {
-      await deleteDoc.mutateAsync(deletingDoc.id);
+      await deleteDoc.mutateAsync(deletedId);
+      removeDocFromAllTabs(deletedId);
+      if (selectedDocId === deletedId) {
+        const kbId = rootKbNode?.folder.id;
+        const remainingTabs = kbId
+          ? (useKnowledgeViewStore.getState().openDocTabsByKb[kbId] ?? [])
+          : [];
+        navigateKnowledge({ docId: remainingTabs[0] ?? null });
+      }
       toast.success(
         deletingDoc.status === "draft"
           ? t(($) => $.draft_review.discarded_toast)
@@ -495,14 +540,17 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
   ) => {
     const files = Array.from(event.target.files ?? []);
     event.target.value = "";
+    const explicitTargetFolderId = importTargetFolderIdRef.current;
+    importTargetFolderIdRef.current = null;
     if (files.length === 0 || isImportingMarkdown) return;
 
     setIsImportingMarkdown(true);
     try {
       const folderId =
-        activeTab === "all" && activeFolderId && activeFolderId !== "unfiled"
+        explicitTargetFolderId ??
+        (activeTab === "all" && activeFolderId && activeFolderId !== "unfiled"
           ? activeFolderId
-          : null;
+          : null);
       const createdDocs: KnowledgeDocument[] = [];
       let failedCount = 0;
 
@@ -538,6 +586,7 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
         toast.success(
           t(($) => $.editor.imported_single_toast, { title: only.title }),
         );
+        setWorkspaceEditorMode("preview");
         navigateKnowledge({ tab: "all", docId: only.id });
       } else if (createdDocs.length > 1) {
         toast.success(
@@ -554,27 +603,40 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
     }
   };
 
+  const handleCreateNoteInFolder = useCallback(
+    async (targetFolderId: string | null) => {
+      try {
+        const created = await createDoc.mutateAsync({
+          folder_id: targetFolderId,
+          title: t(($) => $.list.untitled),
+          summary: "",
+          content: "",
+          tags: activeTag ? [activeTag] : [],
+          status: "active",
+          origin: "manual",
+          source_type: "manual",
+        });
+        setWorkspaceEditorMode("edit");
+        navigateKnowledge({ tab: "all", docId: created.id });
+      } catch {
+        toast.error(t(($) => $.errors.create_failed));
+      }
+    },
+    [activeTag, createDoc, navigateKnowledge, t],
+  );
+
   const handleCreateNote = async () => {
-    try {
-      const folderId =
-        activeTab === "all" && activeFolderId && activeFolderId !== "unfiled"
-          ? activeFolderId
-          : null;
-      const created = await createDoc.mutateAsync({
-        folder_id: folderId,
-        title: t(($) => $.list.untitled),
-        summary: "",
-        content: "",
-        tags: activeTag ? [activeTag] : [],
-        status: "active",
-        origin: "manual",
-        source_type: "manual",
-      });
-      navigateKnowledge({ tab: "all", docId: created.id });
-    } catch {
-      toast.error(t(($) => $.errors.create_failed));
-    }
+    const folderId =
+      activeTab === "all" && activeFolderId && activeFolderId !== "unfiled"
+        ? activeFolderId
+        : null;
+    await handleCreateNoteInFolder(folderId);
   };
+
+  const handleTriggerImportInFolder = useCallback((folderId: string) => {
+    importTargetFolderIdRef.current = folderId;
+    importInputRef.current?.click();
+  }, []);
 
   const sourceLabel = useCallback(
     (source: KnowledgeSourceType) => {
@@ -596,6 +658,180 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
   const canNestCurrentFolder = Boolean(
     activeFolderNode && activeFolderNode.depth < MAX_KNOWLEDGE_FOLDER_DEPTH,
   );
+
+  const sharedDialogsAndInputs = (
+    <>
+      <input
+        ref={importInputRef}
+        type="file"
+        accept=".md,.markdown,text/markdown,text/plain"
+        multiple
+        className="sr-only"
+        aria-label={t(($) => $.toolbar.import_markdown)}
+        onChange={(event) => void handleImportMarkdownFiles(event)}
+      />
+
+      <KnowledgeFolderDialog
+        open={createFolderTarget !== null}
+        mode="create"
+        parentName={createFolderTarget?.parentName}
+        isSubmitting={createFolder.isPending}
+        onOpenChange={(open) => {
+          if (!open) setCreateFolderTarget(null);
+        }}
+        onSubmit={handleCreateFolderSubmit}
+      />
+
+      <KnowledgeFolderDialog
+        open={renamingFolder !== null}
+        mode="rename"
+        initialName={renamingFolder?.name ?? ""}
+        isSubmitting={updateFolder.isPending}
+        onOpenChange={(open) => {
+          if (!open) setRenamingFolder(null);
+        }}
+        onSubmit={handleRenameFolderDialogSubmit}
+      />
+
+      <AlertDialog
+        open={deletingFolder !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeletingFolder(null);
+        }}
+      >
+        <AlertDialogContent showMaximizeButton={false}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t(($) => $.folder_dialog.delete_title, {
+                name: deletingFolder?.name ?? "",
+              })}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t(($) => $.folder_dialog.delete_description)}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>
+              {t(($) => $.folder_dialog.cancel)}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={handleConfirmDeleteFolder}
+              disabled={deleteFolder.isPending}
+            >
+              {t(($) => $.folder_dialog.delete_submit)}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={deletingDoc !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeletingDoc(null);
+        }}
+      >
+        <AlertDialogContent showMaximizeButton={false}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t(($) => $.editor.delete_confirm_title)}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t(($) => $.editor.delete_confirm_description, {
+                title: deletingDoc?.title || t(($) => $.list.untitled),
+              })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>
+              {t(($) => $.editor.delete_confirm_cancel)}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={handleConfirmDeleteDoc}
+              disabled={deleteDoc.isPending}
+            >
+              {t(($) => $.editor.delete_confirm_submit)}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <DistillationJobsSheet
+        open={jobsSheetOpen}
+        onOpenChange={setJobsSheetOpen}
+        onOpenDocument={(docId) => navigateKnowledge({ docId })}
+      />
+    </>
+  );
+
+  if (isInsideFolderWorkspace && rootKbNode) {
+    return (
+      <>
+        <KnowledgeFolderWorkspace
+          rootNode={rootKbNode}
+          activeFolderId={activeFolderId ?? rootKbNode.folder.id}
+          allActiveDocs={documents}
+          docsLoading={docsLoading}
+          docsFetching={docsFetching}
+          selectedDocId={selectedDocId}
+          selectedDoc={selectedDoc}
+          detailLoading={detailLoading}
+          detailError={detailError}
+          flatFolders={flatFolders}
+          folderNameById={folderNameById}
+          formatDate={(iso) => formatFullDate(iso, i18n?.language)}
+          sourceLabel={sourceLabel}
+          initialEditorMode={workspaceEditorMode}
+          isRefreshing={isRefreshing}
+          isImportingMarkdown={isImportingMarkdown}
+          isCreatingDoc={createDoc.isPending}
+          isSavingDoc={updateDoc.isPending}
+          onExitKnowledgeBase={() =>
+            navigateKnowledge({ tab: "all", folderId: null, docId: null })
+          }
+          onSelectDoc={(docId, options) => {
+            setWorkspaceEditorMode(options?.mode ?? "preview");
+            navigateKnowledge({ docId });
+          }}
+          onCreateNoteInFolder={handleCreateNoteInFolder}
+          onImportMarkdownInFolder={handleTriggerImportInFolder}
+          onCreateSubfolder={(folder) =>
+            setCreateFolderTarget({
+              parentId: folder.id,
+              parentName: folder.name,
+            })
+          }
+          onRenameFolderRequest={setRenamingFolder}
+          onDeleteFolderRequest={setDeletingFolder}
+          onSaveDoc={async (docId, input) => {
+            await updateDoc.mutateAsync({ id: docId, input });
+          }}
+          onToggleArchiveDoc={async (doc) => {
+            const nextStatus: KnowledgeDocumentStatus =
+              doc.status === "archived" ? "active" : "archived";
+            try {
+              await updateDoc.mutateAsync({
+                id: doc.id,
+                input: { status: nextStatus },
+              });
+              if (nextStatus === "archived") {
+                removeDocFromAllTabs(doc.id);
+                navigateKnowledge({ docId: null });
+              }
+            } catch {
+              toast.error(t(($) => $.errors.save_failed));
+            }
+          }}
+          onExportDoc={handleExportDoc}
+          onDeleteDocRequest={setDeletingDoc}
+          onRefresh={() => void handleRefresh()}
+          onRetryDetail={() => void refetchDetail()}
+        />
+        {sharedDialogsAndInputs}
+      </>
+    );
+  }
 
   if (selectedDocId) {
     return (
@@ -834,21 +1070,14 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
               )}
             </div>
 
-            <input
-              ref={importInputRef}
-              type="file"
-              accept=".md,.markdown,text/markdown,text/plain"
-              multiple
-              className="sr-only"
-              aria-label={t(($) => $.toolbar.import_markdown)}
-              onChange={(event) => void handleImportMarkdownFiles(event)}
-            />
-
             <Button
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => importInputRef.current?.click()}
+              onClick={() => {
+                importTargetFolderIdRef.current = null;
+                importInputRef.current?.click();
+              }}
               disabled={isImportingMarkdown || createDoc.isPending}
               className="shrink-0 pointer-coarse:min-h-11"
             >
@@ -1609,86 +1838,7 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
         </div>
       </main>
 
-      <KnowledgeFolderDialog
-        open={createFolderTarget !== null}
-        mode="create"
-        parentName={createFolderTarget?.parentName}
-        isSubmitting={createFolder.isPending}
-        onOpenChange={(open) => {
-          if (!open) setCreateFolderTarget(null);
-        }}
-        onSubmit={handleCreateFolderSubmit}
-      />
-
-      <AlertDialog
-        open={deletingFolder !== null}
-        onOpenChange={(open) => {
-          if (!open) setDeletingFolder(null);
-        }}
-      >
-        <AlertDialogContent showMaximizeButton={false}>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t(($) => $.folder_dialog.delete_title, {
-                name: deletingFolder?.name ?? "",
-              })}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t(($) => $.folder_dialog.delete_description)}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>
-              {t(($) => $.folder_dialog.cancel)}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={handleConfirmDeleteFolder}
-              disabled={deleteFolder.isPending}
-            >
-              {t(($) => $.folder_dialog.delete_submit)}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      <AlertDialog
-        open={deletingDoc !== null}
-        onOpenChange={(open) => {
-          if (!open) setDeletingDoc(null);
-        }}
-      >
-        <AlertDialogContent showMaximizeButton={false}>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t(($) => $.editor.delete_confirm_title)}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t(($) => $.editor.delete_confirm_description, {
-                title: deletingDoc?.title || t(($) => $.list.untitled),
-              })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>
-              {t(($) => $.editor.delete_confirm_cancel)}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={handleConfirmDeleteDoc}
-              disabled={deleteDoc.isPending}
-            >
-              {t(($) => $.editor.delete_confirm_submit)}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      <DistillationJobsSheet
-        open={jobsSheetOpen}
-        onOpenChange={setJobsSheetOpen}
-        onOpenDocument={(docId) => navigateKnowledge({ docId })}
-      />
+      {sharedDialogsAndInputs}
     </div>
   );
 }

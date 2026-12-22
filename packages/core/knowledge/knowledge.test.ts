@@ -22,7 +22,29 @@ import {
   formatMarkdownKnowledgeExport,
   parseMarkdownKnowledgeImport,
 } from "./markdown";
-import { useKnowledgeViewStore } from "./store";
+import {
+  clampKnowledgeTreeSidebarWidth,
+  createKnowledgeViewStore,
+  KNOWLEDGE_TREE_SIDEBAR_DEFAULT_WIDTH,
+  KNOWLEDGE_TREE_SIDEBAR_MAX_WIDTH,
+  KNOWLEDGE_TREE_SIDEBAR_MIN_WIDTH,
+  useKnowledgeViewStore,
+} from "./store";
+import type { StorageAdapter } from "../types/storage";
+
+function makeMemoryStorage(): StorageAdapter & { dump: () => Record<string, string> } {
+  const map = new Map<string, string>();
+  return {
+    getItem: (key) => map.get(key) ?? null,
+    setItem: (key, value) => {
+      map.set(key, value);
+    },
+    removeItem: (key) => {
+      map.delete(key);
+    },
+    dump: () => Object.fromEntries(map.entries()),
+  };
+}
 
 describe("knowledge view store", () => {
   it("defaults to grid mode and updates view mode", () => {
@@ -30,6 +52,41 @@ describe("knowledge view store", () => {
     useKnowledgeViewStore.getState().setViewMode("list");
     expect(useKnowledgeViewStore.getState().viewMode).toBe("list");
     useKnowledgeViewStore.getState().setViewMode("grid");
+  });
+
+  it("clamps sidebar width, persists durable layout preferences, and keeps open tabs session-only", () => {
+    expect(clampKnowledgeTreeSidebarWidth(100)).toBe(KNOWLEDGE_TREE_SIDEBAR_MIN_WIDTH);
+    expect(clampKnowledgeTreeSidebarWidth(999)).toBe(KNOWLEDGE_TREE_SIDEBAR_MAX_WIDTH);
+    expect(clampKnowledgeTreeSidebarWidth(Number.NaN)).toBe(
+      KNOWLEDGE_TREE_SIDEBAR_DEFAULT_WIDTH,
+    );
+
+    const storage = makeMemoryStorage();
+    const storeA = createKnowledgeViewStore(storage);
+    storeA.getState().setTreeSidebarWidth(360);
+    storeA.getState().setTreeSidebarCollapsed(true);
+    storeA.getState().toggleFolderCollapsed("folder-1");
+    storeA.getState().openDocTab("kb-1", "doc-1");
+    storeA.getState().openDocTab("kb-1", "doc-2");
+    storeA.getState().openDocTab("kb-1", "doc-1"); // deduplicates
+
+    expect(storeA.getState().openDocTabsByKb["kb-1"]).toEqual(["doc-1", "doc-2"]);
+    storeA.getState().closeDocTab("kb-1", "doc-1");
+    expect(storeA.getState().openDocTabsByKb["kb-1"]).toEqual(["doc-2"]);
+    storeA.getState().removeDocFromAllTabs("doc-2");
+    expect(storeA.getState().openDocTabsByKb["kb-1"]).toEqual([]);
+
+    // Rehydrate a fresh store instance from the same StorageAdapter.
+    const storeB = createKnowledgeViewStore(storage);
+    expect(storeB.getState().treeSidebarWidth).toBe(360);
+    expect(storeB.getState().treeSidebarCollapsed).toBe(true);
+    expect(storeB.getState().collapsedFolders).toEqual({ "folder-1": true });
+    expect(storeB.getState().openDocTabsByKb).toEqual({});
+
+    storeB.getState().resetTreeSidebarWidth();
+    expect(storeB.getState().treeSidebarWidth).toBe(
+      KNOWLEDGE_TREE_SIDEBAR_DEFAULT_WIDTH,
+    );
   });
 });
 

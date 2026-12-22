@@ -14,10 +14,14 @@ export {
 } from "./distillation-jobs-sheet";
 export {
   buildKnowledgeFolderTree,
+  collectSubtreeFolderIds,
+  filterKnowledgeSubtree,
   findKnowledgeFolderNode,
   flattenKnowledgeFolderOptions,
   getKnowledgeFolderBreadcrumbs,
+  matchesKnowledgeQuery,
   MAX_KNOWLEDGE_FOLDER_DEPTH,
+  type FilteredKnowledgeSubtree,
   type KnowledgeFolderTreeNode,
   type FlattenedFolderOption,
 } from "./folder-tree";

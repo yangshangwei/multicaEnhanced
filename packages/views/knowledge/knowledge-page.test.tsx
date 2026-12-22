@@ -12,6 +12,10 @@ import type {
 } from "@multica/core/types";
 import type { AccountKnowledgeDestination } from "@multica/core/paths";
 import {
+  KNOWLEDGE_TREE_SIDEBAR_DEFAULT_WIDTH,
+  useKnowledgeViewStore,
+} from "@multica/core/knowledge";
+import {
   buildKnowledgeFolderTree,
   findKnowledgeFolderNode,
   flattenKnowledgeFolderOptions,
@@ -191,6 +195,13 @@ describe("KnowledgePage", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    useKnowledgeViewStore.setState({
+      viewMode: "grid",
+      collapsedFolders: {},
+      treeSidebarWidth: KNOWLEDGE_TREE_SIDEBAR_DEFAULT_WIDTH,
+      treeSidebarCollapsed: false,
+      openDocTabsByKb: {},
+    });
     const counts: KnowledgeCounts = { active: 1, draft: 1, archived: 0 };
     const tags: KnowledgeTagCount[] = [
       { tag: "postgres", count: 1 },
@@ -279,30 +290,38 @@ describe("KnowledgePage", () => {
     expect(screen.getByRole("button", { name: "Create knowledge base" })).toBeInTheDocument();
     fireEvent.click(gridButton);
 
-    // Click the Database card body to enter the knowledge base.
+    // Click the Database card body to enter the knowledge base split workspace.
     fireEvent.click(screen.getByText("PostgreSQL migrations and query optimization playbooks"));
 
-    // Inside-folder breadcrumb and notes appear.
+    // Split workspace renders breadcrumb, directory tree, and overview pane when no doc is selected.
     expect(
       await screen.findByRole("navigation", { name: "Knowledge base breadcrumb" }),
     ).toBeInTheDocument();
-    expect(await screen.findByText("Postgres Index Checklist")).toBeInTheDocument();
+    const tree = await screen.findByRole("tree");
+    expect(within(tree).getByText("Postgres Index Checklist")).toBeInTheDocument();
+    expect(
+      screen.getByText("Select a note from the directory tree on the left, or open a recently updated note below."),
+    ).toBeInTheDocument();
 
-    // Clicking a note card body opens the focused editor.
-    fireEvent.click(screen.getByText("Always create indexes concurrently in migrations"));
+    // Clicking a note in the left directory tree opens it in preview mode on the right with a tab.
+    fireEvent.click(within(tree).getByRole("button", { name: "Postgres Index Checklist" }));
+    expect(await screen.findByTestId("rich-content")).toHaveTextContent(
+      "Use CONCURRENTLY.",
+    );
+    expect(
+      screen.getByRole("tab", { name: "Postgres Index Checklist" }),
+    ).toHaveAttribute("aria-selected", "true");
+
+    // Switching to Edit mode exposes the editable title input in place while keeping the tree visible.
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     expect(
       await screen.findByDisplayValue("Postgres Index Checklist"),
     ).toBeInTheDocument();
+    expect(screen.getByRole("tree")).toBeInTheDocument();
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Back to Knowledge Base" }),
-    );
-    expect(
-      await screen.findByRole("navigation", { name: "Knowledge base breadcrumb" }),
-    ).toBeInTheDocument();
-
-    // Creating a note inside a folder pre-assigns folder_id.
-    fireEvent.click(screen.getByRole("button", { name: "New note" }));
+    // Creating a note via "+ Add knowledge" -> "New Markdown note" pre-assigns the knowledge base folder_id.
+    fireEvent.click(screen.getByRole("button", { name: "Add knowledge" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "New Markdown note" }));
     await waitFor(() => {
       expect(mockApi.createKnowledgeDocument).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -310,6 +329,102 @@ describe("KnowledgePage", () => {
         }),
       );
     });
+
+    // Clicking "Knowledge Base" in the top breadcrumb returns to the gallery view.
+    fireEvent.click(screen.getByRole("button", { name: "Knowledge Base" }));
+    expect(await screen.findByText("Build an AI-Native")).toBeInTheDocument();
+  });
+
+  it("supports directory tree search, multi-document tab switching/closing, and persisted sidebar resize", async () => {
+    const childFolder = makeFolder({
+      id: FOLDER_2_ID,
+      parent_id: FOLDER_1_ID,
+      name: "Runbooks",
+      description: "",
+      document_count: 1,
+    });
+    const nestedDoc = makeDoc({
+      id: DOC_2_ID,
+      folder_id: FOLDER_2_ID,
+      title: "Failover Playbook",
+      summary: "Zero-downtime primary promotion",
+      content: "# Failover\n\nPromote standby safely.",
+      tags: ["ops"],
+    });
+    mockApi.listKnowledgeFolders.mockResolvedValue([rootFolder, childFolder]);
+    mockApi.listKnowledgeDocuments.mockResolvedValue([activeDoc, nestedDoc]);
+    mockApi.getKnowledgeDocument.mockImplementation(async (id: string) =>
+      id === DOC_2_ID ? nestedDoc : activeDoc,
+    );
+
+    renderWithProviders(
+      <KnowledgePage destination={makeDestination({ knowledgeFolderId: FOLDER_1_ID })} />,
+    );
+
+    const tree = await screen.findByRole("tree");
+    expect(within(tree).getByText("Postgres Index Checklist")).toBeInTheDocument();
+    expect(within(tree).getByText("Runbooks")).toBeInTheDocument();
+    expect(within(tree).getByText("Failover Playbook")).toBeInTheDocument();
+
+    // Open both notes to verify multi-document tabs on the right pane.
+    fireEvent.click(within(tree).getByRole("button", { name: "Postgres Index Checklist" }));
+    expect(await screen.findByRole("tab", { name: "Postgres Index Checklist" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+
+    fireEvent.click(within(tree).getByRole("button", { name: "Failover Playbook" }));
+    expect(await screen.findByRole("tab", { name: "Failover Playbook" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByRole("tab", { name: "Postgres Index Checklist" })).toHaveAttribute(
+      "aria-selected",
+      "false",
+    );
+
+    // Closing the active tab falls back to the remaining open tab.
+    fireEvent.click(screen.getByRole("button", { name: "Close Failover Playbook" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("tab", { name: "Failover Playbook" })).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole("tab", { name: "Postgres Index Checklist" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+
+    // Closing the last tab returns to the knowledge base overview pane.
+    fireEvent.click(screen.getByRole("button", { name: "Close Postgres Index Checklist" }));
+    expect(
+      await screen.findByText("Select a note from the directory tree on the left, or open a recently updated note below."),
+    ).toBeInTheDocument();
+
+    // Search filters the tree in real time and surfaces matching count.
+    const searchInput = screen.getByRole("textbox", {
+      name: "Search folders and notes in this knowledge base",
+    });
+    fireEvent.change(searchInput, { target: { value: "Failover" } });
+    expect(screen.getByText("1 matching note")).toBeInTheDocument();
+    expect(within(tree).getByText("Runbooks")).toBeInTheDocument();
+    expect(within(tree).queryByText("Postgres Index Checklist")).not.toBeInTheDocument();
+
+    // Clearing search restores all nodes.
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(within(tree).getByText("Postgres Index Checklist")).toBeInTheDocument();
+
+    // Dragging the resize separator updates sidebar width and persists in store.
+    const separator = screen.getByRole("separator", {
+      name: "Resize directory tree width",
+    });
+    const sidebar = screen.getByTestId("knowledge-tree-sidebar");
+    expect(sidebar).toHaveStyle({ width: `${KNOWLEDGE_TREE_SIDEBAR_DEFAULT_WIDTH}px` });
+
+    fireEvent.pointerDown(separator, { button: 0, clientX: 286 });
+    fireEvent.pointerMove(window, { clientX: 360 });
+    fireEvent.pointerUp(window);
+
+    expect(useKnowledgeViewStore.getState().treeSidebarWidth).toBe(360);
+    expect(sidebar).toHaveStyle({ width: "360px" });
   });
 
   it("shows the dashed create card even with 0 folders and creates a knowledge base with name and summary", async () => {
