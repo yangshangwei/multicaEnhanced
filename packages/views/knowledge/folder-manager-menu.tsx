@@ -127,7 +127,7 @@ export function KnowledgeFolderFilterMenu({
       } else {
         await updateFolder.mutateAsync({
           id: folderModal.folder.id,
-          input: { name },
+          input: { name, description },
         });
         toast.success(t(($) => $.folder_dialog.renamed_toast));
       }
@@ -358,7 +358,7 @@ export function KnowledgeFolderFilterMenu({
               variant="default"
               onClick={() => setManageOpen(false)}
             >
-              {t(($) => $.folder_dialog.cancel)}
+              {t(($) => $.folder_dialog.done)}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -372,6 +372,9 @@ export function KnowledgeFolderFilterMenu({
         }
         initialName={
           folderModal?.mode === "rename" ? folderModal.folder.name : ""
+        }
+        initialDescription={
+          folderModal?.mode === "rename" ? folderModal.folder.description : ""
         }
         isSubmitting={createFolder.isPending || updateFolder.isPending}
         onOpenChange={(open) => {

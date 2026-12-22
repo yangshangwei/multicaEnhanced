@@ -4176,6 +4176,7 @@ export const RecommendIssueCreatorsResponseSchema = z.object({
 // --- Personal cross-workspace knowledge base ---
 
 export const KnowledgeDocumentStatusSchema = z.enum(["draft", "active", "archived"]).catch("active");
+export const KnowledgeDocumentKindSchema = z.enum(["note", "card", "memory"]).catch("note");
 export const KnowledgeDocumentOriginSchema = z.enum(["manual", "distill_manual", "distill_auto"]).catch("manual");
 export const KnowledgeSourceTypeSchema = z.enum(["manual", "chat", "issue", "code_review"]).catch("manual");
 export const KnowledgeSuggestedActionSchema = z.enum(["create", "merge"]).catch("create");
@@ -4198,6 +4199,7 @@ export const ListKnowledgeFoldersResponseSchema = z.object({
 export const KnowledgeDocumentSchema = z.object({
   id: z.string(),
   folder_id: z.string().nullable().default(null),
+  kind: KnowledgeDocumentKindSchema.default("note"),
   title: z.string().default(""),
   summary: z.string().default(""),
   content: z.string().default(""),
@@ -4234,6 +4236,10 @@ export const KnowledgeCountsSchema = z.object({
   active: z.number().default(0),
   draft: z.number().default(0),
   archived: z.number().default(0),
+  llm_configured: z.boolean().catch(false).default(false),
+  distillation_queued: z.number().int().nonnegative().catch(0).default(0),
+  distillation_running: z.number().int().nonnegative().catch(0).default(0),
+  distillation_failed: z.number().int().nonnegative().catch(0).default(0),
 }).loose();
 
 export const KnowledgeDistillResultSchema = z.object({
@@ -4242,6 +4248,7 @@ export const KnowledgeDistillResultSchema = z.object({
   suggested_action: KnowledgeSuggestedActionSchema.default("create"),
   suggested_target_doc_id: z.string().optional(),
   suggested_target_title: z.string().optional(),
+  kind: KnowledgeDocumentKindSchema.default("note"),
   title: z.string().default(""),
   summary: z.string().default(""),
   content: z.string().default(""),
@@ -4254,11 +4261,20 @@ export const KnowledgeDistillResultSchema = z.object({
   fallback_reason: z.string().optional(),
 }).loose();
 
-export const EMPTY_KNOWLEDGE_COUNTS = { active: 0, draft: 0, archived: 0 };
+export const EMPTY_KNOWLEDGE_COUNTS = {
+  active: 0,
+  draft: 0,
+  archived: 0,
+  llm_configured: false,
+  distillation_queued: 0,
+  distillation_running: 0,
+  distillation_failed: 0,
+};
 
 export const EMPTY_KNOWLEDGE_DOCUMENT = {
   id: "",
   folder_id: null,
+  kind: "note" as const,
   title: "",
   summary: "",
   content: "",
@@ -4292,6 +4308,7 @@ export const EMPTY_KNOWLEDGE_DISTILL_RESULT = {
   worthy: false,
   reason: "",
   suggested_action: "create" as const,
+  kind: "note" as const,
   title: "",
   summary: "",
   content: "",

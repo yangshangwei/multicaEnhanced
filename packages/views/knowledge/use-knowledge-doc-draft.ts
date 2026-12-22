@@ -2,7 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import type { KnowledgeDocument } from "@multica/core/types";
+import type {
+  KnowledgeDocument,
+  KnowledgeDocumentKind,
+} from "@multica/core/types";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { useT } from "../i18n";
 import type { FlattenedFolderOption } from "./folder-tree";
@@ -15,6 +18,7 @@ export function sanitizeMentionLabel(title: string): string {
 
 export interface KnowledgeDocSavePayload {
   folder_id?: string | null;
+  kind?: KnowledgeDocumentKind;
   title?: string;
   summary?: string;
   content?: string;
@@ -24,6 +28,7 @@ export interface KnowledgeDocSavePayload {
 interface DraftSnapshot {
   id: string;
   updatedAt: string;
+  kind: KnowledgeDocumentKind;
   title: string;
   summary: string;
   content: string;
@@ -35,6 +40,7 @@ function snapshotFromDoc(doc: KnowledgeDocument): DraftSnapshot {
   return {
     id: doc.id,
     updatedAt: doc.updated_at,
+    kind: doc.kind ?? "note",
     title: doc.title,
     summary: doc.summary,
     content: doc.content,
@@ -71,6 +77,7 @@ export function useKnowledgeDocDraft({
   const { t } = useT("knowledge");
   const untitledFallback = t(($) => $.list.untitled);
 
+  const [kind, setKind] = useState<KnowledgeDocumentKind>(doc?.kind ?? "note");
   const [title, setTitle] = useState(doc?.title ?? "");
   const [summary, setSummary] = useState(doc?.summary ?? "");
   const [content, setContent] = useState(doc?.content ?? "");
@@ -92,7 +99,8 @@ export function useKnowledgeDocDraft({
   const isDirty = Boolean(
     doc &&
       baseSnapshot &&
-      (canonicalTitle !== baseSnapshot.title ||
+      (kind !== baseSnapshot.kind ||
+        canonicalTitle !== baseSnapshot.title ||
         canonicalSummary !== baseSnapshot.summary ||
         content !== baseSnapshot.content ||
         folderId !== baseSnapshot.folderId ||
@@ -111,6 +119,7 @@ export function useKnowledgeDocDraft({
       a &&
         a.id === b.id &&
         a.updatedAt === b.updatedAt &&
+        a.kind === b.kind &&
         a.title === b.title &&
         a.summary === b.summary &&
         a.content === b.content &&
@@ -130,6 +139,7 @@ export function useKnowledgeDocDraft({
     if (baseSnapshot === null || baseSnapshot.id !== next.id) {
       lastSeenDocRef.current = next;
       setBaseSnapshot(next);
+      setKind(next.kind);
       setTitle(doc.title);
       setSummary(doc.summary);
       setContent(doc.content);
@@ -144,6 +154,7 @@ export function useKnowledgeDocDraft({
 
     if (!isDirty && !savingRef.current) {
       lastSeenDocRef.current = next;
+      if (next.kind !== baseSnapshot.kind) setKind(next.kind);
       if (next.title !== baseSnapshot.title) setTitle(doc.title);
       if (next.summary !== baseSnapshot.summary) setSummary(doc.summary);
       if (next.content !== baseSnapshot.content) setContent(doc.content);
@@ -156,12 +167,13 @@ export function useKnowledgeDocDraft({
   const buildPayload = useCallback(
     (): KnowledgeDocSavePayload => ({
       folder_id: folderId === UNFILED_SELECT_VALUE ? null : folderId,
+      kind,
       title: title.trim() || untitledFallback,
       summary: summary.trim(),
       content,
       tags,
     }),
-    [content, folderId, summary, tags, title, untitledFallback],
+    [content, folderId, kind, summary, tags, title, untitledFallback],
   );
 
   const latestRef = useRef({
@@ -169,6 +181,7 @@ export function useKnowledgeDocDraft({
     isDirty,
     onSave,
     buildPayload,
+    kind,
     canonicalTitle,
     canonicalSummary,
     content,
@@ -180,6 +193,7 @@ export function useKnowledgeDocDraft({
     isDirty,
     onSave,
     buildPayload,
+    kind,
     canonicalTitle,
     canonicalSummary,
     content,
@@ -194,6 +208,7 @@ export function useKnowledgeDocDraft({
     JSON.stringify([
       docId,
       payload.folder_id ?? null,
+      payload.kind ?? "note",
       payload.title ?? "",
       payload.summary ?? "",
       payload.content ?? "",
@@ -222,6 +237,7 @@ export function useKnowledgeDocDraft({
 
         const targetDocId = snap.docId;
         const payload = snap.buildPayload();
+        const savedKind = payload.kind ?? "note";
         const savedTitle = payload.title ?? "";
         const savedSummary = payload.summary ?? "";
         const savedContent = payload.content ?? "";
@@ -250,6 +266,7 @@ export function useKnowledgeDocDraft({
           prev && prev.id === targetDocId
             ? {
                 ...prev,
+                kind: savedKind,
                 title: savedTitle,
                 summary: savedSummary,
                 content: savedContent,
@@ -266,7 +283,8 @@ export function useKnowledgeDocDraft({
         const after = latestRef.current;
         const stillHasNewerChanges =
           after.docId === targetDocId &&
-          (after.canonicalTitle !== savedTitle ||
+          (after.kind !== savedKind ||
+            after.canonicalTitle !== savedTitle ||
             after.canonicalSummary !== savedSummary ||
             after.content !== savedContent ||
             after.folderId !== savedFolderId ||
@@ -368,6 +386,8 @@ export function useKnowledgeDocDraft({
   }, [doc, t, title]);
 
   return {
+    kind,
+    setKind,
     title,
     setTitle,
     summary,

@@ -1,5 +1,6 @@
 import {
   Fragment,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -37,6 +38,11 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/
 import { useScrollFade } from "@multica/ui/hooks/use-scroll-fade";
 import { SIDEBAR_WRAPPER_FILL_CLASS } from "@multica/ui/components/ui/sidebar";
 import { cn } from "@multica/ui/lib/utils";
+import { QueryClientContext, QueryObserver } from "@tanstack/react-query";
+import {
+  knowledgeDocumentDetailOptions,
+  knowledgeFoldersOptions,
+} from "@multica/core/knowledge";
 import { useTabStore, useActiveGroup, type Tab } from "@/stores/tab-store";
 import { paths } from "@multica/core/paths";
 import {
@@ -180,6 +186,56 @@ function keepTabVisible(
   scroller.scrollLeft = target;
 }
 
+function useOptionalKnowledgeTabTitle(
+  enabled: boolean,
+  knowledgeDocId: string,
+  knowledgeFolderId: string,
+): string | undefined {
+  const queryClient = useContext(QueryClientContext);
+  const [resolvedTitle, setResolvedTitle] = useState<string | undefined>(
+    undefined,
+  );
+
+  useEffect(() => {
+    if (!queryClient || !enabled) {
+      setResolvedTitle(undefined);
+      return;
+    }
+
+    if (knowledgeDocId) {
+      const observer = new QueryObserver(
+        queryClient,
+        knowledgeDocumentDetailOptions(knowledgeDocId),
+      );
+      const sync = (result: { data?: { title?: string } }) => {
+        const next = result.data?.title?.trim();
+        setResolvedTitle(next || undefined);
+      };
+      sync(observer.getCurrentResult());
+      return observer.subscribe(sync);
+    }
+
+    if (knowledgeFolderId) {
+      const observer = new QueryObserver(queryClient, knowledgeFoldersOptions());
+      const sync = (result: {
+        data?: ReadonlyArray<{ id: string; name: string }>;
+      }) => {
+        const next = result.data
+          ?.find((folder) => folder.id === knowledgeFolderId)
+          ?.name?.trim();
+        setResolvedTitle(next || undefined);
+      };
+      sync(observer.getCurrentResult());
+      return observer.subscribe(sync);
+    }
+
+    setResolvedTitle(undefined);
+    return undefined;
+  }, [enabled, knowledgeDocId, knowledgeFolderId, queryClient]);
+
+  return resolvedTitle;
+}
+
 function SortableTabItem({
   tab,
   isActive,
@@ -231,9 +287,23 @@ function SortableTabItem({
   const account = parseAccountPath(tab.url);
   const inbox = account?.view === "notifications" || account?.view === "inbox";
   const knowledge = account?.view === "knowledge";
+  const knowledgeDocId = knowledge ? (account.knowledgeDocId ?? "") : "";
+  const knowledgeFolderId =
+    knowledge && account.knowledgeFolderId && account.knowledgeFolderId !== "unfiled"
+      ? account.knowledgeFolderId
+      : "";
+
+  const resolvedKnowledgeTitle = useOptionalKnowledgeTabTitle(
+    knowledge,
+    knowledgeDocId,
+    knowledgeFolderId,
+  );
+  const knowledgeTitle =
+    resolvedKnowledgeTitle || knowledgeT(($) => $.page.title);
+
   const title = account
     ? knowledge
-      ? knowledgeT(($) => $.page.title)
+      ? knowledgeTitle
       : inbox
         ? inboxT(($) => $.page.title)
         : collaborationT(($) => $.page.title)

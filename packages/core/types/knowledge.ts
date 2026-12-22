@@ -1,5 +1,9 @@
 export type KnowledgeDocumentStatus = "draft" | "active" | "archived";
 
+export type KnowledgeDocumentKind = "note" | "card" | "memory";
+
+export type KnowledgeScopeFilter = "all" | "global";
+
 export type KnowledgeDocumentOrigin = "manual" | "distill_manual" | "distill_auto";
 
 export type KnowledgeSourceType = "manual" | "chat" | "issue" | "code_review";
@@ -20,6 +24,7 @@ export interface KnowledgeFolder {
 export interface KnowledgeDocument {
   id: string;
   folder_id: string | null;
+  kind?: KnowledgeDocumentKind;
   title: string;
   summary: string;
   content: string;
@@ -47,6 +52,10 @@ export interface KnowledgeCounts {
   active: number;
   draft: number;
   archived: number;
+  llm_configured?: boolean;
+  distillation_queued?: number;
+  distillation_running?: number;
+  distillation_failed?: number;
 }
 
 export interface KnowledgeDistillResult {
@@ -55,6 +64,7 @@ export interface KnowledgeDistillResult {
   suggested_action: KnowledgeSuggestedAction;
   suggested_target_doc_id?: string;
   suggested_target_title?: string;
+  kind?: KnowledgeDocumentKind;
   title: string;
   summary: string;
   content: string;
@@ -83,6 +93,9 @@ export interface UpdateKnowledgeFolderRequest {
 
 export interface ListKnowledgeDocumentsParams {
   status?: KnowledgeDocumentStatus;
+  kind?: KnowledgeDocumentKind;
+  scope?: KnowledgeScopeFilter;
+  source_workspace_id?: string;
   folder_id?: string;
   tag?: string;
   q?: string;
@@ -93,6 +106,7 @@ export interface ListKnowledgeDocumentsParams {
 
 export interface CreateKnowledgeDocumentRequest {
   folder_id?: string | null;
+  kind?: KnowledgeDocumentKind;
   title: string;
   summary?: string;
   content?: string;
@@ -110,6 +124,7 @@ export interface CreateKnowledgeDocumentRequest {
 
 export interface UpdateKnowledgeDocumentRequest {
   folder_id?: string | null;
+  kind?: KnowledgeDocumentKind;
   title?: string;
   summary?: string;
   content?: string;
@@ -119,6 +134,7 @@ export interface UpdateKnowledgeDocumentRequest {
 
 export interface PublishKnowledgeDraftRequest {
   folder_id?: string | null;
+  kind?: KnowledgeDocumentKind;
   title?: string;
   summary?: string;
   content?: string;

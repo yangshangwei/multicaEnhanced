@@ -100,6 +100,9 @@
     "remove_tag": "Remove tag {{tag}}",
     "mode_edit": "Edit",
     "mode_preview": "Preview",
+    "mode_rich": "Rich",
+    "mode_source": "Source",
+    "toggle_source_hint": "Toggle Markdown source (⌘⇧M)",
     "saving": "Saving...",
     "saved": "Saved",
     "save_changes": "Save",
@@ -132,19 +135,25 @@
     "merging": "Merging...",
     "discard": "Discard draft",
     "discarding": "Discarding...",
-    "show_target_preview": "Compare target note",
-    "hide_target_preview": "Hide target note",
-    "target_preview_heading": "Current content of \"{{target}}\"",
+    "show_target_preview": "Compare merge diff",
+    "hide_target_preview": "Hide merge diff",
+    "target_preview_heading": "Merge diff for \"{{target}}\"",
+    "diff_added_summary": "+{{count}} lines to add",
+    "diff_unchanged_lines_one": "{{count}} unchanged line hidden",
+    "diff_unchanged_lines_other": "{{count}} unchanged lines hidden",
+    "diff_no_changes": "Draft content is already included in the target note.",
     "target_missing": "The suggested target note is no longer available. You can still publish this draft as a new note.",
     "published_toast": "Published to knowledge base",
     "merged_toast": "Merged into existing note",
-    "discarded_toast": "Draft discarded"
+    "discarded_toast": "Draft discarded",
+    "discard_undo": "Undo",
+    "discard_restored_toast": "Draft restored"
   },
   "folder_dialog": {
     "create_title": "Create folder",
     "create_kb_title": "Create knowledge base",
     "create_sub_title": "Create subfolder in \"{{parent}}\"",
-    "rename_title": "Rename folder",
+    "rename_title": "Edit folder",
     "name_label": "Folder name",
     "create_kb_name_label": "Knowledge base name",
     "name_placeholder": "e.g. Architecture, Runbooks, Release notes",
@@ -153,6 +162,7 @@
     "description_placeholder": "Briefly describe what this knowledge base covers...",
     "description_hint": "Optional; shows a default placeholder when empty",
     "cancel": "Cancel",
+    "done": "Done",
     "create_submit": "Create",
     "rename_submit": "Save",
     "delete_title": "Delete folder \"{{name}}\"?",
@@ -286,6 +296,27 @@
     "start_editing": "Start editing",
     "stats_summary": "{{notesLabel}} · {{foldersLabel}}",
     "subfolders_one": "{{count}} folder",
-    "subfolders_other": "{{count}} folders"
+    "subfolders_other": "{{count}} folders",
+    "views_heading": "Views",
+    "folders_heading": "Knowledge bases",
+    "drop_markdown_hint": "Drop .md files to import",
+    "distillation_footer_label": "Distillation jobs",
+    "health_ready": "Auto-distill ready",
+    "health_unconfigured": "LLM unconfigured",
+    "health_running_one": "{{count}} distilling...",
+    "health_running_other": "{{count}} distilling...",
+    "health_failed_one": "{{count}} job failed",
+    "health_failed_other": "{{count}} jobs failed"
+  },
+  "kind": {
+    "label": "Type",
+    "all": "All types",
+    "note": "Note",
+    "card": "Spec card",
+    "memory": "Memory"
+  },
+  "scope": {
+    "all": "All scopes",
+    "global": "Global only"
   }
 }

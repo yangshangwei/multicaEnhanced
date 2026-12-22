@@ -100,6 +100,9 @@
     "remove_tag": "移除标签 {{tag}}",
     "mode_edit": "编辑",
     "mode_preview": "预览",
+    "mode_rich": "富文本",
+    "mode_source": "源码",
+    "toggle_source_hint": "切换 Markdown 源码模式 (⌘⇧M)",
     "saving": "保存中...",
     "saved": "已保存",
     "save_changes": "保存",
@@ -132,19 +135,24 @@
     "merging": "合并中...",
     "discard": "丢弃草稿",
     "discarding": "丢弃中...",
-    "show_target_preview": "查看目标笔记",
-    "hide_target_preview": "收起目标笔记",
-    "target_preview_heading": "\"{{target}}\" 的当前正文",
+    "show_target_preview": "预览合并差异",
+    "hide_target_preview": "收起合并差异",
+    "target_preview_heading": "合并到「{{target}}」的变更预览",
+    "diff_added_summary": "新增 {{count}} 行",
+    "diff_unchanged_lines_other": "已折叠 {{count}} 行未变更内容",
+    "diff_no_changes": "草稿内容已完整包含在目标笔记中，合并后无新增变更。",
     "target_missing": "建议合并的目标笔记已不存在，仍可将这篇草稿直接采纳为新笔记。",
     "published_toast": "已采纳并加入知识库",
     "merged_toast": "已合并到已有笔记",
-    "discarded_toast": "已丢弃草稿"
+    "discarded_toast": "已丢弃草稿",
+    "discard_undo": "撤销",
+    "discard_restored_toast": "已恢复草稿"
   },
   "folder_dialog": {
     "create_title": "新建文件夹",
     "create_kb_title": "创建知识库",
     "create_sub_title": "在 \"{{parent}}\" 下新建子目录",
-    "rename_title": "重命名文件夹",
+    "rename_title": "编辑文件夹",
     "name_label": "文件夹名称",
     "create_kb_name_label": "知识库名称",
     "name_placeholder": "例如：架构决策、排障手册、发布清单",
@@ -153,6 +161,7 @@
     "description_placeholder": "简要说明这个知识库沉淀的内容范围...",
     "description_hint": "选填，暂无时显示默认提示",
     "cancel": "取消",
+    "done": "完成",
     "create_submit": "创建",
     "rename_submit": "保存",
     "delete_title": "删除文件夹 \"{{name}}\"？",
@@ -279,6 +288,25 @@
     "empty_content_hint": "这篇笔记还没有正文内容。",
     "start_editing": "开始编辑",
     "stats_summary": "{{notesLabel}} · {{foldersLabel}}",
-    "subfolders_other": "{{count}} 个目录"
+    "subfolders_other": "{{count}} 个目录",
+    "views_heading": "视图",
+    "folders_heading": "知识库目录",
+    "drop_markdown_hint": "拖入 .md 文件即可导入",
+    "distillation_footer_label": "自动沉淀队列",
+    "health_ready": "自动沉淀就绪",
+    "health_unconfigured": "未配置服务端模型",
+    "health_running_other": "{{count}} 条沉淀中",
+    "health_failed_other": "{{count}} 条沉淀失败"
+  },
+  "kind": {
+    "label": "形态",
+    "all": "全部形态",
+    "note": "手册",
+    "card": "规约卡",
+    "memory": "记忆"
+  },
+  "scope": {
+    "all": "全部范围",
+    "global": "仅全局复用"
   }
 }

@@ -115,27 +115,25 @@ export function KnowledgeFolderDialog({
               />
             </div>
 
-            {mode === "create" && (
-              <div className="space-y-1.5">
-                <label
-                  htmlFor={descriptionId}
-                  className="text-label font-medium text-foreground"
-                >
-                  {t(($) => $.folder_dialog.description_label)}
-                </label>
-                <Textarea
-                  id={descriptionId}
-                  rows={3}
-                  maxLength={MAX_KNOWLEDGE_FOLDER_DESCRIPTION_LENGTH}
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder={t(($) => $.folder_dialog.description_placeholder)}
-                />
-                <p className="text-caption text-muted-foreground">
-                  {t(($) => $.folder_dialog.description_hint)}
-                </p>
-              </div>
-            )}
+            <div className="space-y-1.5">
+              <label
+                htmlFor={descriptionId}
+                className="text-label font-medium text-foreground"
+              >
+                {t(($) => $.folder_dialog.description_label)}
+              </label>
+              <Textarea
+                id={descriptionId}
+                rows={3}
+                maxLength={MAX_KNOWLEDGE_FOLDER_DESCRIPTION_LENGTH}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder={t(($) => $.folder_dialog.description_placeholder)}
+              />
+              <p className="text-caption text-muted-foreground">
+                {t(($) => $.folder_dialog.description_hint)}
+              </p>
+            </div>
           </DialogBody>
 
           <DialogFooter>

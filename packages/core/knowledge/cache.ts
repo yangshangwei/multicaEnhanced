@@ -131,6 +131,9 @@ export function resetLocalKnowledgeEchoes(): void {
 
 interface DocumentListFilterKey {
   status?: string;
+  kind?: string;
+  scope?: string;
+  source_workspace_id?: string;
   folder_id?: string;
   tag?: string;
   q?: string;
@@ -143,6 +146,18 @@ function matchesListFilter(
 ): boolean {
   if (!filter) return true;
   if (filter.status && filter.status !== "all" && doc.status !== filter.status) {
+    return false;
+  }
+  if (filter.kind && (doc.kind ?? "note") !== filter.kind) {
+    return false;
+  }
+  if (filter.scope === "global" && doc.source_workspace_id !== null) {
+    return false;
+  }
+  if (
+    filter.source_workspace_id &&
+    doc.source_workspace_id !== filter.source_workspace_id
+  ) {
     return false;
   }
   if (filter.folder_id === "unfiled") {
@@ -207,6 +222,8 @@ export function patchKnowledgeDocumentInCaches(
 
   const statusChanged = prevDoc === undefined || prevDoc.status !== updatedDoc.status;
   const folderChanged = prevDoc === undefined || prevDoc.folder_id !== updatedDoc.folder_id;
+  const kindChanged =
+    prevDoc === undefined || (prevDoc.kind ?? "note") !== (updatedDoc.kind ?? "note");
   const tagsChanged = prevDoc === undefined || !tagsEqual(prevDoc.tags, updatedDoc.tags);
 
   if (statusChanged) {
@@ -217,14 +234,21 @@ export function patchKnowledgeDocumentInCaches(
     return;
   }
 
+  let documentsInvalidated = false;
   if (folderChanged) {
     qc.invalidateQueries({ queryKey: knowledgeKeys.folders() });
     qc.invalidateQueries({ queryKey: knowledgeKeys.documents() });
+    documentsInvalidated = true;
+  }
+
+  if (kindChanged && !documentsInvalidated) {
+    qc.invalidateQueries({ queryKey: knowledgeKeys.documents() });
+    documentsInvalidated = true;
   }
 
   if (tagsChanged) {
     qc.invalidateQueries({ queryKey: ["personal-knowledge", "tags"] });
-    if (!folderChanged) {
+    if (!documentsInvalidated) {
       qc.invalidateQueries({ queryKey: knowledgeKeys.documents() });
     }
   }
@@ -253,6 +277,7 @@ export function handlePersonalKnowledgeRealtimeEvent(
   switch (action) {
     case "distillation_job_updated":
       qc.invalidateQueries({ queryKey: knowledgeKeys.distillationJobsAll() });
+      qc.invalidateQueries({ queryKey: knowledgeKeys.counts() });
       return;
 
     case "folder_created":

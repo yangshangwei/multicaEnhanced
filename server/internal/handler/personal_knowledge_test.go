@@ -1049,3 +1049,241 @@ func TestPersonalKnowledgeCatalogProjectionSearchRankingAndAtomicStatusUpdate(t 
 		t.Fatalf("expected draft->active update to set published_at and clear merge target, got %+v", promoted)
 	}
 }
+
+func TestPersonalKnowledgeKindScopeHealthCountsAndAgentAutoSuggestions(t *testing.T) {
+	if testPool == nil || testHandler == nil {
+		t.Skip("database test environment not initialized")
+	}
+	owner := dbfx.User(t, "KB Phase3 Owner", "kb-p3-owner-"+uuid.NewString()+"@example.com")
+	otherUser := dbfx.User(t, "KB Phase3 Other", "kb-p3-other-"+uuid.NewString()+"@example.com")
+	wsID := dbfx.Workspace(t, "KB Phase3 WS", "kb-p3-"+uuid.NewString()[:8])
+	dbfx.Member(t, wsID, owner, "owner")
+	dbfx.Member(t, wsID, otherUser, "member")
+	dbfx.Cleanup(t, `DELETE FROM knowledge_distillation_job WHERE owner_user_id = $1`, owner)
+	dbfx.Cleanup(t, `DELETE FROM knowledge_document WHERE owner_user_id = $1`, owner)
+
+	createDoc := func(kind, title, summary, content string, tags []string, sourceWS *string) KnowledgeDocumentResponse {
+		t.Helper()
+		payload := map[string]any{
+			"kind":    kind,
+			"title":   title,
+			"summary": summary,
+			"content": content,
+			"tags":    tags,
+			"status":  "active",
+		}
+		if sourceWS != nil {
+			payload["source_type"] = "issue"
+			payload["source_workspace_id"] = *sourceWS
+		}
+		var out KnowledgeDocumentResponse
+		testutil.Call(t, testHandler.CreatePersonalKnowledgeDocument, knowledgeRequest(http.MethodPost, "/api/me/knowledge/documents", owner, payload)).Want(http.StatusCreated).JSON(&out)
+		return out
+	}
+
+	// Seed 10 realistic cards/memories/notes across distinct engineering topics.
+	docPgTrgm := createDoc("card", "PostgreSQL pg_trgm 中文检索规范", "使用 gin_trgm_ops 并转义通配符", "全文详情。", []string{"pg_trgm", "postgres"}, nil)
+	docKeychain := createDoc("memory", "macOS Keychain 签名踩坑", "CI 构建 codesign 前需先 unlock-keychain", "踩坑过程。", []string{"keychain", "codesign"}, &wsID)
+	docRedis := createDoc("card", "Redis Sentinel 故障切换手册", "哨兵主从切换超时参数配置", "切换步骤。", []string{"redis", "sentinel"}, nil)
+	docPlaywright := createDoc("memory", "Playwright 冷编译超时排障", "Next.js 懒编译前需先预热路由", "排障记录。", []string{"playwright", "nextjs"}, &wsID)
+	docDocker := createDoc("card", "Docker Buildx 跨架构镜像构建", "arm64 主机构建 amd64 镜像规范", "构建命令。", []string{"docker", "buildx"}, nil)
+	docOAuth := createDoc("note", "OAuth2 PKCE 令牌刷新设计", "桌面端与 Web 端刷新令牌轮换策略", "设计说明。", []string{"oauth2", "pkce"}, nil)
+	docTiptap := createDoc("memory", "Tiptap 挂载前丢字问题记录", "使用 ContentEditorRef 在保存前同步内容", "修复经验。", []string{"tiptap", "prosemirror"}, nil)
+	docKafka := createDoc("card", "Kafka 消费者重平衡调优", "max.poll.interval.ms 与会话超时配比", "参数表。", []string{"kafka", "rebalance"}, nil)
+	docElectron := createDoc("memory", "Electron 沙箱预加载打包约束", "preload 必须内联 @electron-toolkit/preload", "打包原因。", []string{"electron", "preload"}, nil)
+	docGraphQL := createDoc("note", "GraphQL DataLoader 批处理指南", "消除解析器 N+1 查询", "实现方式。", []string{"graphql", "dataloader"}, nil)
+	_ = docGraphQL
+
+	// 1. Kind filter + global scope filter + invalid filter rejection.
+	var cardsResp struct {
+		Documents []KnowledgeDocumentResponse `json:"documents"`
+	}
+	testutil.Call(t, testHandler.ListPersonalKnowledgeDocuments,
+		knowledgeRequest(http.MethodGet, "/api/me/knowledge/documents?status=active&kind=card&include_content=false", owner, nil),
+	).Want(http.StatusOK).JSON(&cardsResp)
+	if len(cardsResp.Documents) != 4 {
+		t.Fatalf("expected 4 card docs, got %d", len(cardsResp.Documents))
+	}
+	for _, d := range cardsResp.Documents {
+		if d.Kind != "card" {
+			t.Fatalf("expected kind=card, got %q", d.Kind)
+		}
+	}
+
+	var globalMemoriesResp struct {
+		Documents []KnowledgeDocumentResponse `json:"documents"`
+	}
+	testutil.Call(t, testHandler.ListPersonalKnowledgeDocuments,
+		knowledgeRequest(http.MethodGet, "/api/me/knowledge/documents?status=active&kind=memory&scope=global&include_content=false", owner, nil),
+	).Want(http.StatusOK).JSON(&globalMemoriesResp)
+	// 2 of 4 memories have source_workspace_id set; only 2 global memories remain.
+	if len(globalMemoriesResp.Documents) != 2 {
+		t.Fatalf("expected 2 global memory docs, got %d", len(globalMemoriesResp.Documents))
+	}
+
+	testutil.Call(t, testHandler.ListPersonalKnowledgeDocuments,
+		knowledgeRequest(http.MethodGet, "/api/me/knowledge/documents?kind=bogus", owner, nil),
+	).Want(http.StatusBadRequest)
+	testutil.Call(t, testHandler.ListPersonalKnowledgeDocuments,
+		knowledgeRequest(http.MethodGet, "/api/me/knowledge/documents?scope=bogus", owner, nil),
+	).Want(http.StatusBadRequest)
+
+	// 2. Distillation health fields in /api/me/knowledge/counts.
+	dbfx.Insert(t, "knowledge_distillation_job", testutil.Cols{
+		"owner_user_id":       owner,
+		"source_type":         "chat",
+		"source_workspace_id": wsID,
+		"source_ref_id":       uuid.NewString(),
+		"trigger_mode":        "auto",
+		"status":              "queued",
+	})
+	dbfx.Insert(t, "knowledge_distillation_job", testutil.Cols{
+		"owner_user_id":       owner,
+		"source_type":         "issue",
+		"source_workspace_id": wsID,
+		"source_ref_id":       uuid.NewString(),
+		"trigger_mode":        "auto",
+		"status":              "failed",
+		"error_code":          "llm_error",
+	})
+	var countsResp service.DocumentCounts
+	testutil.Call(t, testHandler.GetPersonalKnowledgeCounts,
+		knowledgeRequest(http.MethodGet, "/api/me/knowledge/counts", owner, nil),
+	).Want(http.StatusOK).JSON(&countsResp)
+	if countsResp.Active != 10 || countsResp.DistillationQueued != 1 || countsResp.DistillationFailed != 1 {
+		t.Fatalf("unexpected counts health payload: %+v", countsResp)
+	}
+
+	// 3. Replay 8 relevant non-@ prompts + 2 unrelated prompts against SuggestKnowledgeForTask.
+	ctx := context.Background()
+	ownerUUID := parseUUID(owner)
+	replayCases := []struct {
+		prompt string
+		wantID string
+	}{
+		{"优化 pg_trgm 中文检索慢查询", docPgTrgm.ID},
+		{"CI macOS codesign keychain 失败排查", docKeychain.ID},
+		{"调整 Redis Sentinel 故障切换超时", docRedis.ID},
+		{"修复 Playwright 跑 Nextjs 路由超时", docPlaywright.ID},
+		{"配置 Docker Buildx 跨平台构建", docDocker.ID},
+		{"排查 OAuth2 PKCE 刷新逻辑", docOAuth.ID},
+		{"解决 Tiptap prosemirror 保存丢字", docTiptap.ID},
+		{"优化 Kafka rebalance 会话参数", docKafka.ID},
+		{"修复 Electron preload 打包报错", docElectron.ID},
+	}
+	for _, tc := range replayCases {
+		got, err := testHandler.PersonalKnowledgeService.SuggestKnowledgeForTask(ctx, ownerUUID, []string{tc.prompt}, nil, 5)
+		if err != nil {
+			t.Fatalf("SuggestKnowledgeForTask(%q): %v", tc.prompt, err)
+		}
+		found := false
+		for _, item := range got {
+			if item.ID == tc.wantID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("prompt %q missed expected note %s in Top-5: %+v", tc.prompt, tc.wantID, got)
+		}
+	}
+
+	unrelatedPrompts := []string{
+		"Update footer copyright year to 2027",
+		"调整登录页按钮圆角样式",
+	}
+	for _, prompt := range unrelatedPrompts {
+		got, err := testHandler.PersonalKnowledgeService.SuggestKnowledgeForTask(ctx, ownerUUID, []string{prompt}, nil, 5)
+		if err != nil {
+			t.Fatalf("SuggestKnowledgeForTask(%q): %v", prompt, err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("unrelated prompt %q should produce 0 suggestions, got %+v", prompt, got)
+		}
+	}
+
+	// 4. Verify handler populateReferencedPersonalKnowledge attaches SuggestedKnowledge
+	// for same-owner direct tasks, excludes explicit @ mentions, and NEVER leaks cross-user or group chat.
+	rt := db.AgentRuntime{
+		ID:          parseUUID(uuid.NewString()),
+		WorkspaceID: parseUUID(wsID),
+		OwnerID:     ownerUUID,
+	}
+	sameOwnerIssueID := dbfx.Issue(t, "排查 pg_trgm 中文检索索引失效", testutil.Cols{
+		"workspace_id": wsID,
+		"creator_type": "member",
+		"creator_id":   owner,
+		"description":  "没有手敲 @，请根据现有 pg_trgm 规范排查。",
+	})
+	sameOwnerTask := &db.AgentTaskQueue{
+		ID:              parseUUID(uuid.NewString()),
+		IssueID:         parseUUID(sameOwnerIssueID),
+		InitiatorUserID: ownerUUID,
+	}
+	sameOwnerResp := &AgentTaskResponse{WorkspaceID: wsID}
+	testHandler.populateReferencedPersonalKnowledge(ctx, sameOwnerTask, rt, sameOwnerResp)
+	if len(sameOwnerResp.SuggestedKnowledge) == 0 || sameOwnerResp.SuggestedKnowledge[0].ID != docPgTrgm.ID {
+		t.Fatalf("expected same-owner task to auto-suggest %s, got %+v", docPgTrgm.ID, sameOwnerResp.SuggestedKnowledge)
+	}
+
+	// Explicitly @-mentioned notes appear in ReferencedKnowledge and are excluded from SuggestedKnowledge.
+	explicitIssueID := dbfx.Issue(t, "排查 pg_trgm 中文检索索引失效", testutil.Cols{
+		"workspace_id": wsID,
+		"creator_type": "member",
+		"creator_id":   owner,
+		"description":  "参考 [@PostgreSQL pg_trgm](mention://knowledge/" + docPgTrgm.ID + ") 并检查 Redis Sentinel 故障切换。",
+	})
+	explicitTask := &db.AgentTaskQueue{
+		ID:              parseUUID(uuid.NewString()),
+		IssueID:         parseUUID(explicitIssueID),
+		InitiatorUserID: ownerUUID,
+	}
+	explicitResp := &AgentTaskResponse{WorkspaceID: wsID}
+	testHandler.populateReferencedPersonalKnowledge(ctx, explicitTask, rt, explicitResp)
+	if len(explicitResp.ReferencedKnowledge) != 1 || explicitResp.ReferencedKnowledge[0].ID != docPgTrgm.ID {
+		t.Fatalf("expected explicit mention %s in ReferencedKnowledge, got %+v", docPgTrgm.ID, explicitResp.ReferencedKnowledge)
+	}
+	for _, s := range explicitResp.SuggestedKnowledge {
+		if s.ID == docPgTrgm.ID {
+			t.Fatalf("explicitly referenced note %s must not be duplicated in SuggestedKnowledge: %+v", docPgTrgm.ID, explicitResp.SuggestedKnowledge)
+		}
+	}
+
+	// Autopilot runs (even with IssueID + InitiatorUserID set) must receive 0 suggestions and 0 references.
+	autopilotTask := &db.AgentTaskQueue{
+		ID:              parseUUID(uuid.NewString()),
+		IssueID:         parseUUID(sameOwnerIssueID),
+		AutopilotRunID:  parseUUID(uuid.NewString()),
+		InitiatorUserID: ownerUUID,
+	}
+	autopilotResp := &AgentTaskResponse{WorkspaceID: wsID}
+	testHandler.populateReferencedPersonalKnowledge(ctx, autopilotTask, rt, autopilotResp)
+	if len(autopilotResp.SuggestedKnowledge) != 0 || len(autopilotResp.ReferencedKnowledge) != 0 {
+		t.Fatalf("autopilot task must never receive personal knowledge, got sug=%+v ref=%+v", autopilotResp.SuggestedKnowledge, autopilotResp.ReferencedKnowledge)
+	}
+
+	// Group chat must receive 0 automatic suggestions.
+	groupResp := &AgentTaskResponse{WorkspaceID: wsID, ChatChannelType: "lark", ChatType: "group"}
+	testHandler.populateReferencedPersonalKnowledge(ctx, sameOwnerTask, rt, groupResp)
+	if len(groupResp.SuggestedKnowledge) != 0 {
+		t.Fatalf("group chat must never receive suggested knowledge, got %+v", groupResp.SuggestedKnowledge)
+	}
+
+	// Cross-user task (otherUser triggers owner's runtime) must receive 0 automatic suggestions.
+	crossUserIssueID := dbfx.Issue(t, "排查 pg_trgm 中文检索索引失效", testutil.Cols{
+		"workspace_id": wsID,
+		"creator_type": "member",
+		"creator_id":   otherUser,
+		"description":  "跨用户任务不应自动注入 runtime 所有者的个人知识。",
+	})
+	crossUserTask := &db.AgentTaskQueue{
+		ID:              parseUUID(uuid.NewString()),
+		IssueID:         parseUUID(crossUserIssueID),
+		InitiatorUserID: parseUUID(otherUser),
+	}
+	crossUserResp := &AgentTaskResponse{WorkspaceID: wsID}
+	testHandler.populateReferencedPersonalKnowledge(ctx, crossUserTask, rt, crossUserResp)
+	if len(crossUserResp.SuggestedKnowledge) != 0 {
+		t.Fatalf("cross-user task must never receive suggested knowledge, got %+v", crossUserResp.SuggestedKnowledge)
+	}
+}

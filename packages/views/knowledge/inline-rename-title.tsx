@@ -5,8 +5,6 @@ import { Check, X } from "lucide-react";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
 
-const TITLE_CLICK_DISAMBIGUATION_MS = 220;
-
 export interface InlineRenameTitleProps {
   value: string;
   editing: boolean;
@@ -25,8 +23,9 @@ export interface InlineRenameTitleProps {
 /**
  * Shared inline-rename title used on knowledge base and note cards/rows.
  * Uses a native button inside the heading for keyboard access without nested
- * interactive elements, disambiguates pointer single-click vs double-click to
- * prevent accidental navigation, and guards Enter/blur/Esc/IME edge cases.
+ * interactive elements, opens immediately on single click (0ms latency), and
+ * supports menu-driven rename, F2 shortcut, and double-click (on non-navigating
+ * titles) with full Enter/blur/Esc/IME guards.
  */
 export function InlineRenameTitle({
   value,
@@ -49,7 +48,6 @@ export function InlineRenameTitle({
   const localInputRef = useRef<HTMLInputElement | null>(null);
   const submittingRef = useRef(false);
   const cancelledRef = useRef(false);
-  const clickTimerRef = useRef<number | null>(null);
 
   const setInputNode = useCallback(
     (node: HTMLInputElement | null) => {
@@ -61,18 +59,8 @@ export function InlineRenameTitle({
     [externalInputRef],
   );
 
-  const clearPendingOpen = useCallback(() => {
-    if (clickTimerRef.current !== null) {
-      window.clearTimeout(clickTimerRef.current);
-      clickTimerRef.current = null;
-    }
-  }, []);
-
-  useEffect(() => clearPendingOpen, [clearPendingOpen]);
-
   useEffect(() => {
     if (!editing) return;
-    clearPendingOpen();
     setDraft(value);
     submittingRef.current = false;
     cancelledRef.current = false;
@@ -95,7 +83,7 @@ export function InlineRenameTitle({
       }
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [clearPendingOpen, editing, value]);
+  }, [editing, value]);
 
   const cancel = useCallback(() => {
     cancelledRef.current = true;
@@ -173,7 +161,7 @@ export function InlineRenameTitle({
             e.stopPropagation();
             void commit();
           }}
-          className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-brand text-primary-foreground transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+          className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-brand text-brand-foreground transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
         >
           <Check className="size-3.5" aria-hidden="true" />
         </button>
@@ -199,28 +187,21 @@ export function InlineRenameTitle({
     <h3 className="min-w-0">
       <button
         type="button"
-        title={canRename ? t(($) => $.card.double_click_rename_hint) : undefined}
         onClick={(e) => {
           if (!onOpen) return;
           e.stopPropagation();
-          clearPendingOpen();
-          if (!canRename) {
-            onOpen();
-            return;
-          }
-          if (e.detail >= 2) {
-            return;
-          }
-          clickTimerRef.current = window.setTimeout(() => {
-            clickTimerRef.current = null;
-            onOpen();
-          }, TITLE_CLICK_DISAMBIGUATION_MS);
+          onOpen();
         }}
         onKeyDown={(e) => {
+          if (e.key === "F2" && canRename) {
+            e.preventDefault();
+            e.stopPropagation();
+            onStartEdit();
+            return;
+          }
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
             e.stopPropagation();
-            clearPendingOpen();
             onOpen?.();
           }
         }}
@@ -228,7 +209,6 @@ export function InlineRenameTitle({
           if (!canRename) return;
           e.preventDefault();
           e.stopPropagation();
-          clearPendingOpen();
           onStartEdit();
         }}
         className={cn(

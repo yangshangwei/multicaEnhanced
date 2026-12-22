@@ -48,6 +48,7 @@ func init() {
 	for _, c := range []*cobra.Command{kbSearchCmd, kbListCmd} {
 		c.Flags().String("tag", "", "Filter notes by tag")
 		c.Flags().String("folder", "", "Filter notes by folder ID (or 'unfiled')")
+		c.Flags().String("kind", "", "Filter notes by kind: note, card, or memory")
 		c.Flags().Int("limit", 20, "Maximum number of notes to return")
 		c.Flags().String("output", "json", "Output format: json or table")
 	}
@@ -61,6 +62,7 @@ func init() {
 type kbDocumentItem struct {
 	ID        string   `json:"id"`
 	FolderID  *string  `json:"folder_id"`
+	Kind      string   `json:"kind"`
 	Title     string   `json:"title"`
 	Summary   string   `json:"summary"`
 	Content   string   `json:"content"`
@@ -91,6 +93,7 @@ func fetchAndRenderKBList(cmd *cobra.Command, query string) error {
 
 	tag, _ := cmd.Flags().GetString("tag")
 	folder, _ := cmd.Flags().GetString("folder")
+	kind, _ := cmd.Flags().GetString("kind")
 	limit, _ := cmd.Flags().GetInt("limit")
 	output, _ := cmd.Flags().GetString("output")
 
@@ -106,6 +109,9 @@ func fetchAndRenderKBList(cmd *cobra.Command, query string) error {
 	if strings.TrimSpace(folder) != "" {
 		q.Set("folder_id", strings.TrimSpace(folder))
 	}
+	if strings.TrimSpace(kind) != "" {
+		q.Set("kind", strings.TrimSpace(kind))
+	}
 	if limit > 0 {
 		q.Set("limit", strconv.Itoa(limit))
 	}
@@ -118,13 +124,18 @@ func fetchAndRenderKBList(cmd *cobra.Command, query string) error {
 	}
 
 	if output != "table" {
-		// Return compact catalog items (title, summary, tags, id) so search
+		// Return compact catalog items (title, summary, kind, tags, id) so search
 		// output stays light for agent context windows.
 		compact := make([]map[string]any, 0, len(resp.Documents))
 		for _, doc := range resp.Documents {
+			docKind := doc.Kind
+			if docKind == "" {
+				docKind = "note"
+			}
 			compact = append(compact, map[string]any{
 				"id":         doc.ID,
 				"folder_id":  doc.FolderID,
+				"kind":       docKind,
 				"title":      doc.Title,
 				"summary":    doc.Summary,
 				"tags":       doc.Tags,

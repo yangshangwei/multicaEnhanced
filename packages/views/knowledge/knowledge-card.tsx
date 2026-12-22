@@ -334,6 +334,16 @@ export function KnowledgeGridCard({
                   ·
                 </span>
                 <span className="shrink-0">{sourceLabel}</span>
+                {doc.kind && doc.kind !== "note" && (
+                  <Badge
+                    variant="outline"
+                    className="h-4.5 shrink-0 px-1.5 text-micro font-medium"
+                  >
+                    {doc.kind === "card"
+                      ? t(($) => $.kind.card)
+                      : t(($) => $.kind.memory)}
+                  </Badge>
+                )}
               </div>
             )}
           </div>
@@ -498,6 +508,16 @@ export function KnowledgeListRow({
           </span>
         </span>
         <span className="text-micro text-muted-foreground">{sourceLabel}</span>
+        {doc.kind && doc.kind !== "note" && (
+          <Badge
+            variant="outline"
+            className="h-4.5 shrink-0 px-1.5 text-micro font-medium"
+          >
+            {doc.kind === "card"
+              ? t(($) => $.kind.card)
+              : t(($) => $.kind.memory)}
+          </Badge>
+        )}
       </div>
 
       {formattedDate && (

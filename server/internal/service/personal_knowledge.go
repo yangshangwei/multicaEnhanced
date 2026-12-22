@@ -36,6 +36,10 @@ const (
 	KnowledgeActionCreate = "create"
 	KnowledgeActionMerge  = "merge"
 
+	KnowledgeKindNote   = "note"
+	KnowledgeKindCard   = "card"
+	KnowledgeKindMemory = "memory"
+
 	MaxKnowledgeFolderDepth          = 5
 	MaxKnowledgeFolderNameLen        = 120
 	MaxKnowledgeFolderDescriptionLen = 500
@@ -611,16 +615,34 @@ func EscapeKnowledgeLikePattern(raw string) string {
 	return r.Replace(raw)
 }
 
+// NormalizeKnowledgeKind validates a knowledge document kind, defaulting empty
+// values to "note" for backward compatibility with older clients.
+func NormalizeKnowledgeKind(raw string) (string, error) {
+	cleaned := strings.ToLower(strings.TrimSpace(raw))
+	if cleaned == "" {
+		return KnowledgeKindNote, nil
+	}
+	switch cleaned {
+	case KnowledgeKindNote, KnowledgeKindCard, KnowledgeKindMemory:
+		return cleaned, nil
+	default:
+		return "", fmt.Errorf("%w: invalid knowledge kind", ErrKnowledgeValidation)
+	}
+}
+
 type ListDocumentsFilter struct {
-	OwnerUserID    pgtype.UUID
-	Status         string // "", "draft", "active", "archived"
-	FolderID       pgtype.UUID
-	UnfiledOnly    bool
-	Tag            string
-	Query          string
-	Limit          int32
-	Offset         int32
-	ExcludeContent bool
+	OwnerUserID       pgtype.UUID
+	Status            string // "", "draft", "active", "archived"
+	Kind              string // "", "note", "card", "memory"
+	FolderID          pgtype.UUID
+	UnfiledOnly       bool
+	GlobalOnly        bool
+	SourceWorkspaceID pgtype.UUID
+	Tag               string
+	Query             string
+	Limit             int32
+	Offset            int32
+	ExcludeContent    bool
 }
 
 func (s *PersonalKnowledgeService) ListDocuments(ctx context.Context, f ListDocumentsFilter) ([]db.KnowledgeDocument, error) {
@@ -640,6 +662,10 @@ func (s *PersonalKnowledgeService) ListDocumentsPage(ctx context.Context, f List
 	if offset < 0 {
 		offset = 0
 	}
+	kind := strings.ToLower(strings.TrimSpace(f.Kind))
+	if kind != "" && kind != KnowledgeKindNote && kind != KnowledgeKindCard && kind != KnowledgeKindMemory {
+		return nil, false, fmt.Errorf("%w: invalid knowledge kind", ErrKnowledgeValidation)
+	}
 	tag := strings.ToLower(strings.TrimSpace(f.Tag))
 	query := strings.TrimSpace(f.Query)
 	lowerQuery := strings.ToLower(query)
@@ -647,7 +673,7 @@ func (s *PersonalKnowledgeService) ListDocumentsPage(ctx context.Context, f List
 
 	mapCatalogRow := func(
 		id, ownerUserID, folderID pgtype.UUID,
-		title, summary string,
+		docKind, title, summary string,
 		tags []string,
 		status, origin, sourceType string,
 		sourceWorkspaceID, sourceRefID pgtype.UUID,
@@ -660,6 +686,7 @@ func (s *PersonalKnowledgeService) ListDocumentsPage(ctx context.Context, f List
 			ID:                   id,
 			OwnerUserID:          ownerUserID,
 			FolderID:             folderID,
+			Kind:                 docKind,
 			Title:                title,
 			Summary:              summary,
 			Content:              "",
@@ -683,15 +710,18 @@ func (s *PersonalKnowledgeService) ListDocumentsPage(ctx context.Context, f List
 		likePattern := "%" + EscapeKnowledgeLikePattern(lowerQuery) + "%"
 		if f.ExcludeContent {
 			rows, err := s.Queries.SearchKnowledgeDocumentCatalogByOwner(ctx, db.SearchKnowledgeDocumentCatalogByOwnerParams{
-				OwnerUserID: f.OwnerUserID,
-				Status:      f.Status,
-				UnfiledOnly: f.UnfiledOnly,
-				FolderID:    f.FolderID,
-				Tag:         tag,
-				LikePattern: likePattern,
-				LowerQuery:  lowerQuery,
-				PageLimit:   fetchLimit,
-				PageOffset:  offset,
+				OwnerUserID:       f.OwnerUserID,
+				Status:            f.Status,
+				Kind:              kind,
+				UnfiledOnly:       f.UnfiledOnly,
+				FolderID:          f.FolderID,
+				GlobalOnly:        f.GlobalOnly,
+				SourceWorkspaceID: f.SourceWorkspaceID,
+				Tag:               tag,
+				LikePattern:       likePattern,
+				LowerQuery:        lowerQuery,
+				PageLimit:         fetchLimit,
+				PageOffset:        offset,
 			})
 			if err != nil {
 				return nil, false, err
@@ -704,7 +734,7 @@ func (s *PersonalKnowledgeService) ListDocumentsPage(ctx context.Context, f List
 			for _, r := range rows {
 				docs = append(docs, mapCatalogRow(
 					r.ID, r.OwnerUserID, r.FolderID,
-					r.Title, r.Summary, r.Tags,
+					r.Kind, r.Title, r.Summary, r.Tags,
 					r.Status, r.Origin, r.SourceType,
 					r.SourceWorkspaceID, r.SourceRefID,
 					r.SourceTitle, r.SuggestedAction, r.SuggestedTargetDocID,
@@ -715,15 +745,18 @@ func (s *PersonalKnowledgeService) ListDocumentsPage(ctx context.Context, f List
 		}
 
 		docs, err := s.Queries.SearchKnowledgeDocumentsByOwner(ctx, db.SearchKnowledgeDocumentsByOwnerParams{
-			OwnerUserID: f.OwnerUserID,
-			Status:      f.Status,
-			UnfiledOnly: f.UnfiledOnly,
-			FolderID:    f.FolderID,
-			Tag:         tag,
-			LikePattern: likePattern,
-			LowerQuery:  lowerQuery,
-			PageLimit:   fetchLimit,
-			PageOffset:  offset,
+			OwnerUserID:       f.OwnerUserID,
+			Status:            f.Status,
+			Kind:              kind,
+			UnfiledOnly:       f.UnfiledOnly,
+			FolderID:          f.FolderID,
+			GlobalOnly:        f.GlobalOnly,
+			SourceWorkspaceID: f.SourceWorkspaceID,
+			Tag:               tag,
+			LikePattern:       likePattern,
+			LowerQuery:        lowerQuery,
+			PageLimit:         fetchLimit,
+			PageOffset:        offset,
 		})
 		if err != nil {
 			return nil, false, err
@@ -737,13 +770,16 @@ func (s *PersonalKnowledgeService) ListDocumentsPage(ctx context.Context, f List
 
 	if f.ExcludeContent {
 		rows, err := s.Queries.ListKnowledgeDocumentCatalogByOwner(ctx, db.ListKnowledgeDocumentCatalogByOwnerParams{
-			OwnerUserID: f.OwnerUserID,
-			Status:      f.Status,
-			UnfiledOnly: f.UnfiledOnly,
-			FolderID:    f.FolderID,
-			Tag:         tag,
-			PageLimit:   fetchLimit,
-			PageOffset:  offset,
+			OwnerUserID:       f.OwnerUserID,
+			Status:            f.Status,
+			Kind:              kind,
+			UnfiledOnly:       f.UnfiledOnly,
+			FolderID:          f.FolderID,
+			GlobalOnly:        f.GlobalOnly,
+			SourceWorkspaceID: f.SourceWorkspaceID,
+			Tag:               tag,
+			PageLimit:         fetchLimit,
+			PageOffset:        offset,
 		})
 		if err != nil {
 			return nil, false, err
@@ -756,7 +792,7 @@ func (s *PersonalKnowledgeService) ListDocumentsPage(ctx context.Context, f List
 		for _, r := range rows {
 			docs = append(docs, mapCatalogRow(
 				r.ID, r.OwnerUserID, r.FolderID,
-				r.Title, r.Summary, r.Tags,
+				r.Kind, r.Title, r.Summary, r.Tags,
 				r.Status, r.Origin, r.SourceType,
 				r.SourceWorkspaceID, r.SourceRefID,
 				r.SourceTitle, r.SuggestedAction, r.SuggestedTargetDocID,
@@ -767,13 +803,16 @@ func (s *PersonalKnowledgeService) ListDocumentsPage(ctx context.Context, f List
 	}
 
 	docs, err := s.Queries.ListKnowledgeDocumentsByOwner(ctx, db.ListKnowledgeDocumentsByOwnerParams{
-		OwnerUserID: f.OwnerUserID,
-		Status:      f.Status,
-		UnfiledOnly: f.UnfiledOnly,
-		FolderID:    f.FolderID,
-		Tag:         tag,
-		PageLimit:   fetchLimit,
-		PageOffset:  offset,
+		OwnerUserID:       f.OwnerUserID,
+		Status:            f.Status,
+		Kind:              kind,
+		UnfiledOnly:       f.UnfiledOnly,
+		FolderID:          f.FolderID,
+		GlobalOnly:        f.GlobalOnly,
+		SourceWorkspaceID: f.SourceWorkspaceID,
+		Tag:               tag,
+		PageLimit:         fetchLimit,
+		PageOffset:        offset,
 	})
 	if err != nil {
 		return nil, false, err
@@ -800,9 +839,13 @@ func (s *PersonalKnowledgeService) GetDocument(ctx context.Context, ownerUserID,
 }
 
 type DocumentCounts struct {
-	Active   int64 `json:"active"`
-	Draft    int64 `json:"draft"`
-	Archived int64 `json:"archived"`
+	Active              int64 `json:"active"`
+	Draft               int64 `json:"draft"`
+	Archived            int64 `json:"archived"`
+	LLMConfigured       bool  `json:"llm_configured"`
+	DistillationQueued  int64 `json:"distillation_queued"`
+	DistillationRunning int64 `json:"distillation_running"`
+	DistillationFailed  int64 `json:"distillation_failed"`
 }
 
 func (s *PersonalKnowledgeService) GetDocumentCounts(ctx context.Context, ownerUserID pgtype.UUID) (DocumentCounts, error) {
@@ -810,7 +853,9 @@ func (s *PersonalKnowledgeService) GetDocumentCounts(ctx context.Context, ownerU
 	if err != nil {
 		return DocumentCounts{}, err
 	}
-	var out DocumentCounts
+	out := DocumentCounts{
+		LLMConfigured: s.LLM != nil && s.LLM.Enabled(),
+	}
 	for _, r := range rows {
 		switch r.Status {
 		case KnowledgeStatusActive:
@@ -819,6 +864,20 @@ func (s *PersonalKnowledgeService) GetDocumentCounts(ctx context.Context, ownerU
 			out.Draft = r.DocCount
 		case KnowledgeStatusArchived:
 			out.Archived = r.DocCount
+		}
+	}
+	jobRows, err := s.Queries.CountKnowledgeDistillationJobsByOwnerStatus(ctx, ownerUserID)
+	if err != nil {
+		return DocumentCounts{}, err
+	}
+	for _, jr := range jobRows {
+		switch jr.Status {
+		case KnowledgeDistillationStatusQueued:
+			out.DistillationQueued = jr.JobCount
+		case KnowledgeDistillationStatusRunning:
+			out.DistillationRunning = jr.JobCount
+		case KnowledgeDistillationStatusFailed:
+			out.DistillationFailed = jr.JobCount
 		}
 	}
 	return out, nil
@@ -834,6 +893,7 @@ func (s *PersonalKnowledgeService) ListTags(ctx context.Context, ownerUserID pgt
 type CreateDocumentInput struct {
 	OwnerUserID        pgtype.UUID
 	FolderID           pgtype.UUID
+	Kind               string
 	Title              string
 	Summary            string
 	Content            string
@@ -883,6 +943,10 @@ func (s *PersonalKnowledgeService) prepareCreateDocumentParams(ctx context.Conte
 		}
 	}
 
+	kind, err := NormalizeKnowledgeKind(in.Kind)
+	if err != nil {
+		return db.CreateKnowledgeDocumentParams{}, err
+	}
 	status := in.Status
 	if status == "" {
 		status = KnowledgeStatusActive
@@ -912,6 +976,7 @@ func (s *PersonalKnowledgeService) prepareCreateDocumentParams(ctx context.Conte
 	return db.CreateKnowledgeDocumentParams{
 		OwnerUserID:          in.OwnerUserID,
 		FolderID:             in.FolderID,
+		Kind:                 kind,
 		Title:                title,
 		Summary:              summary,
 		Content:              content,
@@ -997,6 +1062,7 @@ type UpdateDocumentInput struct {
 	OwnerUserID pgtype.UUID
 	DocID       pgtype.UUID
 	FolderID    *pgtype.UUID
+	Kind        *string
 	Title       *string
 	Summary     *string
 	Content     *string
@@ -1016,6 +1082,17 @@ func (s *PersonalKnowledgeService) UpdateDocument(ctx context.Context, in Update
 		if err := s.ensureFolderOwned(ctx, in.OwnerUserID, nextFolder); err != nil {
 			return db.KnowledgeDocument{}, err
 		}
+	}
+	nextKind := existing.Kind
+	if in.Kind != nil {
+		k, kerr := NormalizeKnowledgeKind(*in.Kind)
+		if kerr != nil {
+			return db.KnowledgeDocument{}, kerr
+		}
+		nextKind = k
+	}
+	if nextKind == "" {
+		nextKind = KnowledgeKindNote
 	}
 	nextTitle := existing.Title
 	if in.Title != nil {
@@ -1051,6 +1128,7 @@ func (s *PersonalKnowledgeService) UpdateDocument(ctx context.Context, in Update
 			ID:          in.DocID,
 			OwnerUserID: in.OwnerUserID,
 			FolderID:    nextFolder,
+			Kind:        nextKind,
 			Title:       cleanTitle,
 			Summary:     cleanSummary,
 			Content:     cleanContent,
@@ -1062,6 +1140,7 @@ func (s *PersonalKnowledgeService) UpdateDocument(ctx context.Context, in Update
 			ID:          in.DocID,
 			OwnerUserID: in.OwnerUserID,
 			FolderID:    nextFolder,
+			Kind:        nextKind,
 			Title:       cleanTitle,
 			Summary:     cleanSummary,
 			Content:     cleanContent,
@@ -1080,6 +1159,7 @@ type PublishDraftInput struct {
 	OwnerUserID pgtype.UUID
 	DraftID     pgtype.UUID
 	FolderID    *pgtype.UUID
+	Kind        *string
 	Title       *string
 	Summary     *string
 	Content     *string
@@ -1099,6 +1179,17 @@ func (s *PersonalKnowledgeService) PublishDraft(ctx context.Context, in PublishD
 		if err := s.ensureFolderOwned(ctx, in.OwnerUserID, nextFolder); err != nil {
 			return db.KnowledgeDocument{}, err
 		}
+	}
+	nextKind := existing.Kind
+	if in.Kind != nil {
+		k, kerr := NormalizeKnowledgeKind(*in.Kind)
+		if kerr != nil {
+			return db.KnowledgeDocument{}, kerr
+		}
+		nextKind = k
+	}
+	if nextKind == "" {
+		nextKind = KnowledgeKindNote
 	}
 	nextTitle := existing.Title
 	if in.Title != nil {
@@ -1128,6 +1219,7 @@ func (s *PersonalKnowledgeService) PublishDraft(ctx context.Context, in PublishD
 		ID:          in.DraftID,
 		OwnerUserID: in.OwnerUserID,
 		FolderID:    nextFolder,
+		Kind:        nextKind,
 		Title:       cleanTitle,
 		Summary:     cleanSummary,
 		Content:     cleanContent,
@@ -1233,10 +1325,15 @@ func (s *PersonalKnowledgeService) MergeDraft(ctx context.Context, in MergeDraft
 	combined := append(append([]string{}, target.Tags...), additionTags...)
 	nextTags := NormalizeKnowledgeTags(combined)
 
+	targetKind := target.Kind
+	if targetKind == "" {
+		targetKind = KnowledgeKindNote
+	}
 	updated, err := qtx.UpdateKnowledgeDocument(ctx, db.UpdateKnowledgeDocumentParams{
 		ID:          target.ID,
 		OwnerUserID: in.OwnerUserID,
 		FolderID:    target.FolderID,
+		Kind:        targetKind,
 		Title:       cleanTitle,
 		Summary:     cleanSummary,
 		Content:     cleanContent,

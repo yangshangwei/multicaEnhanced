@@ -17,6 +17,9 @@ export const knowledgeKeys = {
       "documents",
       {
         status: params?.status ?? "all",
+        kind: params?.kind ?? "",
+        scope: params?.scope ?? "all",
+        source_workspace_id: params?.source_workspace_id ?? "",
         folder_id: params?.folder_id ?? "",
         tag: params?.tag ?? "",
         q: params?.q ?? "",

@@ -100,9 +100,18 @@ type TaskStatus struct {
 
 type ReferencedKnowledgeItem struct {
 	ID      string   `json:"id"`
+	Kind    string   `json:"kind,omitempty"`
 	Title   string   `json:"title"`
 	Summary string   `json:"summary,omitempty"`
 	Content string   `json:"content,omitempty"`
+	Tags    []string `json:"tags,omitempty"`
+}
+
+type SuggestedKnowledgeItem struct {
+	ID      string   `json:"id"`
+	Kind    string   `json:"kind,omitempty"`
+	Title   string   `json:"title"`
+	Summary string   `json:"summary,omitempty"`
 	Tags    []string `json:"tags,omitempty"`
 }
 
@@ -110,6 +119,9 @@ type Task struct {
 	// ReferencedKnowledge carries owner-verified personal knowledge notes
 	// explicitly cited via mention://knowledge/<uuid> in the task inputs.
 	ReferencedKnowledge []ReferencedKnowledgeItem `json:"referenced_knowledge,omitempty"`
+	// SuggestedKnowledge carries compact pointers (no bodies) to relevant active
+	// personal knowledge notes owned by the same-owner direct human initiator.
+	SuggestedKnowledge []SuggestedKnowledgeItem `json:"suggested_knowledge,omitempty"`
 	// An explicit target requires a verified detached checkout before launch.
 	DeliveryVerificationTarget *protocol.DeliveryVerificationTarget `json:"delivery_verification_target,omitempty"`
 	// DeliveryCandidateRequired marks a gated implementer, which must deliver
@@ -231,14 +243,14 @@ type Task struct {
 	BudgetAttemptID string `json:"budget_attempt_id,omitempty"`
 
 	// Fork lineage and control-plane continuation fields (Phase 1).
-	ForkedFromTaskID       string `json:"forked_from_task_id,omitempty"`
-	ForkedFromCheckpointID string `json:"forked_from_checkpoint_id,omitempty"`
-	ForkRootTaskID         string `json:"fork_root_task_id,omitempty"`
-	ForkBranchLabel        string `json:"fork_branch_label,omitempty"`
-	SteeringPrompt         string `json:"steering_prompt,omitempty"`
-	ForkBaseCommit         string `json:"fork_base_commit,omitempty"`
-	ForkBaseBranch         string `json:"fork_base_branch,omitempty"`
-	ForkContextSummary     string `json:"fork_context_summary,omitempty"`
+	ForkedFromTaskID       string                          `json:"forked_from_task_id,omitempty"`
+	ForkedFromCheckpointID string                          `json:"forked_from_checkpoint_id,omitempty"`
+	ForkRootTaskID         string                          `json:"fork_root_task_id,omitempty"`
+	ForkBranchLabel        string                          `json:"fork_branch_label,omitempty"`
+	SteeringPrompt         string                          `json:"steering_prompt,omitempty"`
+	ForkBaseCommit         string                          `json:"fork_base_commit,omitempty"`
+	ForkBaseBranch         string                          `json:"fork_base_branch,omitempty"`
+	ForkContextSummary     string                          `json:"fork_context_summary,omitempty"`
 	ForkSessionMode        string                          `json:"fork_session_mode,omitempty"`
 	AdoptedBranchName      string                          `json:"adopted_branch_name,omitempty"`
 	CodeReviewContext      *protocol.TaskCodeReviewContext `json:"code_review_context,omitempty"`

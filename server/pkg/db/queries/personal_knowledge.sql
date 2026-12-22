@@ -77,10 +77,13 @@ ORDER BY updated_at DESC;
 SELECT * FROM knowledge_document
 WHERE owner_user_id = sqlc.arg(owner_user_id)
   AND (sqlc.arg(status)::text = '' OR status = sqlc.arg(status)::text)
+  AND (sqlc.arg(kind)::text = '' OR kind = sqlc.arg(kind)::text)
   AND (
     (sqlc.arg(unfiled_only)::boolean AND folder_id IS NULL)
     OR (NOT sqlc.arg(unfiled_only)::boolean AND (sqlc.narg(folder_id)::uuid IS NULL OR folder_id = sqlc.narg(folder_id)::uuid))
   )
+  AND (NOT sqlc.arg(global_only)::boolean OR source_workspace_id IS NULL)
+  AND (sqlc.narg(source_workspace_id)::uuid IS NULL OR source_workspace_id = sqlc.narg(source_workspace_id)::uuid)
   AND (sqlc.arg(tag)::text = '' OR tags @> ARRAY[sqlc.arg(tag)::text])
 ORDER BY updated_at DESC, id DESC
 LIMIT sqlc.arg(page_limit)
@@ -91,6 +94,7 @@ SELECT
   id,
   owner_user_id,
   folder_id,
+  kind,
   title,
   summary,
   tags,
@@ -109,10 +113,13 @@ SELECT
 FROM knowledge_document
 WHERE owner_user_id = sqlc.arg(owner_user_id)
   AND (sqlc.arg(status)::text = '' OR status = sqlc.arg(status)::text)
+  AND (sqlc.arg(kind)::text = '' OR kind = sqlc.arg(kind)::text)
   AND (
     (sqlc.arg(unfiled_only)::boolean AND folder_id IS NULL)
     OR (NOT sqlc.arg(unfiled_only)::boolean AND (sqlc.narg(folder_id)::uuid IS NULL OR folder_id = sqlc.narg(folder_id)::uuid))
   )
+  AND (NOT sqlc.arg(global_only)::boolean OR source_workspace_id IS NULL)
+  AND (sqlc.narg(source_workspace_id)::uuid IS NULL OR source_workspace_id = sqlc.narg(source_workspace_id)::uuid)
   AND (sqlc.arg(tag)::text = '' OR tags @> ARRAY[sqlc.arg(tag)::text])
 ORDER BY updated_at DESC, id DESC
 LIMIT sqlc.arg(page_limit)
@@ -125,10 +132,13 @@ OFFSET sqlc.arg(page_offset);
 SELECT * FROM knowledge_document
 WHERE owner_user_id = sqlc.arg(owner_user_id)
   AND (sqlc.arg(status)::text = '' OR status = sqlc.arg(status)::text)
+  AND (sqlc.arg(kind)::text = '' OR kind = sqlc.arg(kind)::text)
   AND (
     (sqlc.arg(unfiled_only)::boolean AND folder_id IS NULL)
     OR (NOT sqlc.arg(unfiled_only)::boolean AND (sqlc.narg(folder_id)::uuid IS NULL OR folder_id = sqlc.narg(folder_id)::uuid))
   )
+  AND (NOT sqlc.arg(global_only)::boolean OR source_workspace_id IS NULL)
+  AND (sqlc.narg(source_workspace_id)::uuid IS NULL OR source_workspace_id = sqlc.narg(source_workspace_id)::uuid)
   AND (sqlc.arg(tag)::text = '' OR tags @> ARRAY[sqlc.arg(tag)::text])
   AND (
     LOWER(coalesce(title, '') || ' ' || coalesce(summary, '') || ' ' || coalesce(content, ''))
@@ -152,6 +162,7 @@ SELECT
   id,
   owner_user_id,
   folder_id,
+  kind,
   title,
   summary,
   tags,
@@ -170,10 +181,13 @@ SELECT
 FROM knowledge_document
 WHERE owner_user_id = sqlc.arg(owner_user_id)
   AND (sqlc.arg(status)::text = '' OR status = sqlc.arg(status)::text)
+  AND (sqlc.arg(kind)::text = '' OR kind = sqlc.arg(kind)::text)
   AND (
     (sqlc.arg(unfiled_only)::boolean AND folder_id IS NULL)
     OR (NOT sqlc.arg(unfiled_only)::boolean AND (sqlc.narg(folder_id)::uuid IS NULL OR folder_id = sqlc.narg(folder_id)::uuid))
   )
+  AND (NOT sqlc.arg(global_only)::boolean OR source_workspace_id IS NULL)
+  AND (sqlc.narg(source_workspace_id)::uuid IS NULL OR source_workspace_id = sqlc.narg(source_workspace_id)::uuid)
   AND (sqlc.arg(tag)::text = '' OR tags @> ARRAY[sqlc.arg(tag)::text])
   AND (
     LOWER(coalesce(title, '') || ' ' || coalesce(summary, '') || ' ' || coalesce(content, ''))
@@ -193,16 +207,39 @@ LIMIT sqlc.arg(page_limit)
 OFFSET sqlc.arg(page_offset);
 
 -- name: ListActiveKnowledgeCatalogByOwner :many
-SELECT id, folder_id, title, summary, tags, updated_at
+SELECT id, folder_id, kind, title, summary, tags, updated_at
 FROM knowledge_document
 WHERE owner_user_id = $1 AND status = 'active'
 ORDER BY updated_at DESC
 LIMIT $2;
 
+-- name: MatchSuggestedKnowledgeCatalogByOwner :many
+-- PostgreSQL's LIKE uses backslash as the default escape character, so
+-- pre-escaped patterns in like_patterns match literals safely via pg_trgm.
+SELECT id, kind, title, summary, tags, updated_at
+FROM knowledge_document
+WHERE owner_user_id = sqlc.arg(owner_user_id)
+  AND status = 'active'
+  AND NOT (id = ANY(sqlc.arg(exclude_ids)::uuid[]))
+  AND (
+    tags && sqlc.arg(query_tokens)::text[]
+    OR LOWER(coalesce(title, '') || ' ' || coalesce(summary, '') || ' ' || coalesce(content, ''))
+       LIKE ANY(sqlc.arg(like_patterns)::text[])
+  )
+ORDER BY updated_at DESC, id DESC
+LIMIT sqlc.arg(page_limit);
+
 -- name: CountKnowledgeDocumentsByOwnerStatus :many
 SELECT status, count(*)::bigint AS doc_count
 FROM knowledge_document
 WHERE owner_user_id = $1
+GROUP BY status;
+
+-- name: CountKnowledgeDistillationJobsByOwnerStatus :many
+SELECT status, count(*)::bigint AS job_count
+FROM knowledge_distillation_job
+WHERE owner_user_id = $1
+  AND status IN ('queued', 'running', 'failed')
 GROUP BY status;
 
 -- name: ListKnowledgeTagsByOwner :many
@@ -218,6 +255,7 @@ ORDER BY doc_count DESC, tag_val ASC;
 INSERT INTO knowledge_document (
     owner_user_id,
     folder_id,
+    kind,
     title,
     summary,
     content,
@@ -234,17 +272,18 @@ INSERT INTO knowledge_document (
     published_at
 )
 VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17
 )
 RETURNING *;
 
 -- name: UpdateKnowledgeDocument :one
 UPDATE knowledge_document
 SET folder_id = $3,
-    title = $4,
-    summary = $5,
-    content = $6,
-    tags = $7,
+    kind = $4,
+    title = $5,
+    summary = $6,
+    content = $7,
+    tags = $8,
     updated_at = now()
 WHERE id = $1 AND owner_user_id = $2
 RETURNING *;
@@ -252,14 +291,15 @@ RETURNING *;
 -- name: UpdateKnowledgeDocumentWithStatus :one
 UPDATE knowledge_document
 SET folder_id = $3,
-    title = $4,
-    summary = $5,
-    content = $6,
-    tags = $7,
-    status = $8,
-    suggested_action = CASE WHEN status = 'draft' AND $8 = 'active' THEN 'create' ELSE suggested_action END,
-    suggested_target_doc_id = CASE WHEN status = 'draft' AND $8 = 'active' THEN NULL ELSE suggested_target_doc_id END,
-    published_at = CASE WHEN status = 'draft' AND $8 = 'active' THEN coalesce(published_at, now()) ELSE published_at END,
+    kind = $4,
+    title = $5,
+    summary = $6,
+    content = $7,
+    tags = $8,
+    status = $9,
+    suggested_action = CASE WHEN status = 'draft' AND $9 = 'active' THEN 'create' ELSE suggested_action END,
+    suggested_target_doc_id = CASE WHEN status = 'draft' AND $9 = 'active' THEN NULL ELSE suggested_target_doc_id END,
+    published_at = CASE WHEN status = 'draft' AND $9 = 'active' THEN coalesce(published_at, now()) ELSE published_at END,
     updated_at = now()
 WHERE id = $1 AND owner_user_id = $2
 RETURNING *;
@@ -267,10 +307,11 @@ RETURNING *;
 -- name: PublishKnowledgeDocument :one
 UPDATE knowledge_document
 SET folder_id = $3,
-    title = $4,
-    summary = $5,
-    content = $6,
-    tags = $7,
+    kind = $4,
+    title = $5,
+    summary = $6,
+    content = $7,
+    tags = $8,
     status = 'active',
     suggested_action = 'create',
     suggested_target_doc_id = NULL,

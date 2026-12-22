@@ -37,6 +37,7 @@ type KnowledgeFolderResponse struct {
 type KnowledgeDocumentResponse struct {
 	ID                   string   `json:"id"`
 	FolderID             *string  `json:"folder_id"`
+	Kind                 string   `json:"kind"`
 	Title                string   `json:"title"`
 	Summary              string   `json:"summary"`
 	Content              string   `json:"content"`
@@ -110,9 +111,14 @@ func knowledgeDocumentToResponse(d db.KnowledgeDocument) KnowledgeDocumentRespon
 	if tags == nil {
 		tags = []string{}
 	}
+	kind := d.Kind
+	if kind == "" {
+		kind = service.KnowledgeKindNote
+	}
 	return KnowledgeDocumentResponse{
 		ID:                   uuidToString(d.ID),
 		FolderID:             uuidToPtr(d.FolderID),
+		Kind:                 kind,
 		Title:                d.Title,
 		Summary:              d.Summary,
 		Content:              d.Content,
@@ -154,6 +160,11 @@ func writeKnowledgeServiceError(w http.ResponseWriter, err error) {
 // so personal knowledge never leaks across users or into group chats.
 func (h *Handler) resolveTaskKnowledgeInitiator(ctx context.Context, task *db.AgentTaskQueue, workspaceID pgtype.UUID) (pgtype.UUID, bool, error) {
 	if h == nil || h.Queries == nil || task == nil {
+		return pgtype.UUID{}, false, nil
+	}
+	// Autopilot runs (including create_issue runs that also carry an IssueID)
+	// are never directly human-initiated and must fail closed.
+	if task.AutopilotRunID.Valid {
 		return pgtype.UUID{}, false, nil
 	}
 
@@ -209,10 +220,6 @@ func (h *Handler) resolveTaskKnowledgeInitiator(ctx context.Context, task *db.Ag
 		return pgtype.UUID{}, false, nil
 	}
 
-	if task.AutopilotRunID.Valid {
-		return pgtype.UUID{}, false, nil
-	}
-
 	if task.Context != nil {
 		var qc service.QuickCreateContext
 		if json.Unmarshal(task.Context, &qc) == nil && qc.Type == service.QuickCreateContextType {
@@ -236,15 +243,13 @@ func (h *Handler) resolveTaskKnowledgeInitiator(ctx context.Context, task *db.Ag
 	return pgtype.UUID{}, false, nil
 }
 
-// collectInitiatorReferencedKnowledgeIDs extracts explicit
-// mention://knowledge/<uuid> document IDs authored by initiatorUUID within the
-// triggering inputs of task.
-func (h *Handler) collectInitiatorReferencedKnowledgeIDs(ctx context.Context, task *db.AgentTaskQueue, workspaceID, initiatorUUID pgtype.UUID) []pgtype.UUID {
+// collectInitiatorTaskInputs gathers initiator-authored texts for explicit
+// mention extraction plus task context texts (including issue title) for
+// same-owner automatic knowledge suggestion in a single pass.
+func (h *Handler) collectInitiatorTaskInputs(ctx context.Context, task *db.AgentTaskQueue, workspaceID, initiatorUUID pgtype.UUID) (mentionTexts []string, suggestTexts []string) {
 	if h == nil || h.Queries == nil || task == nil || !initiatorUUID.Valid {
-		return nil
+		return nil, nil
 	}
-
-	var texts []string
 
 	if task.ChatSessionID.Valid {
 		var msgs []db.ChatMessage
@@ -262,7 +267,8 @@ func (h *Handler) collectInitiatorReferencedKnowledgeIDs(ctx context.Context, ta
 					continue
 				}
 				if strings.TrimSpace(msg.Content) != "" {
-					texts = append(texts, msg.Content)
+					mentionTexts = append(mentionTexts, msg.Content)
+					suggestTexts = append(suggestTexts, msg.Content)
 				}
 			}
 		}
@@ -302,7 +308,8 @@ func (h *Handler) collectInitiatorReferencedKnowledgeIDs(ctx context.Context, ta
 						continue
 					}
 					if comment.AuthorType == "member" && comment.AuthorID.Valid && comment.AuthorID.Bytes == initiatorUUID.Bytes && comment.Content != "" {
-						texts = append(texts, comment.Content)
+						mentionTexts = append(mentionTexts, comment.Content)
+						suggestTexts = append(suggestTexts, comment.Content)
 					}
 				}
 			}
@@ -311,9 +318,14 @@ func (h *Handler) collectInitiatorReferencedKnowledgeIDs(ctx context.Context, ta
 			ID:          task.IssueID,
 			WorkspaceID: workspaceID,
 		}); err == nil {
-			if issue.CreatorType == "member" && issue.CreatorID.Valid && issue.CreatorID.Bytes == initiatorUUID.Bytes &&
-				issue.Description.Valid && issue.Description.String != "" {
-				texts = append(texts, issue.Description.String)
+			if strings.TrimSpace(issue.Title) != "" {
+				suggestTexts = append(suggestTexts, issue.Title)
+			}
+			if issue.Description.Valid && strings.TrimSpace(issue.Description.String) != "" {
+				suggestTexts = append(suggestTexts, issue.Description.String)
+				if issue.CreatorType == "member" && issue.CreatorID.Valid && issue.CreatorID.Bytes == initiatorUUID.Bytes {
+					mentionTexts = append(mentionTexts, issue.Description.String)
+				}
 			}
 		}
 	}
@@ -321,10 +333,15 @@ func (h *Handler) collectInitiatorReferencedKnowledgeIDs(ctx context.Context, ta
 	if !task.IssueID.Valid && !task.ChatSessionID.Valid && !task.AutopilotRunID.Valid && task.Context != nil {
 		var qc service.QuickCreateContext
 		if json.Unmarshal(task.Context, &qc) == nil && qc.Type == service.QuickCreateContextType && qc.Prompt != "" {
-			texts = append(texts, qc.Prompt)
+			mentionTexts = append(mentionTexts, qc.Prompt)
+			suggestTexts = append(suggestTexts, qc.Prompt)
 		}
 	}
 
+	return mentionTexts, suggestTexts
+}
+
+func extractMentionedKnowledgeIDs(texts []string) []pgtype.UUID {
 	seen := make(map[string]struct{})
 	var docUUIDs []pgtype.UUID
 	for _, text := range texts {
@@ -347,6 +364,14 @@ func (h *Handler) collectInitiatorReferencedKnowledgeIDs(ctx context.Context, ta
 		}
 	}
 	return docUUIDs
+}
+
+// collectInitiatorReferencedKnowledgeIDs extracts explicit
+// mention://knowledge/<uuid> document IDs authored by initiatorUUID within the
+// triggering inputs of task.
+func (h *Handler) collectInitiatorReferencedKnowledgeIDs(ctx context.Context, task *db.AgentTaskQueue, workspaceID, initiatorUUID pgtype.UUID) []pgtype.UUID {
+	mentionTexts, _ := h.collectInitiatorTaskInputs(ctx, task, workspaceID, initiatorUUID)
+	return extractMentionedKnowledgeIDs(mentionTexts)
 }
 
 // resolveKnowledgeReadAccess enforces caller isolation for personal knowledge
@@ -693,21 +718,50 @@ func (h *Handler) ListPersonalKnowledgeDocuments(w http.ResponseWriter, r *http.
 		}
 	}
 
+	kind := strings.TrimSpace(strings.ToLower(q.Get("kind")))
+	if kind != "" && kind != service.KnowledgeKindNote && kind != service.KnowledgeKindCard && kind != service.KnowledgeKindMemory {
+		writeError(w, http.StatusBadRequest, "invalid kind filter")
+		return
+	}
+
+	globalOnly := false
+	var sourceWSUUID pgtype.UUID
+	rawScope := strings.TrimSpace(strings.ToLower(q.Get("scope")))
+	switch rawScope {
+	case "", "all":
+	case "global":
+		globalOnly = true
+	default:
+		writeError(w, http.StatusBadRequest, "invalid scope filter")
+		return
+	}
+	if rawSourceWS := strings.TrimSpace(q.Get("source_workspace_id")); rawSourceWS != "" {
+		parsed, err := util.ParseUUID(rawSourceWS)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid source_workspace_id")
+			return
+		}
+		sourceWSUUID = parsed
+	}
+
 	excludeContent := false
 	if rawInclude := strings.TrimSpace(strings.ToLower(q.Get("include_content"))); rawInclude == "false" || rawInclude == "0" {
 		excludeContent = true
 	}
 
 	docs, hasMore, err := h.PersonalKnowledgeService.ListDocumentsPage(r.Context(), service.ListDocumentsFilter{
-		OwnerUserID:    ownerUUID,
-		Status:         status,
-		FolderID:       folderUUID,
-		UnfiledOnly:    unfiledOnly,
-		Tag:            q.Get("tag"),
-		Query:          q.Get("q"),
-		Limit:          limit,
-		Offset:         offset,
-		ExcludeContent: excludeContent,
+		OwnerUserID:       ownerUUID,
+		Status:            status,
+		Kind:              kind,
+		FolderID:          folderUUID,
+		UnfiledOnly:       unfiledOnly,
+		GlobalOnly:        globalOnly,
+		SourceWorkspaceID: sourceWSUUID,
+		Tag:               q.Get("tag"),
+		Query:             q.Get("q"),
+		Limit:             limit,
+		Offset:            offset,
+		ExcludeContent:    excludeContent,
 	})
 	if err != nil {
 		writeKnowledgeServiceError(w, err)
@@ -748,6 +802,7 @@ func (h *Handler) GetPersonalKnowledgeDocument(w http.ResponseWriter, r *http.Re
 
 type createKnowledgeDocumentRequest struct {
 	FolderID           *string  `json:"folder_id"`
+	Kind               string   `json:"kind"`
 	Title              string   `json:"title"`
 	Summary            string   `json:"summary"`
 	Content            string   `json:"content"`
@@ -802,6 +857,7 @@ func (h *Handler) CreatePersonalKnowledgeDocument(w http.ResponseWriter, r *http
 	doc, err := h.PersonalKnowledgeService.CreateDocument(r.Context(), service.CreateDocumentInput{
 		OwnerUserID:        ownerUUID,
 		FolderID:           folderUUID,
+		Kind:               req.Kind,
 		Title:              req.Title,
 		Summary:            req.Summary,
 		Content:            req.Content,
@@ -825,6 +881,7 @@ func (h *Handler) CreatePersonalKnowledgeDocument(w http.ResponseWriter, r *http
 
 type updateKnowledgeDocumentRequest struct {
 	FolderID NullableUUIDField `json:"folder_id"`
+	Kind     *string           `json:"kind"`
 	Title    *string           `json:"title"`
 	Summary  *string           `json:"summary"`
 	Content  *string           `json:"content"`
@@ -861,6 +918,7 @@ func (h *Handler) UpdatePersonalKnowledgeDocument(w http.ResponseWriter, r *http
 		OwnerUserID: ownerUUID,
 		DocID:       docUUID,
 		FolderID:    folderPtr,
+		Kind:        req.Kind,
 		Title:       req.Title,
 		Summary:     req.Summary,
 		Content:     req.Content,
@@ -898,6 +956,7 @@ func (h *Handler) DeletePersonalKnowledgeDocument(w http.ResponseWriter, r *http
 
 type publishKnowledgeDraftRequest struct {
 	FolderID NullableUUIDField `json:"folder_id"`
+	Kind     *string           `json:"kind"`
 	Title    *string           `json:"title"`
 	Summary  *string           `json:"summary"`
 	Content  *string           `json:"content"`
@@ -935,6 +994,7 @@ func (h *Handler) PublishPersonalKnowledgeDraft(w http.ResponseWriter, r *http.R
 		OwnerUserID: ownerUUID,
 		DraftID:     draftUUID,
 		FolderID:    folderPtr,
+		Kind:        req.Kind,
 		Title:       req.Title,
 		Summary:     req.Summary,
 		Content:     req.Content,
@@ -1248,34 +1308,60 @@ func (h *Handler) populateReferencedPersonalKnowledge(ctx context.Context, task 
 		return
 	}
 
-	docUUIDs := h.collectInitiatorReferencedKnowledgeIDs(ctx, task, wsUUID, initiatorUUID)
-	if len(docUUIDs) == 0 {
-		return
-	}
-
-	docs, err := h.Queries.ListActiveKnowledgeDocumentsByIDsAndOwner(ctx, db.ListActiveKnowledgeDocumentsByIDsAndOwnerParams{
-		OwnerUserID: initiatorUUID,
-		Ids:         docUUIDs,
-	})
-	if err != nil || len(docs) == 0 {
-		return
-	}
-
-	items := make([]ReferencedKnowledgeItem, 0, len(docs))
-	for _, doc := range docs {
-		tags := doc.Tags
-		if tags == nil {
-			tags = []string{}
-		}
-		items = append(items, ReferencedKnowledgeItem{
-			ID:      uuidToString(doc.ID),
-			Title:   doc.Title,
-			Summary: doc.Summary,
-			Content: doc.Content,
-			Tags:    tags,
+	mentionTexts, suggestTexts := h.collectInitiatorTaskInputs(ctx, task, wsUUID, initiatorUUID)
+	docUUIDs := extractMentionedKnowledgeIDs(mentionTexts)
+	if len(docUUIDs) > 0 {
+		docs, err := h.Queries.ListActiveKnowledgeDocumentsByIDsAndOwner(ctx, db.ListActiveKnowledgeDocumentsByIDsAndOwnerParams{
+			OwnerUserID: initiatorUUID,
+			Ids:         docUUIDs,
 		})
+		if err == nil && len(docs) > 0 {
+			items := make([]ReferencedKnowledgeItem, 0, len(docs))
+			for _, doc := range docs {
+				tags := doc.Tags
+				if tags == nil {
+					tags = []string{}
+				}
+				items = append(items, ReferencedKnowledgeItem{
+					ID:      uuidToString(doc.ID),
+					Kind:    doc.Kind,
+					Title:   doc.Title,
+					Summary: doc.Summary,
+					Content: doc.Content,
+					Tags:    tags,
+				})
+			}
+			resp.ReferencedKnowledge = items
+		}
 	}
-	resp.ReferencedKnowledge = items
+
+	// Automatic lightweight pointer suggestions are strictly same-owner only:
+	// cross-user invocations never receive automatic personal knowledge pointers.
+	if h.PersonalKnowledgeService != nil &&
+		runtime.OwnerID.Valid &&
+		initiatorUUID.Bytes == runtime.OwnerID.Bytes &&
+		len(suggestTexts) > 0 {
+		suggested, err := h.PersonalKnowledgeService.SuggestKnowledgeForTask(
+			ctx,
+			initiatorUUID,
+			suggestTexts,
+			docUUIDs,
+			service.DefaultMaxSuggestedKnowledge,
+		)
+		if err == nil && len(suggested) > 0 {
+			out := make([]SuggestedKnowledgeItem, 0, len(suggested))
+			for _, item := range suggested {
+				out = append(out, SuggestedKnowledgeItem{
+					ID:      item.ID,
+					Kind:    item.Kind,
+					Title:   item.Title,
+					Summary: item.Summary,
+					Tags:    item.Tags,
+				})
+			}
+			resp.SuggestedKnowledge = out
+		}
+	}
 }
 
 // maybeEnqueuePersonalKnowledgeForCodeReview schedules background personal

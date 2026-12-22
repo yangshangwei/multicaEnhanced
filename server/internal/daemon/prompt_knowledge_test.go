@@ -94,3 +94,44 @@ func TestBuildPromptReferencedKnowledgeForIssueAndQuickCreateTasks(t *testing.T)
 		t.Fatalf("quick-create prompt missing referenced knowledge block:\n%s", quickOut)
 	}
 }
+
+func TestBuildPromptSuggestedKnowledgeBudgetAndFraming(t *testing.T) {
+	baseTask := Task{
+		ID:            "task-sug-1",
+		ChatSessionID: "chat-sug-1",
+		ChatMessage:   "Help debug pg_trgm Chinese search performance.",
+	}
+	plain := BuildPrompt(baseTask, "claude")
+	if strings.Contains(plain, "## Suggested Personal Knowledge") {
+		t.Fatalf("expected no Suggested Personal Knowledge heading when empty")
+	}
+
+	// Build 10 oversized items to prove the hard 1,536-byte cap is strictly enforced.
+	items := make([]SuggestedKnowledgeItem, 0, 10)
+	for i := 0; i < 10; i++ {
+		items = append(items, SuggestedKnowledgeItem{
+			ID:      "11111111-1111-4111-8111-11111111111" + string(rune('0'+i)),
+			Kind:    "card",
+			Title:   "Postgres Trigram Indexing Spec #" + string(rune('0'+i)),
+			Summary: strings.Repeat("Use pg_trgm GIN expression indexes for CJK substring search. ", 6),
+			Tags:    []string{"postgres", "pg_trgm"},
+		})
+	}
+
+	block := buildSuggestedKnowledgeBlock(items)
+	if len(block) > maxSuggestedKnowledgeBytes {
+		t.Fatalf("suggested knowledge block exceeded %d bytes: got %d", maxSuggestedKnowledgeBytes, len(block))
+	}
+	if !strings.Contains(block, "## Suggested Personal Knowledge") ||
+		!strings.Contains(block, "[card] Postgres Trigram Indexing Spec #0") ||
+		!strings.Contains(block, "multica kb get <id> --output markdown") {
+		t.Fatalf("unexpected suggested knowledge block:\n%s", block)
+	}
+
+	withSug := baseTask
+	withSug.SuggestedKnowledge = items[:2]
+	full := BuildPrompt(withSug, "claude")
+	if !strings.HasPrefix(full, plain) {
+		t.Fatalf("Suggested Personal Knowledge must append after stable prompt prefix")
+	}
+}

@@ -464,14 +464,17 @@ describe("personal knowledge markdown import/export helpers", () => {
     });
     expect(invalidateSpy).not.toHaveBeenCalled();
 
-    // Remote distillation job transition refreshes only distillation jobs.
+    // Remote distillation job transition refreshes distillation jobs and sidebar health counts.
     handlePersonalKnowledgeRealtimeEvent(qc, {
       action: "distillation_job_updated",
       status: "failed",
     });
-    expect(invalidateSpy).toHaveBeenCalledTimes(1);
+    expect(invalidateSpy).toHaveBeenCalledTimes(2);
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: knowledgeKeys.distillationJobsAll(),
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: knowledgeKeys.counts(),
     });
 
     invalidateSpy.mockClear();
@@ -523,5 +526,68 @@ describe("personal knowledge markdown import/export helpers", () => {
         3050,
       ),
     ).toBe(false);
+  });
+
+  it("parses knowledge kind and distillation health counts leniently for backward compatibility", () => {
+    const legacyDoc = parseWithFallback(
+      { id: "d1", title: "Legacy Note" },
+      KnowledgeDocumentSchema,
+      EMPTY_KNOWLEDGE_DOCUMENT,
+      { endpoint: "test:legacy-doc-kind" },
+    );
+    expect(legacyDoc.kind).toBe("note");
+
+    const invalidKindDoc = parseWithFallback(
+      { id: "d2", title: "Future Kind", kind: "diagram" },
+      KnowledgeDocumentSchema,
+      EMPTY_KNOWLEDGE_DOCUMENT,
+      { endpoint: "test:invalid-doc-kind" },
+    );
+    expect(invalidKindDoc.kind).toBe("note");
+
+    const cardDoc = parseWithFallback(
+      { id: "d3", title: "Spec Card", kind: "card" },
+      KnowledgeDocumentSchema,
+      EMPTY_KNOWLEDGE_DOCUMENT,
+      { endpoint: "test:card-doc-kind" },
+    );
+    expect(cardDoc.kind).toBe("card");
+
+    const legacyCounts = parseWithFallback(
+      { active: 4, draft: 1, archived: 0 },
+      KnowledgeCountsSchema,
+      EMPTY_KNOWLEDGE_COUNTS,
+      { endpoint: "test:legacy-counts" },
+    );
+    expect(legacyCounts).toMatchObject({
+      active: 4,
+      draft: 1,
+      archived: 0,
+      llm_configured: false,
+      distillation_queued: 0,
+      distillation_running: 0,
+      distillation_failed: 0,
+    });
+
+    const liveCounts = parseWithFallback(
+      {
+        active: 4,
+        draft: 1,
+        archived: 0,
+        llm_configured: true,
+        distillation_queued: 2,
+        distillation_running: 1,
+        distillation_failed: "bad",
+      },
+      KnowledgeCountsSchema,
+      EMPTY_KNOWLEDGE_COUNTS,
+      { endpoint: "test:live-counts" },
+    );
+    expect(liveCounts).toMatchObject({
+      llm_configured: true,
+      distillation_queued: 2,
+      distillation_running: 1,
+      distillation_failed: 0,
+    });
   });
 });

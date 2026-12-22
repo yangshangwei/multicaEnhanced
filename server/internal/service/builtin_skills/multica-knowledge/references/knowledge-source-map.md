@@ -8,8 +8,9 @@ current tree before relying on specific line numbers.
 | Fact | Source |
 | --- | --- |
 | Command `kb` with alias `knowledge`, subcommands `search [query]`, `list`, `get <id>` | `server/cmd/multica/cmd_kb.go` (`kbCmd`, `kbSearchCmd`, `kbListCmd`, `kbGetCmd`) |
-| `search` / `list` flags: `--tag`, `--folder` (folder ID or `unfiled`), `--limit` (default 20), `--output` (`json` default, or `table`) | `server/cmd/multica/cmd_kb.go` (`init`, `fetchAndRenderKBList`) |
-| `search` / `list` always sends `status=active` and `include_content=false`, emitting compact catalog fields (`id`, `folder_id`, `title`, `summary`, `tags`, `updated_at`) in JSON mode | `server/cmd/multica/cmd_kb.go` (`fetchAndRenderKBList`) |
+| `search` / `list` flags: `--tag`, `--folder` (folder ID or `unfiled`), `--kind` (`note`, `card`, `memory`), `--limit` (default 20), `--output` (`json` default, or `table`) | `server/cmd/multica/cmd_kb.go` (`init`, `fetchAndRenderKBList`) |
+| `search` / `list` always sends `status=active` and `include_content=false`, emitting compact catalog fields (`id`, `folder_id`, `kind`, `title`, `summary`, `tags`, `updated_at`) in JSON mode | `server/cmd/multica/cmd_kb.go` (`fetchAndRenderKBList`) |
+| Same-owner direct tasks attach up to 5 compact `suggested_knowledge` pointers (`id`, `kind`, `title`, `summary`, `tags`; never full bodies) rendered in `## Suggested Personal Knowledge` capped at 1,536 bytes; cross-user and group-chat tasks receive zero automatic suggestions | `server/internal/handler/personal_knowledge.go` (`populateReferencedPersonalKnowledge`), `server/internal/service/personal_knowledge_suggest.go` (`SuggestKnowledgeForTask`), `server/internal/daemon/prompt.go` (`buildSuggestedKnowledgeBlock`) |
 | `get <id>` flag: `--output` (`markdown` default, or `json`), calls `GET /api/me/knowledge/documents/{id}` | `server/cmd/multica/cmd_kb.go` (`runKBGet`) |
 | No write subcommands (`create` / `update` / `delete`) exist in `cmd_kb.go` | `server/cmd/multica/cmd_kb.go` |
 

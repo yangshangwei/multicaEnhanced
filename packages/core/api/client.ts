@@ -8885,6 +8885,9 @@ export class ApiClient {
   ): Promise<KnowledgeDocument[]> {
     const qs = new URLSearchParams();
     if (params?.status) qs.set("status", params.status);
+    if (params?.kind) qs.set("kind", params.kind);
+    if (params?.scope && params.scope !== "all") qs.set("scope", params.scope);
+    if (params?.source_workspace_id) qs.set("source_workspace_id", params.source_workspace_id);
     if (params?.folder_id) qs.set("folder_id", params.folder_id);
     if (params?.tag) qs.set("tag", params.tag);
     if (params?.q) qs.set("q", params.q);

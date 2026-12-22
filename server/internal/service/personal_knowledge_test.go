@@ -320,3 +320,38 @@ func TestPersonalKnowledgeEscapeLikePattern(t *testing.T) {
 		t.Fatalf("EscapeKnowledgeLikePattern = %q, want %q", got, want)
 	}
 }
+
+func TestPersonalKnowledgeKindNormalizationAndTokenExtraction(t *testing.T) {
+	if k, err := NormalizeKnowledgeKind(""); err != nil || k != KnowledgeKindNote {
+		t.Fatalf("empty kind = (%q, %v), want (%q, nil)", k, err, KnowledgeKindNote)
+	}
+	if k, err := NormalizeKnowledgeKind(" CARD "); err != nil || k != KnowledgeKindCard {
+		t.Fatalf("CARD kind = (%q, %v), want (%q, nil)", k, err, KnowledgeKindCard)
+	}
+	if k, err := NormalizeKnowledgeKind("memory"); err != nil || k != KnowledgeKindMemory {
+		t.Fatalf("memory kind = (%q, %v), want (%q, nil)", k, err, KnowledgeKindMemory)
+	}
+	if _, err := NormalizeKnowledgeKind("wiki"); !errors.Is(err, ErrKnowledgeValidation) {
+		t.Fatalf("invalid kind error = %v, want ErrKnowledgeValidation", err)
+	}
+
+	tokens := ExtractKnowledgeMatchTokens([]string{
+		"Please investigate pg_trgm migration indexing for 知识库检索 and ignore [@Old](mention://knowledge/11111111-1111-4111-8111-111111111111)",
+	})
+	hasPgTrgm := false
+	hasCJK := false
+	for _, tok := range tokens {
+		if tok == "pg_trgm" {
+			hasPgTrgm = true
+		}
+		if tok == "知识库检索" || tok == "知识" {
+			hasCJK = true
+		}
+		if tok == "please" || tok == "11111111-1111-4111-8111-111111111111" {
+			t.Fatalf("unexpected stopword or mention UUID in tokens: %v", tokens)
+		}
+	}
+	if !hasPgTrgm || !hasCJK {
+		t.Fatalf("expected pg_trgm and CJK tokens, got %v", tokens)
+	}
+}

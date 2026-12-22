@@ -150,7 +150,7 @@ export function DistillationJobsSheet({
       case "failed":
         return "border-destructive/30 bg-destructive/10 text-destructive";
       case "completed":
-        return "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300";
+        return "border-success/30 bg-success/10 text-success-foreground";
       case "running":
       case "queued":
         return "border-brand/30 bg-brand/10 text-brand";
@@ -164,6 +164,7 @@ export function DistillationJobsSheet({
     const trimmed = errorCode.trim();
     if (!trimmed) return "";
     switch (trimmed) {
+      case "llm_unconfigured":
       case "llm_not_configured":
         return t(($) => $.distillation_jobs.error_reasons.llm_not_configured);
       case "not_worthy":

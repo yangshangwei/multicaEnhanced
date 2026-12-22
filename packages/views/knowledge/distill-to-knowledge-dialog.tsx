@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type {
+  KnowledgeDocumentKind,
   KnowledgeSourceType,
   KnowledgeSuggestedAction,
 } from "@multica/core/types";
@@ -104,10 +105,20 @@ export function DistillToKnowledgeDialog({
     return map;
   }, [folderOptions, t]);
 
+  const kindSelectItems = useMemo<Record<KnowledgeDocumentKind, string>>(
+    () => ({
+      note: t(($) => $.kind.note),
+      card: t(($) => $.kind.card),
+      memory: t(($) => $.kind.memory),
+    }),
+    [t],
+  );
+
   const [action, setAction] = useState<KnowledgeSuggestedAction>("create");
   const [targetDocId, setTargetDocId] = useState<string>("");
   const [suggestedTargetTitle, setSuggestedTargetTitle] = useState<string>("");
   const [folderId, setFolderId] = useState<string>(UNFILED_VALUE);
+  const [kind, setKind] = useState<KnowledgeDocumentKind>("note");
   const [title, setTitle] = useState("");
   const [summary, setSummary] = useState("");
   const [content, setContent] = useState("");
@@ -140,6 +151,7 @@ export function DistillToKnowledgeDialog({
       },
       {
         onSuccess: (res) => {
+          setKind(res.kind ?? "note");
           setTitle(res.title);
           setSummary(res.summary);
           setContent(res.content);
@@ -173,6 +185,7 @@ export function DistillToKnowledgeDialog({
     if (triggeredKeyRef.current === key) return;
     triggeredKeyRef.current = key;
     setFolderId(UNFILED_VALUE);
+    setKind("note");
     setTagDraft("");
     runDistill();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -258,6 +271,7 @@ export function DistillToKnowledgeDialog({
     try {
       const created = await createDoc.mutateAsync({
         folder_id: folderId === UNFILED_VALUE ? null : folderId,
+        kind,
         title: trimmedTitle,
         summary: summary.trim(),
         content: content.trim(),
@@ -395,31 +409,69 @@ export function DistillToKnowledgeDialog({
                   </Select>
                 </div>
               ) : (
-                <div className="space-y-1.5">
-                  <label className="text-label font-medium text-foreground">
-                    {t(($) => $.distill.folder_label)}
-                  </label>
-                  <Select
-                    items={folderSelectItems}
-                    value={folderId}
-                    onValueChange={(value) =>
-                      setFolderId(value ?? UNFILED_VALUE)
-                    }
-                  >
-                    <SelectTrigger className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={UNFILED_VALUE}>
-                        {t(($) => $.editor.folder_none)}
-                      </SelectItem>
-                      {folderOptions.map((opt) => (
-                        <SelectItem key={opt.id} value={opt.id}>
-                          {opt.label}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label className="text-label font-medium text-foreground">
+                      {t(($) => $.distill.folder_label)}
+                    </label>
+                    <Select
+                      items={folderSelectItems}
+                      value={folderId}
+                      onValueChange={(value) =>
+                        setFolderId(value ?? UNFILED_VALUE)
+                      }
+                    >
+                      <SelectTrigger className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={UNFILED_VALUE}>
+                          {t(($) => $.editor.folder_none)}
                         </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                        {folderOptions.map((opt) => (
+                          <SelectItem key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-label font-medium text-foreground">
+                      {t(($) => $.kind.label)}
+                    </label>
+                    <Select
+                      items={kindSelectItems}
+                      value={kind}
+                      onValueChange={(value) => {
+                        if (
+                          value === "note" ||
+                          value === "card" ||
+                          value === "memory"
+                        ) {
+                          setKind(value);
+                        }
+                      }}
+                    >
+                      <SelectTrigger
+                        aria-label={t(($) => $.kind.label)}
+                        className="w-full"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="note">
+                          {t(($) => $.kind.note)}
+                        </SelectItem>
+                        <SelectItem value="card">
+                          {t(($) => $.kind.card)}
+                        </SelectItem>
+                        <SelectItem value="memory">
+                          {t(($) => $.kind.memory)}
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
                 </div>
               )}
 

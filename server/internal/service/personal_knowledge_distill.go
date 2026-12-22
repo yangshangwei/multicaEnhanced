@@ -55,6 +55,7 @@ type DistillResult struct {
 	SuggestedAction    string   `json:"suggested_action"`
 	SuggestedTargetID  string   `json:"suggested_target_doc_id,omitempty"`
 	SuggestedTargetDoc string   `json:"suggested_target_title,omitempty"`
+	Kind               string   `json:"kind"`
 	Title              string   `json:"title"`
 	Summary            string   `json:"summary"`
 	Content            string   `json:"content"`
@@ -72,6 +73,7 @@ type llmDistillPayload struct {
 	Reason           string   `json:"reason"`
 	Action           string   `json:"action"`
 	TargetDocumentID string   `json:"target_document_id"`
+	Kind             string   `json:"kind"`
 	Title            string   `json:"title"`
 	Summary          string   `json:"summary"`
 	Content          string   `json:"content"`
@@ -85,13 +87,18 @@ Rules:
 2. Decide whether the source contains durable, reusable knowledge worth keeping across projects/workspaces (for example: debugging root causes, architectural trade-offs, operational runbooks, API/tooling gotchas, reusable prompts, coding conventions, or domain decisions). Ephemeral greetings, trivial status updates, or one-off typos with no lesson are NOT worthy.
 3. Preserve the primary language of the source material (Chinese if the user wrote primarily in Chinese, English if English).
 4. Write concise, structured, directly reusable Markdown: strip conversational filler, preserve concrete commands, file patterns, constraints, and rationale.
-5. Check <existing_knowledge_catalog>. If an existing note already covers the same topic and the new material extends or updates it, set "action": "merge" and "target_document_id" to that exact existing ID; otherwise set "action": "create" and "target_document_id": "".
-6. Return ONLY a valid JSON object matching this exact schema:
+5. Classify "kind" as one of:
+   - "card": high-density engineering specs, coding conventions, API/DB contracts, or tech-stack rules.
+   - "memory": troubleshooting pitfalls, debugging lessons, personal/project decisions, or gotchas.
+   - "note": longer structured runbooks, architecture docs, or general guides.
+6. Check <existing_knowledge_catalog>. If an existing note already covers the same topic and the new material extends or updates it, set "action": "merge" and "target_document_id" to that exact existing ID; otherwise set "action": "create" and "target_document_id": "".
+7. Return ONLY a valid JSON object matching this exact schema:
 {
   "worthy": boolean,
   "reason": "1-2 short sentences explaining why this is worth keeping or skipping",
   "action": "create" | "merge",
   "target_document_id": "exact UUID from catalog when action is merge, else empty string",
+  "kind": "note" | "card" | "memory",
   "title": "short clear note title (max 80 chars)",
   "summary": "1-2 sentence summary for quick scanning and AI search (max 240 chars)",
   "content": "clean standalone Markdown body",
@@ -153,12 +160,20 @@ func ParseDistillationOutput(raw string, catalog []db.ListActiveKnowledgeCatalog
 	content := truncateBytesUTF8(strings.TrimSpace(util.SanitizeTextForPostgres(parsed.Content)), MaxKnowledgeContentBytes)
 	reason := kbTruncateRunes(strings.TrimSpace(util.SanitizeTextForPostgres(parsed.Reason)), MaxKnowledgeSummaryLen)
 
+	kind := defaultKindForSourceType(material.SourceType)
+	if parsedKind := strings.TrimSpace(parsed.Kind); parsedKind != "" {
+		if normalized, kerr := NormalizeKnowledgeKind(parsedKind); kerr == nil {
+			kind = normalized
+		}
+	}
+
 	return DistillResult{
 		Worthy:             parsed.Worthy && content != "",
 		Reason:             reason,
 		SuggestedAction:    action,
 		SuggestedTargetID:  targetID,
 		SuggestedTargetDoc: targetTitle,
+		Kind:               kind,
 		Title:              title,
 		Summary:            summary,
 		Content:            content,
@@ -169,6 +184,17 @@ func ParseDistillationOutput(raw string, catalog []db.ListActiveKnowledgeCatalog
 		SourceTitle:        material.SourceTitle,
 		LLMFallback:        false,
 	}, nil
+}
+
+func defaultKindForSourceType(sourceType string) string {
+	switch sourceType {
+	case KnowledgeSourceCodeReview:
+		return KnowledgeKindCard
+	case KnowledgeSourceChat, KnowledgeSourceIssue:
+		return KnowledgeKindMemory
+	default:
+		return KnowledgeKindNote
+	}
 }
 
 func fallbackTitleForMaterial(material KnowledgeSourceMaterial) string {
@@ -211,6 +237,7 @@ func BuildFallbackDistillResult(material KnowledgeSourceMaterial, fallbackReason
 		Worthy:            body != "",
 		Reason:            "",
 		SuggestedAction:   KnowledgeActionCreate,
+		Kind:              defaultKindForSourceType(material.SourceType),
 		Title:             title,
 		Summary:           summary,
 		Content:           truncateBytesUTF8(body, MaxKnowledgeContentBytes),
@@ -810,6 +837,7 @@ func (w *PersonalKnowledgeDistillationWorker) processJob(ctx context.Context, jo
 
 	if _, err := w.svc.CreateDistilledDraftAndCompleteJob(jobCtx, job.ID, CreateDocumentInput{
 		OwnerUserID:        job.OwnerUserID,
+		Kind:               result.Kind,
 		Title:              result.Title,
 		Summary:            result.Summary,
 		Content:            result.Content,

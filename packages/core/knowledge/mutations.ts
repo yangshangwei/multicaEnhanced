@@ -167,6 +167,7 @@ export function useRetryKnowledgeDistillationJob() {
     onSuccess: (_job, _id, echoHandle) => {
       echoHandle?.finalize();
       qc.invalidateQueries({ queryKey: knowledgeKeys.distillationJobsAll() });
+      qc.invalidateQueries({ queryKey: knowledgeKeys.counts() });
     },
     onError: (_err, _id, echoHandle) => {
       echoHandle?.cancel();
