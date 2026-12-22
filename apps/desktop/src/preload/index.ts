@@ -283,7 +283,25 @@ const desktopAPI = {
     inspect: (request) => ipcRenderer.invoke("source-code:inspect", request),
     tree: (request) => ipcRenderer.invoke("source-code:tree", request),
     file: (request) => ipcRenderer.invoke("source-code:file", request),
-    search: (request) => ipcRenderer.invoke("source-code:search", request),
+    search: (request) => {
+      const { signal, ...payload } = request;
+      if (signal?.aborted) {
+        return Promise.reject(new DOMException("Aborted", "AbortError"));
+      }
+      const requestId =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const onAbort = () => {
+        ipcRenderer.send("source-code:cancel", requestId);
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      return ipcRenderer
+        .invoke("source-code:search", { ...payload, requestId })
+        .finally(() => {
+          signal?.removeEventListener("abort", onAbort);
+        });
+    },
     branches: (request) => ipcRenderer.invoke("source-code:branches", request),
     commits: (request) => ipcRenderer.invoke("source-code:commits", request),
     diff: (request) => ipcRenderer.invoke("source-code:diff", request),

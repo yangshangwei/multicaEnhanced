@@ -110,6 +110,11 @@ function SelectionCreateIssue({ operation, onClose, onDiscard, sourceBlocked = f
   };
 
   const showingResult = operation.status === "saved" || operation.status === "unknown";
+  const defaultProjectData = useMemo(() => {
+    if (operation.excerpt.source.kind !== "source_code") return undefined;
+    if (draftStore.getState().draft.shared.projectId !== undefined) return undefined;
+    return { project_id: operation.excerpt.source.projectId };
+  }, [draftStore, operation.excerpt.source]);
 
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
     <DialogContent
@@ -121,6 +126,7 @@ function SelectionCreateIssue({ operation, onClose, onDiscard, sourceBlocked = f
       {showingResult ? <TaskResult operation={operation} onClose={onClose} standalone /> :
         <div className="contents" inert={operation.status === "submitting"}>
         <ManualCreatePanel onClose={onClose} isExpanded={expanded} setIsExpanded={setExpanded}
+          data={defaultProjectData}
           draftStore={draftStore} uploadRegistryKey={`selection:${scope.server}:${scope.viewerId}:${scope.workspaceId}:${operation.id}`}
           submission={{ status, label: intent === "create_only" ? t($ => $.task.create_only) : t($ => $.task.create_and_start),
             blocked: sourceBlocked || !editable || !previewReady || !preferencesReady,

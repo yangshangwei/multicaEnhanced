@@ -440,10 +440,25 @@ func trimContentPreview(line string, matchStart, matchEnd int) (string, *int, *i
 	}
 	preview := string(runes)
 	if matchStart >= 0 && matchEnd > matchStart && matchEnd <= len(runes) {
-		s, e := matchStart, matchEnd
+		s := runeIndexToUTF16Offset(runes, matchStart)
+		e := runeIndexToUTF16Offset(runes, matchEnd)
 		return preview, &s, &e
 	}
 	return preview, nil, nil
+}
+
+// runeIndexToUTF16Offset converts a rune index into a UTF-16 code unit offset
+// so JavaScript string.slice() highlights stay aligned on non-BMP characters (e.g. emoji).
+func runeIndexToUTF16Offset(runes []rune, idx int) int {
+	offset := 0
+	for i := 0; i < idx && i < len(runes); i++ {
+		if runes[i] > 0xFFFF {
+			offset += 2
+		} else {
+			offset++
+		}
+	}
+	return offset
 }
 
 // findCaseInsensitiveRuneSpan locates the first case-insensitive match of
@@ -490,6 +505,9 @@ func (s *githubSource) search(ctx context.Context, query string, mode string) (a
 
 func escapeGitHubCodeSearchQuery(query string) string {
 	cleaned := strings.ReplaceAll(query, "\x00", "")
+	cleaned = strings.ReplaceAll(cleaned, "\r", " ")
+	cleaned = strings.ReplaceAll(cleaned, "\n", " ")
+	cleaned = strings.ReplaceAll(cleaned, `\`, `\\`)
 	cleaned = strings.ReplaceAll(cleaned, `"`, `\"`)
 	return `"` + cleaned + `"`
 }

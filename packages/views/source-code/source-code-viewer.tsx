@@ -200,6 +200,14 @@ function FilePreview({
   );
 }
 
+const DEFAULT_CODE_LINE_HEIGHT = 21;
+
+function measureCodeLineHeight(frame: HTMLDivElement | null): number {
+  if (!frame || typeof window === "undefined") return DEFAULT_CODE_LINE_HEIGHT;
+  const computed = Number.parseFloat(window.getComputedStyle(frame).lineHeight);
+  return Number.isFinite(computed) && computed > 0 ? computed : DEFAULT_CODE_LINE_HEIGHT;
+}
+
 function CodeLines({
   content,
   language,
@@ -214,6 +222,8 @@ function CodeLines({
   navigation: Ref<LineNavigation>;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
+  const codeFrameRef = useRef<HTMLDivElement>(null);
+  const [lineHeight, setLineHeight] = useState(DEFAULT_CODE_LINE_HEIGHT);
   const [target, setTarget] = useState<{ start: number; end: number } | null>(null);
   const source = content.replace(/\r\n/g, "\n").replace(/\n$/, "");
   // Keep the DOM small for generated files by rendering the gutter and code
@@ -228,10 +238,12 @@ function CodeLines({
   useImperativeHandle(navigation, () => ({
     jump(line, endLine) {
       const element = scroller.current;
+      const measuredLineHeight = measureCodeLineHeight(codeFrameRef.current);
+      setLineHeight(measuredLineHeight);
       const clampedStart = Math.max(1, Math.min(line, lineCount));
       const clampedEnd = endLine && endLine >= clampedStart ? Math.min(endLine, lineCount) : clampedStart;
       if (element) {
-        element.scrollTop = Math.max(0, (clampedStart - 1) * 21 - element.clientHeight / 3);
+        element.scrollTop = Math.max(0, (clampedStart - 1) * measuredLineHeight - element.clientHeight / 3);
         element.scrollLeft = 0;
       }
       setTarget({ start: clampedStart, end: clampedEnd });
@@ -239,15 +251,15 @@ function CodeLines({
   }), [lineCount]);
   return (
     <div className="min-h-0 flex-1 overflow-auto" ref={scroller}>
-      <div className="transcript-code relative my-3 flex w-max min-w-full font-mono text-label leading-[21px] whitespace-pre [font-variant-ligatures:none]">
+      <div ref={codeFrameRef} className="transcript-code relative my-3 flex w-max min-w-full font-mono text-label leading-[21px] whitespace-pre [font-variant-ligatures:none]">
         {target && (
           <div
             aria-hidden
             data-testid="source-line-highlight"
             className="pointer-events-none absolute inset-x-0 bg-brand/10"
             style={{
-              top: (target.start - 1) * 21,
-              height: (target.end - target.start + 1) * 21,
+              top: (target.start - 1) * lineHeight,
+              height: (target.end - target.start + 1) * lineHeight,
             }}
           />
         )}

@@ -492,7 +492,13 @@ function RichBlockquote({ node, children, ...props }: ComponentPropsWithoutRef<"
   if (!reference) return <blockquote {...props}>{children}</blockquote>;
   return <blockquote {...props}>
     <p>{reference.locatorPath ? <RichLink href={reference.locatorPath}>{reference.label}</RichLink> : reference.label}</p>
-    <div className="whitespace-pre-wrap break-words">{reference.text}</div>
+    {reference.kind === "source_code" ? (
+      <pre className="mt-1 overflow-x-auto rounded bg-muted/60 px-2.5 py-2 font-mono text-caption leading-relaxed">
+        <code>{reference.text}</code>
+      </pre>
+    ) : (
+      <div className="whitespace-pre-wrap break-words">{reference.text}</div>
+    )}
   </blockquote>;
 }
 

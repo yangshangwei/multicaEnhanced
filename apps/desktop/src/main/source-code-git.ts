@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { devNull } from "node:os";
 import { isAbsolute, join, posix, resolve } from "node:path";
@@ -55,29 +55,37 @@ async function git(root: string, args: string[], maxBuffer?: number): Promise<Bu
   return runGit(root, await gitDirectory(root), args, maxBuffer);
 }
 
-// Disable optional index writes and interactive helpers.
-async function runGit(root: string, gitDir: string, args: string[], maxBuffer = maxOutput): Promise<Buffer> {
-  const { stdout } = await run("git", [
+function gitSafeEnv(): NodeJS.ProcessEnv {
+  return {
+    PATH: process.env.PATH,
+    SystemRoot: process.env.SystemRoot,
+    GIT_OPTIONAL_LOCKS: "0",
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_NO_LAZY_FETCH: "1",
+    GIT_ALLOW_PROTOCOL: "",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: gitNullDevice(),
+    LC_ALL: "C",
+  };
+}
+
+function gitBaseArgs(root: string, gitDir: string, args: string[]): string[] {
+  return [
     "--no-pager", "--literal-pathspecs", "--no-replace-objects",
     "--git-dir=" + gitDir, "--work-tree=" + root, "-c", "core.fsmonitor=false",
     "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false", ...args,
-  ], {
+  ];
+}
+
+// Disable optional index writes and interactive helpers.
+async function runGit(root: string, gitDir: string, args: string[], maxBuffer = maxOutput): Promise<Buffer> {
+  const { stdout } = await run("git", gitBaseArgs(root, gitDir, args), {
     cwd: root,
     encoding: "buffer",
     maxBuffer,
     timeout: 10_000,
     windowsHide: true,
-    env: {
-      PATH: process.env.PATH,
-      SystemRoot: process.env.SystemRoot,
-      GIT_OPTIONAL_LOCKS: "0",
-      GIT_TERMINAL_PROMPT: "0",
-      GIT_NO_LAZY_FETCH: "1",
-      GIT_ALLOW_PROTOCOL: "",
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: gitNullDevice(),
-      LC_ALL: "C",
-    },
+    env: gitSafeEnv(),
   });
   return stdout;
 }
@@ -231,62 +239,174 @@ export function clipContentPreview(
     : { preview };
 }
 
+const maxGrepLineBytes = 64 * 1024;
+const grepTimeoutMs = 10_000;
+
+function createAbortError(): Error {
+  const err = new Error("Aborted");
+  err.name = "AbortError";
+  return err;
+}
+
 export async function gitGrep(
   root: string,
   query: string,
   ref: string | undefined,
   maxMatches: number,
+  signal?: AbortSignal,
 ): Promise<{ matches: SourceSearchMatch[]; truncated: boolean }> {
+  if (signal?.aborted) throw createAbortError();
+  const gitDir = await gitDirectory(root);
   const commit = ref ? await resolveCommit(root, ref) : undefined;
+  if (signal?.aborted) throw createAbortError();
+
   const args = ["grep", "-n", "-I", "-i", "-F", "-z", "--max-count=20", "-e", query];
   if (commit) args.push(commit);
   args.push("--");
 
-  let output: Buffer;
-  try {
-    output = await git(root, args);
-  } catch (error) {
-    const err = error as { code?: number; stdout?: Buffer };
-    // git grep exits with code 1 when no lines match.
-    if (err.code === 1) return { matches: [], truncated: false };
-    throw error;
-  }
-
-  const matches: SourceSearchMatch[] = [];
-  let truncated = false;
-  const raw = output.toString("utf8");
-  for (const record of raw.split("\n")) {
-    if (!record) continue;
-    // With -z, git grep outputs:
-    //   working tree: path\0line\0content
-    //   commit tree:  commit:path\0line\0content
-    const parts = record.split("\0");
-    if (parts.length < 3) continue;
-    let filePath = parts[0] ?? "";
-    if (commit) {
-      const prefix = commit + ":";
-      if (!filePath.startsWith(prefix)) continue;
-      filePath = filePath.slice(prefix.length);
-    }
-    const lineRaw = parts[1] ?? "";
-    const content = parts.slice(2).join("\0");
-    const line = Number.parseInt(lineRaw, 10);
-    if (!filePath || !Number.isInteger(line) || line <= 0) continue;
-    if (matches.length >= maxMatches) {
-      truncated = true;
-      break;
-    }
-    const { preview, match_start, match_end } = clipContentPreview(content, query);
-    matches.push({
-      path: filePath,
-      name: posix.basename(filePath),
-      kind: "file",
-      line,
-      preview,
-      ...(match_start !== undefined && match_end !== undefined ? { match_start, match_end } : {}),
+  return new Promise<{ matches: SourceSearchMatch[]; truncated: boolean }>((resolvePromise, rejectPromise) => {
+    const child = spawn("git", gitBaseArgs(root, gitDir, args), {
+      cwd: root,
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+      env: gitSafeEnv(),
     });
-  }
-  return { matches, truncated };
+
+    const matches: SourceSearchMatch[] = [];
+    let truncated = false;
+    let settled = false;
+    let aborted = false;
+    let timedOut = false;
+    let lineChunks: Buffer[] = [];
+    let lineBytes = 0;
+    let lineCapped = false;
+
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      fn();
+    };
+
+    const killChild = () => {
+      if (!child.killed) child.kill();
+    };
+
+    const onAbort = () => {
+      aborted = true;
+      killChild();
+      finish(() => rejectPromise(createAbortError()));
+    };
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killChild();
+      finish(() => rejectPromise(new Error("search_timeout")));
+    }, grepTimeoutMs);
+
+    if (signal) {
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+
+    const processRecord = (record: string) => {
+      if (!record || truncated) return;
+      // With -z, git grep outputs:
+      //   working tree: path\0line\0content
+      //   commit tree:  commit:path\0line\0content
+      const parts = record.split("\0");
+      if (parts.length < 3) return;
+      let filePath = parts[0] ?? "";
+      if (commit) {
+        const prefix = commit + ":";
+        if (!filePath.startsWith(prefix)) return;
+        filePath = filePath.slice(prefix.length);
+      }
+      const lineRaw = parts[1] ?? "";
+      const content = parts.slice(2).join("\0");
+      const line = Number.parseInt(lineRaw, 10);
+      if (!filePath || !Number.isInteger(line) || line <= 0) return;
+      if (matches.length >= maxMatches) {
+        truncated = true;
+        killChild();
+        return;
+      }
+      const { preview, match_start, match_end } = clipContentPreview(content, query);
+      matches.push({
+        path: filePath,
+        name: posix.basename(filePath),
+        kind: "file",
+        line,
+        preview,
+        ...(match_start !== undefined && match_end !== undefined ? { match_start, match_end } : {}),
+      });
+    };
+
+    const flushLine = () => {
+      if (lineChunks.length === 0) {
+        lineBytes = 0;
+        lineCapped = false;
+        return;
+      }
+      const record = Buffer.concat(lineChunks).toString("utf8");
+      lineChunks = [];
+      lineBytes = 0;
+      lineCapped = false;
+      processRecord(record);
+    };
+
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (settled || truncated) return;
+      let start = 0;
+      while (start < chunk.length && !truncated) {
+        const nl = chunk.indexOf(0x0a, start);
+        const end = nl === -1 ? chunk.length : nl;
+        if (!lineCapped && end > start) {
+          const remaining = maxGrepLineBytes - lineBytes;
+          if (remaining > 0) {
+            const sliceEnd = Math.min(end, start + remaining);
+            lineChunks.push(chunk.subarray(start, sliceEnd));
+            lineBytes += sliceEnd - start;
+            if (sliceEnd < end) lineCapped = true;
+          } else {
+            lineCapped = true;
+          }
+        }
+        if (nl !== -1) {
+          flushLine();
+          start = nl + 1;
+        } else {
+          break;
+        }
+      }
+    });
+
+    // Drain stderr so the child never blocks on a full pipe.
+    child.stderr.resume();
+
+    child.on("error", (err) => {
+      finish(() => rejectPromise(err));
+    });
+
+    child.on("close", (code) => {
+      if (aborted || timedOut) return;
+      if (!truncated) flushLine();
+      if (truncated) {
+        finish(() => resolvePromise({ matches, truncated: true }));
+        return;
+      }
+      // git grep exits with code 0 on matches, code 1 when no lines match.
+      if (code === 0 || code === 1) {
+        finish(() => resolvePromise({ matches, truncated: false }));
+        return;
+      }
+      finish(() => rejectPromise(new Error(`git_grep_failed_${code ?? "signal"}`)));
+    });
+  });
 }
 
 export async function gitDiff(

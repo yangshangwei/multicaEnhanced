@@ -470,7 +470,11 @@ export function ChatInput({
         if (!editor || !editor.isReady() || editor.hasActiveUploads()) return false;
         editor.flushPendingUpdate();
         if (!hasSelectionReference(editor.getMarkdown(), op.id) &&
-          !editor.insertMarkdownAtEnd(serializeSelectionReference({ ...op.excerpt, id: op.id }))) return false;
+          !editor.insertMarkdownAtEnd(serializeSelectionReference({
+            ...op.excerpt,
+            id: op.id,
+            ...(op.excerpt.source.kind === "source_code" ? { kind: "source_code" as const } : {}),
+          }))) return false;
         // Existing attachments are preserved; this handoff only appends material.
         setInputDraft(editorDraftKeyRef.current, editor.getMarkdown());
         setIsEmpty(false);

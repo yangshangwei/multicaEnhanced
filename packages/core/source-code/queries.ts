@@ -323,6 +323,7 @@ export function sourceSearchOptions(params: {
           mode,
           ref,
           subRepoPath,
+          signal,
         });
       }
       return api.searchProjectResourceCode(

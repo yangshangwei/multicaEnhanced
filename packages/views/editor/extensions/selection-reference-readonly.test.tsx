@@ -34,4 +34,18 @@ describe("selection reference canonical readonly renderer", () => {
     expect(quotes[2]?.querySelector("em")?.textContent).toBe("another ordinary quote");
     expect(quotes[3]?.textContent).toBe(`${second.label}${second.text}`);
   });
+  it("renders source_code references inside a monospace code block without executing HTML", () => {
+    const code = "const html = '<script>alert(1)</script>';\nreturn a === b;";
+    const md = serializeSelectionReference({
+      text: code,
+      label: "src/app.ts:L10-L11",
+      locatorPath: "/space/projects/p1/code?resource=r1&path=src%2Fapp.ts&line=10",
+      kind: "source_code",
+    });
+    const { container } = render(<RichContent content={md} resourcePolicy="restricted" />);
+    const pre = container.querySelector("blockquote pre");
+    expect(pre).not.toBeNull();
+    expect(pre?.querySelector("code")?.textContent).toBe(code);
+    expect(container.querySelector("script")).toBeNull();
+  });
 });

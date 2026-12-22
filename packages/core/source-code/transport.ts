@@ -32,7 +32,7 @@ export interface LocalSourceCodeAdapter {
     req: LocalSourceCodeRequestBase & { path: string; ref?: string },
   ) => Promise<SourceFileContent>;
   search: (
-    req: LocalSourceCodeRequestBase & { query: string; ref?: string; mode?: SourceSearchMode },
+    req: LocalSourceCodeRequestBase & { query: string; ref?: string; mode?: SourceSearchMode; signal?: AbortSignal },
   ) => Promise<SourceSearchResponse>;
   branches: (
     req: LocalSourceCodeRequestBase,

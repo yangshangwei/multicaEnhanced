@@ -41,4 +41,27 @@ describe("selection reference wire", () => {
     expect(parseSelectionReference("> ordinary quotation")).toBeNull();
     expect(parseSelectionReference(serializeSelectionReference(excerpt).slice(0, -5))).toBeNull();
   });
+  it("preserves source_code kind explicitly and infers it from legacy source code locators", () => {
+    const codeExcerpt: SelectionExcerpt = {
+      version: 1,
+      text: "const total = a + b;",
+      label: "src/math.ts:L1",
+      capturedAt: "2026-12-09T00:00:00Z",
+      source: { kind: "source_code", projectId: "p1", resourceId: "r1", sourceKind: "github_repo", path: "src/math.ts", startLine: 1, endLine: 1 },
+      locatorPath: "/space/projects/p1/code?resource=r1&path=src%2Fmath.ts&line=1",
+      visibility: "workspace",
+    };
+    const content = composeSelectionContent(codeExcerpt, "Check this");
+    const start = content.indexOf("<!-- multica-reference:v1:");
+    const parsed = parseSelectionReference(content.slice(start));
+    expect(parsed?.reference.kind).toBe("source_code");
+    expect(parsed?.reference.text).toBe("const total = a + b;");
+
+    const legacy = serializeSelectionReference({
+      text: "return 42;",
+      label: "src/math.ts:L2",
+      locatorPath: "/space/projects/p1/code?resource=r1&path=src%2Fmath.ts&line=2",
+    });
+    expect(parseSelectionReference(legacy)?.reference.kind).toBe("source_code");
+  });
 });

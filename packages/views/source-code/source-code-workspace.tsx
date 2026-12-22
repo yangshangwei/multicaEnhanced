@@ -307,7 +307,7 @@ function SourceLayout({ mode, projectName, scopeKey, info, location, picker, ini
   const tree = (
     <div className="flex h-full min-h-0 flex-col bg-muted/20">
       {picker}
-      <SourceTreePanel key={location.subRepoPath} location={location} info={info} scopeKey={scopeKey}
+      <SourceTreePanel location={location} info={info} scopeKey={scopeKey}
         onOpen={(filePath, target) => {
           useSourceCodeStore.getState().openFile(scopeKey, filePath);
           setShowFiles(false);

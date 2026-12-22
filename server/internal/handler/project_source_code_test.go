@@ -382,3 +382,29 @@ func TestProjectResourceCodeGitHubContentSearch(t *testing.T) {
 		t.Errorf("expected token revocation, got %d", revoked.Load())
 	}
 }
+
+func TestEscapeGitHubCodeSearchQueryAndUTF16MatchOffsets(t *testing.T) {
+	// Backslashes must be escaped BEFORE quotes so a trailing slash cannot escape the closing quote.
+	if got := escapeGitHubCodeSearchQuery(`foo\`); got != `"foo\\"` {
+		t.Fatalf("escapeGitHubCodeSearchQuery trailing slash = %q, want %q", got, `"foo\\"`)
+	}
+	if got := escapeGitHubCodeSearchQuery(`a\" repo:other/repo`); got != `"a\\\" repo:other/repo"` {
+		t.Fatalf("escapeGitHubCodeSearchQuery slash+quote = %q, want %q", got, `"a\\\" repo:other/repo"`)
+	}
+	if got := escapeGitHubCodeSearchQuery("line1\nline2\r\x00"); got != `"line1 line2 "` {
+		t.Fatalf("escapeGitHubCodeSearchQuery control chars = %q, want %q", got, `"line1 line2 "`)
+	}
+
+	// Emoji 🚀 occupies 1 rune in Go but 2 UTF-16 code units in JavaScript.
+	line := "  const msg = \"🚀 hello target\";"
+	rs, re := findCaseInsensitiveRuneSpan(line, "target")
+	preview, ms, me := trimContentPreview(line, rs, re)
+	if ms == nil || me == nil {
+		t.Fatalf("expected non-nil match offsets for preview %q", preview)
+	}
+	// Preview after trimming leading spaces: `const msg = "🚀 hello target";`
+	// `const msg = "` = 13 UTF-16 units, `🚀` = 2 UTF-16 units, ` hello ` = 7 UTF-16 units => start = 22, end = 28.
+	if *ms != 22 || *me != 28 {
+		t.Fatalf("expected UTF-16 offsets [22, 28] for %q, got [%d, %d]", preview, *ms, *me)
+	}
+}

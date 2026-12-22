@@ -73,7 +73,22 @@ async function readBindings(response: Response) {
   );
 }
 
-async function boundRoot(session: SourceSession, request: LocalSourceCodeRequestBase): Promise<string> {
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && (error.name === "AbortError" || error.message === "aborted");
+}
+
+function createAbortError(): Error {
+  const err = new Error("aborted");
+  err.name = "AbortError";
+  return err;
+}
+
+async function boundRoot(
+  session: SourceSession,
+  request: LocalSourceCodeRequestBase,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (signal?.aborted) throw createAbortError();
   const { projectId, resourceId, workspaceId, subRepoPath = "" } = request;
   if (![projectId, resourceId, workspaceId].every(id => typeof id === "string" && uuid.test(id))) {
     throw new Error("invalid_resource");
@@ -82,11 +97,17 @@ async function boundRoot(session: SourceSession, request: LocalSourceCodeRequest
   checkSession(session);
   // Re-check the binding on every request so a removed/reassigned root stops
   // working immediately, including when a stale tab still has its resource ID.
+  const fetchSignal = signal
+    ? AbortSignal.any([AbortSignal.timeout(10_000), signal])
+    : AbortSignal.timeout(10_000);
   const response = await fetch(`${session.apiUrl}/api/projects/${projectId}/resources`, {
     headers: { Authorization: `Bearer ${session.token}`, "X-Workspace-ID": workspaceId },
     redirect: "error",
-    signal: AbortSignal.timeout(10_000),
-  }).catch(connectionFailed);
+    signal: fetchSignal,
+  }).catch((err) => {
+    if (signal?.aborted || isAbortError(err)) throw createAbortError();
+    connectionFailed();
+  });
   if (response.status === 401) throw new Error("session_unavailable");
   if (!response.ok) throw new Error("permission_denied");
   const bindings = await readBindings(response);
@@ -175,15 +196,18 @@ async function scan(
   root: string,
   discoverRepos: boolean,
   visit: (entry: SourceTreeEntry) => boolean,
+  signal?: AbortSignal,
 ): Promise<boolean> {
   const pending = [""];
   const deadline = Date.now() + 8_000;
   let remaining = 50_000;
   for (const parent of pending) {
+    if (signal?.aborted) throw createAbortError();
     if (Date.now() > deadline) return true;
     try {
       const directory = await checkedPath(root, parent);
       for await (const entry of await opendir(directory)) {
+        if (signal?.aborted) throw createAbortError();
         if (--remaining < 0) return true;
         if (entry.isSymbolicLink() || skipped.has(entry.name)) continue;
         const path = posix.join(parent, entry.name);
@@ -230,7 +254,7 @@ async function inspectRoot(root: string, resourceId: string, daemonId: string): 
   };
 }
 
-async function scanContent(root: string, query: string): Promise<SourceSearchResponse> {
+async function scanContent(root: string, query: string, signal?: AbortSignal): Promise<SourceSearchResponse> {
   const term = query.trim().toLowerCase();
   const matches: SourceSearchMatch[] = [];
   const pending = [""];
@@ -240,6 +264,7 @@ async function scanContent(root: string, query: string): Promise<SourceSearchRes
   const maxPerFile = 20;
 
   outer: for (const parent of pending) {
+    if (signal?.aborted) throw createAbortError();
     if (Date.now() > deadline) {
       truncated = true;
       break;
@@ -247,6 +272,7 @@ async function scanContent(root: string, query: string): Promise<SourceSearchRes
     try {
       const directory = await checkedPath(root, parent);
       for await (const entry of await opendir(directory)) {
+        if (signal?.aborted) throw createAbortError();
         if (--remaining < 0 || Date.now() > deadline) {
           truncated = true;
           break outer;
@@ -295,7 +321,14 @@ async function scanContent(root: string, query: string): Promise<SourceSearchRes
   return { query, mode: "content", matches, truncated };
 }
 
-async function search(root: string, query: string, ref?: string, mode: SourceSearchMode = "filename"): Promise<SourceSearchResponse> {
+async function search(
+  root: string,
+  query: string,
+  ref?: string,
+  mode: SourceSearchMode = "filename",
+  signal?: AbortSignal,
+): Promise<SourceSearchResponse> {
+  if (signal?.aborted) throw createAbortError();
   if (mode !== "filename" && mode !== "content") throw new Error("invalid_query");
   const trimmed = typeof query === "string" ? query.trim() : "";
   const minLength = mode === "content" ? 2 : 1;
@@ -304,15 +337,16 @@ async function search(root: string, query: string, ref?: string, mode: SourceSea
   if (mode === "content") {
     if (ref || await hasGitRoot(root).catch(() => false)) {
       try {
-        const result = await gitGrep(root, trimmed, ref, maxMatches);
+        const result = await gitGrep(root, trimmed, ref, maxMatches, signal);
         return { query: trimmed, mode: "content", matches: result.matches, truncated: result.truncated };
       } catch (error) {
-        // If ref was explicitly requested, propagate the Git error; otherwise fall back to
-        // filesystem scan when the repo config cannot be read by Git.
-        if (ref) throw error;
+        // Never fall back to full filesystem scan on cancellation, timeout, or explicit ref errors.
+        if (ref || isAbortError(error) || (error instanceof Error && error.message === "search_timeout")) {
+          throw error;
+        }
       }
     }
-    return scanContent(root, trimmed);
+    return scanContent(root, trimmed, signal);
   }
 
   const term = trimmed.toLowerCase();
@@ -323,13 +357,14 @@ async function search(root: string, query: string, ref?: string, mode: SourceSea
   }
   const truncated = ref
     ? (await gitTree(root, "", ref, true)).some(match)
-    : await scan(root, false, match);
+    : await scan(root, false, match, signal);
   return { query: trimmed, mode: "filename", matches: matches.slice(0, maxMatches), truncated };
 }
 
-type SourceReadError = SourceCodeAvailability | "network_error" | "session_unavailable";
+type SourceReadError = SourceCodeAvailability | "network_error" | "session_unavailable" | "aborted";
 
 function errorCode(error: unknown): SourceReadError {
+  if (isAbortError(error)) return "aborted";
   const code = (error as NodeJS.ErrnoException)?.code;
   if (code === "ENOENT" || code === "ENOTDIR") return "not_found";
   if (code === "EACCES" || code === "EPERM") return "permission_denied";
@@ -340,6 +375,7 @@ function errorCode(error: unknown): SourceReadError {
       case "not_found":
       case "network_error":
       case "session_unavailable":
+      case "aborted":
         return error.message;
     }
   }
@@ -349,7 +385,7 @@ function errorCode(error: unknown): SourceReadError {
 function failedInspection(resourceId: string, code: SourceReadError): SourceInspection {
   const detail = code === "network_error" || code === "session_unavailable";
   return {
-    resource_id: resourceId, kind: "local_directory", availability: detail ? "error" : code,
+    resource_id: resourceId, kind: "local_directory", availability: detail ? "error" : code === "aborted" ? "error" : code,
     ...(detail ? { error_code: code } : {}),
     root_name: "", is_git_repo: false, is_parent_directory: false, sub_repos: [],
   };
@@ -359,13 +395,15 @@ export function localSourceCode(session: SourceSession): LocalSourceCodeAdapter 
   async function read<T>(
     request: LocalSourceCodeRequestBase,
     operation: (root: string) => Promise<T>,
+    signal?: AbortSignal,
   ): Promise<T> {
     try {
-      const root = await boundRoot(session, request);
+      const root = await boundRoot(session, request, signal);
       const result = await operation(root);
       checkSession(session);
       return result;
     } catch (error) {
+      if (isAbortError(error)) throw createAbortError();
       // Only stable codes cross IPC, never OS paths, Git arguments or stderr.
       throw new Error(errorCode(error));
     }
@@ -386,7 +424,11 @@ export function localSourceCode(session: SourceSession): LocalSourceCodeAdapter 
       return { path, entries: entries.slice(0, maxTreeEntries), truncated: entries.length > maxTreeEntries };
     }),
     file: request => read(request, root => readFileContent(root, request.path, request.ref)),
-    search: request => read(request, root => search(root, request.query, request.ref, request.mode ?? "filename")),
+    search: request => read(
+      request,
+      root => search(root, request.query, request.ref, request.mode ?? "filename", request.signal),
+      request.signal,
+    ),
     branches: request => read(request, gitBranches),
     commits: request => read(request, root => gitCommits(root, request.ref, request.limit ?? 30)),
     diff: request => read(request, async root => {
@@ -397,9 +439,39 @@ export function localSourceCode(session: SourceSession): LocalSourceCodeAdapter 
 }
 
 export function setupSourceCode(
-  ipc: Pick<IpcMain, "handle">,
+  ipc: Pick<IpcMain, "handle"> & Partial<Pick<IpcMain, "on">>,
   sessionFor: (event: IpcMainInvokeEvent) => Promise<SourceSession | null>,
 ) {
+  const inFlight = new Map<string, { senderId: number; controller: AbortController }>();
+  const trackedSenders = new Set<number>();
+
+  const trackSenderDestroyed = (event: IpcMainInvokeEvent) => {
+    const sender = event.sender;
+    if (!sender || typeof sender.id !== "number" || typeof sender.once !== "function") return;
+    if (trackedSenders.has(sender.id)) return;
+    trackedSenders.add(sender.id);
+    const senderId = sender.id;
+    sender.once("destroyed", () => {
+      trackedSenders.delete(senderId);
+      for (const [reqId, entry] of inFlight) {
+        if (entry.senderId === senderId) {
+          entry.controller.abort();
+          inFlight.delete(reqId);
+        }
+      }
+    });
+  };
+
+  ipc.on?.("source-code:cancel", (event, requestId: unknown) => {
+    if (typeof requestId !== "string" || !requestId) return;
+    const entry = inFlight.get(requestId);
+    if (!entry) return;
+    const senderId = event.sender?.id ?? -1;
+    if (entry.senderId !== senderId) return;
+    entry.controller.abort();
+    inFlight.delete(requestId);
+  });
+
   const methods = ["inspect", "tree", "file", "search", "branches", "commits", "diff"] as const;
   for (const method of methods) {
     ipc.handle(`source-code:${method}`, async (event, request) => {
@@ -407,6 +479,21 @@ export function setupSourceCode(
       if (!session) {
         if (method === "inspect") return failedInspection(request.resourceId, "session_unavailable");
         throw new Error("permission_denied");
+      }
+      if (method === "search") {
+        const reqObj = request as Parameters<LocalSourceCodeAdapter["search"]>[0] & { requestId?: string };
+        const requestId = typeof reqObj.requestId === "string" && reqObj.requestId ? reqObj.requestId : undefined;
+        const controller = new AbortController();
+        if (requestId) {
+          const senderId = event.sender?.id ?? -1;
+          inFlight.set(requestId, { senderId, controller });
+          trackSenderDestroyed(event);
+        }
+        try {
+          return await localSourceCode(session).search({ ...reqObj, signal: controller.signal });
+        } finally {
+          if (requestId) inFlight.delete(requestId);
+        }
       }
       return localSourceCode(session)[method](request);
     });

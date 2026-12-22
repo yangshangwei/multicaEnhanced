@@ -5,9 +5,15 @@ export interface SelectionReference {
   text: string;
   label: string;
   locatorPath?: string;
+  kind?: "source_code";
 }
 export const SELECTION_REFERENCE_PREFIX = "<!-- multica-reference:v1:";
 const END = "<!-- /multica-reference -->";
+const SOURCE_CODE_LOCATOR_RE = /^\/[^/]+\/projects\/[^/]+\/code(?:\?|$)/;
+
+export function isSourceCodeLocatorPath(path: string | undefined): boolean {
+  return Boolean(path && SOURCE_CODE_LOCATOR_RE.test(path));
+}
 
 // Encode punctuation, not source prose. Entity decoding is a rendering concern;
 // the wire must never contain a raw mention URI or executable Markdown token.
@@ -28,7 +34,13 @@ function safeLocator(path: string | undefined): string | undefined {
 /** Ordinary Markdown remains readable if the editor extension is unavailable. */
 export function serializeSelectionReference(reference: SelectionReference): string {
   const locatorPath = safeLocator(reference.locatorPath);
-  const metadata = encodeURIComponent(JSON.stringify({ label: reference.label, ...(reference.id ? { id: reference.id } : {}), ...(locatorPath ? { locatorPath } : {}) }));
+  const kind = reference.kind === "source_code" ? "source_code" : undefined;
+  const metadata = encodeURIComponent(JSON.stringify({
+    label: reference.label,
+    ...(reference.id ? { id: reference.id } : {}),
+    ...(locatorPath ? { locatorPath } : {}),
+    ...(kind ? { kind } : {}),
+  }));
   const source = locatorPath
     ? `[${encodeReferenceText(reference.label)}](${locatorPath})`
     : encodeReferenceText(reference.label);
@@ -48,9 +60,18 @@ export function parseSelectionReference(markdown: string): { raw: string; refere
     const lines = markdown.slice(headerEnd + 5, end).split("\n");
     if (!lines[0]?.startsWith("> ") || lines[1] !== ">" || lines.length < 3 || lines.slice(2).some((line) => !line.startsWith("> "))) return null;
     const locatorPath = "locatorPath" in value && typeof value.locatorPath === "string" ? safeLocator(value.locatorPath) : undefined;
+    const isSourceCode =
+      ("kind" in value && value.kind === "source_code") ||
+      isSourceCodeLocatorPath(locatorPath);
     return {
       raw: markdown.slice(0, end + END.length + 1),
-      reference: { label: value.label, ...("id" in value && typeof value.id === "string" ? { id: value.id } : {}), text: lines.slice(2).map((line) => decodeReferenceText(line.slice(2))).join("\n"), ...(locatorPath ? { locatorPath } : {}) },
+      reference: {
+        label: value.label,
+        ...("id" in value && typeof value.id === "string" ? { id: value.id } : {}),
+        text: lines.slice(2).map((line) => decodeReferenceText(line.slice(2))).join("\n"),
+        ...(locatorPath ? { locatorPath } : {}),
+        ...(isSourceCode ? { kind: "source_code" as const } : {}),
+      },
     };
   } catch {
     return null;
@@ -62,7 +83,13 @@ export function composeSelectionContent(
   instructions: string,
   options: { note?: boolean } = {},
 ): string {
-  return [options.note ? "/note" : "", instructions.trim(), serializeSelectionReference(excerpt)].filter(Boolean).join("\n\n");
+  const reference: SelectionReference = {
+    text: excerpt.text,
+    label: excerpt.label,
+    ...(excerpt.locatorPath ? { locatorPath: excerpt.locatorPath } : {}),
+    ...(excerpt.source.kind === "source_code" ? { kind: "source_code" as const } : {}),
+  };
+  return [options.note ? "/note" : "", instructions.trim(), serializeSelectionReference(reference)].filter(Boolean).join("\n\n");
 }
 
 /** Durable draft identity prevents a recovered handoff from appending twice. */

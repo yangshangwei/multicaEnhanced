@@ -277,4 +277,53 @@ describe("local Git source", () => {
       }),
     ]);
   });
+
+  it("streams gitGrep with early truncation and cancels in-flight IPC searches", async () => {
+    await repository(root);
+    // Create > 100 matches across multiple files so streaming gitGrep truncates early at maxMatches=100.
+    for (let f = 0; f < 10; f++) {
+      const lines = Array.from({ length: 15 }, (_, idx) => `const StreamHit_${f}_${idx} = "StreamHit";`).join("\n");
+      await writeFile(join(root, "src", `batch-${f}.ts`), lines + "\n");
+    }
+    git(root, "add", "src");
+
+    const res = await source.search({ ...request, query: "StreamHit", mode: "content" });
+    expect(res.matches).toHaveLength(100);
+    expect(res.truncated).toBe(true);
+
+    // Pre-aborted AbortSignal cancels immediately without falling back to scanContent.
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(
+      source.search({ ...request, query: "StreamHit", mode: "content", signal: preAborted.signal }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+
+    // IPC cancellation via source-code:cancel honors sender ownership.
+    const handle = vi.fn<IpcMain["handle"]>();
+    const on = vi.fn<IpcMain["on"]>();
+    setupSourceCode({ handle, on }, async () => session);
+    const searchHandler = handle.mock.calls.find(([ch]) => ch === "source-code:search")?.[1];
+    const cancelHandler = on.mock.calls.find(([ch]) => ch === "source-code:cancel")?.[1];
+    expect(searchHandler).toBeDefined();
+    expect(cancelHandler).toBeDefined();
+
+    vi.mocked(fetch).mockImplementationOnce((_url, init) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => {
+        const err = new Error("Aborted");
+        err.name = "AbortError";
+        reject(err);
+      }, { once: true });
+    }));
+
+    const senderEvent = { sender: { id: 42, once: vi.fn() } } as unknown as IpcMainInvokeEvent;
+    const wrongSenderEvent = { sender: { id: 99 } } as unknown as IpcMainInvokeEvent;
+    const pending = searchHandler!(senderEvent, { ...request, query: "StreamHit", mode: "content", requestId: "req-1" });
+    // Wait a microtask so handler registers inFlight before cancel arrives.
+    await new Promise((r) => setTimeout(r, 10));
+    // Cancel from a different sender must be ignored.
+    cancelHandler!(wrongSenderEvent as never, "req-1");
+    // Cancel from the owning sender aborts the in-flight search.
+    cancelHandler!(senderEvent as never, "req-1");
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  });
 });

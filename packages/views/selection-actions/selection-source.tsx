@@ -34,6 +34,8 @@ export function SelectionSource({ source, resolveMetadata, workspaceId, canCaptu
   const pendingRef = useRef(false);
   const composingRef = useRef(false);
   const mountedRef = useRef(true);
+  const pointerDownInsideRef = useRef(false);
+  const captureRef = useRef<() => void>(() => {});
   const [captured, setCaptured] = useState<CapturedSelection | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const sourceKey = JSON.stringify([workspaceId, source?.source, source?.label, source?.locatorPath]);
@@ -187,13 +189,33 @@ export function SelectionSource({ source, resolveMetadata, workspaceId, canCaptu
     </DropdownMenu>
   </div> : null;
 
+  captureRef.current = capture;
+  useEffect(() => {
+    const onDocumentPointerUp = (event: PointerEvent) => {
+      if (!pointerDownInsideRef.current) return;
+      pointerDownInsideRef.current = false;
+      const target = event.target;
+      if (target instanceof Element && target.closest("[data-selection-action-popup]")) return;
+      // Releases inside rootRef are already handled by React's onPointerUp;
+      // handle releases outside (e.g. dragged onto line-number gutter or padding).
+      if (target instanceof Node && rootRef.current?.contains(target)) return;
+      captureRef.current();
+    };
+    document.addEventListener("pointerup", onDocumentPointerUp);
+    return () => { document.removeEventListener("pointerup", onDocumentPointerUp); };
+  }, []);
+
   return <div ref={rootRef} className={className} data-selection-source={source?.source.kind}
     onInput={() => close()}
     onCompositionStart={() => { composingRef.current = true; close(); }}
     onCompositionEnd={() => { composingRef.current = false; }}
+    onPointerDown={(event) => {
+      pointerDownInsideRef.current = !(event.target instanceof Element && event.target.closest("[data-selection-action-popup]"));
+    }}
     onPointerUp={(event) => {
-    if (event.target instanceof Element && !event.target.closest("[data-selection-action-popup]")) capture();
-  }} onKeyUp={(event) => {
+      pointerDownInsideRef.current = false;
+      if (event.target instanceof Element && !event.target.closest("[data-selection-action-popup]")) capture();
+    }} onKeyUp={(event) => {
     if (event.target instanceof Element && event.target.closest("[data-selection-action-popup]")) return;
     if (event.nativeEvent.isComposing || event.key === "Escape" || event.key === "Tab") return;
     if (event.shiftKey || event.key === "Shift") capture();
