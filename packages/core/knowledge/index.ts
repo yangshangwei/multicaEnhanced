@@ -20,6 +20,16 @@ export {
   useRetryKnowledgeDistillationJob,
 } from "./mutations";
 export {
+  beginLocalKnowledgeMutation,
+  markLocalKnowledgeMutation,
+  isRecentLocalKnowledgeEcho,
+  resetLocalKnowledgeEchoes,
+  patchKnowledgeDocumentInCaches,
+  handlePersonalKnowledgeRealtimeEvent,
+  type LocalKnowledgeMutationHandle,
+  type PersonalKnowledgeChangedPayload,
+} from "./cache";
+export {
   useKnowledgeViewStore,
   createKnowledgeViewStore,
   clampKnowledgeTreeSidebarWidth,

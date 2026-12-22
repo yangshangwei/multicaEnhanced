@@ -312,3 +312,11 @@ func TestPersonalKnowledgeValidateFolderDescription(t *testing.T) {
 		t.Fatalf("expected ErrKnowledgeValidation for %d runes, got %v", MaxKnowledgeFolderDescriptionLen+1, err)
 	}
 }
+
+func TestPersonalKnowledgeEscapeLikePattern(t *testing.T) {
+	got := EscapeKnowledgeLikePattern(`100%_path\test`)
+	want := `100\%\_path\\test`
+	if got != want {
+		t.Fatalf("EscapeKnowledgeLikePattern = %q, want %q", got, want)
+	}
+}

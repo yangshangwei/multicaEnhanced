@@ -153,4 +153,201 @@ describe("useKnowledgeDocDraft", () => {
     expect(result.current.content).toBe("Local work in progress");
     expect(result.current.isDirty).toBe(true);
   });
+
+  it("does not clobber trailing whitespace in title/summary when server echoes trimmed values", async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    const v1 = makeDoc({ title: "Note", summary: "Summary" });
+    const { result, rerender } = renderHook(
+      ({ doc }) =>
+        useKnowledgeDocDraft({
+          doc,
+          flatFolders: [],
+          onSave,
+          autosaveDelayMs: 1000,
+        }),
+      { initialProps: { doc: v1 } },
+    );
+
+    act(() => {
+      result.current.setTitle("Note Two ");
+      result.current.setSummary("Summary Two ");
+    });
+    expect(result.current.isDirty).toBe(true);
+
+    await act(async () => {
+      await result.current.handleManualSave();
+    });
+
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Note Two",
+        summary: "Summary Two",
+      }),
+    );
+
+    // Server returns trimmed values with a newer updated_at; local trailing space must survive.
+    rerender({
+      doc: makeDoc({
+        title: "Note Two",
+        summary: "Summary Two",
+        updated_at: "2026-12-20T00:02:00Z",
+      }),
+    });
+    expect(result.current.title).toBe("Note Two ");
+    expect(result.current.summary).toBe("Summary Two ");
+    expect(result.current.isDirty).toBe(false);
+
+    // A genuine remote title change still syncs when clean.
+    rerender({
+      doc: makeDoc({
+        title: "Remote Renamed Title",
+        summary: "Summary Two",
+        updated_at: "2026-12-20T00:03:00Z",
+      }),
+    });
+    expect(result.current.title).toBe("Remote Renamed Title");
+  });
+
+  it("serializes overlapping saves and flushes the latest edits after the first save finishes", async () => {
+    let resolveFirst!: () => void;
+    let activeCalls = 0;
+    let maxConcurrentCalls = 0;
+
+    const onSave = vi.fn().mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          activeCalls += 1;
+          maxConcurrentCalls = Math.max(maxConcurrentCalls, activeCalls);
+          if (onSave.mock.calls.length === 1) {
+            resolveFirst = () => {
+              activeCalls -= 1;
+              resolve();
+            };
+          } else {
+            activeCalls -= 1;
+            resolve();
+          }
+        }),
+    );
+
+    const doc = makeDoc();
+    const { result } = renderHook(() =>
+      useKnowledgeDocDraft({
+        doc,
+        flatFolders: [],
+        onSave,
+        autosaveDelayMs: 1000,
+      }),
+    );
+
+    act(() => {
+      result.current.setContent("First edit");
+    });
+
+    let firstPromise!: Promise<void>;
+    act(() => {
+      firstPromise = result.current.handleManualSave();
+    });
+    expect(onSave).toHaveBeenCalledTimes(1);
+
+    // Edit again and trigger a second save while the first is still in flight.
+    act(() => {
+      result.current.setContent("Second edit while saving");
+      void result.current.handleManualSave();
+    });
+    expect(onSave).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveFirst();
+      await firstPromise;
+    });
+
+    expect(maxConcurrentCalls).toBe(1);
+    expect(onSave).toHaveBeenCalledTimes(2);
+    expect(onSave).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ content: "First edit" }),
+    );
+    expect(onSave).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ content: "Second edit while saving" }),
+    );
+    expect(result.current.isDirty).toBe(false);
+  });
+
+  it("persists a revert-to-original edit made mid-save and deduplicates repeated Cmd+S with no new edits", async () => {
+    let resolveFirst!: () => void;
+    const onSave = vi.fn().mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          if (onSave.mock.calls.length === 1) {
+            resolveFirst = resolve;
+          } else {
+            resolve();
+          }
+        }),
+    );
+
+    const doc = makeDoc({ content: "Original body" });
+    const { result } = renderHook(() =>
+      useKnowledgeDocDraft({
+        doc,
+        flatFolders: [],
+        onSave,
+        autosaveDelayMs: 1000,
+      }),
+    );
+
+    // Edit to new value and start save 1.
+    act(() => {
+      result.current.setContent("Temporary edit");
+    });
+    let firstPromise!: Promise<void>;
+    act(() => {
+      firstPromise = result.current.handleManualSave();
+    });
+    expect(onSave).toHaveBeenCalledTimes(1);
+
+    // Revert back to the original content while save 1 is in flight (isDirty temporarily flips false).
+    act(() => {
+      result.current.setContent("Original body");
+    });
+    await act(async () => {
+      resolveFirst();
+      await firstPromise;
+    });
+
+    expect(onSave).toHaveBeenCalledTimes(2);
+    expect(onSave).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ content: "Temporary edit" }),
+    );
+    expect(onSave).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ content: "Original body" }),
+    );
+
+    // Repeated Cmd+S with no further changes while in flight must not send a duplicate request.
+    onSave.mockClear();
+    let resolveThird!: () => void;
+    onSave.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveThird = resolve;
+        }),
+    );
+    act(() => {
+      result.current.setContent("Final body");
+    });
+    let thirdPromise!: Promise<void>;
+    act(() => {
+      thirdPromise = result.current.handleManualSave();
+      void result.current.handleManualSave();
+    });
+    await act(async () => {
+      resolveThird();
+      await thirdPromise;
+    });
+    expect(onSave).toHaveBeenCalledTimes(1);
+  });
 });

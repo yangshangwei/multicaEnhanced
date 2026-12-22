@@ -22,9 +22,11 @@ export const knowledgeKeys = {
         q: params?.q ?? "",
         limit: params?.limit ?? 50,
         offset: params?.offset ?? 0,
+        include_content: params?.include_content ?? true,
       },
     ] as const,
   documentDetail: (id: string) => ["personal-knowledge", "document", id] as const,
+  distillationJobsAll: () => ["personal-knowledge", "distillation-jobs"] as const,
   distillationJobs: (params?: ListKnowledgeDistillationJobsParams) =>
     [
       "personal-knowledge",

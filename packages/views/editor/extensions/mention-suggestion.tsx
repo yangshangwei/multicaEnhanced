@@ -271,7 +271,7 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
 
       void api
         .listKnowledgeDocuments(
-          { status: "active", limit: SERVER_KNOWLEDGE_EMPTY_LIMIT },
+          { status: "active", limit: SERVER_KNOWLEDGE_EMPTY_LIMIT, include_content: false },
           { signal: controller.signal },
         )
         .then((docs) => {
@@ -317,7 +317,7 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
             const knowledgePromise = canSearchKnowledge
               ? api
                   .listKnowledgeDocuments(
-                    { status: "active", q, limit: SERVER_CONTEXT_SEARCH_LIMIT },
+                    { status: "active", q, limit: SERVER_CONTEXT_SEARCH_LIMIT, include_content: false },
                     { signal: controller.signal },
                   )
                   .then((docs) => docs.map(knowledgeToMention))

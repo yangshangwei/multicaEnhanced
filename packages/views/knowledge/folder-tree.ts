@@ -181,11 +181,15 @@ export function matchesKnowledgeQuery(
 /**
  * Indexes and optionally filters all folders and documents belonging to a
  * knowledge base subtree for the split directory-tree workspace.
+ * When the list uses lightweight catalog items (`include_content=false`),
+ * callers may pass `extraMatchedDocIds` from a server-side search so body-only
+ * matches still surface in the tree.
  */
 export function filterKnowledgeSubtree(
   root: KnowledgeFolderTreeNode,
   allDocs: readonly KnowledgeDocument[],
   rawQuery: string,
+  extraMatchedDocIds?: ReadonlySet<string>,
 ): FilteredKnowledgeSubtree {
   const query = rawQuery.trim().toLowerCase();
   const subtreeIds = collectSubtreeFolderIds(root);
@@ -199,7 +203,11 @@ export function filterKnowledgeSubtree(
   for (const doc of allDocs) {
     if (!doc.folder_id || !subtreeIds.has(doc.folder_id)) continue;
     totalDocCount += 1;
-    if (!query || matchesKnowledgeQuery(doc, query)) {
+    if (
+      !query ||
+      matchesKnowledgeQuery(doc, query) ||
+      Boolean(extraMatchedDocIds?.has(doc.id))
+    ) {
       matchedDocCount += 1;
       const list = docsByFolder.get(doc.folder_id) ?? [];
       list.push(doc);

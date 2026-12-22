@@ -270,7 +270,8 @@ func (h *Handler) collectInitiatorReferencedKnowledgeIDs(ctx context.Context, ta
 
 	if task.IssueID.Valid {
 		seenComment := make(map[[16]byte]struct{})
-		collectComment := func(commentID pgtype.UUID) {
+		commentIDs := make([]pgtype.UUID, 0, 1+len(task.CoalescedCommentIds))
+		appendCommentID := func(commentID pgtype.UUID) {
 			if !commentID.Valid {
 				return
 			}
@@ -278,20 +279,33 @@ func (h *Handler) collectInitiatorReferencedKnowledgeIDs(ctx context.Context, ta
 				return
 			}
 			seenComment[commentID.Bytes] = struct{}{}
-			comment, err := h.Queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
-				ID:          commentID,
-				WorkspaceID: workspaceID,
-			})
-			if err != nil {
-				return
-			}
-			if comment.AuthorType == "member" && comment.AuthorID.Valid && comment.AuthorID.Bytes == initiatorUUID.Bytes && comment.Content != "" {
-				texts = append(texts, comment.Content)
-			}
+			commentIDs = append(commentIDs, commentID)
 		}
-		collectComment(task.TriggerCommentID)
+		appendCommentID(task.TriggerCommentID)
 		for _, cid := range task.CoalescedCommentIds {
-			collectComment(cid)
+			appendCommentID(cid)
+		}
+		if len(commentIDs) > 0 {
+			comments, err := h.Queries.ListCommentsInWorkspaceByIDs(ctx, db.ListCommentsInWorkspaceByIDsParams{
+				WorkspaceID: workspaceID,
+				Ids:         commentIDs,
+			})
+			if err == nil {
+				byID := make(map[[16]byte]db.Comment, len(comments))
+				for _, c := range comments {
+					byID[c.ID.Bytes] = c
+				}
+				// Preserve trigger + coalesced comment order when collecting mentions.
+				for _, cid := range commentIDs {
+					comment, ok := byID[cid.Bytes]
+					if !ok {
+						continue
+					}
+					if comment.AuthorType == "member" && comment.AuthorID.Valid && comment.AuthorID.Bytes == initiatorUUID.Bytes && comment.Content != "" {
+						texts = append(texts, comment.Content)
+					}
+				}
+			}
 		}
 		if issue, err := h.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{
 			ID:          task.IssueID,
@@ -679,15 +693,21 @@ func (h *Handler) ListPersonalKnowledgeDocuments(w http.ResponseWriter, r *http.
 		}
 	}
 
-	docs, err := h.PersonalKnowledgeService.ListDocuments(r.Context(), service.ListDocumentsFilter{
-		OwnerUserID: ownerUUID,
-		Status:      status,
-		FolderID:    folderUUID,
-		UnfiledOnly: unfiledOnly,
-		Tag:         q.Get("tag"),
-		Query:       q.Get("q"),
-		Limit:       limit,
-		Offset:      offset,
+	excludeContent := false
+	if rawInclude := strings.TrimSpace(strings.ToLower(q.Get("include_content"))); rawInclude == "false" || rawInclude == "0" {
+		excludeContent = true
+	}
+
+	docs, hasMore, err := h.PersonalKnowledgeService.ListDocumentsPage(r.Context(), service.ListDocumentsFilter{
+		OwnerUserID:    ownerUUID,
+		Status:         status,
+		FolderID:       folderUUID,
+		UnfiledOnly:    unfiledOnly,
+		Tag:            q.Get("tag"),
+		Query:          q.Get("q"),
+		Limit:          limit,
+		Offset:         offset,
+		ExcludeContent: excludeContent,
 	})
 	if err != nil {
 		writeKnowledgeServiceError(w, err)
@@ -698,7 +718,10 @@ func (h *Handler) ListPersonalKnowledgeDocuments(w http.ResponseWriter, r *http.
 	for _, d := range docs {
 		out = append(out, knowledgeDocumentToResponse(d))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"documents": out})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"documents": out,
+		"has_more":  hasMore,
+	})
 }
 
 func (h *Handler) GetPersonalKnowledgeDocument(w http.ResponseWriter, r *http.Request) {

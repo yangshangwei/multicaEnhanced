@@ -933,3 +933,119 @@ func TestPersonalKnowledgeDistillationJobs(t *testing.T) {
 		"id", failedJobID,
 	)).Want(http.StatusBadRequest)
 }
+
+func TestPersonalKnowledgeCatalogProjectionSearchRankingAndAtomicStatusUpdate(t *testing.T) {
+	if testPool == nil || testHandler == nil {
+		t.Skip("database test environment not initialized")
+	}
+	owner := dbfx.User(t, "KB Phase1 Owner", "kb-phase1-"+uuid.NewString()+"@example.com")
+	dbfx.Cleanup(t, `DELETE FROM knowledge_document WHERE owner_user_id = $1`, owner)
+
+	createDoc := func(title, summary, content string, tags []string, status string) KnowledgeDocumentResponse {
+		t.Helper()
+		var out KnowledgeDocumentResponse
+		testutil.Call(t, testHandler.CreatePersonalKnowledgeDocument, knowledgeRequest(http.MethodPost, "/api/me/knowledge/documents", owner, map[string]any{
+			"title":   title,
+			"summary": summary,
+			"content": content,
+			"tags":    tags,
+			"status":  status,
+		})).Want(http.StatusCreated).JSON(&out)
+		return out
+	}
+
+	// Create 4 documents matching "知识库架构" in different fields to verify relevance ranking.
+	bodyDoc := createDoc("普通运维笔记", "无关键词摘要", "这里记录了完整的知识库架构演进细节与排障步骤。", []string{"ops"}, "active")
+	summaryDoc := createDoc("检索规范", "聚焦知识库架构的索引选型与延迟优化。", "正文仅含其他内容。", []string{"db"}, "active")
+	tagDoc := createDoc("团队文档", "日常记录", "正文无匹配词。", []string{"知识库架构"}, "active")
+	titleDoc := createDoc("知识库架构设计指南", "总览", "正文内容。", []string{"guide"}, "active")
+	literalDoc := createDoc("覆盖率 100%_检查清单", "测试字面通配符", "确保 percent 和 underscore 不被当作 LIKE 通配符。", []string{"qa"}, "active")
+	fakeWildcardDoc := createDoc("覆盖率 100XY检查清单", "普通说明文本", "无关内容", []string{"qa"}, "active")
+
+	// 1. include_content=false omits bodies and computes has_more cleanly.
+	var catalogResp struct {
+		Documents []KnowledgeDocumentResponse `json:"documents"`
+		HasMore   bool                        `json:"has_more"`
+	}
+	testutil.Call(t, testHandler.ListPersonalKnowledgeDocuments,
+		knowledgeRequest(http.MethodGet, "/api/me/knowledge/documents?status=active&include_content=false&limit=2", owner, nil),
+	).Want(http.StatusOK).JSON(&catalogResp)
+	if len(catalogResp.Documents) != 2 {
+		t.Fatalf("expected 2 catalog docs, got %d", len(catalogResp.Documents))
+	}
+	if !catalogResp.HasMore {
+		t.Fatal("expected has_more=true when more than 2 active docs exist")
+	}
+	for _, d := range catalogResp.Documents {
+		if d.Content != "" {
+			t.Fatalf("expected empty content for include_content=false, got %q on doc %s", d.Content, d.ID)
+		}
+	}
+
+	// 2. Default (omitted include_content) retains full content for legacy desktop compatibility.
+	var legacyResp struct {
+		Documents []KnowledgeDocumentResponse `json:"documents"`
+		HasMore   bool                        `json:"has_more"`
+	}
+	testutil.Call(t, testHandler.ListPersonalKnowledgeDocuments,
+		knowledgeRequest(http.MethodGet, "/api/me/knowledge/documents?status=active&q=知识库架构&limit=10", owner, nil),
+	).Want(http.StatusOK).JSON(&legacyResp)
+	if len(legacyResp.Documents) != 4 {
+		t.Fatalf("expected 4 CJK search matches, got %d", len(legacyResp.Documents))
+	}
+	if legacyResp.HasMore {
+		t.Fatal("expected has_more=false when all 4 matches fit within limit=10")
+	}
+	gotOrder := []string{
+		legacyResp.Documents[0].ID,
+		legacyResp.Documents[1].ID,
+		legacyResp.Documents[2].ID,
+		legacyResp.Documents[3].ID,
+	}
+	wantOrder := []string{titleDoc.ID, tagDoc.ID, summaryDoc.ID, bodyDoc.ID}
+	for i := range wantOrder {
+		if gotOrder[i] != wantOrder[i] {
+			t.Fatalf("relevance order mismatch: got %v, want %v (title > tag > summary > body)", gotOrder, wantOrder)
+		}
+	}
+	if legacyResp.Documents[3].Content == "" {
+		t.Fatal("expected default list response to include full content for legacy clients")
+	}
+
+	// 3. Literal `%` and `_` in q must be escaped and not match arbitrary characters.
+	var escapedResp struct {
+		Documents []KnowledgeDocumentResponse `json:"documents"`
+	}
+	testutil.Call(t, testHandler.ListPersonalKnowledgeDocuments,
+		knowledgeRequest(http.MethodGet, "/api/me/knowledge/documents?status=active&include_content=false&q=100%25_", owner, nil),
+	).Want(http.StatusOK).JSON(&escapedResp)
+	if len(escapedResp.Documents) != 1 || escapedResp.Documents[0].ID != literalDoc.ID {
+		t.Fatalf("expected only literal doc %s (not %s), got %+v", literalDoc.ID, fakeWildcardDoc.ID, escapedResp.Documents)
+	}
+
+	// 4. Atomic UpdateDocument promoting draft -> active sets published_at and clears suggested_target_doc_id.
+	var draft KnowledgeDocumentResponse
+	testutil.Call(t, testHandler.CreatePersonalKnowledgeDocument, knowledgeRequest(http.MethodPost, "/api/me/knowledge/documents", owner, map[string]any{
+		"title":                   "Draft Note",
+		"content":                 "Initial draft",
+		"status":                  "draft",
+		"suggested_action":        "merge",
+		"suggested_target_doc_id": titleDoc.ID,
+	})).Want(http.StatusCreated).JSON(&draft)
+
+	var promoted KnowledgeDocumentResponse
+	testutil.Call(t, testHandler.UpdatePersonalKnowledgeDocument, testutil.WithURLParams(
+		knowledgeRequest(http.MethodPatch, "/api/me/knowledge/documents/"+draft.ID, owner, map[string]any{
+			"title":   "Promoted Note",
+			"content": "Promoted body",
+			"status":  "active",
+		}),
+		"id", draft.ID,
+	)).Want(http.StatusOK).JSON(&promoted)
+	if promoted.Status != "active" || promoted.Title != "Promoted Note" || promoted.Content != "Promoted body" {
+		t.Fatalf("unexpected promoted doc: %+v", promoted)
+	}
+	if promoted.PublishedAt == nil || promoted.SuggestedTargetDocID != nil || promoted.SuggestedAction != "create" {
+		t.Fatalf("expected draft->active update to set published_at and clear merge target, got %+v", promoted)
+	}
+}

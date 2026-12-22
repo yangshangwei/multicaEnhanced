@@ -403,6 +403,11 @@ WHERE id = $1;
 SELECT * FROM comment
 WHERE id = $1 AND workspace_id = $2;
 
+-- name: ListCommentsInWorkspaceByIDs :many
+SELECT * FROM comment
+WHERE workspace_id = $1
+  AND id = ANY(sqlc.arg(ids)::uuid[]);
+
 -- name: GetThreadRoot :one
 -- Returns the thread-root comment for @comment_id by walking parent_id up to
 -- the row whose parent_id IS NULL. For a root comment it returns that comment

@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   Archive,
   ArchiveRestore,
@@ -43,6 +44,7 @@ import type {
 import {
   KNOWLEDGE_TREE_SIDEBAR_MAX_WIDTH,
   KNOWLEDGE_TREE_SIDEBAR_MIN_WIDTH,
+  knowledgeDocumentsOptions,
   useKnowledgeViewStore,
 } from "@multica/core/knowledge";
 import { cn } from "@multica/ui/lib/utils";
@@ -183,7 +185,9 @@ export interface KnowledgeFolderWorkspaceProps {
   ) => Promise<void>;
   onToggleArchiveDoc: (doc: KnowledgeDocument) => Promise<void>;
   onExportDoc: (
-    doc: Pick<KnowledgeDocument, "title" | "summary" | "tags" | "content">,
+    doc: Pick<KnowledgeDocument, "title" | "summary" | "tags" | "content"> & {
+      id?: string;
+    },
   ) => void;
   onDeleteDocRequest: (doc: KnowledgeDocument) => void;
   onRefresh: () => void;
@@ -249,8 +253,38 @@ export function KnowledgeFolderWorkspace({
   const closeDocTab = useKnowledgeViewStore((s) => s.closeDocTab);
 
   const [treeQuery, setTreeQuery] = useState("");
+  const [debouncedTreeQuery, setDebouncedTreeQuery] = useState("");
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [isDraggingResize, setIsDraggingResize] = useState(false);
+
+  useEffect(() => {
+    const trimmed = treeQuery.trim();
+    if (!trimmed) {
+      setDebouncedTreeQuery("");
+      return;
+    }
+    const timer = window.setTimeout(() => setDebouncedTreeQuery(trimmed), 200);
+    return () => window.clearTimeout(timer);
+  }, [treeQuery]);
+
+  // Supplement client-side catalog filtering with a lightweight server search
+  // so body-only matches still appear in the tree without loading full bodies.
+  const { data: serverTreeMatches } = useQuery({
+    ...knowledgeDocumentsOptions({
+      status: "active",
+      q: debouncedTreeQuery,
+      include_content: false,
+      limit: 200,
+    }),
+    enabled: debouncedTreeQuery.length > 0,
+  });
+
+  const serverTreeMatchIds = useMemo(() => {
+    if (!debouncedTreeQuery || !serverTreeMatches || serverTreeMatches.length === 0) {
+      return undefined;
+    }
+    return new Set(serverTreeMatches.map((doc) => doc.id));
+  }, [debouncedTreeQuery, serverTreeMatches]);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const resizeStateRef = useRef<{ startX: number; startWidth: number } | null>(
@@ -298,8 +332,14 @@ export function KnowledgeFolderWorkspace({
   }, [activeFolderId, rootKbId, rootNode, selectedDoc?.folder_id, setFolderExpanded]);
 
   const subtree = useMemo(
-    () => filterKnowledgeSubtree(rootNode, allActiveDocs, treeQuery),
-    [allActiveDocs, rootNode, treeQuery],
+    () =>
+      filterKnowledgeSubtree(
+        rootNode,
+        allActiveDocs,
+        treeQuery,
+        serverTreeMatchIds,
+      ),
+    [allActiveDocs, rootNode, serverTreeMatchIds, treeQuery],
   );
 
   const docsById = useMemo(() => {

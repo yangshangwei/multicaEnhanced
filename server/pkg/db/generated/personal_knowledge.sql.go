@@ -466,6 +466,44 @@ func (q *Queries) GetKnowledgeDocumentByIDAndOwner(ctx context.Context, arg GetK
 	return i, err
 }
 
+const getKnowledgeDocumentByIDAndOwnerForUpdate = `-- name: GetKnowledgeDocumentByIDAndOwnerForUpdate :one
+SELECT id, owner_user_id, folder_id, title, summary, content, tags, status, origin, source_type, source_workspace_id, source_ref_id, source_title, suggested_action, suggested_target_doc_id, distillation_reason, created_at, updated_at, published_at FROM knowledge_document
+WHERE id = $1 AND owner_user_id = $2
+FOR UPDATE
+`
+
+type GetKnowledgeDocumentByIDAndOwnerForUpdateParams struct {
+	ID          pgtype.UUID `json:"id"`
+	OwnerUserID pgtype.UUID `json:"owner_user_id"`
+}
+
+func (q *Queries) GetKnowledgeDocumentByIDAndOwnerForUpdate(ctx context.Context, arg GetKnowledgeDocumentByIDAndOwnerForUpdateParams) (KnowledgeDocument, error) {
+	row := q.db.QueryRow(ctx, getKnowledgeDocumentByIDAndOwnerForUpdate, arg.ID, arg.OwnerUserID)
+	var i KnowledgeDocument
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerUserID,
+		&i.FolderID,
+		&i.Title,
+		&i.Summary,
+		&i.Content,
+		&i.Tags,
+		&i.Status,
+		&i.Origin,
+		&i.SourceType,
+		&i.SourceWorkspaceID,
+		&i.SourceRefID,
+		&i.SourceTitle,
+		&i.SuggestedAction,
+		&i.SuggestedTargetDocID,
+		&i.DistillationReason,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.PublishedAt,
+	)
+	return i, err
+}
+
 const getKnowledgeFolderByIDAndOwner = `-- name: GetKnowledgeFolderByIDAndOwner :one
 SELECT id, owner_user_id, parent_id, name, position, created_at, updated_at, description FROM knowledge_folder
 WHERE id = $1 AND owner_user_id = $2
@@ -478,6 +516,33 @@ type GetKnowledgeFolderByIDAndOwnerParams struct {
 
 func (q *Queries) GetKnowledgeFolderByIDAndOwner(ctx context.Context, arg GetKnowledgeFolderByIDAndOwnerParams) (KnowledgeFolder, error) {
 	row := q.db.QueryRow(ctx, getKnowledgeFolderByIDAndOwner, arg.ID, arg.OwnerUserID)
+	var i KnowledgeFolder
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerUserID,
+		&i.ParentID,
+		&i.Name,
+		&i.Position,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Description,
+	)
+	return i, err
+}
+
+const getKnowledgeFolderByIDAndOwnerForUpdate = `-- name: GetKnowledgeFolderByIDAndOwnerForUpdate :one
+SELECT id, owner_user_id, parent_id, name, position, created_at, updated_at, description FROM knowledge_folder
+WHERE id = $1 AND owner_user_id = $2
+FOR UPDATE
+`
+
+type GetKnowledgeFolderByIDAndOwnerForUpdateParams struct {
+	ID          pgtype.UUID `json:"id"`
+	OwnerUserID pgtype.UUID `json:"owner_user_id"`
+}
+
+func (q *Queries) GetKnowledgeFolderByIDAndOwnerForUpdate(ctx context.Context, arg GetKnowledgeFolderByIDAndOwnerForUpdateParams) (KnowledgeFolder, error) {
+	row := q.db.QueryRow(ctx, getKnowledgeFolderByIDAndOwnerForUpdate, arg.ID, arg.OwnerUserID)
 	var i KnowledgeFolder
 	err := row.Scan(
 		&i.ID,
@@ -687,6 +752,117 @@ func (q *Queries) ListKnowledgeDistillationJobsByOwner(ctx context.Context, arg 
 	return items, nil
 }
 
+const listKnowledgeDocumentCatalogByOwner = `-- name: ListKnowledgeDocumentCatalogByOwner :many
+SELECT
+  id,
+  owner_user_id,
+  folder_id,
+  title,
+  summary,
+  tags,
+  status,
+  origin,
+  source_type,
+  source_workspace_id,
+  source_ref_id,
+  source_title,
+  suggested_action,
+  suggested_target_doc_id,
+  distillation_reason,
+  created_at,
+  updated_at,
+  published_at
+FROM knowledge_document
+WHERE owner_user_id = $1
+  AND ($2::text = '' OR status = $2::text)
+  AND (
+    ($3::boolean AND folder_id IS NULL)
+    OR (NOT $3::boolean AND ($4::uuid IS NULL OR folder_id = $4::uuid))
+  )
+  AND ($5::text = '' OR tags @> ARRAY[$5::text])
+ORDER BY updated_at DESC, id DESC
+LIMIT $7
+OFFSET $6
+`
+
+type ListKnowledgeDocumentCatalogByOwnerParams struct {
+	OwnerUserID pgtype.UUID `json:"owner_user_id"`
+	Status      string      `json:"status"`
+	UnfiledOnly bool        `json:"unfiled_only"`
+	FolderID    pgtype.UUID `json:"folder_id"`
+	Tag         string      `json:"tag"`
+	PageOffset  int32       `json:"page_offset"`
+	PageLimit   int32       `json:"page_limit"`
+}
+
+type ListKnowledgeDocumentCatalogByOwnerRow struct {
+	ID                   pgtype.UUID        `json:"id"`
+	OwnerUserID          pgtype.UUID        `json:"owner_user_id"`
+	FolderID             pgtype.UUID        `json:"folder_id"`
+	Title                string             `json:"title"`
+	Summary              string             `json:"summary"`
+	Tags                 []string           `json:"tags"`
+	Status               string             `json:"status"`
+	Origin               string             `json:"origin"`
+	SourceType           string             `json:"source_type"`
+	SourceWorkspaceID    pgtype.UUID        `json:"source_workspace_id"`
+	SourceRefID          pgtype.UUID        `json:"source_ref_id"`
+	SourceTitle          string             `json:"source_title"`
+	SuggestedAction      string             `json:"suggested_action"`
+	SuggestedTargetDocID pgtype.UUID        `json:"suggested_target_doc_id"`
+	DistillationReason   string             `json:"distillation_reason"`
+	CreatedAt            pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
+	PublishedAt          pgtype.Timestamptz `json:"published_at"`
+}
+
+func (q *Queries) ListKnowledgeDocumentCatalogByOwner(ctx context.Context, arg ListKnowledgeDocumentCatalogByOwnerParams) ([]ListKnowledgeDocumentCatalogByOwnerRow, error) {
+	rows, err := q.db.Query(ctx, listKnowledgeDocumentCatalogByOwner,
+		arg.OwnerUserID,
+		arg.Status,
+		arg.UnfiledOnly,
+		arg.FolderID,
+		arg.Tag,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListKnowledgeDocumentCatalogByOwnerRow{}
+	for rows.Next() {
+		var i ListKnowledgeDocumentCatalogByOwnerRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerUserID,
+			&i.FolderID,
+			&i.Title,
+			&i.Summary,
+			&i.Tags,
+			&i.Status,
+			&i.Origin,
+			&i.SourceType,
+			&i.SourceWorkspaceID,
+			&i.SourceRefID,
+			&i.SourceTitle,
+			&i.SuggestedAction,
+			&i.SuggestedTargetDocID,
+			&i.DistillationReason,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.PublishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listKnowledgeDocumentsByOwner = `-- name: ListKnowledgeDocumentsByOwner :many
 SELECT id, owner_user_id, folder_id, title, summary, content, tags, status, origin, source_type, source_workspace_id, source_ref_id, source_title, suggested_action, suggested_target_doc_id, distillation_reason, created_at, updated_at, published_at FROM knowledge_document
 WHERE owner_user_id = $1
@@ -696,21 +872,9 @@ WHERE owner_user_id = $1
     OR (NOT $3::boolean AND ($4::uuid IS NULL OR folder_id = $4::uuid))
   )
   AND ($5::text = '' OR tags @> ARRAY[$5::text])
-  AND (
-    $6::text = ''
-    OR to_tsvector('simple', coalesce(title, '') || ' ' || coalesce(summary, '') || ' ' || coalesce(content, ''))
-       @@ plainto_tsquery('simple', $6::text)
-    OR title ILIKE '%' || $6::text || '%'
-    OR summary ILIKE '%' || $6::text || '%'
-    OR content ILIKE '%' || $6::text || '%'
-    OR EXISTS (
-      SELECT 1 FROM unnest(tags) AS t(tag_val)
-      WHERE t.tag_val ILIKE '%' || $6::text || '%'
-    )
-  )
 ORDER BY updated_at DESC, id DESC
-LIMIT $8
-OFFSET $7
+LIMIT $7
+OFFSET $6
 `
 
 type ListKnowledgeDocumentsByOwnerParams struct {
@@ -719,7 +883,6 @@ type ListKnowledgeDocumentsByOwnerParams struct {
 	UnfiledOnly bool        `json:"unfiled_only"`
 	FolderID    pgtype.UUID `json:"folder_id"`
 	Tag         string      `json:"tag"`
-	Query       string      `json:"query"`
 	PageOffset  int32       `json:"page_offset"`
 	PageLimit   int32       `json:"page_limit"`
 }
@@ -731,7 +894,6 @@ func (q *Queries) ListKnowledgeDocumentsByOwner(ctx context.Context, arg ListKno
 		arg.UnfiledOnly,
 		arg.FolderID,
 		arg.Tag,
-		arg.Query,
 		arg.PageOffset,
 		arg.PageLimit,
 	)
@@ -781,6 +943,42 @@ ORDER BY position ASC, created_at ASC, id ASC
 
 func (q *Queries) ListKnowledgeFoldersByOwner(ctx context.Context, ownerUserID pgtype.UUID) ([]KnowledgeFolder, error) {
 	rows, err := q.db.Query(ctx, listKnowledgeFoldersByOwner, ownerUserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []KnowledgeFolder{}
+	for rows.Next() {
+		var i KnowledgeFolder
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerUserID,
+			&i.ParentID,
+			&i.Name,
+			&i.Position,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Description,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listKnowledgeFoldersByOwnerForUpdate = `-- name: ListKnowledgeFoldersByOwnerForUpdate :many
+SELECT id, owner_user_id, parent_id, name, position, created_at, updated_at, description FROM knowledge_folder
+WHERE owner_user_id = $1
+ORDER BY id ASC
+FOR UPDATE
+`
+
+func (q *Queries) ListKnowledgeFoldersByOwnerForUpdate(ctx context.Context, ownerUserID pgtype.UUID) ([]KnowledgeFolder, error) {
+	rows, err := q.db.Query(ctx, listKnowledgeFoldersByOwnerForUpdate, ownerUserID)
 	if err != nil {
 		return nil, err
 	}
@@ -1001,6 +1199,226 @@ func (q *Queries) RetryKnowledgeDistillationJob(ctx context.Context, arg RetryKn
 	return i, err
 }
 
+const searchKnowledgeDocumentCatalogByOwner = `-- name: SearchKnowledgeDocumentCatalogByOwner :many
+SELECT
+  id,
+  owner_user_id,
+  folder_id,
+  title,
+  summary,
+  tags,
+  status,
+  origin,
+  source_type,
+  source_workspace_id,
+  source_ref_id,
+  source_title,
+  suggested_action,
+  suggested_target_doc_id,
+  distillation_reason,
+  created_at,
+  updated_at,
+  published_at
+FROM knowledge_document
+WHERE owner_user_id = $1
+  AND ($2::text = '' OR status = $2::text)
+  AND (
+    ($3::boolean AND folder_id IS NULL)
+    OR (NOT $3::boolean AND ($4::uuid IS NULL OR folder_id = $4::uuid))
+  )
+  AND ($5::text = '' OR tags @> ARRAY[$5::text])
+  AND (
+    LOWER(coalesce(title, '') || ' ' || coalesce(summary, '') || ' ' || coalesce(content, ''))
+      LIKE $6::text ESCAPE '\'
+    OR tags @> ARRAY[$7::text]
+  )
+ORDER BY
+  CASE
+    WHEN LOWER(title) LIKE $6::text ESCAPE '\' THEN 0
+    WHEN tags @> ARRAY[$7::text] THEN 1
+    WHEN LOWER(summary) LIKE $6::text ESCAPE '\' THEN 2
+    ELSE 3
+  END ASC,
+  updated_at DESC,
+  id DESC
+LIMIT $9
+OFFSET $8
+`
+
+type SearchKnowledgeDocumentCatalogByOwnerParams struct {
+	OwnerUserID pgtype.UUID `json:"owner_user_id"`
+	Status      string      `json:"status"`
+	UnfiledOnly bool        `json:"unfiled_only"`
+	FolderID    pgtype.UUID `json:"folder_id"`
+	Tag         string      `json:"tag"`
+	LikePattern string      `json:"like_pattern"`
+	LowerQuery  string      `json:"lower_query"`
+	PageOffset  int32       `json:"page_offset"`
+	PageLimit   int32       `json:"page_limit"`
+}
+
+type SearchKnowledgeDocumentCatalogByOwnerRow struct {
+	ID                   pgtype.UUID        `json:"id"`
+	OwnerUserID          pgtype.UUID        `json:"owner_user_id"`
+	FolderID             pgtype.UUID        `json:"folder_id"`
+	Title                string             `json:"title"`
+	Summary              string             `json:"summary"`
+	Tags                 []string           `json:"tags"`
+	Status               string             `json:"status"`
+	Origin               string             `json:"origin"`
+	SourceType           string             `json:"source_type"`
+	SourceWorkspaceID    pgtype.UUID        `json:"source_workspace_id"`
+	SourceRefID          pgtype.UUID        `json:"source_ref_id"`
+	SourceTitle          string             `json:"source_title"`
+	SuggestedAction      string             `json:"suggested_action"`
+	SuggestedTargetDocID pgtype.UUID        `json:"suggested_target_doc_id"`
+	DistillationReason   string             `json:"distillation_reason"`
+	CreatedAt            pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
+	PublishedAt          pgtype.Timestamptz `json:"published_at"`
+}
+
+func (q *Queries) SearchKnowledgeDocumentCatalogByOwner(ctx context.Context, arg SearchKnowledgeDocumentCatalogByOwnerParams) ([]SearchKnowledgeDocumentCatalogByOwnerRow, error) {
+	rows, err := q.db.Query(ctx, searchKnowledgeDocumentCatalogByOwner,
+		arg.OwnerUserID,
+		arg.Status,
+		arg.UnfiledOnly,
+		arg.FolderID,
+		arg.Tag,
+		arg.LikePattern,
+		arg.LowerQuery,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SearchKnowledgeDocumentCatalogByOwnerRow{}
+	for rows.Next() {
+		var i SearchKnowledgeDocumentCatalogByOwnerRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerUserID,
+			&i.FolderID,
+			&i.Title,
+			&i.Summary,
+			&i.Tags,
+			&i.Status,
+			&i.Origin,
+			&i.SourceType,
+			&i.SourceWorkspaceID,
+			&i.SourceRefID,
+			&i.SourceTitle,
+			&i.SuggestedAction,
+			&i.SuggestedTargetDocID,
+			&i.DistillationReason,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.PublishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchKnowledgeDocumentsByOwner = `-- name: SearchKnowledgeDocumentsByOwner :many
+SELECT id, owner_user_id, folder_id, title, summary, content, tags, status, origin, source_type, source_workspace_id, source_ref_id, source_title, suggested_action, suggested_target_doc_id, distillation_reason, created_at, updated_at, published_at FROM knowledge_document
+WHERE owner_user_id = $1
+  AND ($2::text = '' OR status = $2::text)
+  AND (
+    ($3::boolean AND folder_id IS NULL)
+    OR (NOT $3::boolean AND ($4::uuid IS NULL OR folder_id = $4::uuid))
+  )
+  AND ($5::text = '' OR tags @> ARRAY[$5::text])
+  AND (
+    LOWER(coalesce(title, '') || ' ' || coalesce(summary, '') || ' ' || coalesce(content, ''))
+      LIKE $6::text ESCAPE '\'
+    OR tags @> ARRAY[$7::text]
+  )
+ORDER BY
+  CASE
+    WHEN LOWER(title) LIKE $6::text ESCAPE '\' THEN 0
+    WHEN tags @> ARRAY[$7::text] THEN 1
+    WHEN LOWER(summary) LIKE $6::text ESCAPE '\' THEN 2
+    ELSE 3
+  END ASC,
+  updated_at DESC,
+  id DESC
+LIMIT $9
+OFFSET $8
+`
+
+type SearchKnowledgeDocumentsByOwnerParams struct {
+	OwnerUserID pgtype.UUID `json:"owner_user_id"`
+	Status      string      `json:"status"`
+	UnfiledOnly bool        `json:"unfiled_only"`
+	FolderID    pgtype.UUID `json:"folder_id"`
+	Tag         string      `json:"tag"`
+	LikePattern string      `json:"like_pattern"`
+	LowerQuery  string      `json:"lower_query"`
+	PageOffset  int32       `json:"page_offset"`
+	PageLimit   int32       `json:"page_limit"`
+}
+
+// Kept separate from ListKnowledgeDocumentsByOwner without a `query = ” OR`
+// branch or correlated SubPlan so PostgreSQL plans a BitmapOr across
+// idx_knowledge_document_search_trgm (pg_trgm) and idx_knowledge_document_tags_gin.
+func (q *Queries) SearchKnowledgeDocumentsByOwner(ctx context.Context, arg SearchKnowledgeDocumentsByOwnerParams) ([]KnowledgeDocument, error) {
+	rows, err := q.db.Query(ctx, searchKnowledgeDocumentsByOwner,
+		arg.OwnerUserID,
+		arg.Status,
+		arg.UnfiledOnly,
+		arg.FolderID,
+		arg.Tag,
+		arg.LikePattern,
+		arg.LowerQuery,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []KnowledgeDocument{}
+	for rows.Next() {
+		var i KnowledgeDocument
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerUserID,
+			&i.FolderID,
+			&i.Title,
+			&i.Summary,
+			&i.Content,
+			&i.Tags,
+			&i.Status,
+			&i.Origin,
+			&i.SourceType,
+			&i.SourceWorkspaceID,
+			&i.SourceRefID,
+			&i.SourceTitle,
+			&i.SuggestedAction,
+			&i.SuggestedTargetDocID,
+			&i.DistillationReason,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.PublishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateKnowledgeDocument = `-- name: UpdateKnowledgeDocument :one
 UPDATE knowledge_document
 SET folder_id = $3,
@@ -1074,6 +1492,69 @@ type UpdateKnowledgeDocumentStatusParams struct {
 
 func (q *Queries) UpdateKnowledgeDocumentStatus(ctx context.Context, arg UpdateKnowledgeDocumentStatusParams) (KnowledgeDocument, error) {
 	row := q.db.QueryRow(ctx, updateKnowledgeDocumentStatus, arg.ID, arg.OwnerUserID, arg.Status)
+	var i KnowledgeDocument
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerUserID,
+		&i.FolderID,
+		&i.Title,
+		&i.Summary,
+		&i.Content,
+		&i.Tags,
+		&i.Status,
+		&i.Origin,
+		&i.SourceType,
+		&i.SourceWorkspaceID,
+		&i.SourceRefID,
+		&i.SourceTitle,
+		&i.SuggestedAction,
+		&i.SuggestedTargetDocID,
+		&i.DistillationReason,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.PublishedAt,
+	)
+	return i, err
+}
+
+const updateKnowledgeDocumentWithStatus = `-- name: UpdateKnowledgeDocumentWithStatus :one
+UPDATE knowledge_document
+SET folder_id = $3,
+    title = $4,
+    summary = $5,
+    content = $6,
+    tags = $7,
+    status = $8,
+    suggested_action = CASE WHEN status = 'draft' AND $8 = 'active' THEN 'create' ELSE suggested_action END,
+    suggested_target_doc_id = CASE WHEN status = 'draft' AND $8 = 'active' THEN NULL ELSE suggested_target_doc_id END,
+    published_at = CASE WHEN status = 'draft' AND $8 = 'active' THEN coalesce(published_at, now()) ELSE published_at END,
+    updated_at = now()
+WHERE id = $1 AND owner_user_id = $2
+RETURNING id, owner_user_id, folder_id, title, summary, content, tags, status, origin, source_type, source_workspace_id, source_ref_id, source_title, suggested_action, suggested_target_doc_id, distillation_reason, created_at, updated_at, published_at
+`
+
+type UpdateKnowledgeDocumentWithStatusParams struct {
+	ID          pgtype.UUID `json:"id"`
+	OwnerUserID pgtype.UUID `json:"owner_user_id"`
+	FolderID    pgtype.UUID `json:"folder_id"`
+	Title       string      `json:"title"`
+	Summary     string      `json:"summary"`
+	Content     string      `json:"content"`
+	Tags        []string    `json:"tags"`
+	Status      string      `json:"status"`
+}
+
+func (q *Queries) UpdateKnowledgeDocumentWithStatus(ctx context.Context, arg UpdateKnowledgeDocumentWithStatusParams) (KnowledgeDocument, error) {
+	row := q.db.QueryRow(ctx, updateKnowledgeDocumentWithStatus,
+		arg.ID,
+		arg.OwnerUserID,
+		arg.FolderID,
+		arg.Title,
+		arg.Summary,
+		arg.Content,
+		arg.Tags,
+		arg.Status,
+	)
 	var i KnowledgeDocument
 	err := row.Scan(
 		&i.ID,

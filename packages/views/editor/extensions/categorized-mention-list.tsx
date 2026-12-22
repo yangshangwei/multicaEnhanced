@@ -97,6 +97,7 @@ export const CategorizedMentionList = forwardRef<
       ...knowledgeDocumentsOptions({
         status: "active",
         q: query.trim() || undefined,
+        include_content: false,
         limit: 20,
       }),
       enabled: typeof api.listKnowledgeDocuments === "function",

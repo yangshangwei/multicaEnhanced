@@ -8890,14 +8890,20 @@ export class ApiClient {
     if (params?.q) qs.set("q", params.q);
     if (params?.limit !== undefined) qs.set("limit", String(params.limit));
     if (params?.offset !== undefined) qs.set("offset", String(params.offset));
+    if (params?.include_content !== undefined) {
+      qs.set("include_content", params.include_content ? "true" : "false");
+    }
     const query = qs.toString();
     const raw = await this.fetch<unknown>(
       `/api/me/knowledge/documents${query ? `?${query}` : ""}`,
       options,
     );
-    const parsed = parseWithFallback(raw, ListKnowledgeDocumentsResponseSchema, { documents: [] }, {
-      endpoint: "GET /api/me/knowledge/documents",
-    });
+    const parsed = parseWithFallback(
+      raw,
+      ListKnowledgeDocumentsResponseSchema,
+      { documents: [], has_more: false },
+      { endpoint: "GET /api/me/knowledge/documents" },
+    );
     return parsed.documents;
   }
 

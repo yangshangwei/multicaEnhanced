@@ -1392,7 +1392,7 @@ describe("MentionList personal knowledge", () => {
       screen.getByText("Only you and agents you trigger can read the note body"),
     ).toBeInTheDocument();
     expect(listKnowledgeDocumentsMock).toHaveBeenCalledWith(
-      { status: "active", limit: 6 },
+      { status: "active", limit: 6, include_content: false },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(searchIssuesMock).not.toHaveBeenCalled();

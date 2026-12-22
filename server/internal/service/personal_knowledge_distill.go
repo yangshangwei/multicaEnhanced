@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -309,6 +310,10 @@ func (s *PersonalKnowledgeService) loadChatSourceMaterial(ctx context.Context, o
 		}
 		return KnowledgeSourceMaterial{}, err
 	}
+	return s.loadChatSourceMaterialFromSession(ctx, ownerUserID, workspaceID, session)
+}
+
+func (s *PersonalKnowledgeService) loadChatSourceMaterialFromSession(ctx context.Context, ownerUserID, workspaceID pgtype.UUID, session db.ChatSession) (KnowledgeSourceMaterial, error) {
 	if workspaceID.Valid && session.WorkspaceID.Bytes != workspaceID.Bytes {
 		return KnowledgeSourceMaterial{}, ErrKnowledgeNotFound
 	}
@@ -319,19 +324,23 @@ func (s *PersonalKnowledgeService) loadChatSourceMaterial(ctx context.Context, o
 		return KnowledgeSourceMaterial{}, ErrKnowledgeForbidden
 	}
 
-	messages, err := s.Queries.ListChatMessages(ctx, session.ID)
+	// Fetch only the most recent 40 visible messages plus an exact visible
+	// count so long chat sessions do not load unbounded history into memory.
+	recentDesc, err := s.Queries.ListChatMessagesPage(ctx, db.ListChatMessagesPageParams{
+		ChatSessionID: session.ID,
+		Limit:         40,
+	})
+	if err != nil {
+		return KnowledgeSourceMaterial{}, err
+	}
+	totalCount, err := s.Queries.CountVisibleChatMessages(ctx, session.ID)
 	if err != nil {
 		return KnowledgeSourceMaterial{}, err
 	}
 
-	// Keep the most recent 40 messages within byte budget so long chats stay
-	// focused on recent problem solving.
-	start := 0
-	if len(messages) > 40 {
-		start = len(messages) - 40
-	}
 	var b strings.Builder
-	for _, msg := range messages[start:] {
+	for i := len(recentDesc) - 1; i >= 0; i-- {
+		msg := recentDesc[i]
 		content := strings.TrimSpace(msg.Content)
 		if content == "" {
 			continue
@@ -359,7 +368,7 @@ func (s *PersonalKnowledgeService) loadChatSourceMaterial(ctx context.Context, o
 		SourceTitle:       kbTruncateRunes(title, MaxKnowledgeTitleLen),
 		Body:              body,
 		Fingerprint:       ComputeSourceFingerprint(KnowledgeSourceChat, util.UUIDToString(session.ID), body),
-		MessageCount:      int32(len(messages)),
+		MessageCount:      int32(totalCount),
 	}, nil
 }
 
@@ -570,7 +579,7 @@ func (s *PersonalKnowledgeService) MaybeEnqueueChatDistillation(ctx context.Cont
 	if err != nil || !session.CreatorID.Valid {
 		return
 	}
-	material, err := s.loadChatSourceMaterial(ctx, session.CreatorID, workspaceID, session.ID)
+	material, err := s.loadChatSourceMaterialFromSession(ctx, session.CreatorID, workspaceID, session)
 	if err != nil || len(strings.TrimSpace(material.Body)) < autoDistillIssueMinContentChars {
 		return
 	}
@@ -645,12 +654,25 @@ func (s *PersonalKnowledgeService) enqueueAutoJob(ctx context.Context, ownerUser
 
 // --- Background Distillation Worker ---
 
+const defaultDistillWorkerConcurrency = 3
+
 type PersonalKnowledgeDistillationWorker struct {
-	svc *PersonalKnowledgeService
+	svc         *PersonalKnowledgeService
+	concurrency int
 }
 
 func NewPersonalKnowledgeDistillationWorker(svc *PersonalKnowledgeService) *PersonalKnowledgeDistillationWorker {
-	return &PersonalKnowledgeDistillationWorker{svc: svc}
+	return &PersonalKnowledgeDistillationWorker{
+		svc:         svc,
+		concurrency: defaultDistillWorkerConcurrency,
+	}
+}
+
+func (w *PersonalKnowledgeDistillationWorker) effectiveConcurrency() int {
+	if w == nil || w.concurrency <= 0 {
+		return defaultDistillWorkerConcurrency
+	}
+	return w.concurrency
 }
 
 func (w *PersonalKnowledgeDistillationWorker) Run(ctx context.Context) {
@@ -659,11 +681,15 @@ func (w *PersonalKnowledgeDistillationWorker) Run(ctx context.Context) {
 	}
 	w.requeueStale(ctx)
 
+	sem := make(chan struct{}, w.effectiveConcurrency())
+	var wg sync.WaitGroup
+	defer wg.Wait()
+
 	ticker := time.NewTicker(distillWorkerPollInterval)
 	defer ticker.Stop()
 
 	for {
-		w.drain(ctx)
+		w.drain(ctx, sem, &wg)
 		select {
 		case <-ctx.Done():
 			return
@@ -676,32 +702,65 @@ func (w *PersonalKnowledgeDistillationWorker) Run(ctx context.Context) {
 
 func (w *PersonalKnowledgeDistillationWorker) requeueStale(ctx context.Context) {
 	cutoff := pgtype.Timestamptz{Time: time.Now().UTC().Add(-distillWorkerStaleTimeout), Valid: true}
-	_, _ = w.svc.Queries.RequeueStaleKnowledgeDistillationJobs(ctx, cutoff)
+	if _, err := w.svc.Queries.RequeueStaleKnowledgeDistillationJobs(ctx, cutoff); err != nil && ctx.Err() == nil {
+		slog.Warn("personal knowledge worker: requeue stale jobs failed", "error", err)
+	}
 }
 
-func (w *PersonalKnowledgeDistillationWorker) drain(ctx context.Context) {
+func (w *PersonalKnowledgeDistillationWorker) drain(ctx context.Context, sem chan struct{}, wg *sync.WaitGroup) {
 	for {
 		if ctx.Err() != nil {
 			return
 		}
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			return
+		default:
+			// All worker slots are busy; return to Run so stale-job ticks keep firing.
+			// Finishing workers release a slot and call notifyWorker() to resume drain.
+			return
+		}
 		job, err := w.svc.Queries.ClaimNextKnowledgeDistillationJob(ctx)
 		if err != nil {
+			<-sem
 			if !errors.Is(err, pgx.ErrNoRows) {
 				slog.Warn("personal knowledge worker: claim job failed", "error", err)
 			}
 			return
 		}
-		w.processJob(ctx, job)
+		wg.Add(1)
+		go func(j db.KnowledgeDistillationJob) {
+			defer wg.Done()
+			defer func() {
+				<-sem
+				// Wake the loop in case more queued jobs arrived while all slots were busy.
+				w.svc.notifyWorker()
+			}()
+			w.processJob(ctx, j)
+		}(job)
 	}
+}
+
+func (w *PersonalKnowledgeDistillationWorker) completeJobAndNotify(ctx context.Context, job db.KnowledgeDistillationJob, status, errorCode string) {
+	if _, err := w.svc.Queries.CompleteKnowledgeDistillationJob(ctx, db.CompleteKnowledgeDistillationJobParams{
+		ID:        job.ID,
+		Status:    status,
+		ErrorCode: errorCode,
+	}); err != nil {
+		slog.Warn("personal knowledge worker: complete job failed",
+			"job_id", util.UUIDToString(job.ID),
+			"status", status,
+			"error", err,
+		)
+		return
+	}
+	w.svc.publishChanged(job.OwnerUserID, "distillation_job_updated", "", "", status)
 }
 
 func (w *PersonalKnowledgeDistillationWorker) processJob(ctx context.Context, job db.KnowledgeDistillationJob) {
 	if w.svc.LLM == nil || !w.svc.LLM.Enabled() {
-		_, _ = w.svc.Queries.CompleteKnowledgeDistillationJob(ctx, db.CompleteKnowledgeDistillationJobParams{
-			ID:        job.ID,
-			Status:    "skipped",
-			ErrorCode: "llm_unconfigured",
-		})
+		w.completeJobAndNotify(ctx, job, KnowledgeDistillationStatusSkipped, "llm_unconfigured")
 		return
 	}
 
@@ -714,11 +773,7 @@ func (w *PersonalKnowledgeDistillationWorker) processJob(ctx context.Context, jo
 		if errors.Is(err, ErrKnowledgeForbidden) {
 			code = "source_forbidden"
 		}
-		_, _ = w.svc.Queries.CompleteKnowledgeDistillationJob(ctx, db.CompleteKnowledgeDistillationJobParams{
-			ID:        job.ID,
-			Status:    "skipped",
-			ErrorCode: code,
-		})
+		w.completeJobAndNotify(jobCtx, job, KnowledgeDistillationStatusSkipped, code)
 		return
 	}
 
@@ -727,11 +782,7 @@ func (w *PersonalKnowledgeDistillationWorker) processJob(ctx context.Context, jo
 		Limit:       maxDistillCatalogSize,
 	})
 	if err != nil {
-		_, _ = w.svc.Queries.CompleteKnowledgeDistillationJob(ctx, db.CompleteKnowledgeDistillationJobParams{
-			ID:        job.ID,
-			Status:    "failed",
-			ErrorCode: "catalog_read_error",
-		})
+		w.completeJobAndNotify(jobCtx, job, KnowledgeDistillationStatusFailed, "catalog_read_error")
 		return
 	}
 
@@ -741,20 +792,12 @@ func (w *PersonalKnowledgeDistillationWorker) processJob(ctx context.Context, jo
 			"job_id", util.UUIDToString(job.ID),
 			"error", err,
 		)
-		_, _ = w.svc.Queries.CompleteKnowledgeDistillationJob(ctx, db.CompleteKnowledgeDistillationJobParams{
-			ID:        job.ID,
-			Status:    "failed",
-			ErrorCode: "llm_error",
-		})
+		w.completeJobAndNotify(jobCtx, job, KnowledgeDistillationStatusFailed, "llm_error")
 		return
 	}
 
 	if !result.Worthy {
-		_, _ = w.svc.Queries.CompleteKnowledgeDistillationJob(ctx, db.CompleteKnowledgeDistillationJobParams{
-			ID:        job.ID,
-			Status:    "skipped",
-			ErrorCode: "not_worthy",
-		})
+		w.completeJobAndNotify(jobCtx, job, KnowledgeDistillationStatusSkipped, "not_worthy")
 		return
 	}
 
@@ -765,7 +808,7 @@ func (w *PersonalKnowledgeDistillationWorker) processJob(ctx context.Context, jo
 		}
 	}
 
-	doc, err := w.svc.CreateDocument(jobCtx, CreateDocumentInput{
+	if _, err := w.svc.CreateDistilledDraftAndCompleteJob(jobCtx, job.ID, CreateDocumentInput{
 		OwnerUserID:        job.OwnerUserID,
 		Title:              result.Title,
 		Summary:            result.Summary,
@@ -780,25 +823,14 @@ func (w *PersonalKnowledgeDistillationWorker) processJob(ctx context.Context, jo
 		SuggestedAction:    result.SuggestedAction,
 		SuggestedTargetDoc: targetDocID,
 		DistillationReason: result.Reason,
-	})
-	if err != nil {
+	}); err != nil {
 		slog.Warn("personal knowledge worker: create draft failed",
 			"job_id", util.UUIDToString(job.ID),
 			"error", err,
 		)
-		_, _ = w.svc.Queries.CompleteKnowledgeDistillationJob(ctx, db.CompleteKnowledgeDistillationJobParams{
-			ID:        job.ID,
-			Status:    "failed",
-			ErrorCode: "create_draft_error",
-		})
+		w.completeJobAndNotify(jobCtx, job, KnowledgeDistillationStatusFailed, "create_draft_error")
 		return
 	}
-
-	_, _ = w.svc.Queries.CompleteKnowledgeDistillationJob(ctx, db.CompleteKnowledgeDistillationJobParams{
-		ID:               job.ID,
-		Status:           "completed",
-		ResultDocumentID: doc.ID,
-	})
 }
 
 const (
@@ -874,6 +906,7 @@ func (s *PersonalKnowledgeService) RetryDistillationJob(ctx context.Context, own
 		}
 		return db.KnowledgeDistillationJob{}, err
 	}
+	s.publishChanged(ownerUserID, "distillation_job_updated", "", "", KnowledgeDistillationStatusQueued)
 	s.notifyWorker()
 	return retried, nil
 }

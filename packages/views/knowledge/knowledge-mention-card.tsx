@@ -40,7 +40,11 @@ export function KnowledgeChip({
   className,
 }: KnowledgeChipProps) {
   const { data: listData = [] } = useQuery({
-    ...knowledgeDocumentsOptions({ status: "active", limit: 200 }),
+    ...knowledgeDocumentsOptions({
+      status: "active",
+      include_content: false,
+      limit: 200,
+    }),
     staleTime: 60_000,
   });
   const matched = listData.find((doc) => doc.id === documentId);

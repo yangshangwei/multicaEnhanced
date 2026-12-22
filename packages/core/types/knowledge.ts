@@ -88,6 +88,7 @@ export interface ListKnowledgeDocumentsParams {
   q?: string;
   limit?: number;
   offset?: number;
+  include_content?: boolean;
 }
 
 export interface CreateKnowledgeDocumentRequest {

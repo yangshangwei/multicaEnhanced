@@ -338,6 +338,7 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
             : undefined,
       tag: isInsideFolderWorkspace ? undefined : (activeTag ?? undefined),
       q: isInsideFolderWorkspace ? undefined : debouncedQuery || undefined,
+      include_content: false,
       limit: 200,
     }),
   );
@@ -361,11 +362,14 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
     enabled: Boolean(selectedDocId),
   });
 
+  // Never hydrate the editable document from a content-less catalog row: wait
+  // for `detailDoc` (or a cache row that actually carries content) so editing or
+  // autosaving can never overwrite a note's body with an empty string.
   const selectedDoc: KnowledgeDocument | null = useMemo(() => {
     if (!selectedDocId) return null;
     if (detailDoc && detailDoc.id === selectedDocId) return detailDoc;
-    return documents.find((doc) => doc.id === selectedDocId) ?? null;
-  }, [detailDoc, documents, selectedDocId]);
+    return null;
+  }, [detailDoc, selectedDocId]);
 
   const createFolder = useCreateKnowledgeFolder();
   const updateFolder = useUpdateKnowledgeFolder();
@@ -517,20 +521,30 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
   };
 
   const handleExportDoc = useCallback(
-    (doc: Pick<KnowledgeDocument, "title" | "summary" | "tags" | "content">) => {
+    async (
+      doc: Pick<KnowledgeDocument, "title" | "summary" | "tags" | "content"> & {
+        id?: string;
+      },
+    ) => {
       try {
+        let resolved = doc;
+        if (doc.id && !doc.content) {
+          resolved = await queryClient.ensureQueryData(
+            knowledgeDocumentDetailOptions(doc.id),
+          );
+        }
         const filename = downloadMarkdownDocument({
-          title: doc.title || t(($) => $.list.untitled),
-          summary: doc.summary,
-          tags: doc.tags,
-          content: doc.content,
+          title: resolved.title || t(($) => $.list.untitled),
+          summary: resolved.summary,
+          tags: resolved.tags,
+          content: resolved.content,
         });
         toast.success(t(($) => $.editor.exported_toast, { filename }));
       } catch {
         toast.error(t(($) => $.errors.save_failed));
       }
     },
-    [t],
+    [queryClient, t],
   );
 
   const handleImportMarkdownFiles = async (

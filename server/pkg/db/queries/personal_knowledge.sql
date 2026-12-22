@@ -3,9 +3,20 @@ SELECT * FROM knowledge_folder
 WHERE owner_user_id = $1
 ORDER BY position ASC, created_at ASC, id ASC;
 
+-- name: ListKnowledgeFoldersByOwnerForUpdate :many
+SELECT * FROM knowledge_folder
+WHERE owner_user_id = $1
+ORDER BY id ASC
+FOR UPDATE;
+
 -- name: GetKnowledgeFolderByIDAndOwner :one
 SELECT * FROM knowledge_folder
 WHERE id = $1 AND owner_user_id = $2;
+
+-- name: GetKnowledgeFolderByIDAndOwnerForUpdate :one
+SELECT * FROM knowledge_folder
+WHERE id = $1 AND owner_user_id = $2
+FOR UPDATE;
 
 -- name: CreateKnowledgeFolder :one
 INSERT INTO knowledge_folder (owner_user_id, parent_id, name, description, position)
@@ -50,6 +61,11 @@ WHERE id = $1 AND owner_user_id = $2;
 SELECT * FROM knowledge_document
 WHERE id = $1 AND owner_user_id = $2;
 
+-- name: GetKnowledgeDocumentByIDAndOwnerForUpdate :one
+SELECT * FROM knowledge_document
+WHERE id = $1 AND owner_user_id = $2
+FOR UPDATE;
+
 -- name: ListActiveKnowledgeDocumentsByIDsAndOwner :many
 SELECT * FROM knowledge_document
 WHERE owner_user_id = $1
@@ -66,19 +82,113 @@ WHERE owner_user_id = sqlc.arg(owner_user_id)
     OR (NOT sqlc.arg(unfiled_only)::boolean AND (sqlc.narg(folder_id)::uuid IS NULL OR folder_id = sqlc.narg(folder_id)::uuid))
   )
   AND (sqlc.arg(tag)::text = '' OR tags @> ARRAY[sqlc.arg(tag)::text])
-  AND (
-    sqlc.arg(query)::text = ''
-    OR to_tsvector('simple', coalesce(title, '') || ' ' || coalesce(summary, '') || ' ' || coalesce(content, ''))
-       @@ plainto_tsquery('simple', sqlc.arg(query)::text)
-    OR title ILIKE '%' || sqlc.arg(query)::text || '%'
-    OR summary ILIKE '%' || sqlc.arg(query)::text || '%'
-    OR content ILIKE '%' || sqlc.arg(query)::text || '%'
-    OR EXISTS (
-      SELECT 1 FROM unnest(tags) AS t(tag_val)
-      WHERE t.tag_val ILIKE '%' || sqlc.arg(query)::text || '%'
-    )
-  )
 ORDER BY updated_at DESC, id DESC
+LIMIT sqlc.arg(page_limit)
+OFFSET sqlc.arg(page_offset);
+
+-- name: ListKnowledgeDocumentCatalogByOwner :many
+SELECT
+  id,
+  owner_user_id,
+  folder_id,
+  title,
+  summary,
+  tags,
+  status,
+  origin,
+  source_type,
+  source_workspace_id,
+  source_ref_id,
+  source_title,
+  suggested_action,
+  suggested_target_doc_id,
+  distillation_reason,
+  created_at,
+  updated_at,
+  published_at
+FROM knowledge_document
+WHERE owner_user_id = sqlc.arg(owner_user_id)
+  AND (sqlc.arg(status)::text = '' OR status = sqlc.arg(status)::text)
+  AND (
+    (sqlc.arg(unfiled_only)::boolean AND folder_id IS NULL)
+    OR (NOT sqlc.arg(unfiled_only)::boolean AND (sqlc.narg(folder_id)::uuid IS NULL OR folder_id = sqlc.narg(folder_id)::uuid))
+  )
+  AND (sqlc.arg(tag)::text = '' OR tags @> ARRAY[sqlc.arg(tag)::text])
+ORDER BY updated_at DESC, id DESC
+LIMIT sqlc.arg(page_limit)
+OFFSET sqlc.arg(page_offset);
+
+-- name: SearchKnowledgeDocumentsByOwner :many
+-- Kept separate from ListKnowledgeDocumentsByOwner without a `query = '' OR`
+-- branch or correlated SubPlan so PostgreSQL plans a BitmapOr across
+-- idx_knowledge_document_search_trgm (pg_trgm) and idx_knowledge_document_tags_gin.
+SELECT * FROM knowledge_document
+WHERE owner_user_id = sqlc.arg(owner_user_id)
+  AND (sqlc.arg(status)::text = '' OR status = sqlc.arg(status)::text)
+  AND (
+    (sqlc.arg(unfiled_only)::boolean AND folder_id IS NULL)
+    OR (NOT sqlc.arg(unfiled_only)::boolean AND (sqlc.narg(folder_id)::uuid IS NULL OR folder_id = sqlc.narg(folder_id)::uuid))
+  )
+  AND (sqlc.arg(tag)::text = '' OR tags @> ARRAY[sqlc.arg(tag)::text])
+  AND (
+    LOWER(coalesce(title, '') || ' ' || coalesce(summary, '') || ' ' || coalesce(content, ''))
+      LIKE sqlc.arg(like_pattern)::text ESCAPE '\'
+    OR tags @> ARRAY[sqlc.arg(lower_query)::text]
+  )
+ORDER BY
+  CASE
+    WHEN LOWER(title) LIKE sqlc.arg(like_pattern)::text ESCAPE '\' THEN 0
+    WHEN tags @> ARRAY[sqlc.arg(lower_query)::text] THEN 1
+    WHEN LOWER(summary) LIKE sqlc.arg(like_pattern)::text ESCAPE '\' THEN 2
+    ELSE 3
+  END ASC,
+  updated_at DESC,
+  id DESC
+LIMIT sqlc.arg(page_limit)
+OFFSET sqlc.arg(page_offset);
+
+-- name: SearchKnowledgeDocumentCatalogByOwner :many
+SELECT
+  id,
+  owner_user_id,
+  folder_id,
+  title,
+  summary,
+  tags,
+  status,
+  origin,
+  source_type,
+  source_workspace_id,
+  source_ref_id,
+  source_title,
+  suggested_action,
+  suggested_target_doc_id,
+  distillation_reason,
+  created_at,
+  updated_at,
+  published_at
+FROM knowledge_document
+WHERE owner_user_id = sqlc.arg(owner_user_id)
+  AND (sqlc.arg(status)::text = '' OR status = sqlc.arg(status)::text)
+  AND (
+    (sqlc.arg(unfiled_only)::boolean AND folder_id IS NULL)
+    OR (NOT sqlc.arg(unfiled_only)::boolean AND (sqlc.narg(folder_id)::uuid IS NULL OR folder_id = sqlc.narg(folder_id)::uuid))
+  )
+  AND (sqlc.arg(tag)::text = '' OR tags @> ARRAY[sqlc.arg(tag)::text])
+  AND (
+    LOWER(coalesce(title, '') || ' ' || coalesce(summary, '') || ' ' || coalesce(content, ''))
+      LIKE sqlc.arg(like_pattern)::text ESCAPE '\'
+    OR tags @> ARRAY[sqlc.arg(lower_query)::text]
+  )
+ORDER BY
+  CASE
+    WHEN LOWER(title) LIKE sqlc.arg(like_pattern)::text ESCAPE '\' THEN 0
+    WHEN tags @> ARRAY[sqlc.arg(lower_query)::text] THEN 1
+    WHEN LOWER(summary) LIKE sqlc.arg(like_pattern)::text ESCAPE '\' THEN 2
+    ELSE 3
+  END ASC,
+  updated_at DESC,
+  id DESC
 LIMIT sqlc.arg(page_limit)
 OFFSET sqlc.arg(page_offset);
 
@@ -135,6 +245,21 @@ SET folder_id = $3,
     summary = $5,
     content = $6,
     tags = $7,
+    updated_at = now()
+WHERE id = $1 AND owner_user_id = $2
+RETURNING *;
+
+-- name: UpdateKnowledgeDocumentWithStatus :one
+UPDATE knowledge_document
+SET folder_id = $3,
+    title = $4,
+    summary = $5,
+    content = $6,
+    tags = $7,
+    status = $8,
+    suggested_action = CASE WHEN status = 'draft' AND $8 = 'active' THEN 'create' ELSE suggested_action END,
+    suggested_target_doc_id = CASE WHEN status = 'draft' AND $8 = 'active' THEN NULL ELSE suggested_target_doc_id END,
+    published_at = CASE WHEN status = 'draft' AND $8 = 'active' THEN coalesce(published_at, now()) ELSE published_at END,
     updated_at = now()
 WHERE id = $1 AND owner_user_id = $2
 RETURNING *;

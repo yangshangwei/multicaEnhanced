@@ -96,6 +96,7 @@ func fetchAndRenderKBList(cmd *cobra.Command, query string) error {
 
 	q := url.Values{}
 	q.Set("status", "active")
+	q.Set("include_content", "false")
 	if query != "" {
 		q.Set("q", query)
 	}

@@ -143,6 +143,20 @@ describe("folder-tree subtree helpers", () => {
     const byFolderName = filterKnowledgeSubtree(root, docs, "test");
     expect(byFolderName.visibleFolderIds.has("sub-test")).toBe(true);
     expect(byFolderName.visibleFolderIds.has("sub-pg")).toBe(false);
+
+    // Lightweight catalog rows (`content: ""`) still surface when matched by server search IDs.
+    const catalogDocs = docs.map((d) => ({ ...d, content: "" }));
+    const byServerMatch = filterKnowledgeSubtree(
+      root,
+      catalogDocs,
+      "CONCURRENTLY",
+      new Set(["d-index"]),
+    );
+    expect(byServerMatch.matchedDocCount).toBe(1);
+    expect(byServerMatch.visibleFolderIds.has("sub-pg")).toBe(true);
+    expect(byServerMatch.docsByFolder.get("sub-pg")?.map((d) => d.id)).toEqual([
+      "d-index",
+    ]);
   });
 
   it("flattens nested options and resolves breadcrumbs cleanly", () => {

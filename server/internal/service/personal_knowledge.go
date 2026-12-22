@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -413,63 +414,130 @@ type UpdateFolderInput struct {
 }
 
 func (s *PersonalKnowledgeService) UpdateFolder(ctx context.Context, in UpdateFolderInput) (db.KnowledgeFolder, error) {
-	existing, err := s.Queries.GetKnowledgeFolderByIDAndOwner(ctx, db.GetKnowledgeFolderByIDAndOwnerParams{
-		ID:          in.FolderID,
-		OwnerUserID: in.OwnerUserID,
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return db.KnowledgeFolder{}, ErrKnowledgeNotFound
-		}
-		return db.KnowledgeFolder{}, err
-	}
-
-	nextParent := existing.ParentID
-	if in.ParentID != nil {
-		nextParent = *in.ParentID
-	}
-	nextName := existing.Name
 	if in.Name != nil {
 		trimmed := strings.TrimSpace(util.SanitizeTextForPostgres(*in.Name))
 		if trimmed == "" || utf8.RuneCountInString(trimmed) > MaxKnowledgeFolderNameLen {
 			return db.KnowledgeFolder{}, fmt.Errorf("%w: folder name must be 1-%d characters", ErrKnowledgeValidation, MaxKnowledgeFolderNameLen)
 		}
-		nextName = trimmed
 	}
-	nextDesc := existing.Description
 	if in.Description != nil {
-		cleanDesc, err := validateFolderDescription(*in.Description)
-		if err != nil {
-			return db.KnowledgeFolder{}, err
-		}
-		nextDesc = cleanDesc
-	}
-	nextPos := existing.Position
-	if in.Position != nil {
-		nextPos = *in.Position
-	}
-
-	if nextParent.Valid {
-		folders, err := s.Queries.ListKnowledgeFoldersByOwner(ctx, in.OwnerUserID)
-		if err != nil {
-			return db.KnowledgeFolder{}, err
-		}
-		if err := ValidateKnowledgeFolderTree(folders, in.FolderID, nextParent); err != nil {
+		if _, err := validateFolderDescription(*in.Description); err != nil {
 			return db.KnowledgeFolder{}, err
 		}
 	}
 
-	updated, err := s.Queries.UpdateKnowledgeFolder(ctx, db.UpdateKnowledgeFolderParams{
-		ID:          in.FolderID,
-		OwnerUserID: in.OwnerUserID,
-		ParentID:    nextParent,
-		Name:        nextName,
-		Description: nextDesc,
-		Position:    nextPos,
-	})
-	if err != nil {
-		return db.KnowledgeFolder{}, err
+	var updated db.KnowledgeFolder
+	reparentingToFolder := in.ParentID != nil && in.ParentID.Valid
+	runUpdate := func(q *db.Queries, useLocks bool) error {
+		var existing db.KnowledgeFolder
+		var lockedFolders []db.KnowledgeFolder
+		var err error
+		if useLocks && reparentingToFolder {
+			// Lock all owner folders in deterministic id ASC order before reading
+			// the target row to avoid AB-BA deadlocks with concurrent reparents or
+			// folder deletions.
+			lockedFolders, err = q.ListKnowledgeFoldersByOwnerForUpdate(ctx, in.OwnerUserID)
+			if err != nil {
+				return err
+			}
+			found := false
+			for _, f := range lockedFolders {
+				if f.ID.Bytes == in.FolderID.Bytes {
+					existing = f
+					found = true
+					break
+				}
+			}
+			if !found {
+				return ErrKnowledgeNotFound
+			}
+		} else if useLocks {
+			existing, err = q.GetKnowledgeFolderByIDAndOwnerForUpdate(ctx, db.GetKnowledgeFolderByIDAndOwnerForUpdateParams{
+				ID:          in.FolderID,
+				OwnerUserID: in.OwnerUserID,
+			})
+			if err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return ErrKnowledgeNotFound
+				}
+				return err
+			}
+		} else {
+			existing, err = q.GetKnowledgeFolderByIDAndOwner(ctx, db.GetKnowledgeFolderByIDAndOwnerParams{
+				ID:          in.FolderID,
+				OwnerUserID: in.OwnerUserID,
+			})
+			if err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return ErrKnowledgeNotFound
+				}
+				return err
+			}
+		}
+
+		nextParent := existing.ParentID
+		if in.ParentID != nil {
+			nextParent = *in.ParentID
+		}
+		nextName := existing.Name
+		if in.Name != nil {
+			nextName = strings.TrimSpace(util.SanitizeTextForPostgres(*in.Name))
+		}
+		nextDesc := existing.Description
+		if in.Description != nil {
+			cleanDesc, err := validateFolderDescription(*in.Description)
+			if err != nil {
+				return err
+			}
+			nextDesc = cleanDesc
+		}
+		nextPos := existing.Position
+		if in.Position != nil {
+			nextPos = *in.Position
+		}
+
+		if reparentingToFolder {
+			folders := lockedFolders
+			if !useLocks {
+				folders, err = q.ListKnowledgeFoldersByOwner(ctx, in.OwnerUserID)
+				if err != nil {
+					return err
+				}
+			}
+			if err := ValidateKnowledgeFolderTree(folders, in.FolderID, nextParent); err != nil {
+				return err
+			}
+		}
+
+		updated, err = q.UpdateKnowledgeFolder(ctx, db.UpdateKnowledgeFolderParams{
+			ID:          in.FolderID,
+			OwnerUserID: in.OwnerUserID,
+			ParentID:    nextParent,
+			Name:        nextName,
+			Description: nextDesc,
+			Position:    nextPos,
+		})
+		return err
 	}
+
+	if s.TxStarter != nil {
+		tx, err := s.TxStarter.Begin(ctx)
+		if err != nil {
+			return db.KnowledgeFolder{}, err
+		}
+		defer tx.Rollback(ctx)
+		if err := runUpdate(s.Queries.WithTx(tx), true); err != nil {
+			return db.KnowledgeFolder{}, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return db.KnowledgeFolder{}, err
+		}
+	} else {
+		if err := runUpdate(s.Queries, false); err != nil {
+			return db.KnowledgeFolder{}, err
+		}
+	}
+
 	s.publishChanged(in.OwnerUserID, "folder_updated", "", util.UUIDToString(updated.ID), "")
 	return updated, nil
 }
@@ -477,23 +545,31 @@ func (s *PersonalKnowledgeService) UpdateFolder(ctx context.Context, in UpdateFo
 // DeleteFolder removes a folder and atomically moves its direct child folders
 // and documents to its parent (or root) so no notes are lost.
 func (s *PersonalKnowledgeService) DeleteFolder(ctx context.Context, ownerUserID, folderID pgtype.UUID) error {
-	existing, err := s.Queries.GetKnowledgeFolderByIDAndOwner(ctx, db.GetKnowledgeFolderByIDAndOwnerParams{
-		ID:          folderID,
-		OwnerUserID: ownerUserID,
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrKnowledgeNotFound
-		}
-		return err
-	}
-
 	tx, err := s.TxStarter.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
 	qtx := s.Queries.WithTx(tx)
+
+	// Lock all owner folders in deterministic id ASC order before reparenting
+	// children so DeleteFolder cannot deadlock with concurrent UpdateFolder calls.
+	lockedFolders, err := qtx.ListKnowledgeFoldersByOwnerForUpdate(ctx, ownerUserID)
+	if err != nil {
+		return err
+	}
+	var existing db.KnowledgeFolder
+	found := false
+	for _, f := range lockedFolders {
+		if f.ID.Bytes == folderID.Bytes {
+			existing = f
+			found = true
+			break
+		}
+	}
+	if !found {
+		return ErrKnowledgeNotFound
+	}
 
 	if err := qtx.ReparentKnowledgeFolderChildren(ctx, db.ReparentKnowledgeFolderChildrenParams{
 		OwnerUserID: ownerUserID,
@@ -528,18 +604,31 @@ func (s *PersonalKnowledgeService) DeleteFolder(ctx context.Context, ownerUserID
 
 // --- Document Operations ---
 
+// EscapeKnowledgeLikePattern escapes SQL LIKE metacharacters so user search
+// queries match literal `%`, `_`, and `\` characters safely.
+func EscapeKnowledgeLikePattern(raw string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(raw)
+}
+
 type ListDocumentsFilter struct {
-	OwnerUserID pgtype.UUID
-	Status      string // "", "draft", "active", "archived"
-	FolderID    pgtype.UUID
-	UnfiledOnly bool
-	Tag         string
-	Query       string
-	Limit       int32
-	Offset      int32
+	OwnerUserID    pgtype.UUID
+	Status         string // "", "draft", "active", "archived"
+	FolderID       pgtype.UUID
+	UnfiledOnly    bool
+	Tag            string
+	Query          string
+	Limit          int32
+	Offset         int32
+	ExcludeContent bool
 }
 
 func (s *PersonalKnowledgeService) ListDocuments(ctx context.Context, f ListDocumentsFilter) ([]db.KnowledgeDocument, error) {
+	docs, _, err := s.ListDocumentsPage(ctx, f)
+	return docs, err
+}
+
+func (s *PersonalKnowledgeService) ListDocumentsPage(ctx context.Context, f ListDocumentsFilter) ([]db.KnowledgeDocument, bool, error) {
 	limit := f.Limit
 	if limit <= 0 {
 		limit = 50
@@ -553,16 +642,147 @@ func (s *PersonalKnowledgeService) ListDocuments(ctx context.Context, f ListDocu
 	}
 	tag := strings.ToLower(strings.TrimSpace(f.Tag))
 	query := strings.TrimSpace(f.Query)
-	return s.Queries.ListKnowledgeDocumentsByOwner(ctx, db.ListKnowledgeDocumentsByOwnerParams{
+	lowerQuery := strings.ToLower(query)
+	fetchLimit := limit + 1
+
+	mapCatalogRow := func(
+		id, ownerUserID, folderID pgtype.UUID,
+		title, summary string,
+		tags []string,
+		status, origin, sourceType string,
+		sourceWorkspaceID, sourceRefID pgtype.UUID,
+		sourceTitle, suggestedAction string,
+		suggestedTargetDocID pgtype.UUID,
+		distillationReason string,
+		createdAt, updatedAt, publishedAt pgtype.Timestamptz,
+	) db.KnowledgeDocument {
+		return db.KnowledgeDocument{
+			ID:                   id,
+			OwnerUserID:          ownerUserID,
+			FolderID:             folderID,
+			Title:                title,
+			Summary:              summary,
+			Content:              "",
+			Tags:                 tags,
+			Status:               status,
+			Origin:               origin,
+			SourceType:           sourceType,
+			SourceWorkspaceID:    sourceWorkspaceID,
+			SourceRefID:          sourceRefID,
+			SourceTitle:          sourceTitle,
+			SuggestedAction:      suggestedAction,
+			SuggestedTargetDocID: suggestedTargetDocID,
+			DistillationReason:   distillationReason,
+			CreatedAt:            createdAt,
+			UpdatedAt:            updatedAt,
+			PublishedAt:          publishedAt,
+		}
+	}
+
+	if query != "" {
+		likePattern := "%" + EscapeKnowledgeLikePattern(lowerQuery) + "%"
+		if f.ExcludeContent {
+			rows, err := s.Queries.SearchKnowledgeDocumentCatalogByOwner(ctx, db.SearchKnowledgeDocumentCatalogByOwnerParams{
+				OwnerUserID: f.OwnerUserID,
+				Status:      f.Status,
+				UnfiledOnly: f.UnfiledOnly,
+				FolderID:    f.FolderID,
+				Tag:         tag,
+				LikePattern: likePattern,
+				LowerQuery:  lowerQuery,
+				PageLimit:   fetchLimit,
+				PageOffset:  offset,
+			})
+			if err != nil {
+				return nil, false, err
+			}
+			hasMore := int32(len(rows)) > limit
+			if hasMore {
+				rows = rows[:limit]
+			}
+			docs := make([]db.KnowledgeDocument, 0, len(rows))
+			for _, r := range rows {
+				docs = append(docs, mapCatalogRow(
+					r.ID, r.OwnerUserID, r.FolderID,
+					r.Title, r.Summary, r.Tags,
+					r.Status, r.Origin, r.SourceType,
+					r.SourceWorkspaceID, r.SourceRefID,
+					r.SourceTitle, r.SuggestedAction, r.SuggestedTargetDocID,
+					r.DistillationReason, r.CreatedAt, r.UpdatedAt, r.PublishedAt,
+				))
+			}
+			return docs, hasMore, nil
+		}
+
+		docs, err := s.Queries.SearchKnowledgeDocumentsByOwner(ctx, db.SearchKnowledgeDocumentsByOwnerParams{
+			OwnerUserID: f.OwnerUserID,
+			Status:      f.Status,
+			UnfiledOnly: f.UnfiledOnly,
+			FolderID:    f.FolderID,
+			Tag:         tag,
+			LikePattern: likePattern,
+			LowerQuery:  lowerQuery,
+			PageLimit:   fetchLimit,
+			PageOffset:  offset,
+		})
+		if err != nil {
+			return nil, false, err
+		}
+		hasMore := int32(len(docs)) > limit
+		if hasMore {
+			docs = docs[:limit]
+		}
+		return docs, hasMore, nil
+	}
+
+	if f.ExcludeContent {
+		rows, err := s.Queries.ListKnowledgeDocumentCatalogByOwner(ctx, db.ListKnowledgeDocumentCatalogByOwnerParams{
+			OwnerUserID: f.OwnerUserID,
+			Status:      f.Status,
+			UnfiledOnly: f.UnfiledOnly,
+			FolderID:    f.FolderID,
+			Tag:         tag,
+			PageLimit:   fetchLimit,
+			PageOffset:  offset,
+		})
+		if err != nil {
+			return nil, false, err
+		}
+		hasMore := int32(len(rows)) > limit
+		if hasMore {
+			rows = rows[:limit]
+		}
+		docs := make([]db.KnowledgeDocument, 0, len(rows))
+		for _, r := range rows {
+			docs = append(docs, mapCatalogRow(
+				r.ID, r.OwnerUserID, r.FolderID,
+				r.Title, r.Summary, r.Tags,
+				r.Status, r.Origin, r.SourceType,
+				r.SourceWorkspaceID, r.SourceRefID,
+				r.SourceTitle, r.SuggestedAction, r.SuggestedTargetDocID,
+				r.DistillationReason, r.CreatedAt, r.UpdatedAt, r.PublishedAt,
+			))
+		}
+		return docs, hasMore, nil
+	}
+
+	docs, err := s.Queries.ListKnowledgeDocumentsByOwner(ctx, db.ListKnowledgeDocumentsByOwnerParams{
 		OwnerUserID: f.OwnerUserID,
 		Status:      f.Status,
 		UnfiledOnly: f.UnfiledOnly,
 		FolderID:    f.FolderID,
 		Tag:         tag,
-		Query:       query,
-		PageLimit:   limit,
+		PageLimit:   fetchLimit,
 		PageOffset:  offset,
 	})
+	if err != nil {
+		return nil, false, err
+	}
+	hasMore := int32(len(docs)) > limit
+	if hasMore {
+		docs = docs[:limit]
+	}
+	return docs, hasMore, nil
 }
 
 func (s *PersonalKnowledgeService) GetDocument(ctx context.Context, ownerUserID, docID pgtype.UUID) (db.KnowledgeDocument, error) {
@@ -646,13 +866,21 @@ func (s *PersonalKnowledgeService) ensureFolderOwned(ctx context.Context, ownerU
 	return nil
 }
 
-func (s *PersonalKnowledgeService) CreateDocument(ctx context.Context, in CreateDocumentInput) (db.KnowledgeDocument, error) {
+func (s *PersonalKnowledgeService) prepareCreateDocumentParams(ctx context.Context, q *db.Queries, in CreateDocumentInput) (db.CreateKnowledgeDocumentParams, error) {
 	title, summary, content, err := validateDocumentFields(in.Title, in.Summary, in.Content)
 	if err != nil {
-		return db.KnowledgeDocument{}, err
+		return db.CreateKnowledgeDocumentParams{}, err
 	}
-	if err := s.ensureFolderOwned(ctx, in.OwnerUserID, in.FolderID); err != nil {
-		return db.KnowledgeDocument{}, err
+	if in.FolderID.Valid {
+		if _, err := q.GetKnowledgeFolderByIDAndOwner(ctx, db.GetKnowledgeFolderByIDAndOwnerParams{
+			ID:          in.FolderID,
+			OwnerUserID: in.OwnerUserID,
+		}); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return db.CreateKnowledgeDocumentParams{}, fmt.Errorf("%w: folder not found", ErrKnowledgeNotFound)
+			}
+			return db.CreateKnowledgeDocumentParams{}, err
+		}
 	}
 
 	status := in.Status
@@ -660,7 +888,7 @@ func (s *PersonalKnowledgeService) CreateDocument(ctx context.Context, in Create
 		status = KnowledgeStatusActive
 	}
 	if status != KnowledgeStatusActive && status != KnowledgeStatusDraft && status != KnowledgeStatusArchived {
-		return db.KnowledgeDocument{}, fmt.Errorf("%w: invalid status", ErrKnowledgeValidation)
+		return db.CreateKnowledgeDocumentParams{}, fmt.Errorf("%w: invalid status", ErrKnowledgeValidation)
 	}
 	origin := in.Origin
 	if origin == "" {
@@ -681,7 +909,7 @@ func (s *PersonalKnowledgeService) CreateDocument(ctx context.Context, in Create
 		publishedAt = pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}
 	}
 
-	doc, err := s.Queries.CreateKnowledgeDocument(ctx, db.CreateKnowledgeDocumentParams{
+	return db.CreateKnowledgeDocumentParams{
 		OwnerUserID:          in.OwnerUserID,
 		FolderID:             in.FolderID,
 		Title:                title,
@@ -698,15 +926,70 @@ func (s *PersonalKnowledgeService) CreateDocument(ctx context.Context, in Create
 		SuggestedTargetDocID: in.SuggestedTargetDoc,
 		DistillationReason:   kbTruncateRunes(strings.TrimSpace(util.SanitizeTextForPostgres(in.DistillationReason)), MaxKnowledgeSummaryLen),
 		PublishedAt:          publishedAt,
-	})
+	}, nil
+}
+
+func (s *PersonalKnowledgeService) CreateDocument(ctx context.Context, in CreateDocumentInput) (db.KnowledgeDocument, error) {
+	params, err := s.prepareCreateDocumentParams(ctx, s.Queries, in)
+	if err != nil {
+		return db.KnowledgeDocument{}, err
+	}
+	doc, err := s.Queries.CreateKnowledgeDocument(ctx, params)
 	if err != nil {
 		return db.KnowledgeDocument{}, err
 	}
 	action := "document_created"
-	if status == KnowledgeStatusDraft {
+	if doc.Status == KnowledgeStatusDraft {
 		action = "draft_created"
 	}
 	s.publishChanged(in.OwnerUserID, action, util.UUIDToString(doc.ID), util.UUIDToString(doc.FolderID), doc.Status)
+	return doc, nil
+}
+
+// CreateDistilledDraftAndCompleteJob inserts a distilled draft document and
+// marks its background distillation job completed in a single transaction so a
+// crash between writes cannot duplicate drafts on stale-job requeue.
+func (s *PersonalKnowledgeService) CreateDistilledDraftAndCompleteJob(ctx context.Context, jobID pgtype.UUID, in CreateDocumentInput) (db.KnowledgeDocument, error) {
+	var doc db.KnowledgeDocument
+	run := func(q *db.Queries) error {
+		params, err := s.prepareCreateDocumentParams(ctx, q, in)
+		if err != nil {
+			return err
+		}
+		created, err := q.CreateKnowledgeDocument(ctx, params)
+		if err != nil {
+			return err
+		}
+		if _, err := q.CompleteKnowledgeDistillationJob(ctx, db.CompleteKnowledgeDistillationJobParams{
+			ID:               jobID,
+			Status:           KnowledgeDistillationStatusCompleted,
+			ResultDocumentID: created.ID,
+		}); err != nil {
+			return err
+		}
+		doc = created
+		return nil
+	}
+
+	if s.TxStarter != nil {
+		tx, err := s.TxStarter.Begin(ctx)
+		if err != nil {
+			return db.KnowledgeDocument{}, err
+		}
+		defer tx.Rollback(ctx)
+		if err := run(s.Queries.WithTx(tx)); err != nil {
+			return db.KnowledgeDocument{}, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return db.KnowledgeDocument{}, err
+		}
+	} else {
+		if err := run(s.Queries); err != nil {
+			return db.KnowledgeDocument{}, err
+		}
+	}
+
+	s.publishChanged(in.OwnerUserID, "draft_created", util.UUIDToString(doc.ID), util.UUIDToString(doc.FolderID), doc.Status)
 	return doc, nil
 }
 
@@ -758,44 +1041,35 @@ func (s *PersonalKnowledgeService) UpdateDocument(ctx context.Context, in Update
 		nextTags = []string{}
 	}
 
-	updated, err := s.Queries.UpdateKnowledgeDocument(ctx, db.UpdateKnowledgeDocumentParams{
-		ID:          in.DocID,
-		OwnerUserID: in.OwnerUserID,
-		FolderID:    nextFolder,
-		Title:       cleanTitle,
-		Summary:     cleanSummary,
-		Content:     cleanContent,
-		Tags:        nextTags,
-	})
-	if err != nil {
-		return db.KnowledgeDocument{}, err
-	}
-
-	if in.Status != nil && *in.Status != updated.Status {
+	var updated db.KnowledgeDocument
+	if in.Status != nil && *in.Status != existing.Status {
 		targetStatus := *in.Status
 		if targetStatus != KnowledgeStatusActive && targetStatus != KnowledgeStatusArchived && targetStatus != KnowledgeStatusDraft {
 			return db.KnowledgeDocument{}, fmt.Errorf("%w: invalid status", ErrKnowledgeValidation)
 		}
-		if existing.Status == KnowledgeStatusDraft && targetStatus == KnowledgeStatusActive {
-			updated, err = s.Queries.PublishKnowledgeDocument(ctx, db.PublishKnowledgeDocumentParams{
-				ID:          in.DocID,
-				OwnerUserID: in.OwnerUserID,
-				FolderID:    nextFolder,
-				Title:       cleanTitle,
-				Summary:     cleanSummary,
-				Content:     cleanContent,
-				Tags:        nextTags,
-			})
-		} else {
-			updated, err = s.Queries.UpdateKnowledgeDocumentStatus(ctx, db.UpdateKnowledgeDocumentStatusParams{
-				ID:          in.DocID,
-				OwnerUserID: in.OwnerUserID,
-				Status:      targetStatus,
-			})
-		}
-		if err != nil {
-			return db.KnowledgeDocument{}, err
-		}
+		updated, err = s.Queries.UpdateKnowledgeDocumentWithStatus(ctx, db.UpdateKnowledgeDocumentWithStatusParams{
+			ID:          in.DocID,
+			OwnerUserID: in.OwnerUserID,
+			FolderID:    nextFolder,
+			Title:       cleanTitle,
+			Summary:     cleanSummary,
+			Content:     cleanContent,
+			Tags:        nextTags,
+			Status:      targetStatus,
+		})
+	} else {
+		updated, err = s.Queries.UpdateKnowledgeDocument(ctx, db.UpdateKnowledgeDocumentParams{
+			ID:          in.DocID,
+			OwnerUserID: in.OwnerUserID,
+			FolderID:    nextFolder,
+			Title:       cleanTitle,
+			Summary:     cleanSummary,
+			Content:     cleanContent,
+			Tags:        nextTags,
+		})
+	}
+	if err != nil {
+		return db.KnowledgeDocument{}, err
 	}
 
 	s.publishChanged(in.OwnerUserID, "document_updated", util.UUIDToString(updated.ID), util.UUIDToString(updated.FolderID), updated.Status)
@@ -883,13 +1157,44 @@ func (s *PersonalKnowledgeService) MergeDraft(ctx context.Context, in MergeDraft
 	if in.DraftID.Bytes == in.TargetDocID.Bytes {
 		return db.KnowledgeDocument{}, ErrKnowledgeMergeTargetBad
 	}
-	draft, err := s.GetDocument(ctx, in.OwnerUserID, in.DraftID)
+
+	tx, err := s.TxStarter.Begin(ctx)
 	if err != nil {
 		return db.KnowledgeDocument{}, err
 	}
-	target, err := s.GetDocument(ctx, in.OwnerUserID, in.TargetDocID)
-	if err != nil {
-		return db.KnowledgeDocument{}, err
+	defer tx.Rollback(ctx)
+	qtx := s.Queries.WithTx(tx)
+
+	// Lock both rows in deterministic UUID order to avoid AB-BA deadlocks and
+	// eliminate TOCTOU races with concurrent edits to either document.
+	var draft, target db.KnowledgeDocument
+	lockDoc := func(id pgtype.UUID) (db.KnowledgeDocument, error) {
+		d, lerr := qtx.GetKnowledgeDocumentByIDAndOwnerForUpdate(ctx, db.GetKnowledgeDocumentByIDAndOwnerForUpdateParams{
+			ID:          id,
+			OwnerUserID: in.OwnerUserID,
+		})
+		if lerr != nil {
+			if errors.Is(lerr, pgx.ErrNoRows) {
+				return db.KnowledgeDocument{}, ErrKnowledgeNotFound
+			}
+			return db.KnowledgeDocument{}, lerr
+		}
+		return d, nil
+	}
+	if bytes.Compare(in.DraftID.Bytes[:], in.TargetDocID.Bytes[:]) < 0 {
+		if draft, err = lockDoc(in.DraftID); err != nil {
+			return db.KnowledgeDocument{}, err
+		}
+		if target, err = lockDoc(in.TargetDocID); err != nil {
+			return db.KnowledgeDocument{}, err
+		}
+	} else {
+		if target, err = lockDoc(in.TargetDocID); err != nil {
+			return db.KnowledgeDocument{}, err
+		}
+		if draft, err = lockDoc(in.DraftID); err != nil {
+			return db.KnowledgeDocument{}, err
+		}
 	}
 	if target.Status != KnowledgeStatusActive {
 		return db.KnowledgeDocument{}, ErrKnowledgeMergeTargetBad
@@ -927,13 +1232,6 @@ func (s *PersonalKnowledgeService) MergeDraft(ctx context.Context, in MergeDraft
 	}
 	combined := append(append([]string{}, target.Tags...), additionTags...)
 	nextTags := NormalizeKnowledgeTags(combined)
-
-	tx, err := s.TxStarter.Begin(ctx)
-	if err != nil {
-		return db.KnowledgeDocument{}, err
-	}
-	defer tx.Rollback(ctx)
-	qtx := s.Queries.WithTx(tx)
 
 	updated, err := qtx.UpdateKnowledgeDocument(ctx, db.UpdateKnowledgeDocumentParams{
 		ID:          target.ID,

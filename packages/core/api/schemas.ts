@@ -4218,6 +4218,7 @@ export const KnowledgeDocumentSchema = z.object({
 
 export const ListKnowledgeDocumentsResponseSchema = z.object({
   documents: z.array(KnowledgeDocumentSchema).default([]),
+  has_more: z.boolean().catch(false).default(false),
 }).loose();
 
 export const KnowledgeTagCountSchema = z.object({

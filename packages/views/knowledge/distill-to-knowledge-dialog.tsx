@@ -81,7 +81,11 @@ export function DistillToKnowledgeDialog({
     enabled: open,
   });
   const { data: activeDocsData } = useQuery({
-    ...knowledgeDocumentsOptions({ status: "active", limit: 200 }),
+    ...knowledgeDocumentsOptions({
+      status: "active",
+      include_content: false,
+      limit: 200,
+    }),
     enabled: open,
   });
 
@@ -206,11 +210,10 @@ export function DistillToKnowledgeDialog({
         return;
       }
       try {
-        // Fetch the full target document when it is outside the cached top-200
-        // list so merging can never overwrite an existing note with draft-only text.
-        const targetDoc =
-          activeDocs.find((doc) => doc.id === targetDocId) ??
-          (await api.getKnowledgeDocument(targetDocId));
+        // Always fetch the latest full target document before merging because
+        // the dropdown list uses lightweight catalog rows (`include_content=false`)
+        // and to avoid overwriting recent remote edits.
+        const targetDoc = await api.getKnowledgeDocument(targetDocId);
         const baseContent = targetDoc.content.trim();
         const addContent = content.trim();
         let mergedContent = baseContent;

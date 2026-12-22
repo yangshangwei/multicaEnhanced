@@ -9,7 +9,7 @@ current tree before relying on specific line numbers.
 | --- | --- |
 | Command `kb` with alias `knowledge`, subcommands `search [query]`, `list`, `get <id>` | `server/cmd/multica/cmd_kb.go` (`kbCmd`, `kbSearchCmd`, `kbListCmd`, `kbGetCmd`) |
 | `search` / `list` flags: `--tag`, `--folder` (folder ID or `unfiled`), `--limit` (default 20), `--output` (`json` default, or `table`) | `server/cmd/multica/cmd_kb.go` (`init`, `fetchAndRenderKBList`) |
-| `search` / `list` always sends `status=active` and emits compact catalog fields (`id`, `folder_id`, `title`, `summary`, `tags`, `updated_at`) in JSON mode | `server/cmd/multica/cmd_kb.go` (`fetchAndRenderKBList`) |
+| `search` / `list` always sends `status=active` and `include_content=false`, emitting compact catalog fields (`id`, `folder_id`, `title`, `summary`, `tags`, `updated_at`) in JSON mode | `server/cmd/multica/cmd_kb.go` (`fetchAndRenderKBList`) |
 | `get <id>` flag: `--output` (`markdown` default, or `json`), calls `GET /api/me/knowledge/documents/{id}` | `server/cmd/multica/cmd_kb.go` (`runKBGet`) |
 | No write subcommands (`create` / `update` / `delete`) exist in `cmd_kb.go` | `server/cmd/multica/cmd_kb.go` |
 

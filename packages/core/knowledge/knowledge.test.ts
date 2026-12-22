@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
 import {
   KnowledgeCountsSchema,
   KnowledgeDistillationJobSchema,
@@ -18,10 +19,19 @@ import {
 import { parseWithFallback } from "../api/schema";
 import { accountRouteKey, knowledgePath, parseAccountPath } from "../paths/account";
 import {
+  beginLocalKnowledgeMutation,
+  handlePersonalKnowledgeRealtimeEvent,
+  isRecentLocalKnowledgeEcho,
+  markLocalKnowledgeMutation,
+  patchKnowledgeDocumentInCaches,
+  resetLocalKnowledgeEchoes,
+} from "./cache";
+import {
   buildKnowledgeExportFilename,
   formatMarkdownKnowledgeExport,
   parseMarkdownKnowledgeImport,
 } from "./markdown";
+import { knowledgeKeys } from "./queries";
 import {
   clampKnowledgeTreeSidebarWidth,
   createKnowledgeViewStore,
@@ -30,6 +40,7 @@ import {
   KNOWLEDGE_TREE_SIDEBAR_MIN_WIDTH,
   useKnowledgeViewStore,
 } from "./store";
+import type { KnowledgeDocument } from "../types/knowledge";
 import type { StorageAdapter } from "../types/storage";
 
 function makeMemoryStorage(): StorageAdapter & { dump: () => Record<string, string> } {
@@ -332,5 +343,185 @@ describe("personal knowledge markdown import/export helpers", () => {
 
     expect(buildKnowledgeExportFilename('API / Auth: "Guide"')).toBe("API - Auth- -Guide.md");
     expect(buildKnowledgeExportFilename("   ")).toBe("knowledge-note.md");
+  });
+
+  it("parses ListKnowledgeDocumentsResponseSchema has_more leniently", () => {
+    const withMore = parseWithFallback(
+      { documents: [], has_more: true },
+      ListKnowledgeDocumentsResponseSchema,
+      { documents: [], has_more: false },
+      { endpoint: "test:list-docs-has-more" },
+    );
+    expect(withMore.has_more).toBe(true);
+
+    const legacy = parseWithFallback(
+      { documents: [] },
+      ListKnowledgeDocumentsResponseSchema,
+      { documents: [], has_more: false },
+      { endpoint: "test:list-docs-legacy" },
+    );
+    expect(legacy.has_more).toBe(false);
+
+    const malformed = parseWithFallback(
+      { documents: [], has_more: "yes" },
+      ListKnowledgeDocumentsResponseSchema,
+      { documents: [], has_more: false },
+      { endpoint: "test:list-docs-malformed" },
+    );
+    expect(malformed.has_more).toBe(false);
+  });
+
+  it("patches cached detail and lightweight list in place with zero invalidations on content/title autosave", () => {
+    const qc = new QueryClient();
+    const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+    const baseDoc: KnowledgeDocument = {
+      ...EMPTY_KNOWLEDGE_DOCUMENT,
+      id: "doc-1",
+      folder_id: "folder-1",
+      title: "Original",
+      summary: "Old summary",
+      content: "Old body",
+      tags: ["go"],
+      status: "active",
+      updated_at: "2026-12-22T00:00:00Z",
+    };
+
+    const catalogKey = knowledgeKeys.documentList({
+      status: "active",
+      include_content: false,
+      limit: 200,
+    });
+    const fullKey = knowledgeKeys.documentList({
+      status: "active",
+      include_content: true,
+      limit: 50,
+    });
+    qc.setQueryData(knowledgeKeys.documentDetail("doc-1"), baseDoc);
+    qc.setQueryData(catalogKey, [{ ...baseDoc, content: "" }]);
+    qc.setQueryData(fullKey, [baseDoc]);
+
+    const updatedDoc: KnowledgeDocument = {
+      ...baseDoc,
+      title: "Edited Title",
+      content: "Updated markdown body",
+      updated_at: "2026-12-22T00:01:00Z",
+    };
+    patchKnowledgeDocumentInCaches(qc, updatedDoc, baseDoc);
+
+    expect(invalidateSpy).not.toHaveBeenCalled();
+    expect(qc.getQueryData<KnowledgeDocument>(knowledgeKeys.documentDetail("doc-1"))?.content).toBe(
+      "Updated markdown body",
+    );
+    const patchedCatalog = qc.getQueryData<KnowledgeDocument[]>(catalogKey);
+    expect(patchedCatalog?.[0]?.title).toBe("Edited Title");
+    // Lightweight catalog list must stay content-free after patch.
+    expect(patchedCatalog?.[0]?.content).toBe("");
+    const patchedFull = qc.getQueryData<KnowledgeDocument[]>(fullKey);
+    expect(patchedFull?.[0]?.content).toBe("Updated markdown body");
+
+    // Moving folders invalidates only folders + documents and removes from mismatched folder list.
+    const folderScopedKey = knowledgeKeys.documentList({
+      status: "active",
+      folder_id: "folder-1",
+      include_content: false,
+      limit: 200,
+    });
+    qc.setQueryData(folderScopedKey, [{ ...updatedDoc, content: "" }]);
+    patchKnowledgeDocumentInCaches(
+      qc,
+      { ...updatedDoc, folder_id: "folder-2" },
+      updatedDoc,
+    );
+    expect(qc.getQueryData<KnowledgeDocument[]>(folderScopedKey)).toEqual([]);
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: knowledgeKeys.folders() });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: knowledgeKeys.documents() });
+  });
+
+  it("suppresses recent local WS echoes and scopes remote knowledge:changed invalidations", () => {
+    resetLocalKnowledgeEchoes();
+    const qc = new QueryClient();
+    const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+
+    markLocalKnowledgeMutation("document_updated", "doc-1", 1000);
+    expect(
+      isRecentLocalKnowledgeEcho(
+        { action: "document_updated", document_id: "doc-1" },
+        1500,
+      ),
+    ).toBe(true);
+    // Consumed once so a second remote event for the same doc is not dropped.
+    expect(
+      isRecentLocalKnowledgeEcho(
+        { action: "document_updated", document_id: "doc-1" },
+        1501,
+      ),
+    ).toBe(false);
+
+    markLocalKnowledgeMutation("document_updated", "doc-2");
+    handlePersonalKnowledgeRealtimeEvent(qc, {
+      action: "document_updated",
+      document_id: "doc-2",
+    });
+    expect(invalidateSpy).not.toHaveBeenCalled();
+
+    // Remote distillation job transition refreshes only distillation jobs.
+    handlePersonalKnowledgeRealtimeEvent(qc, {
+      action: "distillation_job_updated",
+      status: "failed",
+    });
+    expect(invalidateSpy).toHaveBeenCalledTimes(1);
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: knowledgeKeys.distillationJobsAll(),
+    });
+
+    invalidateSpy.mockClear();
+    handlePersonalKnowledgeRealtimeEvent(qc, {
+      action: "folder_updated",
+      folder_id: "folder-9",
+    });
+    expect(invalidateSpy).toHaveBeenCalledTimes(1);
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: knowledgeKeys.folders(),
+    });
+  });
+
+  it("suppresses WS echoes that arrive before HTTP finalize and cancels cleanly on error", () => {
+    resetLocalKnowledgeEchoes();
+
+    // Case 1: WS echo beats HTTP response; finalize() must not leave a stale marker.
+    const fastWsHandle = beginLocalKnowledgeMutation("document_updated", "doc-fast", 1000);
+    expect(
+      isRecentLocalKnowledgeEcho(
+        { action: "document_updated", document_id: "doc-fast" },
+        1020,
+      ),
+    ).toBe(true);
+    fastWsHandle.finalize(1030);
+    expect(
+      isRecentLocalKnowledgeEcho(
+        { action: "document_updated", document_id: "doc-fast" },
+        1040,
+      ),
+    ).toBe(false);
+
+    // Case 2: HTTP finishes first; post-finalize WS echo within TTL is suppressed.
+    const slowWsHandle = beginLocalKnowledgeMutation("document_updated", "doc-slow", 2000);
+    slowWsHandle.finalize(2050);
+    expect(
+      isRecentLocalKnowledgeEcho(
+        { action: "document_updated", document_id: "doc-slow" },
+        2500,
+      ),
+    ).toBe(true);
+
+    // Case 3: Failed mutation cancels its marker so genuine remote updates still sync.
+    const failedHandle = beginLocalKnowledgeMutation("document_updated", "doc-err", 3000);
+    failedHandle.cancel();
+    expect(
+      isRecentLocalKnowledgeEcho(
+        { action: "document_updated", document_id: "doc-err" },
+        3050,
+      ),
+    ).toBe(false);
   });
 });
