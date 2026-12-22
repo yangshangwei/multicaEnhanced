@@ -4,11 +4,13 @@ import { issueStatusCategory } from "@multica/core/issues";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
+  Bot,
   Check,
   Clock,
   Copy,
   FileText,
   Hash,
+  Inbox,
   Link2,
   Loader2,
   MessageSquare,
@@ -19,17 +21,22 @@ import {
   Monitor,
   Moon,
   Sun,
+  UsersRound,
   type LucideIcon,
 } from "lucide-react";
 import { Command as CommandPrimitive } from "cmdk";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type {
+  Agent,
   MemberWithUser,
+  ProjectStatus,
   SearchIssueResult,
   SearchProjectResult,
+  Workspace,
 } from "@multica/core/types";
-import { api } from "@multica/core/api";
+import { api, getApi } from "@multica/core/api";
+import { useAuthStore } from "@multica/core/auth";
 import { partitionAggregatedSearchResults } from "@multica/core/search/cancelled-rank";
 import {
   openCreateIssueWithPreference,
@@ -39,7 +46,7 @@ import {
   useResolvedExpandStore,
 } from "@multica/core/issues/stores";
 import { issueDetailOptions, issueTimelineOptions } from "@multica/core/issues/queries";
-import { useWorkspaceId } from "@multica/core";
+import { useOptionalWorkspaceId } from "@multica/core/hooks";
 import {
   docsManifestOptions,
   docsSearchIndexOptions,
@@ -48,21 +55,35 @@ import {
 } from "@multica/core/docs";
 import { iterationCapabilitiesOptions } from "@multica/core/iterations";
 import { triageSettingsOptions } from "@multica/core/triage";
-import { accountPath, parseAccountPath, useWorkspacePaths, WORKSPACE_PAGES } from "@multica/core/paths";
+import {
+  accountPath,
+  inboxPath,
+  knowledgePath,
+  parseAccountPath,
+  paths,
+  useCurrentWorkspace,
+  useHelpPaths,
+  useWorkspaceSlug,
+  WORKSPACE_PAGES,
+} from "@multica/core/paths";
 import type { WorkspacePageKey, WorkspacePaths } from "@multica/core/paths";
 import { useModalStore } from "@multica/core/modals";
 import { createShortcutChord } from "@multica/core/shortcuts";
-import { memberListOptions } from "@multica/core/workspace/queries";
+import {
+  agentListOptions,
+  memberListOptions,
+  workspaceListOptions,
+} from "@multica/core/workspace/queries";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
-import { StatusIcon } from "../issues/components";
+import { PROJECT_STATUS_CONFIG } from "@multica/core/projects/config";
+import { StatusIcon } from "../issues/components/status-icon";
 import { resolvedThreadRootIds, rootCommentIds } from "../issues/components/thread-utils";
 import { ProjectIcon } from "../projects/components/project-icon";
 import { useProjectStatusLabels } from "../projects/components/labels";
 import { routeIconForPath } from "../layout/route-icon-components";
-import { PROJECT_STATUS_CONFIG } from "@multica/core/projects/config";
-import type { ProjectStatus } from "@multica/core/types";
 import { ActorAvatar } from "../common/actor-avatar";
 import { ShortcutKeycaps } from "../common/shortcut-keycaps";
+import { WorkspaceAvatar } from "../workspace/workspace-avatar";
 import { ActorAvatar as ActorAvatarBase } from "@multica/ui/components/common/actor-avatar";
 import {
   Dialog,
@@ -74,31 +95,34 @@ import {
 import { useTheme } from "@multica/ui/components/common/theme-provider";
 import { copyText } from "@multica/ui/lib/clipboard";
 import {
+  currentPath,
   resolveClickIntent,
   useIntentNavigate,
   useNavigation,
   type LinkClickIntent,
 } from "../navigation";
 import { useT } from "../i18n";
-import { matchesPinyin } from "../editor/extensions/pinyin-match";
 import { HighlightText } from "./highlight-text";
 import { useSearchStore } from "./search-store";
+import {
+  isPinyinMatcherLoaded,
+  matchesPinyinLazy,
+  preloadPinyinMatcher,
+} from "./pinyin-lazy";
+import {
+  extractCachedIssues,
+  extractCachedKnowledgeDocuments,
+  extractCachedProjects,
+  filterAgents,
+  filterCachedIssues,
+  filterCachedKnowledgeDocuments,
+  filterCachedProjects,
+  mergeById,
+} from "./local-cache-search";
 
-// The palette's Pages group is generated from WORKSPACE_PAGES, the same
-// registry the sidebar nav and the desktop tab bar read. It used to be a
-// hand-written list, which silently went stale every time a page was added:
-// Chat, Autopilot, Squads and Analytics shipped in the sidebar but were
-// unreachable from the palette (MUL-6272). Deriving the list means a new
-// workspace page is available to the palette from the registry; workspace
-// capabilities still gate whether it is offered.
-//
-// Page keys double as WorkspacePaths method names, so `p[key]()` resolves the
-// destination against the current workspace slug at render time. Every
-// WorkspacePageKey must therefore stay a parameterless path builder.
-
-// Extra query aliases per page, on top of the localized label. Declared as a
-// total Record so adding a workspace page is a compile error until its
-// keywords are filled in.
+// Extra query aliases per workspace page, on top of the localized label.
+// Declared as a total Record so adding a workspace page is a compile error
+// until its keywords are filled in.
 const PAGE_KEYWORDS: Record<WorkspacePageKey, string[]> = {
   iterations: ["iterations", "sprints", "cycles", "迭代", "周期"],
   triage: ["triage", "review", "分拣台", "审核"],
@@ -120,14 +144,29 @@ const PAGE_KEYWORDS: Record<WorkspacePageKey, string[]> = {
   settings: ["settings", "config", "preferences", "设置", "配置"],
 };
 
-const NAV_PAGE_KEYS = Object.keys(WORKSPACE_PAGES) as WorkspacePageKey[];
+// Inbox is routed directly to the unified account Inbox (`/account?view=inbox`)
+// instead of `/:slug/inbox`, eliminating the LegacyInboxRoute redirect hop.
+const WORKSPACE_NAV_PAGE_KEYS = (
+  Object.keys(WORKSPACE_PAGES) as WorkspacePageKey[]
+).filter((key) => key !== "inbox");
 
-// No `icon` field: like the sidebar nav, a page's icon is derived from its
-// destination path via routeIconForPath, so all navigation surfaces show the
-// same icon for the same route.
-interface NavPage {
-  key: WorkspacePageKey;
+const EMPTY_MEMBERS: MemberWithUser[] = [];
+const EMPTY_AGENTS: Agent[] = [];
+const EMPTY_WORKSPACES: Workspace[] = [];
+const SEARCH_DEBOUNCE_MS = 120;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function safeInboxPath(workspaceId?: string | null): string {
+  return inboxPath({
+    workspaceId: workspaceId && UUID_RE.test(workspaceId) ? workspaceId : null,
+  });
+}
+
+interface PalettePage {
+  id: string;
   label: string;
+  href: string;
+  icon: LucideIcon;
   keywords: string[];
 }
 
@@ -143,20 +182,13 @@ function memberInitials(name: string) {
 }
 
 // Row matcher shared by the Pages and Commands groups.
-//
-// Keywords match by prefix, not substring. They are invisible synonyms, so a
-// substring hit reads as a bug from the outside: "s" used to surface Inbox
-// (via "notifications") and "i" surfaced nearly every page. The visible label
-// still matches anywhere, because there the user can see what they hit.
-//
-// Pinyin is included for the same reason member search has it: under a Chinese
-// UI the localized label is the only thing the user can aim at, so typing
-// "renwu" has to reach "任务".
+// Keywords match by prefix, not substring, so an invisible synonym never
+// hijacks a 1-letter query. Visible labels match anywhere and via pinyin.
 function matchesRow(label: string, keywords: string[], query: string) {
   return (
     label.toLowerCase().includes(query) ||
     keywords.some((kw) => kw.startsWith(query)) ||
-    matchesPinyin(label, query)
+    matchesPinyinLazy(label, query)
   );
 }
 
@@ -165,7 +197,21 @@ function matchesMember(member: MemberWithUser, query: string) {
     member.name.toLowerCase().includes(query) ||
     member.email.toLowerCase().includes(query) ||
     (query.length >= 3 && member.role.startsWith(query)) ||
-    matchesPinyin(member.name, query)
+    matchesPinyinLazy(member.name, query)
+  );
+}
+
+function matchesWorkspace(workspace: Workspace, query: string) {
+  const wantsAll =
+    query.length >= 3 &&
+    ("workspaces".startsWith(query) ||
+      "switch".startsWith(query) ||
+      "工作空间".startsWith(query));
+  return (
+    wantsAll ||
+    workspace.name.toLowerCase().includes(query) ||
+    workspace.slug.toLowerCase().includes(query) ||
+    matchesPinyinLazy(workspace.name, query)
   );
 }
 
@@ -188,9 +234,6 @@ function IssueAssigneeAvatar({
   );
 }
 
-// Project / issue rows are rendered from three groups (Projects, Issues,
-// Cancelled — see the partition note on the results list), so the row markup
-// lives in one component each instead of being duplicated per group.
 function ProjectResultRow({
   project,
   query,
@@ -239,11 +282,13 @@ function IssueResultRow({
   issue,
   query,
   disabled,
+  showAssignee = true,
   onSelect,
 }: {
   issue: SearchIssueResult;
   query: string;
   disabled?: boolean;
+  showAssignee?: boolean;
   onSelect: (value: string) => void;
 }) {
   return (
@@ -266,10 +311,12 @@ function IssueResultRow({
         <span className="min-w-0 flex-1 truncate">
           <HighlightText text={issue.title} query={query} />
         </span>
-        <IssueAssigneeAvatar
-          assigneeType={issue.assignee_type}
-          assigneeId={issue.assignee_id}
-        />
+        {showAssignee ? (
+          <IssueAssigneeAvatar
+            assigneeType={issue.assignee_type}
+            assigneeId={issue.assignee_id}
+          />
+        ) : null}
       </div>
       {issue.matched_description_snippet && (
         <div className="flex items-start gap-2 pl-[26px]">
@@ -304,12 +351,6 @@ interface CommandItem {
 }
 
 interface SearchResults {
-  /**
-   * The trimmed query these rows answer. Rows outlive the query that fetched
-   * them — they stay painted while the next request is in flight — so every
-   * result set carries the question it is the answer to, and anything that can
-   * act on a row checks that it still matches what the user typed.
-   */
   query: string;
   issues: SearchIssueResult[];
   projects: SearchProjectResult[];
@@ -317,39 +358,64 @@ interface SearchResults {
   projectsFailed: boolean;
 }
 
-const NO_RESULTS: SearchResults = { query: "", issues: [], projects: [], issuesFailed: false, projectsFailed: false };
+const NO_RESULTS: SearchResults = {
+  query: "",
+  issues: [],
+  projects: [],
+  issuesFailed: false,
+  projectsFailed: false,
+};
 
-// One heading treatment for every group. Headings go through cmdk's `heading`
-// prop rather than a hand-rolled div: cmdk renders it into a
-// [cmdk-group-heading] node and points the group's aria-labelledby at it, so a
-// screen reader announces which group a row belongs to.
 const GROUP_CLASS =
   "p-2 [&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-caption [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground";
 
-export function SearchCommand() {
+export interface SearchCommandProps {
+  /** Navigation preview workspace used when outside an active workspace route (e.g. /account). */
+  navigationWorkspace?: Workspace | null;
+  /** Platform workspace switcher callback (Web scope resume or Desktop switchWorkspace). */
+  onWorkspaceSelect?: (slug: string) => void;
+}
+
+export function SearchCommand({
+  navigationWorkspace,
+  onWorkspaceSelect,
+}: SearchCommandProps = {}) {
   const { t } = useT("search");
-  const wsId = useWorkspaceId();
-  const { data: triageSettings } = useQuery(triageSettingsOptions(wsId));
-  const { data: iterationCapability } = useQuery(iterationCapabilitiesOptions(wsId));
-  const iterationSupported = iterationCapability?.supported === true && iterationCapability.manual === true;
-  const triageEnabled = triageSettings?.supported === true && triageSettings.enabled === true;
-  // Page names come from the sidebar's own namespace rather than a private
-  // copy under `search.pages`: one translated string per page, so the palette
-  // can never disagree with the sidebar about what a page is called.
   const { t: tNav } = useT("layout");
-  const navPages = useMemo<NavPage[]>(
-    () =>
-      NAV_PAGE_KEYS.filter((key) => (key !== "triage" || triageEnabled) && (key !== "iterations" || iterationSupported)).map((key) => ({
-        key,
-        label: tNav(($) => $.nav[WORKSPACE_PAGES[key].navKey]),
-        keywords: PAGE_KEYWORDS[key],
-      })),
-    [tNav, triageEnabled, iterationSupported],
+  const activeWsId = useOptionalWorkspaceId();
+  const activeSlug = useWorkspaceSlug();
+  const activeWorkspace = useCurrentWorkspace();
+  const targetWorkspace = activeWorkspace ?? navigationWorkspace ?? null;
+  const targetSlug = activeSlug ?? targetWorkspace?.slug ?? null;
+  const workspacePaths: WorkspacePaths | null = useMemo(
+    () => (targetSlug ? paths.workspace(targetSlug) : null),
+    [targetSlug],
   );
-  const { pathname, searchParams, hash = "", getShareableUrl, replace } = useNavigation();
+  const helpPaths = useHelpPaths();
+
+  const navigation = useNavigation();
+  const { pathname, searchParams, hash = "", getShareableUrl, replace } = navigation;
   const intentNavigate = useIntentNavigate();
   const open = useSearchStore((s) => s.open);
   const setOpen = useSearchStore((s) => s.setOpen);
+  const queryClient = useQueryClient();
+
+  // Lazily load pinyin-pro on first palette open so it never lands in the
+  // initial Web/Desktop entry bundle.
+  const [pinyinReady, setPinyinReady] = useState(() => isPinyinMatcherLoaded());
+  useEffect(() => {
+    if (!open || pinyinReady) return;
+    let active = true;
+    void preloadPinyinMatcher().then(() => {
+      if (active && isPinyinMatcherLoaded()) setPinyinReady(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [open, pinyinReady]);
+
+  // Preserve `?openSearch=true` deep-link consumption for external links and
+  // account-to-workspace search handoffs.
   const requestedSearch = searchParams.get("openSearch") === "true";
   const searchQuery = searchParams.toString();
   useEffect(() => {
@@ -357,14 +423,97 @@ export function SearchCommand() {
     setOpen(true);
     const remaining = new URLSearchParams(searchQuery);
     remaining.delete("openSearch");
-    const query = remaining.toString();
-    replace(`${pathname}${query ? `?${query}` : ""}${hash}`);
+    const queryStr = remaining.toString();
+    replace(`${pathname}${queryStr ? `?${queryStr}` : ""}${hash}`);
   }, [requestedSearch, searchQuery, pathname, hash, replace, setOpen]);
 
-  // cmdk's onSelect carries no event, so the activating gesture's modifiers
-  // are recorded on the capture phase (click on a result, Enter in the input)
-  // and consumed by the select handlers below: cmd+click / cmd+Enter opens a
-  // result in a new tab instead of navigating in place.
+  // Workspace-scoped queries are strictly gated on `Boolean(activeWsId)` so
+  // `/account` never fires workspace HTTP requests or leaks X-Workspace-ID.
+  const { data: triageSettings } = useQuery({
+    ...triageSettingsOptions(activeWsId ?? ""),
+    enabled: Boolean(activeWsId),
+  });
+  const { data: iterationCapability } = useQuery({
+    ...iterationCapabilitiesOptions(activeWsId ?? ""),
+    enabled: Boolean(activeWsId),
+  });
+  const iterationSupported =
+    Boolean(activeWsId) &&
+    iterationCapability?.supported === true &&
+    iterationCapability.manual === true;
+  const triageEnabled =
+    Boolean(activeWsId) &&
+    triageSettings?.supported === true &&
+    triageSettings.enabled === true;
+
+  const { data: workspaces = EMPTY_WORKSPACES } = useQuery({
+    ...workspaceListOptions(),
+    enabled: open,
+  });
+  const { data: members = EMPTY_MEMBERS } = useQuery({
+    ...memberListOptions(activeWsId ?? ""),
+    enabled: Boolean(activeWsId),
+  });
+  const { data: agents = EMPTY_AGENTS } = useQuery({
+    ...agentListOptions(activeWsId ?? ""),
+    enabled: open && Boolean(activeWsId),
+  });
+  const docsSearchIndexQuery = useQuery(docsSearchIndexOptions(open));
+  const docsManifestQuery = useQuery({
+    ...docsManifestOptions(),
+    enabled: open && docsSearchIndexQuery.isError,
+  });
+
+  const navPages = useMemo<PalettePage[]>(() => {
+    const pages: PalettePage[] = [
+      {
+        id: "account:inbox",
+        label: tNav(($) => $.nav.inbox),
+        href: safeInboxPath(activeWsId),
+        icon: Inbox,
+        keywords: PAGE_KEYWORDS.inbox,
+      },
+      {
+        id: "account:knowledge",
+        label: tNav(($) => $.nav.knowledge),
+        href: knowledgePath(),
+        icon: BookOpen,
+        keywords: ["knowledge", "notes", "wiki", "知识库", "笔记"],
+      },
+      {
+        id: "account:collaboration-current",
+        label: t(($) => $.collaboration.current),
+        href: accountPath({ view: "current" }),
+        icon: UsersRound,
+        keywords: ["collaboration", "current", "handoff", "协作", "当前处理"],
+      },
+      {
+        id: "account:collaboration-participating",
+        label: t(($) => $.collaboration.participating),
+        href: accountPath({ view: "participating" }),
+        icon: UsersRound,
+        keywords: ["collaboration", "participating", "协作", "我参与的"],
+      },
+    ];
+
+    if (workspacePaths) {
+      for (const key of WORKSPACE_NAV_PAGE_KEYS) {
+        if (key === "triage" && !triageEnabled) continue;
+        if (key === "iterations" && !iterationSupported) continue;
+        const href = workspacePaths[key]();
+        pages.push({
+          id: `page:${key}`,
+          label: tNav(($) => $.nav[WORKSPACE_PAGES[key].navKey]),
+          href,
+          icon: routeIconForPath(href),
+          keywords: PAGE_KEYWORDS[key],
+        });
+      }
+    }
+
+    return pages;
+  }, [activeWsId, workspacePaths, triageEnabled, iterationSupported, tNav, t]);
+
   const pendingIntentRef = useRef<LinkClickIntent>("push");
   const recordIntent = useCallback(
     (e: Pick<MouseEvent, "button" | "metaKey" | "ctrlKey" | "shiftKey">) => {
@@ -377,31 +526,18 @@ export function SearchCommand() {
     pendingIntentRef.current = "push";
     return intent;
   }, []);
-  const recentItems = useRecentIssuesStore(selectRecentIssues(wsId));
-  const p: WorkspacePaths = useWorkspacePaths();
-  const { theme, setTheme } = useTheme();
-  const { data: members = [] } = useQuery(memberListOptions(wsId));
-  const docsSearchIndexQuery = useQuery(docsSearchIndexOptions(open));
-  const docsManifestQuery = useQuery({
-    ...docsManifestOptions(),
-    enabled: open && docsSearchIndexQuery.isError,
-  });
 
-  // Resolve each recent issue via its cached detail entry. Recent items are
-  // typically already in the detail cache because the user has opened them;
-  // if not, this triggers a lookup per id so Recent never depends on whether
-  // the issue falls inside the paginated list cache.
-  //
-  // Gated on `open`: the palette is mounted for the whole session, and the
-  // store keeps up to 20 recent ids, so an ungated list fired up to 20 issue
-  // detail requests on every cold app load for a surface the user may never
-  // open.
+  const recentItems = useRecentIssuesStore(selectRecentIssues(activeWsId ?? null));
+  const { theme, setTheme } = useTheme();
+
   const recentDetailQueries = useQueries({
-    queries: open ? recentItems.map((item) => issueDetailOptions(wsId, item.id)) : [],
+    queries:
+      open && activeWsId
+        ? recentItems.map((item) => issueDetailOptions(activeWsId, item.id))
+        : [],
   });
   const recentIssues = useMemo(
-    () =>
-      recentDetailQueries.flatMap((q) => (q.data ? [q.data] : [])),
+    () => recentDetailQueries.flatMap((q) => (q.data ? [q.data] : [])),
     [recentDetailQueries],
   );
 
@@ -411,24 +547,163 @@ export function SearchCommand() {
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
+  // Instant <5ms client-side snapshots from QueryClient cache (refreshed on open).
+  const cachedIssues = useMemo(() => {
+    if (!open) return [];
+    const cacheWsId = activeWsId ?? navigationWorkspace?.id;
+    return cacheWsId ? extractCachedIssues(queryClient, cacheWsId) : [];
+  }, [open, activeWsId, navigationWorkspace?.id, queryClient]);
+
+  const cachedProjects = useMemo(() => {
+    if (!open || !activeWsId) return [];
+    return extractCachedProjects(queryClient, activeWsId);
+  }, [open, activeWsId, queryClient]);
+
+  const cachedKnowledgeDocs = useMemo(() => {
+    if (!open) return [];
+    return extractCachedKnowledgeDocuments(queryClient);
+  }, [open, queryClient]);
+
+  const filteredWorkspaces = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q || workspaces.length === 0) return [];
+    return workspaces.filter((ws) => matchesWorkspace(ws, q));
+    // pinyinReady triggers re-evaluation once the lazy pinyin chunk resolves.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspaces, query, pinyinReady]);
+
   const filteredPages = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return [];
     return navPages.filter((page) => matchesRow(page.label, page.keywords, q));
-  }, [navPages, query]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navPages, query, pinyinReady]);
+
+  const filteredAgents = useMemo(() => {
+    if (!activeWsId) return [];
+    return filterAgents(agents, query, matchesPinyinLazy);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeWsId, agents, query, pinyinReady]);
+
+  const [debouncedKnowledgeQuery, setDebouncedKnowledgeQuery] = useState("");
+  useEffect(() => {
+    if (!open) {
+      setDebouncedKnowledgeQuery("");
+      return;
+    }
+    const q = query.trim();
+    if (!q) {
+      setDebouncedKnowledgeQuery("");
+      return;
+    }
+    const timer = window.setTimeout(
+      () => setDebouncedKnowledgeQuery(q),
+      SEARCH_DEBOUNCE_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [open, query]);
+
+  const { data: serverKnowledgeDocs = [] } = useQuery({
+    queryKey: [
+      "personal-knowledge",
+      "documents",
+      {
+        status: "active",
+        kind: "",
+        scope: "all",
+        source_workspace_id: "",
+        folder_id: "",
+        tag: "",
+        q: debouncedKnowledgeQuery,
+        limit: 8,
+        offset: 0,
+        include_content: false,
+      },
+    ] as const,
+    queryFn: ({ signal }) =>
+      api.listKnowledgeDocuments(
+        {
+          status: "active",
+          q: debouncedKnowledgeQuery,
+          include_content: false,
+          limit: 8,
+        },
+        { signal },
+      ),
+    staleTime: 30_000,
+    enabled:
+      open &&
+      debouncedKnowledgeQuery.length > 0 &&
+      typeof api.listKnowledgeDocuments === "function",
+  });
+
+  const filteredKnowledgeDocs = useMemo(() => {
+    const localHits = filterCachedKnowledgeDocuments(
+      cachedKnowledgeDocs,
+      query,
+      matchesPinyinLazy,
+    );
+    const trimmed = query.trim();
+    if (!trimmed) return localHits;
+    if (debouncedKnowledgeQuery === trimmed && serverKnowledgeDocs.length > 0) {
+      return mergeById(serverKnowledgeDocs, localHits).slice(0, 8);
+    }
+    return localHits;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    cachedKnowledgeDocs,
+    debouncedKnowledgeQuery,
+    query,
+    pinyinReady,
+    serverKnowledgeDocs,
+  ]);
+
+  const localIssueMatches = useMemo(() => {
+    return filterCachedIssues(cachedIssues, query, matchesPinyinLazy);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cachedIssues, query, pinyinReady]);
+
+  const localProjectMatches = useMemo(() => {
+    if (!activeWsId) return [];
+    return filterCachedProjects(cachedProjects, query, matchesPinyinLazy);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeWsId, cachedProjects, query, pinyinReady]);
 
   // Detect if current route is an issue detail page — /{slug}/issues/{id}.
-  // Falls back to null on any other route; used to gate issue-specific commands.
   const currentIssueId = useMemo(() => {
+    if (!activeWsId) return null;
     const match = pathname.match(/\/issues\/([^/]+)$/);
     const raw = match?.[1];
     return raw ? decodeURIComponent(raw) : null;
-  }, [pathname]);
+  }, [activeWsId, pathname]);
   const { data: currentIssue = null } = useQuery({
-    ...issueDetailOptions(wsId, currentIssueId ?? ""),
-    enabled: !!currentIssueId,
+    ...issueDetailOptions(activeWsId ?? "", currentIssueId ?? ""),
+    enabled: Boolean(activeWsId && currentIssueId),
   });
-  const queryClient = useQueryClient();
+
+  const handleCreateIssueFromPalette = useCallback(() => {
+    if (activeWsId) {
+      openCreateIssueWithPreference();
+      setOpen(false);
+      return;
+    }
+    if (!navigationWorkspace) return;
+    const viewer = useAuthStore.getState?.();
+    if (!viewer || viewer.status !== "authenticated" || !viewer.user) return;
+    const client = getApi();
+    const targetPath = paths.workspace(navigationWorkspace.slug).issues();
+    useModalStore.getState().queueWorkspaceIssueCreation({
+      api: client,
+      sessionScope: client.getSessionScope(),
+      userId: viewer.user.id,
+      workspaceId: navigationWorkspace.id,
+      workspaceSlug: navigationWorkspace.slug,
+      originPath: currentPath(navigation),
+      targetPath,
+    });
+    setOpen(false);
+    intentNavigate(targetPath, "push");
+  }, [activeWsId, navigationWorkspace, navigation, setOpen, intentNavigate]);
 
   const commands = useMemo<CommandItem[]>(() => {
     const activeThemeCheck = (value: ThemeValue) =>
@@ -439,18 +714,20 @@ export function SearchCommand() {
         />
       ) : undefined;
 
-    const items: CommandItem[] = [
-      {
+    const items: CommandItem[] = [];
+
+    if (activeWsId || navigationWorkspace) {
+      items.push({
         key: "new-issue",
         label: t(($) => $.commands.new_issue),
         icon: Plus,
         keywords: ["new", "issue", "create", "add"],
-        onSelect: () => {
-          openCreateIssueWithPreference();
-          setOpen(false);
-        },
-      },
-      {
+        onSelect: handleCreateIssueFromPalette,
+      });
+    }
+
+    if (activeWsId) {
+      items.push({
         key: "new-project",
         label: t(($) => $.commands.new_project),
         icon: Plus,
@@ -459,10 +736,10 @@ export function SearchCommand() {
           useModalStore.getState().open("create-project");
           setOpen(false);
         },
-      },
-    ];
+      });
+    }
 
-    if (currentIssueId && currentIssue) {
+    if (activeWsId && currentIssueId && currentIssue) {
       const identifier = currentIssue.identifier;
       items.push(
         {
@@ -471,7 +748,9 @@ export function SearchCommand() {
           icon: Link2,
           keywords: ["copy", "link", "share", "url", identifier.toLowerCase()],
           onSelect: () => {
-            let path = currentIssue.collaboration ? accountPath({ view: "participating", issueId: currentIssue.id }) : pathname;
+            let path = currentIssue.collaboration
+              ? accountPath({ view: "participating", issueId: currentIssue.id })
+              : pathname;
             if (currentIssue.collaboration && hash) {
               const destination = parseAccountPath(`${path}${hash}`);
               if (destination) path = accountPath(destination);
@@ -489,7 +768,8 @@ export function SearchCommand() {
           keywords: ["copy", "id", "identifier", identifier.toLowerCase()],
           onSelect: () => {
             void copyText(identifier).then((ok) => {
-              if (ok) toast.success(t(($) => $.toast.copied_identifier, { identifier }));
+              if (ok)
+                toast.success(t(($) => $.toast.copied_identifier, { identifier }));
             });
             setOpen(false);
           },
@@ -500,10 +780,6 @@ export function SearchCommand() {
           icon: ListChevronsDownUp,
           keywords: ["fold", "collapse", "comments", "收起", "折叠", "评论"],
           onSelect: () => {
-            // The timeline is already cached whenever the issue page has
-            // rendered; ensureQueryData only fetches on a cold cache. If it
-            // still can't load, no comments are on screen — dropping the
-            // action matches the visible state.
             void queryClient
               .ensureQueryData(issueTimelineOptions(currentIssueId))
               .then((entries) => {
@@ -574,18 +850,31 @@ export function SearchCommand() {
     );
 
     return items;
-  }, [currentIssue, currentIssueId, getShareableUrl, pathname, hash, queryClient, setOpen, setTheme, theme, t]);
+  }, [
+    activeWsId,
+    navigationWorkspace,
+    handleCreateIssueFromPalette,
+    currentIssue,
+    currentIssueId,
+    getShareableUrl,
+    pathname,
+    hash,
+    queryClient,
+    setOpen,
+    setTheme,
+    theme,
+    t,
+  ]);
 
   const filteredCommands = useMemo(() => {
     const q = query.trim().toLowerCase();
-    // No query: only surface the primary creation action. Other commands
-    // (theme switches, copy actions, New Project) are revealed as the user
-    // types, leaving the empty-state space to Recent.
     if (!q) return commands.filter((c) => c.key === "new-issue");
     return commands.filter((c) => matchesRow(c.label, c.keywords, q));
-  }, [commands, query]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [commands, query, pinyinReady]);
 
   const filteredMembers = useMemo(() => {
+    if (!activeWsId) return [];
     const q = query.trim().toLowerCase();
     if (!q) return [];
     const wantsAllMembers =
@@ -597,10 +886,14 @@ export function SearchCommand() {
     return members
       .filter((member) => wantsAllMembers || matchesMember(member, q))
       .slice(0, 10);
-  }, [members, query]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeWsId, members, query, pinyinReady]);
 
   const docsEntries = useMemo(() => {
-    if (docsSearchIndexQuery.data && docsSearchIndexQuery.data.entries.length > 0) {
+    if (
+      docsSearchIndexQuery.data &&
+      docsSearchIndexQuery.data.entries.length > 0
+    ) {
       return docsSearchIndexQuery.data.entries;
     }
     return manifestToSearchEntries(docsManifestQuery.data);
@@ -611,39 +904,86 @@ export function SearchCommand() {
     if (!q || docsEntries.length === 0) {
       return { results: [], total: 0 };
     }
-    const all = searchDocsIndex(docsEntries, q, { matchesPinyin });
+    const all = searchDocsIndex(docsEntries, q, {
+      matchesPinyin: matchesPinyinLazy,
+    });
     return {
       results: all.slice(0, 5),
       total: all.length,
     };
-  }, [docsEntries, query]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [docsEntries, query, pinyinReady]);
+
+  const trimmedQuery = query.trim();
+  const resultsAreStale = Boolean(activeWsId) && results.query !== trimmedQuery;
+  const hasLocalWorkspaceMatches =
+    localIssueMatches.length > 0 || localProjectMatches.length > 0;
+
+  // In workspace mode:
+  // - Once the server response matches `trimmedQuery`, merge server hits (first)
+  //   with any extra cached items so nothing disappears.
+  // - While server search is still in flight, immediately show fresh local
+  //   cache hits (actionable!) if available; otherwise keep previous server rows
+  //   disabled to prevent strobing.
+  // In account mode (`!activeWsId`):
+  // - Show read-only cached issues from `navigationWorkspace` when present.
+  const effectiveIssues = useMemo(() => {
+    if (!trimmedQuery) return [];
+    if (!activeWsId) return localIssueMatches;
+    if (!resultsAreStale) return mergeById(results.issues, localIssueMatches);
+    if (hasLocalWorkspaceMatches) return localIssueMatches;
+    return results.issues;
+  }, [
+    trimmedQuery,
+    activeWsId,
+    resultsAreStale,
+    results.issues,
+    localIssueMatches,
+    hasLocalWorkspaceMatches,
+  ]);
+
+  const effectiveProjects = useMemo(() => {
+    if (!trimmedQuery || !activeWsId) return [];
+    if (!resultsAreStale) return mergeById(results.projects, localProjectMatches);
+    if (hasLocalWorkspaceMatches) return localProjectMatches;
+    return results.projects;
+  }, [
+    trimmedQuery,
+    activeWsId,
+    resultsAreStale,
+    results.projects,
+    localProjectMatches,
+    hasLocalWorkspaceMatches,
+  ]);
+
+  const effectiveIssueProjectDisabled =
+    Boolean(activeWsId) && resultsAreStale && !hasLocalWorkspaceMatches;
+  const effectiveHighlightQuery = effectiveIssueProjectDisabled
+    ? results.query
+    : trimmedQuery;
+
+  const hasAccountSearchHandoff = Boolean(
+    !activeWsId && navigationWorkspace && trimmedQuery,
+  );
 
   const hasResults =
-    results.issues.length > 0 ||
-    results.projects.length > 0 ||
+    effectiveIssues.length > 0 ||
+    effectiveProjects.length > 0 ||
     filteredMembers.length > 0 ||
-    docsSearch.results.length > 0;
+    filteredAgents.length > 0 ||
+    filteredKnowledgeDocs.length > 0 ||
+    filteredWorkspaces.length > 0 ||
+    docsSearch.results.length > 0 ||
+    hasAccountSearchHandoff;
 
-  // Rows answering an earlier query are still painted while the next request
-  // is in flight — that is what keeps the list from strobing on every
-  // keystroke — but they must not be actionable: cmdk re-selects the first
-  // valid item whenever the input changes, so a live stale row turns the next
-  // Enter into a jump to a result the user has already typed past.
-  const resultsAreStale = results.query !== query.trim();
-
-  // Cross-type cancelled demotion (MUL-5824). The two searches are ranked
-  // independently server-side, so the partition has to happen here, where they
-  // are aggregated for display. See the render note on the results list.
   const partitionedResults = useMemo(
     () =>
       partitionAggregatedSearchResults({
-        issues: results.issues,
-        projects: results.projects,
-        // The partition describes these rows, so it keys off the query they
-        // answer — not what the user has typed since.
-        query: results.query,
+        issues: effectiveIssues,
+        projects: effectiveProjects,
+        query: effectiveHighlightQuery,
       }),
-    [results],
+    [effectiveIssues, effectiveProjects, effectiveHighlightQuery],
   );
 
   // Close on single ESC — capture phase fires before base-ui Dialog's handlers
@@ -679,40 +1019,59 @@ export function SearchCommand() {
     }
   }, [open]);
 
-  const search = useCallback((q: string, retry?: SearchResults) => {
+  // Abort and drop server search results when the active workspace context changes
+  useEffect(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    if (abortRef.current) abortRef.current.abort();
+    abortRef.current?.abort();
+    setResults(NO_RESULTS);
+    setIsLoading(false);
+  }, [activeWsId]);
 
-    if (!q.trim()) {
-      setResults(NO_RESULTS);
-      setIsLoading(false);
-      return;
-    }
+  const search = useCallback(
+    (q: string, retry?: SearchResults) => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+      if (abortRef.current) abortRef.current.abort();
 
-    setIsLoading(true);
-    debounceRef.current = setTimeout(async () => {
-      const controller = new AbortController();
-      abortRef.current = controller;
-      const params = { q: q.trim(), include_closed: true, signal: controller.signal };
-      const [issues, projects] = await Promise.allSettled([
-        retry && !retry.issuesFailed
-          ? retry.issues
-          : api.searchIssues({ ...params, limit: 20 }).then((response) => response.issues),
-        retry && !retry.projectsFailed
-          ? retry.projects
-          : api.searchProjects({ ...params, limit: 10 }).then((response) => response.projects),
-      ]);
-      if (controller.signal.aborted) return;
-      setResults({
-        query: params.q,
-        issues: issues.status === "fulfilled" ? issues.value : [],
-        projects: projects.status === "fulfilled" ? projects.value : [],
-        issuesFailed: issues.status === "rejected",
-        projectsFailed: projects.status === "rejected",
-      });
-      setIsLoading(false);
-    }, 300);
-  }, []);
+      if (!q.trim() || !activeWsId) {
+        setResults(NO_RESULTS);
+        setIsLoading(false);
+        return;
+      }
+
+      setIsLoading(true);
+      debounceRef.current = setTimeout(async () => {
+        const controller = new AbortController();
+        abortRef.current = controller;
+        const params = {
+          q: q.trim(),
+          include_closed: true,
+          signal: controller.signal,
+        };
+        const [issues, projects] = await Promise.allSettled([
+          retry && !retry.issuesFailed
+            ? retry.issues
+            : api
+                .searchIssues({ ...params, limit: 20 })
+                .then((response) => response.issues),
+          retry && !retry.projectsFailed
+            ? retry.projects
+            : api
+                .searchProjects({ ...params, limit: 10 })
+                .then((response) => response.projects),
+        ]);
+        if (controller.signal.aborted) return;
+        setResults({
+          query: params.q,
+          issues: issues.status === "fulfilled" ? issues.value : [],
+          projects: projects.status === "fulfilled" ? projects.value : [],
+          issuesFailed: issues.status === "rejected",
+          projectsFailed: projects.status === "rejected",
+        });
+        setIsLoading(false);
+      }, SEARCH_DEBOUNCE_MS);
+    },
+    [activeWsId],
+  );
 
   const handleValueChange = useCallback(
     (value: string) => {
@@ -724,46 +1083,102 @@ export function SearchCommand() {
 
   const handleSelect = useCallback(
     (value: string) => {
+      if (!workspacePaths) return;
       setOpen(false);
       const href = value.startsWith("project:")
-        ? // value is "project:<id>" — slice off the 8-char prefix to extract the id.
-          p.projectDetail(value.slice(8))
-        : p.issueDetail(value);
+        ? workspacePaths.projectDetail(value.slice(8))
+        : workspacePaths.issueDetail(value);
       intentNavigate(href, consumeIntent());
     },
-    [intentNavigate, consumeIntent, setOpen, p],
+    [intentNavigate, consumeIntent, setOpen, workspacePaths],
   );
 
   const handlePageSelect = useCallback(
-    (key: WorkspacePageKey) => {
+    (href: string) => {
       setOpen(false);
-      intentNavigate(p[key](), consumeIntent());
+      intentNavigate(href, consumeIntent());
     },
-    [intentNavigate, consumeIntent, setOpen, p],
+    [intentNavigate, consumeIntent, setOpen],
+  );
+
+  const handleWorkspaceSwitch = useCallback(
+    (slug: string) => {
+      setOpen(false);
+      useModalStore.getState().cancelWorkspaceIssueCreation();
+      if (onWorkspaceSelect) {
+        onWorkspaceSelect(slug);
+      } else {
+        intentNavigate(paths.workspace(slug).issues(), consumeIntent());
+      }
+    },
+    [onWorkspaceSelect, intentNavigate, consumeIntent, setOpen],
+  );
+
+  const handleAgentSelect = useCallback(
+    (agentId: string) => {
+      if (!workspacePaths) return;
+      setOpen(false);
+      intentNavigate(workspacePaths.agentDetail(agentId), consumeIntent());
+    },
+    [intentNavigate, consumeIntent, setOpen, workspacePaths],
+  );
+
+  const handleAgentChatSelect = useCallback(
+    (agentId: string) => {
+      if (!workspacePaths) return;
+      setOpen(false);
+      intentNavigate(workspacePaths.chatWithAgent(agentId), consumeIntent());
+    },
+    [intentNavigate, consumeIntent, setOpen, workspacePaths],
+  );
+
+  const handleKnowledgeDocSelect = useCallback(
+    (docId: string) => {
+      setOpen(false);
+      intentNavigate(knowledgePath({ knowledgeDocId: docId }), consumeIntent());
+    },
+    [intentNavigate, consumeIntent, setOpen],
   );
 
   const handleMemberSelect = useCallback(
     (userId: string) => {
-      intentNavigate(p.memberDetail(userId), consumeIntent());
+      if (!workspacePaths) return;
+      intentNavigate(workspacePaths.memberDetail(userId), consumeIntent());
       setOpen(false);
     },
-    [intentNavigate, consumeIntent, setOpen, p],
+    [intentNavigate, consumeIntent, setOpen, workspacePaths],
   );
 
   const handleDocSelect = useCallback(
     (slug: string, anchor: string | null) => {
       setOpen(false);
-      intentNavigate(p.docsPage(slug, anchor ?? undefined), consumeIntent());
+      intentNavigate(
+        helpPaths.docsPage(slug, anchor ?? undefined),
+        consumeIntent(),
+      );
     },
-    [intentNavigate, consumeIntent, setOpen, p],
+    [intentNavigate, consumeIntent, setOpen, helpPaths],
   );
 
   const handleSearchInDocs = useCallback(() => {
     const q = query.trim();
     setOpen(false);
-    const href = q ? `${p.docs()}?q=${encodeURIComponent(q)}` : p.docs();
+    const href = activeSlug
+      ? q
+        ? `${helpPaths.docs()}?q=${encodeURIComponent(q)}`
+        : helpPaths.docs()
+      : paths.account({ help: "docs", ...(q ? { helpQuery: q } : {}) });
     intentNavigate(href, consumeIntent());
-  }, [query, setOpen, p, intentNavigate, consumeIntent]);
+  }, [query, activeSlug, setOpen, helpPaths, intentNavigate, consumeIntent]);
+
+  const handleSearchInWorkspace = useCallback(() => {
+    if (!navigationWorkspace) return;
+    setOpen(false);
+    intentNavigate(
+      `${paths.workspace(navigationWorkspace.slug).issues()}?openSearch=true`,
+      consumeIntent(),
+    );
+  }, [navigationWorkspace, setOpen, intentNavigate, consumeIntent]);
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -774,9 +1189,7 @@ export function SearchCommand() {
       >
         <DialogHeader className="sr-only">
           <DialogTitle>{t(($) => $.title)}</DialogTitle>
-          <DialogDescription>
-            {t(($) => $.description)}
-          </DialogDescription>
+          <DialogDescription>{t(($) => $.description)}</DialogDescription>
         </DialogHeader>
         <CommandPrimitive
           shouldFilter={false}
@@ -816,52 +1229,94 @@ export function SearchCommand() {
             />
           </div>
 
-          {!resultsAreStale && (results.issuesFailed || results.projectsFailed) && (
-            <div className="flex items-center justify-between gap-3 border-b px-4 py-2 text-caption">
-              <span role="status">
-                {results.issuesFailed && results.projectsFailed
-                  ? t(($) => $.failure.both)
-                  : results.issuesFailed ? t(($) => $.failure.issues) : t(($) => $.failure.projects)}
-              </span>
-              <button
-                type="button"
-                disabled={isLoading}
-                onKeyDown={(event) => event.stopPropagation()}
-                onClick={() => search(query, results)}
-                className="shrink-0 rounded px-2 py-1 font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-              >
-                {t(($) => $.failure.retry)}
-              </button>
-            </div>
-          )}
+          {activeWsId &&
+            !resultsAreStale &&
+            (results.issuesFailed || results.projectsFailed) && (
+              <div className="flex items-center justify-between gap-3 border-b px-4 py-2 text-caption">
+                <span role="status">
+                  {results.issuesFailed && results.projectsFailed
+                    ? t(($) => $.failure.both)
+                    : results.issuesFailed
+                      ? t(($) => $.failure.issues)
+                      : t(($) => $.failure.projects)}
+                </span>
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  onKeyDown={(event) => event.stopPropagation()}
+                  onClick={() => search(query, results)}
+                  className="shrink-0 rounded px-2 py-1 font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                >
+                  {t(($) => $.failure.retry)}
+                </button>
+              </div>
+            )}
           {/* Results list */}
           <CommandPrimitive.List className="min-h-0 max-h-[min(400px,50vh)] overflow-y-auto overflow-x-hidden group-data-[maximized=true]/popup:max-h-none group-data-[maximized=true]/popup:flex-1">
-            {/* Pages section — only shown when query matches */}
+            {/* Switch Workspace section */}
+            {filteredWorkspaces.length > 0 && (
+              <CommandPrimitive.Group
+                heading={t(($) => $.groups.workspaces)}
+                className={GROUP_CLASS}
+              >
+                {filteredWorkspaces.map((ws) => {
+                  const isCurrent = Boolean(activeWsId && ws.id === activeWsId);
+                  return (
+                    <CommandPrimitive.Item
+                      key={`workspace:${ws.id}`}
+                      value={`workspace:${ws.slug}`}
+                      onSelect={() => handleWorkspaceSwitch(ws.slug)}
+                      className="flex cursor-default select-none items-center gap-2.5 rounded-lg px-3 py-2.5 text-body outline-none data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-selected:bg-accent"
+                    >
+                      <WorkspaceAvatar
+                        name={ws.name}
+                        avatarUrl={ws.avatar_url}
+                        size="sm"
+                      />
+                      <span className="min-w-0 flex-1 truncate">
+                        <HighlightText text={ws.name} query={trimmedQuery} />
+                      </span>
+                      {isCurrent ? (
+                        <span className="ml-auto shrink-0 text-caption text-muted-foreground">
+                          {t(($) => $.workspaces.current)}
+                        </span>
+                      ) : (
+                        <span className="ml-auto shrink-0 text-caption text-muted-foreground">
+                          {ws.slug}
+                        </span>
+                      )}
+                    </CommandPrimitive.Item>
+                  );
+                })}
+              </CommandPrimitive.Group>
+            )}
+
+            {/* Pages section — Account & Workspace pages */}
             {filteredPages.length > 0 && (
               <CommandPrimitive.Group
                 heading={t(($) => $.groups.pages)}
                 className={GROUP_CLASS}
               >
                 {filteredPages.map((page) => {
-                  const PageIcon = routeIconForPath(p[page.key]());
+                  const PageIcon = page.icon;
                   return (
-                  <CommandPrimitive.Item
-                    key={page.key}
-                    value={`page:${page.key}`}
-                    onSelect={() => handlePageSelect(page.key)}
-                    className="flex cursor-default select-none items-center gap-2.5 rounded-lg px-3 py-2.5 text-body outline-none data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-selected:bg-accent"
-                  >
-                    <PageIcon className="size-4 shrink-0 text-muted-foreground" />
-                    <span className="truncate">
-                      <HighlightText text={page.label} query={query} />
-                    </span>
-                  </CommandPrimitive.Item>
+                    <CommandPrimitive.Item
+                      key={page.id}
+                      value={page.id}
+                      onSelect={() => handlePageSelect(page.href)}
+                      className="flex cursor-default select-none items-center gap-2.5 rounded-lg px-3 py-2.5 text-body outline-none data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-selected:bg-accent"
+                    >
+                      <PageIcon className="size-4 shrink-0 text-muted-foreground" />
+                      <span className="truncate">
+                        <HighlightText text={page.label} query={trimmedQuery} />
+                      </span>
+                    </CommandPrimitive.Item>
                   );
                 })}
               </CommandPrimitive.Group>
             )}
 
-            {/* Commands section — New Issue / New Project / Copy link / Theme, only shown when query matches */}
+            {/* Commands section */}
             {filteredCommands.length > 0 && (
               <CommandPrimitive.Group
                 heading={t(($) => $.groups.commands)}
@@ -876,7 +1331,7 @@ export function SearchCommand() {
                   >
                     <cmd.icon className="size-4 shrink-0 text-muted-foreground" />
                     <span className="truncate">
-                      <HighlightText text={cmd.label} query={query} />
+                      <HighlightText text={cmd.label} query={trimmedQuery} />
                     </span>
                     {cmd.trailing}
                   </CommandPrimitive.Item>
@@ -884,6 +1339,63 @@ export function SearchCommand() {
               </CommandPrimitive.Group>
             )}
 
+            {/* Agents section — workspace-active only */}
+            {filteredAgents.length > 0 && (
+              <CommandPrimitive.Group
+                heading={t(($) => $.groups.agents)}
+                className={GROUP_CLASS}
+              >
+                {filteredAgents.map((agent) => (
+                  <CommandPrimitive.Item
+                    key={`agent:${agent.id}`}
+                    value={`agent:${agent.id}`}
+                    onSelect={() => handleAgentSelect(agent.id)}
+                    className="flex cursor-default select-none items-center gap-2.5 rounded-lg px-3 py-2.5 text-body outline-none data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-selected:bg-accent"
+                  >
+                    {agent.avatar_url ? (
+                      <ActorAvatarBase
+                        name={agent.name}
+                        initials={memberInitials(agent.name)}
+                        avatarUrl={resolvePublicFileUrl(agent.avatar_url)}
+                        size="sm"
+                      />
+                    ) : (
+                      <Bot className="size-4 shrink-0 text-muted-foreground" />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate">
+                        <HighlightText text={agent.name} query={trimmedQuery} />
+                      </div>
+                      {agent.description ? (
+                        <div className="truncate text-caption text-muted-foreground">
+                          <HighlightText
+                            text={agent.description}
+                            query={trimmedQuery}
+                          />
+                        </div>
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={t(($) => $.agents.chat_with, {
+                        name: agent.name,
+                      })}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleAgentChatSelect(agent.id);
+                      }}
+                      className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-md border border-border/70 bg-background px-2 py-1 text-caption text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <MessageSquare className="size-3" />
+                      <span>{t(($) => $.agents.chat_action)}</span>
+                    </button>
+                  </CommandPrimitive.Item>
+                ))}
+              </CommandPrimitive.Group>
+            )}
+
+            {/* Members section — workspace-active only */}
             {filteredMembers.length > 0 && (
               <CommandPrimitive.Group
                 heading={t(($) => $.groups.members)}
@@ -904,10 +1416,10 @@ export function SearchCommand() {
                     />
                     <div className="min-w-0 flex-1">
                       <div className="truncate">
-                        <HighlightText text={member.name} query={query} />
+                        <HighlightText text={member.name} query={trimmedQuery} />
                       </div>
                       <div className="truncate text-caption text-muted-foreground">
-                        <HighlightText text={member.email} query={query} />
+                        <HighlightText text={member.email} query={trimmedQuery} />
                       </div>
                     </div>
                   </CommandPrimitive.Item>
@@ -915,14 +1427,46 @@ export function SearchCommand() {
               </CommandPrimitive.Group>
             )}
 
-            {/*
-              Spinner only while there is nothing to look at. isLoading flips
-              on the keystroke, before the 300ms debounce even fires, so
-              swapping the whole result list for a spinner on every character
-              made the list strobe while typing. Keeping the previous query's
-              rows until the next response lands is the standard trade: they
-              are one keystroke stale for a moment, instead of gone.
-            */}
+            {/* Knowledge Docs section — account-safe cached docs */}
+            {filteredKnowledgeDocs.length > 0 && (
+              <CommandPrimitive.Group
+                heading={t(($) => $.groups.knowledge)}
+                className={GROUP_CLASS}
+              >
+                {filteredKnowledgeDocs.map((doc) => (
+                  <CommandPrimitive.Item
+                    key={`knowledge:${doc.id}`}
+                    value={`knowledge:${doc.id}`}
+                    onSelect={() => handleKnowledgeDocSelect(doc.id)}
+                    className="flex cursor-default select-none flex-col gap-1 rounded-lg px-3 py-2.5 text-body outline-none data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-selected:bg-accent"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <BookOpen className="size-4 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 flex-1 truncate">
+                        <HighlightText text={doc.title} query={trimmedQuery} />
+                      </span>
+                      {doc.status === "draft" ? (
+                        <span className="ml-auto shrink-0 text-caption text-muted-foreground">
+                          {t(($) => $.knowledge.draft)}
+                        </span>
+                      ) : doc.status === "archived" ? (
+                        <span className="ml-auto shrink-0 text-caption text-muted-foreground">
+                          {t(($) => $.knowledge.archived)}
+                        </span>
+                      ) : null}
+                    </div>
+                    {doc.summary ? (
+                      <div className="flex items-start gap-2 pl-[26px]">
+                        <span className="truncate text-caption text-muted-foreground">
+                          <HighlightText text={doc.summary} query={trimmedQuery} />
+                        </span>
+                      </div>
+                    ) : null}
+                  </CommandPrimitive.Item>
+                ))}
+              </CommandPrimitive.Group>
+            )}
+
             {isLoading && !hasResults && (
               <div className="flex items-center justify-center py-10">
                 <Loader2 className="size-5 animate-spin text-muted-foreground" />
@@ -930,8 +1474,9 @@ export function SearchCommand() {
             )}
 
             {!isLoading &&
-              query.trim() &&
-              !results.issuesFailed && !results.projectsFailed &&
+              trimmedQuery &&
+              !results.issuesFailed &&
+              !results.projectsFailed &&
               !hasResults &&
               filteredPages.length === 0 &&
               filteredCommands.length === 0 && (
@@ -940,18 +1485,6 @@ export function SearchCommand() {
                 </CommandPrimitive.Empty>
               )}
 
-            {/*
-              Render order is the cross-type cancelled partition (MUL-5824):
-              live projects → live issues → one trailing Cancelled section
-              holding cancelled projects then cancelled issues. Projects and
-              issues arrive as two independently ranked responses, so per-type
-              ordering is not enough — the whole Projects group used to render
-              above the whole Issues group, letting one cancelled project be the
-              first row of the list. Keeping cancelled rows in a single trailing
-              section is the only arrangement where no cancelled row of either
-              type can precede a live row of the other. Direct hits stay in
-              their live section (see partitionAggregatedSearchResults).
-            */}
             {partitionedResults.liveProjects.length > 0 && (
               <CommandPrimitive.Group
                 heading={t(($) => $.groups.projects)}
@@ -961,8 +1494,8 @@ export function SearchCommand() {
                   <ProjectResultRow
                     key={`project:${project.id}`}
                     project={project}
-                    query={results.query}
-                    disabled={resultsAreStale}
+                    query={effectiveHighlightQuery}
+                    disabled={effectiveIssueProjectDisabled}
                     onSelect={handleSelect}
                   />
                 ))}
@@ -971,18 +1504,42 @@ export function SearchCommand() {
 
             {partitionedResults.liveIssues.length > 0 && (
               <CommandPrimitive.Group
-                heading={t(($) => $.groups.issues)}
+                heading={
+                  !activeWsId && navigationWorkspace
+                    ? `${t(($) => $.groups.issues)} · ${t(($) => $.account.cached_preview_hint, { workspace: navigationWorkspace.name })}`
+                    : t(($) => $.groups.issues)
+                }
                 className={GROUP_CLASS}
               >
                 {partitionedResults.liveIssues.map((issue) => (
                   <IssueResultRow
                     key={issue.id}
                     issue={issue}
-                    query={results.query}
-                    disabled={resultsAreStale}
+                    query={effectiveHighlightQuery}
+                    disabled={effectiveIssueProjectDisabled}
+                    showAssignee={Boolean(activeWsId)}
                     onSelect={handleSelect}
                   />
                 ))}
+              </CommandPrimitive.Group>
+            )}
+
+            {hasAccountSearchHandoff && navigationWorkspace && (
+              <CommandPrimitive.Group className={GROUP_CLASS}>
+                <CommandPrimitive.Item
+                  key="account:search-in-workspace"
+                  value="account:search-in-workspace"
+                  onSelect={handleSearchInWorkspace}
+                  className="flex cursor-default select-none items-center gap-2.5 rounded-lg px-3 py-2 text-body outline-none data-selected:bg-accent"
+                >
+                  <SearchIcon className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                    {t(($) => $.account.search_in_workspace, {
+                      query: trimmedQuery,
+                      workspace: navigationWorkspace.name,
+                    })}
+                  </span>
+                </CommandPrimitive.Item>
               </CommandPrimitive.Group>
             )}
 
@@ -1007,10 +1564,15 @@ export function SearchCommand() {
                       <div className="flex items-center gap-2.5">
                         <DocIcon className="size-4 shrink-0 text-muted-foreground" />
                         <span className="min-w-0 flex-1 truncate">
-                          <HighlightText text={entry.title} query={highlightQuery} />
+                          <HighlightText
+                            text={entry.title}
+                            query={highlightQuery}
+                          />
                           {entry.section ? (
                             <>
-                              <span className="text-muted-foreground">{" › "}</span>
+                              <span className="text-muted-foreground">
+                                {" › "}
+                              </span>
                               <HighlightText
                                 text={entry.section}
                                 query={highlightQuery}
@@ -1027,7 +1589,10 @@ export function SearchCommand() {
                       {snippet ? (
                         <div className="flex items-start gap-2 pl-[26px]">
                           <span className="truncate text-caption text-muted-foreground">
-                            <HighlightText text={snippet} query={highlightQuery} />
+                            <HighlightText
+                              text={snippet}
+                              query={highlightQuery}
+                            />
                           </span>
                         </div>
                       ) : null}
@@ -1043,7 +1608,7 @@ export function SearchCommand() {
                   >
                     <SearchIcon className="size-4 shrink-0 text-muted-foreground" />
                     <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                      {t(($) => $.docs.search_all, { query: query.trim() })}
+                      {t(($) => $.docs.search_all, { query: trimmedQuery })}
                     </span>
                     <span className="ml-auto shrink-0 text-caption text-muted-foreground">
                       {t(($) => $.docs.more_count, { count: docsSearch.total })}
@@ -1062,8 +1627,8 @@ export function SearchCommand() {
                   <ProjectResultRow
                     key={`project:${project.id}`}
                     project={project}
-                    query={results.query}
-                    disabled={resultsAreStale}
+                    query={effectiveHighlightQuery}
+                    disabled={effectiveIssueProjectDisabled}
                     onSelect={handleSelect}
                   />
                 ))}
@@ -1071,15 +1636,16 @@ export function SearchCommand() {
                   <IssueResultRow
                     key={issue.id}
                     issue={issue}
-                    query={results.query}
-                    disabled={resultsAreStale}
+                    query={effectiveHighlightQuery}
+                    disabled={effectiveIssueProjectDisabled}
+                    showAssignee={Boolean(activeWsId)}
                     onSelect={handleSelect}
                   />
                 ))}
               </CommandPrimitive.Group>
             )}
 
-            {!query.trim() && recentIssues.length > 0 && (
+            {!trimmedQuery && recentIssues.length > 0 && (
               <CommandPrimitive.Group
                 heading={
                   <>
@@ -1114,7 +1680,7 @@ export function SearchCommand() {
               </CommandPrimitive.Group>
             )}
 
-            {!isLoading && !query.trim() && recentIssues.length === 0 && (
+            {!isLoading && !trimmedQuery && recentIssues.length === 0 && (
               <div className="px-5 py-4 text-center text-caption text-muted-foreground">
                 {t(($) => $.empty.type_to_search)}
               </div>

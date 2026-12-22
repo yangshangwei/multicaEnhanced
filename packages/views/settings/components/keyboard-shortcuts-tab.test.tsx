@@ -197,4 +197,25 @@ describe("KeyboardShortcutsTab", () => {
       createShortcutChord("K", { primary: true }),
     );
   });
+
+  it("displays Go to Knowledge, Go to Collaboration, and default G + * sequences when not overridden", () => {
+    renderWithI18n(<KeyboardShortcutsTab />);
+
+    const knowledgeRecorder = screen.getByRole("button", {
+      name: "Change shortcut for Go to Knowledge",
+    });
+    expect(knowledgeRecorder).toHaveAccessibleDescription("Current shortcut: G then K");
+    expect(within(knowledgeRecorder).getByTitle("G")).toHaveTextContent("G");
+    expect(within(knowledgeRecorder).getByTitle("K")).toHaveTextContent("K");
+
+    const collabRecorder = screen.getByRole("button", {
+      name: "Change shortcut for Go to Collaboration",
+    });
+    expect(collabRecorder).toHaveAccessibleDescription("Current shortcut: G then L");
+
+    const inboxRecorder = screen.getByRole("button", {
+      name: "Change shortcut for Go to Inbox",
+    });
+    expect(inboxRecorder).toHaveAccessibleDescription("Current shortcut: G then I");
+  });
 });

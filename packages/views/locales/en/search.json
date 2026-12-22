@@ -3,14 +3,36 @@
   "description": "Search pages, issues, projects, and members",
   "placeholder": "Type a command or search...",
   "groups": {
+    "workspaces": "Workspaces",
     "pages": "Pages",
     "commands": "Commands",
+    "agents": "Agents",
     "members": "Members",
     "projects": "Projects",
     "issues": "Issues",
+    "knowledge": "Knowledge",
     "docs": "Docs",
     "cancelled": "Cancelled",
     "recent": "Recent"
+  },
+  "workspaces": {
+    "current": "Current"
+  },
+  "agents": {
+    "chat_action": "Chat",
+    "chat_with": "Start AI Chat with {{name}}"
+  },
+  "knowledge": {
+    "draft": "Draft",
+    "archived": "Archived"
+  },
+  "collaboration": {
+    "current": "Collaboration · Current handling",
+    "participating": "Collaboration · Participating"
+  },
+  "account": {
+    "search_in_workspace": "Search \"{{query}}\" in {{workspace}}",
+    "cached_preview_hint": "Cached in {{workspace}}"
   },
   "docs": {
     "search_all": "Search \"{{query}}\" in docs",

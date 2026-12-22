@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "@testing-library/react";
+import { ApiClient } from "@multica/core/api";
+import { createAuthStore, registerAuthStore } from "@multica/core/auth";
+import { useModalStore } from "@multica/core/modals";
 import { useTabStore } from "@/stores/tab-store";
 import { useWindowOverlayStore } from "@/stores/window-overlay-store";
 import {
@@ -68,7 +71,9 @@ function stubDesktopAPI(kind: "main" | "issue") {
 describe("openSettingsTab", () => {
   beforeEach(() => {
     seedTabs();
+    useTabStore.setState({ activeScope: "workspace" });
     useWindowOverlayStore.setState({ overlay: null });
+    useModalStore.setState({ personalSettingsRequest: null });
   });
 
   it("opens Settings for the active workspace and focuses it", () => {
@@ -76,6 +81,7 @@ describe("openSettingsTab", () => {
 
     expect(tabUrls()).toEqual(["/acme/issues", "/acme/settings"]);
     expect(activeTabUrl()).toBe("/acme/settings");
+    expect(useModalStore.getState().personalSettingsRequest).toBeNull();
   });
 
   it("reuses the Settings tab instead of stacking duplicates", () => {
@@ -93,13 +99,48 @@ describe("openSettingsTab", () => {
     openSettingsTab();
 
     expect(tabUrls()).toEqual(["/acme/issues"]);
+    expect(useModalStore.getState().personalSettingsRequest).toBeNull();
   });
 
-  it("does nothing without an active workspace (logged out)", () => {
-    useTabStore.setState({ activeWorkspaceSlug: null });
+  it("opens PersonalSettingsPanel when in /account scope", () => {
+    useTabStore.setState({ activeScope: "account", activeWorkspaceSlug: null });
+
+    openSettingsTab();
+
+    expect(useModalStore.getState().personalSettingsRequest).toMatchObject({
+      section: "profile",
+    });
+    expect(tabUrls()).toEqual(["/acme/issues"]);
+  });
+
+  it("opens PersonalSettingsPanel when authenticated with zero workspaces", () => {
+    const auth = createAuthStore({
+      api: new ApiClient(""),
+      storage: { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() },
+    });
+    auth.setState({ status: "authenticated", isLoading: false, user: null });
+    registerAuthStore(auth);
+    useTabStore.setState({ activeScope: "none", activeWorkspaceSlug: null });
+
+    openSettingsTab();
+
+    expect(useModalStore.getState().personalSettingsRequest).toMatchObject({
+      section: "profile",
+    });
+  });
+
+  it("does nothing without an active workspace when logged out", () => {
+    const auth = createAuthStore({
+      api: new ApiClient(""),
+      storage: { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() },
+    });
+    auth.setState({ status: "unauthenticated", isLoading: false, user: null });
+    registerAuthStore(auth);
+    useTabStore.setState({ activeScope: "none", activeWorkspaceSlug: null });
 
     expect(() => openSettingsTab()).not.toThrow();
     expect(tabUrls()).toEqual(["/acme/issues"]);
+    expect(useModalStore.getState().personalSettingsRequest).toBeNull();
   });
 });
 

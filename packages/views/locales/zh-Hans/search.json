@@ -3,14 +3,36 @@
   "description": "搜索页面、任务、项目和成员",
   "placeholder": "输入命令或关键词搜索...",
   "groups": {
+    "workspaces": "工作空间",
     "pages": "页面",
     "commands": "命令",
+    "agents": "智能体",
     "members": "成员",
     "projects": "项目",
     "issues": "任务",
+    "knowledge": "知识库",
     "docs": "使用文档",
     "cancelled": "已取消",
     "recent": "最近"
+  },
+  "workspaces": {
+    "current": "当前"
+  },
+  "agents": {
+    "chat_action": "对话",
+    "chat_with": "与 {{name}} 开始 AI 对话"
+  },
+  "knowledge": {
+    "draft": "草稿",
+    "archived": "已归档"
+  },
+  "collaboration": {
+    "current": "协作空间 · 当前处理",
+    "participating": "协作空间 · 我参与的"
+  },
+  "account": {
+    "search_in_workspace": "在 {{workspace}} 中搜索 \"{{query}}\"",
+    "cached_preview_hint": "来自 {{workspace}} 缓存"
   },
   "docs": {
     "search_all": "在使用文档中搜索 “{{query}}”",

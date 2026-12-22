@@ -23,16 +23,32 @@ vi.mock("@multica/views/navigation", async (original) => ({ ...await original<ty
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (selector: (value: unknown) => string) => selector({ toggle_sidebar: "Toggle sidebar" }) }) }));
 // This suite owns account layout wiring; shared tests own directory UI behavior.
 vi.mock("@multica/views/layout", () => ({
-  AppSidebar: (props: typeof state.sidebar) => {
+  AppSidebar: (props: typeof state.sidebar & { searchSlot?: ReactNode }) => {
     const { hasExternalTrigger } = useSidebar();
     expect(useWorkspaceSlug()).toBeNull();
     expect(getCurrentSlug()).toBeNull();
     expect(getCurrentWsId()).toBeNull();
     return <aside aria-label="Application navigation" data-external-trigger={hasExternalTrigger}>
+      {props.searchSlot}
       <output data-testid="preview">{props.navigationWorkspace?.slug ?? "none"}</output>
       {props.workspaceListUnavailable && <button onClick={props.onRetryWorkspaces}>Retry workspaces</button>}
     </aside>;
   },
+  GlobalShortcuts: ({ navigationWorkspace }: { navigationWorkspace?: Workspace | null }) => {
+    expect(useWorkspaceSlug()).toBeNull();
+    expect(getCurrentSlug()).toBeNull();
+    expect(getCurrentWsId()).toBeNull();
+    return <div data-testid="global-shortcuts" data-navigation-workspace={navigationWorkspace?.slug ?? "none"} />;
+  },
+}));
+vi.mock("@multica/views/search", () => ({
+  SearchCommand: ({ navigationWorkspace }: { navigationWorkspace?: Workspace | null }) => {
+    expect(useWorkspaceSlug()).toBeNull();
+    expect(getCurrentSlug()).toBeNull();
+    expect(getCurrentWsId()).toBeNull();
+    return <div data-testid="search-command" data-navigation-workspace={navigationWorkspace?.slug ?? "none"} />;
+  },
+  SearchTrigger: () => <button type="button" data-testid="search-trigger">Search</button>,
 }));
 vi.mock("@multica/views/modals/registry", () => ({
   FeedbackModalHost: () => <div data-testid="feedback-modal-host" />,
@@ -66,6 +82,9 @@ describe("Web account sidebar layout", () => {
     expect(screen.getByTestId("preview")).toHaveTextContent("selected");
     expect(screen.getByRole("button", { name: "Toggle sidebar" })).toBeInTheDocument();
     expect(screen.getByTestId("feedback-modal-host")).toBeInTheDocument();
+    expect(screen.getByTestId("global-shortcuts")).toHaveAttribute("data-navigation-workspace", "selected");
+    expect(screen.getByTestId("search-command")).toHaveAttribute("data-navigation-workspace", "selected");
+    expect(screen.getByTestId("search-trigger")).toBeInTheDocument();
     expect(screen.getByText("Account content")).toBeInTheDocument();
   });
 

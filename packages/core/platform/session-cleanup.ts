@@ -49,6 +49,7 @@ export function clearClientSessionData(
   resetProjectAccessSession(queryClient);
   useSourceCodeStore.setState(useSourceCodeStore.getInitialState());
   useModalStore.getState().cancelWorkspaceIssueCreation();
+  useModalStore.getState().clearPersonalSettingsRequest();
   resetAllRegisteredDrafts();
   resetIterationParticipationStores();
   clearAdminControlDrafts(storage);

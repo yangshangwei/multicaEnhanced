@@ -95,4 +95,21 @@ describe("workspace issue creation handoff", () => {
     else useModalStore.getState().close();
     expect(useModalStore.getState().workspaceIssueCreation).toBeNull();
   });
+
+  it("queues monotonically sequenced personal settings requests and clears them on close", () => {
+    useModalStore.getState().requestOpenPersonalSettings("profile");
+    const first = useModalStore.getState().personalSettingsRequest;
+    expect(first?.section).toBe("profile");
+
+    useModalStore.getState().clearPersonalSettingsRequest();
+    expect(useModalStore.getState().personalSettingsRequest).toBeNull();
+
+    useModalStore.getState().requestOpenPersonalSettings("shortcuts");
+    const second = useModalStore.getState().personalSettingsRequest;
+    expect(second?.section).toBe("shortcuts");
+    expect(second!.seq).toBeGreaterThan(first!.seq);
+
+    useModalStore.getState().close();
+    expect(useModalStore.getState().personalSettingsRequest).toBeNull();
+  });
 });

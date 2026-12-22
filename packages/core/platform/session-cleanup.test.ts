@@ -66,15 +66,17 @@ describe("clearClientSessionData", () => {
     expect(useSourceCodeStore.getState().issueDrawerOpen[key]).toBeUndefined();
   });
 
-  it("clears the pending workspace creation handoff on session teardown", () => {
+  it("clears the pending workspace creation handoff and personal settings request on session teardown", () => {
     const api = new ApiClient("https://api.example.test");
     useModalStore.getState().queueWorkspaceIssueCreation({
       api, sessionScope: api.getSessionScope(), userId: "viewer-1",
       workspaceId: "ws-acme", workspaceSlug: "acme",
       originPath: "/account?view=current", targetPath: "/acme/issues",
     });
+    useModalStore.getState().requestOpenPersonalSettings("profile");
     clearClientSessionData(new QueryClient(), makeStorage());
     expect(useModalStore.getState().workspaceIssueCreation).toBeNull();
+    expect(useModalStore.getState().personalSettingsRequest).toBeNull();
   });
 
   it("clears live routed iteration disclosure intent and rejects the old session's toggle", () => {
