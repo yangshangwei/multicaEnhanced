@@ -1120,12 +1120,11 @@ RETURNING storage_key;
 -- FOR UPDATE SKIP LOCKED keeps replicas off each other's row; the
 -- object-storage DELETE happens outside any transaction, gated by the lease
 -- token. No row (ErrNoRows) means nothing is due — the sweep is done.
-UPDATE channel_media_pending_object AS obj
-SET state = CASE WHEN obj.state = 'tombstoned' THEN 'tombstoned' ELSE 'deleting' END,
-    lease_token = @lease_token,
-    lease_expires_at = now() + @lease::interval,
-    attempt = obj.attempt + 1
-FROM (
+-- Materialize the single candidate: without AS MATERIALIZED, PostgreSQL 17 may
+-- plan UPDATE ... FROM (SELECT ... LIMIT 1 FOR UPDATE SKIP LOCKED) as a Nested
+-- Loop that re-evaluates LIMIT 1 per scanned row, leasing multiple rows while
+-- the :one caller consumes only the first returned row.
+WITH due AS MATERIALIZED (
     SELECT cand.storage_key FROM channel_media_pending_object AS cand
     WHERE cand.next_attempt_at <= now()
       AND (
@@ -1133,10 +1132,16 @@ FROM (
           OR (cand.state = 'deleting' AND (cand.lease_expires_at IS NULL OR cand.lease_expires_at <= now()))
           OR (cand.state = 'tombstoned' AND (cand.lease_expires_at IS NULL OR cand.lease_expires_at <= now()))
       )
-    ORDER BY cand.next_attempt_at
+    ORDER BY cand.next_attempt_at, cand.storage_key
     LIMIT 1
     FOR UPDATE SKIP LOCKED
-) AS due
+)
+UPDATE channel_media_pending_object AS obj
+SET state = CASE WHEN obj.state = 'tombstoned' THEN 'tombstoned' ELSE 'deleting' END,
+    lease_token = @lease_token,
+    lease_expires_at = now() + @lease::interval,
+    attempt = obj.attempt + 1
+FROM due
 WHERE obj.storage_key = due.storage_key
 RETURNING obj.*;
 
