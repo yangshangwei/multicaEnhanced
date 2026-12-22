@@ -1,19 +1,24 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
   ArchiveRestore,
   ArrowLeft,
   BookOpen,
   Check,
+  ChevronDown,
   Copy,
   Eye,
+  FileText,
   GitMerge,
-  Menu,
+  Hash,
+  LayoutGrid,
+  List,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   Sparkles,
   Trash2,
@@ -35,9 +40,11 @@ import {
   knowledgeDocumentDetailOptions,
   knowledgeDocumentsOptions,
   knowledgeFoldersOptions,
+  knowledgeKeys,
   knowledgeTagsOptions,
   useCreateKnowledgeDocument,
   useDeleteKnowledgeDocument,
+  useKnowledgeViewStore,
   useMergeKnowledgeDraft,
   usePublishKnowledgeDraft,
   useUpdateKnowledgeDocument,
@@ -50,6 +57,12 @@ import { Textarea } from "@multica/ui/components/ui/textarea";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@multica/ui/components/ui/dropdown-menu";
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -57,11 +70,10 @@ import {
   SelectValue,
 } from "@multica/ui/components/ui/select";
 import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-} from "@multica/ui/components/ui/sheet";
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@multica/ui/components/ui/tooltip";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -79,7 +91,9 @@ import {
   buildKnowledgeFolderTree,
   flattenKnowledgeFolderOptions,
 } from "./folder-tree";
-import { KnowledgeFolderRail } from "./folder-rail";
+import { KnowledgeFolderFilterMenu } from "./folder-manager-menu";
+import { KnowledgeHeroIllustration } from "./knowledge-hero-illustration";
+import { KnowledgeGridCard, KnowledgeListRow } from "./knowledge-card";
 
 const UNFILED_SELECT_VALUE = "__unfiled__";
 const UUID_PATTERN =
@@ -91,14 +105,20 @@ function tabToStatus(tab: KnowledgeTab): KnowledgeDocumentStatus {
   return "active";
 }
 
-function formatShortDate(iso: string): string {
+function formatFullDate(iso: string, language?: string): string {
   if (!iso) return "";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-  });
+  const isZh = language?.toLowerCase().startsWith("zh");
+  try {
+    return new Intl.DateTimeFormat(isZh ? "zh-CN" : "en-US", {
+      year: "numeric",
+      month: isZh ? "long" : "short",
+      day: "numeric",
+    }).format(date);
+  } catch {
+    return date.toLocaleDateString();
+  }
 }
 
 function sanitizeMentionLabel(title: string): string {
@@ -110,8 +130,12 @@ export interface KnowledgePageProps {
 }
 
 export function KnowledgePage({ destination }: KnowledgePageProps) {
-  const { t } = useT("knowledge");
+  const { t, i18n } = useT("knowledge");
   const navigation = useOptionalNavigation();
+  const queryClient = useQueryClient();
+
+  const viewMode = useKnowledgeViewStore((s) => s.viewMode);
+  const setViewMode = useKnowledgeViewStore((s) => s.setViewMode);
 
   const [fallbackState, setFallbackState] = useState<{
     tab: KnowledgeTab;
@@ -181,7 +205,7 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
 
   const [searchInput, setSearchInput] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
-  const [mobileRailOpen, setMobileRailOpen] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -198,12 +222,14 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
   const {
     data: docsData,
     isLoading: docsLoading,
+    isFetching: docsFetching,
     isError: docsError,
     refetch: refetchDocs,
   } = useQuery(
     knowledgeDocumentsOptions({
       status,
-      folder_id: activeTab === "all" && activeFolderId ? activeFolderId : undefined,
+      folder_id:
+        activeTab === "all" && activeFolderId ? activeFolderId : undefined,
       tag: activeTag ?? undefined,
       q: debouncedQuery || undefined,
       limit: 200,
@@ -212,6 +238,7 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
 
   const documents = useMemo(() => docsData ?? [], [docsData]);
   const counts = countsData ?? { active: 0, draft: 0, archived: 0 };
+  const tags = useMemo(() => tagsData ?? [], [tagsData]);
   const folderTree = useMemo(
     () => buildKnowledgeFolderTree(foldersData ?? []),
     [foldersData],
@@ -220,8 +247,20 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
     () => flattenKnowledgeFolderOptions(folderTree),
     [folderTree],
   );
+  const folderNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const folder of foldersData ?? []) {
+      map.set(folder.id, folder.name);
+    }
+    return map;
+  }, [foldersData]);
 
-  const { data: detailDoc } = useQuery({
+  const {
+    data: detailDoc,
+    isLoading: detailLoading,
+    isError: detailError,
+    refetch: refetchDetail,
+  } = useQuery({
     ...knowledgeDocumentDetailOptions(selectedDocId ?? ""),
     enabled: Boolean(selectedDocId),
   });
@@ -237,6 +276,16 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
   const deleteDoc = useDeleteKnowledgeDocument();
   const publishDraft = usePublishKnowledgeDraft();
   const mergeDraft = useMergeKnowledgeDraft();
+
+  const handleRefresh = async () => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    try {
+      await queryClient.invalidateQueries({ queryKey: knowledgeKeys.all() });
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
 
   const handleCreateNote = async () => {
     try {
@@ -270,300 +319,20 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
     [t],
   );
 
-  const currentScopeTitle = useMemo(() => {
-    if (activeTab === "drafts") return t(($) => $.nav.drafts);
-    if (activeTab === "archived") return t(($) => $.nav.archived);
-    if (activeFolderId === "unfiled") return t(($) => $.nav.unfiled);
-    if (activeFolderId) {
-      const found = flatFolders.find((item) => item.id === activeFolderId);
-      if (found) return found.name;
-    }
-    return t(($) => $.nav.all_notes);
-  }, [activeFolderId, activeTab, flatFolders, t]);
-
-  const hasActiveFilters = Boolean(debouncedQuery || activeFolderId || activeTag);
-
-  const railNode = (
-    <KnowledgeFolderRail
-      activeTab={activeTab}
-      activeFolderId={activeFolderId}
-      activeTag={activeTag}
-      counts={counts}
-      folderTree={folderTree}
-      tags={tagsData ?? []}
-      onSelectTab={(tab) =>
-        navigateKnowledge({ tab, folderId: null, tag: null, docId: null })
-      }
-      onSelectFolder={(folderId) =>
-        navigateKnowledge({ tab: "all", folderId, docId: null })
-      }
-      onSelectTag={(tag) => navigateKnowledge({ tag, docId: null })}
-      onCloseMobileSheet={() => setMobileRailOpen(false)}
-    />
+  const hasActiveFilters = Boolean(
+    debouncedQuery || (activeTab === "all" && activeFolderId) || activeTag,
   );
+  const showHero = activeTab === "all" && !hasActiveFilters;
 
-  return (
-    <div className="flex h-full min-h-0 w-full overflow-hidden bg-surface">
-      <aside className="hidden w-[220px] shrink-0 flex-col border-r border-border lg:flex">
-        {railNode}
-      </aside>
-
-      <Sheet open={mobileRailOpen} onOpenChange={setMobileRailOpen}>
-        <SheetContent
-          side="left"
-          className="w-[260px] gap-0 p-0"
-          showMaximizeButton={false}
-        >
-          <SheetHeader className="sr-only">
-            <SheetTitle>{t(($) => $.page.title)}</SheetTitle>
-          </SheetHeader>
-          {railNode}
-        </SheetContent>
-      </Sheet>
-
-      <section
-        aria-label={currentScopeTitle}
-        className={cn(
-          "flex min-h-0 w-full shrink-0 flex-col border-r border-border bg-page-canvas lg:w-[304px]",
-          selectedDocId ? "hidden lg:flex" : "flex",
-        )}
-      >
-        <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="max-lg:min-h-11 max-lg:min-w-11 lg:hidden"
-              onClick={() => setMobileRailOpen(true)}
-              aria-label={t(($) => $.nav.open_navigation)}
-            >
-              <Menu className="size-4" />
-            </Button>
-            <h2 className="truncate text-label font-semibold text-foreground">
-              {currentScopeTitle}
-            </h2>
-            {activeTag && (
-              <Badge
-                variant="outline"
-                className="h-5 gap-1 border-brand/30 bg-brand/10 px-1.5 text-micro text-brand"
-              >
-                <span>#{activeTag}</span>
-                <button
-                  type="button"
-                  onClick={() => navigateKnowledge({ tag: null })}
-                  aria-label={t(($) => $.nav.clear_tag_filter)}
-                >
-                  <X className="size-2.5" />
-                </button>
-              </Badge>
-            )}
-          </div>
-
-          <Button
-            type="button"
-            variant="default"
-            size="sm"
-            onClick={handleCreateNote}
-            disabled={createDoc.isPending}
-          >
-            <Plus className="size-3.5" aria-hidden="true" />
-            <span>{t(($) => $.list.new_note)}</span>
-          </Button>
-        </div>
-
-        <div className="shrink-0 border-b border-border px-3 py-2">
-          <div className="relative flex items-center">
-            <Search
-              className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <Input
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder={t(($) => $.list.search_placeholder)}
-              className="h-8 bg-surface pr-7 pl-8 text-label"
-            />
-            {searchInput && (
-              <button
-                type="button"
-                onClick={() => setSearchInput("")}
-                className="absolute right-2 rounded p-0.5 text-muted-foreground hover:text-foreground"
-                aria-label={t(($) => $.list.clear_search)}
-              >
-                <X className="size-3.5" />
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="flex-1 overflow-y-auto px-2 py-2 pb-chat-launcher">
-          {docsLoading ? (
-            <div className="space-y-2 p-1" role="status">
-              <Skeleton className="h-16 w-full rounded-lg" />
-              <Skeleton className="h-16 w-full rounded-lg" />
-              <Skeleton className="h-16 w-full rounded-lg" />
-              <Skeleton className="h-16 w-full rounded-lg" />
-            </div>
-          ) : docsError ? (
-            <div className="space-y-3 rounded-lg border border-border bg-surface p-4 text-center">
-              <p className="text-caption text-muted-foreground">
-                {t(($) => $.errors.load_failed)}
-              </p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => refetchDocs()}
-              >
-                {t(($) => $.errors.retry)}
-              </Button>
-            </div>
-          ) : documents.length === 0 ? (
-            <div className="flex flex-col items-center justify-center px-4 py-12 text-center">
-              <div className="flex size-10 items-center justify-center rounded-lg border border-border bg-surface text-muted-foreground">
-                {activeTab === "drafts" ? (
-                  <Sparkles className="size-4" aria-hidden="true" />
-                ) : (
-                  <BookOpen className="size-4" aria-hidden="true" />
-                )}
-              </div>
-              <p className="mt-3 text-label font-medium text-foreground">
-                {hasActiveFilters
-                  ? t(($) => $.list.empty_search_title)
-                  : activeTab === "drafts"
-                    ? t(($) => $.list.empty_drafts_title)
-                    : activeTab === "archived"
-                      ? t(($) => $.list.empty_archived_title)
-                      : t(($) => $.list.empty_active_title)}
-              </p>
-              <p className="mt-1.5 text-caption text-muted-foreground">
-                {hasActiveFilters
-                  ? t(($) => $.list.empty_search_description)
-                  : activeTab === "drafts"
-                    ? t(($) => $.list.empty_drafts_description)
-                    : activeTab === "archived"
-                      ? t(($) => $.list.empty_archived_description)
-                      : t(($) => $.list.empty_active_description)}
-              </p>
-              <div className="mt-4">
-                {hasActiveFilters ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setSearchInput("");
-                      navigateKnowledge({
-                        folderId: null,
-                        tag: null,
-                        docId: null,
-                      });
-                    }}
-                  >
-                    {t(($) => $.list.reset_filters)}
-                  </Button>
-                ) : activeTab === "all" ? (
-                  <Button
-                    type="button"
-                    variant="default"
-                    size="sm"
-                    onClick={handleCreateNote}
-                    disabled={createDoc.isPending}
-                  >
-                    <Plus className="size-3.5" aria-hidden="true" />
-                    {t(($) => $.list.new_note)}
-                  </Button>
-                ) : null}
-              </div>
-            </div>
-          ) : (
-            <ul className="space-y-1">
-              {documents.map((doc) => {
-                const isSelected = doc.id === selectedDocId;
-                return (
-                  <li key={doc.id}>
-                    <button
-                      type="button"
-                      onClick={() => navigateKnowledge({ docId: doc.id })}
-                      className={cn(
-                        "flex w-full flex-col gap-1 rounded-lg px-2.5 py-2.5 text-left transition-colors",
-                        isSelected
-                          ? "bg-surface-selected text-surface-selected-foreground"
-                          : "text-foreground hover:bg-surface-hover",
-                      )}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="line-clamp-1 text-label font-medium text-foreground">
-                          {doc.title || t(($) => $.list.untitled)}
-                        </span>
-                        <span className="shrink-0 text-micro text-muted-foreground tabular-nums">
-                          {formatShortDate(doc.updated_at)}
-                        </span>
-                      </div>
-
-                      {doc.summary && (
-                        <p className="line-clamp-2 text-caption text-muted-foreground">
-                          {doc.summary}
-                        </p>
-                      )}
-
-                      <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                        {doc.status === "draft" ? (
-                          <>
-                            <Badge
-                              variant="outline"
-                              className="h-4.5 px-1.5 text-micro font-normal"
-                            >
-                              {sourceLabel(doc.source_type)}
-                            </Badge>
-                            {doc.suggested_action === "merge" ? (
-                              <Badge
-                                variant="outline"
-                                className="h-4.5 border-brand/30 bg-brand/10 px-1.5 text-micro font-medium text-brand"
-                              >
-                                {t(($) => $.list.badge_merge_suggested)}
-                              </Badge>
-                            ) : (
-                              <Badge
-                                variant="secondary"
-                                className="h-4.5 px-1.5 text-micro font-normal"
-                              >
-                                {t(($) => $.list.badge_new_suggested)}
-                              </Badge>
-                            )}
-                          </>
-                        ) : (
-                          doc.tags.slice(0, 2).map((tag) => (
-                            <span
-                              key={tag}
-                              className="text-micro text-muted-foreground"
-                            >
-                              #{tag}
-                            </span>
-                          ))
-                        )}
-                      </div>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
-      </section>
-
-      <main
-        className={cn(
-          "flex min-h-0 min-w-0 flex-1 flex-col bg-surface",
-          selectedDocId ? "flex" : "hidden lg:flex",
-        )}
-      >
+  if (selectedDocId) {
+    return (
+      <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-surface">
         {selectedDoc ? (
           <KnowledgeDocumentEditorPane
             key={selectedDoc.id}
             doc={selectedDoc}
             flatFolders={flatFolders}
+            language={i18n?.language}
             sourceLabel={sourceLabel(selectedDoc.source_type)}
             onBack={() => navigateKnowledge({ docId: null })}
             onSave={async (input) => {
@@ -631,31 +400,523 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
             }}
           />
         ) : (
-          <div className="flex flex-1 flex-col">
-            <div className="h-12 shrink-0 border-b border-border" />
-            <div className="flex flex-1 flex-col items-center justify-center px-6 text-center pb-chat-launcher">
-              <div className="flex size-12 items-center justify-center rounded-xl border border-border bg-page-canvas text-muted-foreground">
-                <BookOpen className="size-5" aria-hidden="true" />
-              </div>
-              <h2 className="mt-4 text-title-sm font-medium text-foreground">
-                {t(($) => $.editor.empty_selection_title)}
-              </h2>
-              <p className="mt-1.5 max-w-md text-body text-muted-foreground">
-                {t(($) => $.editor.empty_selection_description)}
-              </p>
+          <div className="flex h-full min-h-0 flex-col">
+            <header className="flex h-12 shrink-0 items-center border-b border-border px-4">
               <Button
                 type="button"
-                variant="default"
-                className="mt-5"
-                onClick={handleCreateNote}
-                disabled={createDoc.isPending}
+                variant="ghost"
+                size="sm"
+                className="gap-1.5 text-muted-foreground hover:text-foreground pointer-coarse:min-h-11"
+                onClick={() => navigateKnowledge({ docId: null })}
               >
-                <Plus className="size-4" aria-hidden="true" />
-                {t(($) => $.list.new_note)}
+                <ArrowLeft className="size-4" aria-hidden="true" />
+                <span>{t(($) => $.list.back_to_library)}</span>
               </Button>
+            </header>
+            <div className="flex-1 overflow-y-auto px-6 py-8 pb-chat-launcher">
+              {detailLoading ? (
+                <div
+                  className="mx-auto w-full max-w-[72ch] space-y-4"
+                  role="status"
+                >
+                  <Skeleton className="h-8 w-2/3 rounded-lg" />
+                  <Skeleton className="h-5 w-full rounded-md" />
+                  <Skeleton className="h-48 w-full rounded-xl" />
+                </div>
+              ) : detailError ? (
+                <div className="mx-auto flex max-w-md flex-col items-center gap-3 rounded-xl border border-surface-border bg-page-canvas p-6 text-center">
+                  <p className="text-body text-muted-foreground">
+                    {t(($) => $.errors.load_failed)}
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => refetchDetail()}
+                    >
+                      {t(($) => $.errors.retry)}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => navigateKnowledge({ docId: null })}
+                    >
+                      {t(($) => $.list.back_to_library)}
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
             </div>
           </div>
         )}
+      </main>
+    );
+  }
+
+  const tabs: { id: KnowledgeTab; label: string; count?: number }[] = [
+    { id: "all", label: t(($) => $.nav.all_notes) },
+    {
+      id: "drafts",
+      label: t(($) => $.nav.drafts),
+      count: counts.draft > 0 ? counts.draft : undefined,
+    },
+    { id: "archived", label: t(($) => $.nav.archived) },
+  ];
+
+  return (
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-surface">
+      {/* Minimal 48px top navigation and search bar */}
+      <header className="shrink-0 border-b border-border bg-surface">
+        <div className="mx-auto flex min-h-12 w-full max-w-6xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2 sm:px-8">
+          <nav
+            aria-label={t(($) => $.page.title)}
+            className="flex min-w-0 items-center gap-5 sm:gap-6"
+          >
+            {tabs.map((tab) => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-current={isActive ? "page" : undefined}
+                  onClick={() =>
+                    navigateKnowledge({
+                      tab: tab.id,
+                      folderId: null,
+                      tag: null,
+                      docId: null,
+                    })
+                  }
+                  className={cn(
+                    "inline-flex items-center gap-1.5 py-1 text-body transition-colors pointer-coarse:min-h-11",
+                    "focus-visible:rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface",
+                    isActive
+                      ? "font-semibold text-foreground"
+                      : "font-medium text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <span>{tab.label}</span>
+                  {tab.count !== undefined && (
+                    <span className="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-brand/12 px-1.5 text-micro font-semibold text-brand tabular-nums dark:bg-brand/20">
+                      {tab.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="flex min-w-0 flex-1 items-center justify-end gap-2 sm:flex-initial">
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={() => void handleRefresh()}
+                    disabled={isRefreshing || docsFetching}
+                    aria-label={t(($) => $.toolbar.refresh)}
+                    className="shrink-0 text-muted-foreground hover:text-foreground pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+                  >
+                    <RefreshCw
+                      className={cn(
+                        "size-4",
+                        (isRefreshing || docsFetching) &&
+                          "motion-safe:animate-spin",
+                      )}
+                      aria-hidden="true"
+                    />
+                  </Button>
+                }
+              />
+              <TooltipContent side="bottom">
+                {t(($) => $.toolbar.refresh)}
+              </TooltipContent>
+            </Tooltip>
+
+            <div className="relative flex min-w-0 flex-1 items-center sm:w-56 sm:flex-initial md:w-64">
+              <Search
+                className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <Input
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder={t(($) => $.toolbar.search_placeholder)}
+                aria-label={t(($) => $.toolbar.search_placeholder)}
+                className="h-8 rounded-lg bg-surface pr-7 pl-8 text-label shadow-[var(--surface-shadow)] pointer-coarse:min-h-11"
+              />
+              {searchInput && (
+                <button
+                  type="button"
+                  onClick={() => setSearchInput("")}
+                  className="absolute right-2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+                  aria-label={t(($) => $.list.clear_search)}
+                >
+                  <X className="size-3.5" />
+                </button>
+              )}
+            </div>
+
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              onClick={handleCreateNote}
+              disabled={createDoc.isPending}
+              className="shrink-0 pointer-coarse:min-h-11"
+            >
+              <Plus className="size-3.5" aria-hidden="true" />
+              <span>{t(($) => $.list.new_note)}</span>
+            </Button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Gallery Canvas */}
+      <main className="flex-1 overflow-y-auto bg-surface pb-chat-launcher">
+        <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-8 sm:py-8">
+          {showHero && (
+            <section
+              aria-label={t(($) => $.page.title)}
+              className="flex items-center justify-between gap-8 pt-2 pb-8 sm:pt-4 sm:pb-10"
+            >
+              <div className="min-w-0 space-y-1.5">
+                <h1 className="flex flex-col gap-1 text-display-sm font-semibold tracking-tight text-foreground">
+                  <span className="inline-flex flex-wrap items-center gap-2">
+                    <span>{t(($) => $.hero.title_prefix)}</span>
+                    <span
+                      aria-hidden="true"
+                      className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-brand/20 bg-brand/10 text-brand dark:border-brand/30 dark:bg-brand/15"
+                    >
+                      <FileText className="size-4" />
+                    </span>
+                    <span className="text-brand">
+                      {t(($) => $.hero.title_accent)}
+                    </span>
+                  </span>
+                  <span>{t(($) => $.hero.subtitle)}</span>
+                </h1>
+              </div>
+
+              <KnowledgeHeroIllustration className="hidden md:block" />
+            </section>
+          )}
+
+          {/* Filter & View Mode Toolbar */}
+          <section
+            aria-label={t(($) => $.nav.folders)}
+            className="mb-5 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+              {activeTab === "all" ? (
+                <KnowledgeFolderFilterMenu
+                  activeFolderId={activeFolderId}
+                  folderTree={folderTree}
+                  flatFolders={flatFolders}
+                  onSelectFolder={(folderId) =>
+                    navigateKnowledge({ tab: "all", folderId, docId: null })
+                  }
+                />
+              ) : (
+                <h2 className="text-title-sm font-semibold text-foreground">
+                  {activeTab === "drafts"
+                    ? t(($) => $.nav.drafts)
+                    : t(($) => $.nav.archived)}
+                </h2>
+              )}
+
+              {tags.length > 0 && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className={cn(
+                          "h-8 gap-1 px-2 text-label font-medium pointer-coarse:min-h-11",
+                          activeTag
+                            ? "text-brand hover:text-brand"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        <Hash className="size-3.5" aria-hidden="true" />
+                        <span>
+                          {activeTag ? activeTag : t(($) => $.nav.tags)}
+                        </span>
+                        <ChevronDown
+                          className="size-3.5 text-muted-foreground"
+                          aria-hidden="true"
+                        />
+                      </Button>
+                    }
+                  />
+                  <DropdownMenuContent align="start" className="min-w-44">
+                    <DropdownMenuItem
+                      onClick={() =>
+                        navigateKnowledge({ tag: null, docId: null })
+                      }
+                      className="justify-between pointer-coarse:min-h-11"
+                    >
+                      <span>{t(($) => $.toolbar.all_tags)}</span>
+                      {!activeTag && (
+                        <Check
+                          className="size-3.5 text-brand"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </DropdownMenuItem>
+                    {tags.map((item) => {
+                      const selected = activeTag === item.tag;
+                      return (
+                        <DropdownMenuItem
+                          key={item.tag}
+                          onClick={() =>
+                            navigateKnowledge({
+                              tag: selected ? null : item.tag,
+                              docId: null,
+                            })
+                          }
+                          className="justify-between gap-3 pointer-coarse:min-h-11"
+                        >
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <Hash
+                              className={cn(
+                                "size-3 shrink-0",
+                                selected
+                                  ? "text-brand"
+                                  : "text-muted-foreground",
+                              )}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">{item.tag}</span>
+                          </span>
+                          <span className="text-micro text-muted-foreground tabular-nums">
+                            {item.count}
+                          </span>
+                        </DropdownMenuItem>
+                      );
+                    })}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+
+              {activeTag && (
+                <Badge
+                  variant="outline"
+                  className="h-6 gap-1 border-brand/30 bg-brand/10 px-2 text-micro text-brand"
+                >
+                  <span>#{activeTag}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigateKnowledge({ tag: null, docId: null })
+                    }
+                    className="rounded-full p-0.5 hover:bg-brand/15"
+                    aria-label={t(($) => $.nav.clear_tag_filter)}
+                  >
+                    <X className="size-3" />
+                  </button>
+                </Badge>
+              )}
+
+              {!docsLoading && !docsError && (
+                <span className="text-caption text-muted-foreground tabular-nums">
+                  {activeTab === "drafts"
+                    ? t(($) => $.counts.drafts, {
+                        count: documents.length,
+                      })
+                    : t(($) => $.counts.notes, {
+                        count: documents.length,
+                      })}
+                </span>
+              )}
+            </div>
+
+            <div
+              role="group"
+              aria-label={t(($) => $.toolbar.view_switch)}
+              className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-muted p-0.5"
+            >
+              {(
+                [
+                  ["grid", LayoutGrid, t(($) => $.toolbar.view_grid)],
+                  ["list", List, t(($) => $.toolbar.view_list)],
+                ] as const
+              ).map(([mode, Icon, label]) => (
+                <Tooltip key={mode}>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={label}
+                        aria-pressed={viewMode === mode}
+                        onClick={() => setViewMode(mode)}
+                        className={cn(
+                          "h-6 w-7 rounded-md pointer-coarse:min-h-11 pointer-coarse:min-w-11",
+                          viewMode === mode
+                            ? "bg-surface text-foreground shadow-[var(--surface-shadow)] hover:bg-surface hover:text-foreground"
+                            : "text-muted-foreground hover:bg-transparent hover:text-foreground",
+                        )}
+                      >
+                        <Icon className="size-3.5" aria-hidden="true" />
+                      </Button>
+                    }
+                  />
+                  <TooltipContent side="bottom">{label}</TooltipContent>
+                </Tooltip>
+              ))}
+            </div>
+          </section>
+
+          {/* Document Catalog Content */}
+          {docsLoading ? (
+            viewMode === "grid" ? (
+              <div
+                className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3"
+                role="status"
+              >
+                {Array.from({ length: 6 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-2xl border border-surface-border bg-app-shell/55 p-1.5 dark:bg-page-canvas"
+                  >
+                    <Skeleton className="h-36 w-full rounded-xl" />
+                    <div className="flex justify-end px-2.5 pt-2 pb-1">
+                      <Skeleton className="h-3.5 w-28 rounded" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="space-y-2.5" role="status">
+                {Array.from({ length: 5 }).map((_, idx) => (
+                  <Skeleton key={idx} className="h-16 w-full rounded-xl" />
+                ))}
+              </div>
+            )
+          ) : docsError ? (
+            <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-surface-border bg-page-canvas px-6 py-12 text-center">
+              <p className="text-body text-muted-foreground">
+                {t(($) => $.errors.load_failed)}
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => refetchDocs()}
+              >
+                {t(($) => $.errors.retry)}
+              </Button>
+            </div>
+          ) : documents.length === 0 ? (
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-surface-border bg-page-canvas/70 px-6 py-14 text-center">
+              <div className="flex size-11 items-center justify-center rounded-xl border border-surface-border bg-surface text-muted-foreground shadow-[var(--surface-shadow)]">
+                {activeTab === "drafts" ? (
+                  <Sparkles className="size-5" aria-hidden="true" />
+                ) : (
+                  <BookOpen className="size-5" aria-hidden="true" />
+                )}
+              </div>
+              <h2 className="mt-4 text-title-sm font-medium text-foreground">
+                {hasActiveFilters
+                  ? t(($) => $.list.empty_search_title)
+                  : activeTab === "drafts"
+                    ? t(($) => $.list.empty_drafts_title)
+                    : activeTab === "archived"
+                      ? t(($) => $.list.empty_archived_title)
+                      : t(($) => $.list.empty_active_title)}
+              </h2>
+              <p className="mt-1.5 max-w-md text-body text-muted-foreground">
+                {hasActiveFilters
+                  ? t(($) => $.list.empty_search_description)
+                  : activeTab === "drafts"
+                    ? t(($) => $.list.empty_drafts_description)
+                    : activeTab === "archived"
+                      ? t(($) => $.list.empty_archived_description)
+                      : t(($) => $.list.empty_active_description)}
+              </p>
+              <div className="mt-5">
+                {hasActiveFilters ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setSearchInput("");
+                      navigateKnowledge({
+                        folderId: null,
+                        tag: null,
+                        docId: null,
+                      });
+                    }}
+                  >
+                    {t(($) => $.list.reset_filters)}
+                  </Button>
+                ) : activeTab === "all" ? (
+                  <Button
+                    type="button"
+                    variant="default"
+                    size="sm"
+                    onClick={handleCreateNote}
+                    disabled={createDoc.isPending}
+                  >
+                    <Plus className="size-3.5" aria-hidden="true" />
+                    <span>{t(($) => $.list.new_note)}</span>
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          ) : viewMode === "grid" ? (
+            <ul className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              {documents.map((doc) => (
+                <li key={doc.id} className="min-w-0">
+                  <KnowledgeGridCard
+                    doc={doc}
+                    folderName={
+                      doc.folder_id
+                        ? (folderNameById.get(doc.folder_id) ?? null)
+                        : null
+                    }
+                    sourceLabel={sourceLabel(doc.source_type)}
+                    formattedDate={formatFullDate(
+                      doc.updated_at,
+                      i18n?.language,
+                    )}
+                    onSelect={(docId) => navigateKnowledge({ docId })}
+                  />
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <ul className="space-y-2.5">
+              {documents.map((doc) => (
+                <li key={doc.id} className="min-w-0">
+                  <KnowledgeListRow
+                    doc={doc}
+                    folderName={
+                      doc.folder_id
+                        ? (folderNameById.get(doc.folder_id) ?? null)
+                        : null
+                    }
+                    sourceLabel={sourceLabel(doc.source_type)}
+                    formattedDate={formatFullDate(
+                      doc.updated_at,
+                      i18n?.language,
+                    )}
+                    onSelect={(docId) => navigateKnowledge({ docId })}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </main>
     </div>
   );
@@ -664,6 +925,7 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
 interface KnowledgeDocumentEditorPaneProps {
   doc: KnowledgeDocument;
   flatFolders: ReturnType<typeof flattenKnowledgeFolderOptions>;
+  language?: string;
   sourceLabel: string;
   onBack: () => void;
   onSave: (input: {
@@ -702,6 +964,7 @@ interface KnowledgeDocumentEditorPaneProps {
 function KnowledgeDocumentEditorPane({
   doc,
   flatFolders,
+  language,
   sourceLabel,
   onBack,
   onSave,
@@ -780,14 +1043,12 @@ function KnowledgeDocumentEditorPane({
       ? doc.suggested_target_doc_id
       : null;
 
-  const {
-    data: suggestedTargetDoc,
-    isError: suggestedTargetMissing,
-  } = useQuery({
-    ...knowledgeDocumentDetailOptions(suggestedTargetId ?? ""),
-    enabled: Boolean(suggestedTargetId),
-    retry: false,
-  });
+  const { data: suggestedTargetDoc, isError: suggestedTargetMissing } =
+    useQuery({
+      ...knowledgeDocumentDetailOptions(suggestedTargetId ?? ""),
+      enabled: Boolean(suggestedTargetId),
+      retry: false,
+    });
 
   const handleAddTag = () => {
     const cleaned = tagInput.trim().toLowerCase();
@@ -811,18 +1072,26 @@ function KnowledgeDocumentEditorPane({
 
   return (
     <>
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
+      <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-4 sm:px-6">
         <div className="flex min-w-0 items-center gap-2">
           <Button
             type="button"
             variant="ghost"
-            size="icon-sm"
-            className="max-lg:min-h-11 max-lg:min-w-11 lg:hidden"
+            size="sm"
+            className="-ml-2 gap-1.5 text-muted-foreground hover:text-foreground pointer-coarse:min-h-11"
             onClick={onBack}
-            aria-label={t(($) => $.list.back_to_list)}
+            aria-label={t(($) => $.list.back_to_library)}
           >
-            <ArrowLeft className="size-4" />
+            <ArrowLeft className="size-4" aria-hidden="true" />
+            <span className="hidden sm:inline">
+              {t(($) => $.list.back_to_library)}
+            </span>
           </Button>
+
+          <span
+            aria-hidden="true"
+            className="hidden h-4 w-px bg-border sm:inline-block"
+          />
 
           <Select
             items={folderSelectItems}
@@ -831,7 +1100,7 @@ function KnowledgeDocumentEditorPane({
           >
             <SelectTrigger
               size="sm"
-              className="max-w-48"
+              className="max-w-44 sm:max-w-52"
               aria-label={t(($) => $.editor.folder_label)}
             >
               <SelectValue />
@@ -872,13 +1141,20 @@ function KnowledgeDocumentEditorPane({
 
           <div
             role="group"
-            className="inline-flex items-center rounded-lg border border-border bg-page-canvas p-0.5"
+            className="inline-flex items-center rounded-lg border border-border bg-muted p-0.5"
           >
             <Button
               type="button"
               size="xs"
-              variant={mode === "edit" ? "secondary" : "ghost"}
+              variant="ghost"
+              aria-pressed={mode === "edit"}
               onClick={() => setMode("edit")}
+              className={cn(
+                "rounded-md",
+                mode === "edit"
+                  ? "bg-surface text-foreground shadow-[var(--surface-shadow)] hover:bg-surface hover:text-foreground"
+                  : "text-muted-foreground hover:bg-transparent hover:text-foreground",
+              )}
             >
               <Pencil className="size-3" aria-hidden="true" />
               <span>{t(($) => $.editor.mode_edit)}</span>
@@ -886,8 +1162,15 @@ function KnowledgeDocumentEditorPane({
             <Button
               type="button"
               size="xs"
-              variant={mode === "preview" ? "secondary" : "ghost"}
+              variant="ghost"
+              aria-pressed={mode === "preview"}
               onClick={() => setMode("preview")}
+              className={cn(
+                "rounded-md",
+                mode === "preview"
+                  ? "bg-surface text-foreground shadow-[var(--surface-shadow)] hover:bg-surface hover:text-foreground"
+                  : "text-muted-foreground hover:bg-transparent hover:text-foreground",
+              )}
             >
               <Eye className="size-3" aria-hidden="true" />
               <span>{t(($) => $.editor.mode_preview)}</span>
@@ -902,6 +1185,7 @@ function KnowledgeDocumentEditorPane({
               onClick={handleCopyMention}
               aria-label={t(($) => $.editor.copy_reference)}
               title={t(($) => $.editor.copy_reference)}
+              className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
             >
               {copiedRef ? (
                 <Check className="size-4 text-brand" />
@@ -927,6 +1211,7 @@ function KnowledgeDocumentEditorPane({
                   ? t(($) => $.editor.restore)
                   : t(($) => $.editor.archive)
               }
+              className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
             >
               {doc.status === "archived" ? (
                 <ArchiveRestore className="size-4" />
@@ -943,17 +1228,18 @@ function KnowledgeDocumentEditorPane({
             onClick={() => setDeleteDialogOpen(true)}
             aria-label={t(($) => $.editor.delete)}
             title={t(($) => $.editor.delete)}
+            className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
           >
             <Trash2 className="size-4" />
           </Button>
         </div>
-      </div>
+      </header>
 
       {doc.status === "draft" && (
-        <div className="shrink-0 border-b border-border bg-page-canvas px-6 py-3">
+        <section className="shrink-0 border-b border-border bg-page-canvas px-4 py-3.5 sm:px-6">
           <div className="mx-auto flex w-full max-w-[72ch] flex-col gap-3">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0 space-y-1">
+              <div className="min-w-0 space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge
                     variant="outline"
@@ -971,7 +1257,7 @@ function KnowledgeDocumentEditorPane({
                   </span>
                 </div>
                 {doc.distillation_reason && (
-                  <p className="text-caption text-foreground">
+                  <p className="text-label text-foreground">
                     <span className="font-medium text-muted-foreground">
                       {t(($) => $.draft_review.reason_label)}:{" "}
                     </span>
@@ -1054,7 +1340,7 @@ function KnowledgeDocumentEditorPane({
             )}
 
             {showTargetPreview && suggestedTargetDoc && (
-              <div className="rounded-lg border border-border bg-surface p-3">
+              <div className="rounded-xl border border-surface-border bg-surface p-3.5">
                 <p className="mb-2 text-caption font-medium text-muted-foreground">
                   {t(($) => $.draft_review.target_preview_heading, {
                     target:
@@ -1070,11 +1356,11 @@ function KnowledgeDocumentEditorPane({
               </div>
             )}
           </div>
-        </div>
+        </section>
       )}
 
       <div
-        className="flex-1 overflow-y-auto px-6 py-6 pb-chat-launcher"
+        className="flex-1 overflow-y-auto px-4 py-8 pb-chat-launcher sm:px-6 sm:py-10"
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
             e.preventDefault();
@@ -1098,10 +1384,10 @@ function KnowledgeDocumentEditorPane({
             onChange={(e) => setSummary(e.target.value)}
             placeholder={t(($) => $.editor.summary_placeholder)}
             aria-label={t(($) => $.distill.summary_label)}
-            className="w-full bg-transparent text-body text-muted-foreground outline-none placeholder:text-muted-foreground"
+            className="w-full bg-transparent text-body-lg text-muted-foreground outline-none placeholder:text-muted-foreground"
           />
 
-          <div className="flex flex-wrap items-center gap-1.5 border-b border-border pb-3">
+          <div className="flex flex-wrap items-center gap-1.5 border-b border-border pb-3.5">
             {tags.map((tag) => (
               <Badge
                 key={tag}
@@ -1138,8 +1424,8 @@ function KnowledgeDocumentEditorPane({
             />
           </div>
 
-          {doc.source_type !== "manual" && (
-            <div className="flex flex-wrap items-center gap-3 text-caption text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-3 text-caption text-muted-foreground">
+            {doc.source_type !== "manual" && (
               <span>
                 {t(($) => $.editor.meta_source, {
                   source: doc.source_title
@@ -1147,15 +1433,15 @@ function KnowledgeDocumentEditorPane({
                     : sourceLabel,
                 })}
               </span>
-              {doc.updated_at && (
-                <span className="tabular-nums">
-                  {t(($) => $.editor.meta_updated, {
-                    time: formatShortDate(doc.updated_at),
-                  })}
-                </span>
-              )}
-            </div>
-          )}
+            )}
+            {doc.updated_at && (
+              <span className="tabular-nums">
+                {t(($) => $.editor.meta_updated, {
+                  time: formatFullDate(doc.updated_at, language),
+                })}
+              </span>
+            )}
+          </div>
 
           {mode === "edit" ? (
             <Textarea

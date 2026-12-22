@@ -3,6 +3,21 @@
     "title": "Knowledge Base",
     "subtitle": "Cross-workspace personal notes, runbooks, and distilled learnings"
   },
+  "hero": {
+    "title_prefix": "Build an AI-Native",
+    "title_accent": "Knowledge Base",
+    "subtitle": "Ready for AI agents anytime"
+  },
+  "toolbar": {
+    "refresh": "Refresh knowledge base",
+    "search_placeholder": "Search knowledge base...",
+    "all_folders": "All folders",
+    "all_tags": "All tags",
+    "manage_folders": "Manage folders",
+    "view_grid": "Grid view",
+    "view_list": "List view",
+    "view_switch": "Switch view"
+  },
   "nav": {
     "all_notes": "All notes",
     "drafts": "Pending drafts",
@@ -41,7 +56,10 @@
     "badge_new_suggested": "New draft",
     "badge_auto": "Auto",
     "badge_manual": "Manual",
-    "back_to_list": "Back to list"
+    "back_to_list": "Back to list",
+    "back_to_library": "Back to Knowledge Base",
+    "no_summary": "No summary yet",
+    "updated_at": "Updated {{date}}"
   },
   "editor": {
     "empty_selection_title": "Select a note or create a new one",

@@ -227,22 +227,39 @@ describe("KnowledgePage", () => {
     });
   });
 
-  it("renders three-column workbench, creates a note, and displays folders & tags", async () => {
+  it("renders gallery overview, toggles grid/list views, opens focused editor, and creates a note", async () => {
     const destination: AccountKnowledgeDestination = {
       view: "knowledge",
       issueId: null,
       commentId: null,
       knowledgeTab: "all",
-      knowledgeDocId: DOC_1_ID,
+      knowledgeDocId: null,
       knowledgeFolderId: null,
       knowledgeTag: null,
     };
 
     renderWithProviders(<KnowledgePage destination={destination} />);
 
-    expect((await screen.findAllByText("Database")).length).toBeGreaterThanOrEqual(1);
+    expect(await screen.findByText("Build an AI-Native")).toBeInTheDocument();
     expect(await screen.findByText("Postgres Index Checklist")).toBeInTheDocument();
-    expect(screen.getByDisplayValue("Postgres Index Checklist")).toBeInTheDocument();
+    expect(screen.getByText("Database")).toBeInTheDocument();
+
+    const listButton = screen.getByRole("button", { name: "List view" });
+    const gridButton = screen.getByRole("button", { name: "Grid view" });
+    expect(gridButton).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(listButton);
+    expect(listButton).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(gridButton);
+
+    fireEvent.click(screen.getByText("Postgres Index Checklist"));
+    expect(
+      await screen.findByDisplayValue("Postgres Index Checklist"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Back to Knowledge Base" }),
+    );
+    expect(await screen.findByText("Build an AI-Native")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "New note" }));
     await waitFor(() => {

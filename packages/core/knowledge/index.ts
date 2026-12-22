@@ -17,4 +17,4 @@ export {
   useMergeKnowledgeDraft,
   useDistillKnowledge,
 } from "./mutations";
-export { useKnowledgeViewStore } from "./store";
+export { useKnowledgeViewStore, type KnowledgeViewMode } from "./store";

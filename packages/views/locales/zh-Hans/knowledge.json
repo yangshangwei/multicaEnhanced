@@ -3,6 +3,21 @@
     "title": "知识库",
     "subtitle": "跨工作空间的个人笔记、操作手册与实践沉淀"
   },
+  "hero": {
+    "title_prefix": "构建 AI-Native",
+    "title_accent": "知识库",
+    "subtitle": "AI 智能体随时调用"
+  },
+  "toolbar": {
+    "refresh": "刷新知识库",
+    "search_placeholder": "搜索知识库...",
+    "all_folders": "全部文件夹",
+    "all_tags": "全部标签",
+    "manage_folders": "管理文件夹",
+    "view_grid": "网格视图",
+    "view_list": "列表视图",
+    "view_switch": "切换视图"
+  },
   "nav": {
     "all_notes": "全部笔记",
     "drafts": "待确认草稿",
@@ -41,7 +56,10 @@
     "badge_new_suggested": "新增草稿",
     "badge_auto": "自动沉淀",
     "badge_manual": "手动",
-    "back_to_list": "返回列表"
+    "back_to_list": "返回列表",
+    "back_to_library": "返回知识库",
+    "no_summary": "该知识暂无概要信息",
+    "updated_at": "更新于 {{date}}"
   },
   "editor": {
     "empty_selection_title": "选择一篇笔记，或新建笔记",

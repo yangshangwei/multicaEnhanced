@@ -14,6 +14,16 @@ import {
 } from "../api/schemas";
 import { parseWithFallback } from "../api/schema";
 import { accountRouteKey, knowledgePath, parseAccountPath } from "../paths/account";
+import { useKnowledgeViewStore } from "./store";
+
+describe("knowledge view store", () => {
+  it("defaults to grid mode and updates view mode", () => {
+    expect(useKnowledgeViewStore.getState().viewMode).toBe("grid");
+    useKnowledgeViewStore.getState().setViewMode("list");
+    expect(useKnowledgeViewStore.getState().viewMode).toBe("list");
+    useKnowledgeViewStore.getState().setViewMode("grid");
+  });
+});
 
 describe("personal knowledge path helpers", () => {
   it("builds and parses account knowledge paths across tabs, folders, tags, and docs", () => {
