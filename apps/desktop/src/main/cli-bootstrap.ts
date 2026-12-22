@@ -11,6 +11,7 @@ import { Readable } from "stream";
 import { DaemonDiagnosticError } from "./daemon-diagnostics";
 import type { DaemonDiagnosticCode } from "../shared/daemon-types";
 import { selectPlatformReleaseAssetName } from "./cli-release-asset";
+import { ensureShellPathResolved } from "./shell-path";
 
 // Desktop prefers the bundled `multica` CLI shipped inside the app for
 // same-repo builds, but it can also repair or bootstrap a managed copy in
@@ -27,7 +28,8 @@ export function managedCliPath(): string {
   return join(app.getPath("userData"), "bin", binaryName());
 }
 
-function run(cmd: string, args: string[], cwd?: string): Promise<void> {
+async function run(cmd: string, args: string[], cwd?: string): Promise<void> {
+  await ensureShellPathResolved();
   return new Promise((resolve, reject) => {
     execFile(cmd, args, { cwd }, (err) => (err ? reject(err) : resolve()));
   });

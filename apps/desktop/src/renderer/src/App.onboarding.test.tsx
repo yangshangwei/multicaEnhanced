@@ -11,7 +11,7 @@ import { useWindowOverlayStore } from "./stores/window-overlay-store";
 
 // Keep the real auth, Query, tab and overlay stores, and AppContent's effects.
 // Shell rendering and native services are outside this routing regression.
-vi.mock("@multica/views/admin", () => ({ AdminSessionBoundary: () => null }));
+vi.mock("@multica/views/admin/session-boundary", () => ({ AdminSessionBoundary: () => null }));
 vi.mock("./components/desktop-layout", () => ({ DesktopShell: () => null }));
 vi.mock("./components/window-overlay", () => ({ WindowOverlay: () => null }));
 vi.mock("./components/issue-window", () => ({ IssueWindow: () => null }));

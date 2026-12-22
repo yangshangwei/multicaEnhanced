@@ -60,13 +60,13 @@ beforeEach(() => {
 });
 
 describe("selection workspace host", () => {
-  it("closes without discarding and resumes the same operation", () => {
+  it("closes without discarding and resumes the same operation", async () => {
     renderWithI18n(<SelectionActionHost />);
-    fireEvent.click(screen.getByRole("button", { name: "Close task action" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Close task action" }));
     expect(mocks.discard).not.toHaveBeenCalled();
     expect(screen.queryByText("private source snapshot")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Resume unfinished action" }));
-    expect(screen.getByText("private source snapshot")).toBeInTheDocument();
+    expect(await screen.findByText("private source snapshot")).toBeInTheDocument();
   });
   it("uses a comfortable expanded frame for the ask dialog", () => {
     mocks.operation = { ...mocks.operation!, action: "ask", targetId: "agent" };

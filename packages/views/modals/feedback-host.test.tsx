@@ -21,14 +21,14 @@ afterEach(() => {
 });
 
 describe("FeedbackModalHost", () => {
-  it("renders the existing feedback modal only for feedback state", () => {
+  it("renders the existing feedback modal only for feedback state", async () => {
     useModalStore.getState().open("create-issue");
     const { rerender } = render(<FeedbackModalHost />);
     expect(screen.queryByTestId("feedback-modal")).not.toBeInTheDocument();
 
     useModalStore.getState().open("feedback", { initialMessage: "Account page" });
     rerender(<FeedbackModalHost />);
-    expect(screen.getByTestId("feedback-modal")).toHaveAttribute("data-message", "Account page");
+    expect(await screen.findByTestId("feedback-modal")).toHaveAttribute("data-message", "Account page");
 
     screen.getByRole("button", { name: "Close feedback" }).click();
     expect(useModalStore.getState().modal).toBeNull();

@@ -96,7 +96,11 @@ const apiLogger = createLogger("chat.api");
 const CHAT_VIRTUOSO_INITIAL_FIRST_ITEM_INDEX = 1_000_000;
 
 
-export function ChatWindow() {
+export function ChatWindow({
+  autoFocusOnMount = false,
+}: {
+  autoFocusOnMount?: boolean;
+} = {}) {
   const { t } = useT("chat");
   const wsId = useWorkspaceId();
   const isOpen = useChatStore((s) => s.isOpen);
@@ -200,7 +204,12 @@ export function ChatWindow() {
   } = useChatTaskActions(activeSessionId, enqueueLocalRestore);
   // Nonce handed to ChatInput to pull focus into the compose box: when a new
   // chat starts (⊕ or switching agent), and whenever the window itself opens.
-  const { focusRequest, requestInputFocus, onFocusCapture } = useChatInputFocus(isOpen, windowRef, isVisible);
+  const { focusRequest, requestInputFocus, onFocusCapture } = useChatInputFocus(
+    isOpen,
+    windowRef,
+    isVisible,
+    autoFocusOnMount,
+  );
   const [conversationStarterRequest, setConversationStarterRequest] = useState<{
     id: number;
     content: string;

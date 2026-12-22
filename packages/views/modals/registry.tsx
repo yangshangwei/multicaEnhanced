@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useSyncExternalStore, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { useModalStore, type WorkspaceIssueCreationIntent } from "@multica/core/modals";
 import { getApi } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
@@ -8,17 +8,38 @@ import { useCurrentWorkspace } from "@multica/core/paths";
 import { getCurrentSlug, getCurrentWsId, subscribeToCurrentSlug } from "@multica/core/platform";
 import { openCreateIssueWithPreference } from "@multica/core/issues/stores/create-mode-store";
 import { currentPath, useNavigation } from "../navigation";
-import { CreateIssueDialog } from "./create-issue-dialog";
-import { CreateProjectModal } from "./create-project";
-import { FeedbackModal } from "./feedback";
-import { SetParentIssueModal } from "./set-parent-issue";
-import { AddChildIssueModal } from "./add-child-issue";
-import { DeleteIssueConfirmModal } from "./delete-issue-confirm";
-import { RunConfirmModal } from "./run-confirm";
-import { IssueCompletionHintModal } from "./issue-completion-hint";
-import { IssueCompletionAuthorizationModal } from "./issue-completion-authorization";
 import { CollaborationConversionOverlayHost } from "../collaboration/conversion-overlay-host";
 import { IssueLimitUpgradeDialog } from "./issue-limit-upgrade-dialog";
+
+const CreateIssueDialog = lazy(() =>
+  import("./create-issue-dialog").then((m) => ({ default: m.CreateIssueDialog })),
+);
+const CreateProjectModal = lazy(() =>
+  import("./create-project").then((m) => ({ default: m.CreateProjectModal })),
+);
+const FeedbackModal = lazy(() =>
+  import("./feedback").then((m) => ({ default: m.FeedbackModal })),
+);
+const SetParentIssueModal = lazy(() =>
+  import("./set-parent-issue").then((m) => ({ default: m.SetParentIssueModal })),
+);
+const AddChildIssueModal = lazy(() =>
+  import("./add-child-issue").then((m) => ({ default: m.AddChildIssueModal })),
+);
+const DeleteIssueConfirmModal = lazy(() =>
+  import("./delete-issue-confirm").then((m) => ({ default: m.DeleteIssueConfirmModal })),
+);
+const RunConfirmModal = lazy(() =>
+  import("./run-confirm").then((m) => ({ default: m.RunConfirmModal })),
+);
+const IssueCompletionHintModal = lazy(() =>
+  import("./issue-completion-hint").then((m) => ({ default: m.IssueCompletionHintModal })),
+);
+const IssueCompletionAuthorizationModal = lazy(() =>
+  import("./issue-completion-authorization").then((m) => ({
+    default: m.IssueCompletionAuthorizationModal,
+  })),
+);
 
 export function ModalRegistry({ workspaceOnly = false }: { workspaceOnly?: boolean }) {
   const modal = useModalStore((s) => s.modal);
@@ -77,7 +98,7 @@ export function ModalRegistry({ workspaceOnly = false }: { workspaceOnly?: boole
   return (
     <>
       {!workspaceOnly && workspaceIssueCreation && <WorkspaceIssueCreationHandoff intent={workspaceIssueCreation} />}
-      {activeModal}
+      {activeModal && <Suspense fallback={null}>{activeModal}</Suspense>}
       <IssueLimitUpgradeDialog />
       {!workspaceOnly && <CollaborationConversionOverlayHost />}
     </>
@@ -119,6 +140,10 @@ export function FeedbackModalHost() {
 
   return <>
     <CollaborationConversionOverlayHost />
-    {modal === "feedback" && <FeedbackModal onClose={close} data={data} />}
+    {modal === "feedback" && (
+      <Suspense fallback={null}>
+        <FeedbackModal onClose={close} data={data} />
+      </Suspense>
+    )}
   </>;
 }

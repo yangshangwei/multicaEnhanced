@@ -23,11 +23,15 @@ async function loadModule() {
     init: ReturnType<typeof vi.fn>;
     register: ReturnType<typeof vi.fn>;
     reset: ReturnType<typeof vi.fn>;
+    identify: ReturnType<typeof vi.fn>;
+    capture: ReturnType<typeof vi.fn>;
     captureException: ReturnType<typeof vi.fn>;
   };
   posthog.init.mockClear();
   posthog.register.mockClear();
   posthog.reset.mockClear();
+  posthog.identify.mockClear();
+  posthog.capture.mockClear();
   posthog.captureException.mockClear();
   return { analytics, posthog };
 }
@@ -45,23 +49,27 @@ describe("initAnalytics super-properties", () => {
   it("registers client_type and app_version after posthog.init", async () => {
     const { analytics, posthog } = await loadModule();
     analytics.initAnalytics({ key: "k", host: "", appVersion: "1.2.3" });
-    expect(posthog.register).toHaveBeenCalledWith({
-      client_type: "web",
-      app_version: "1.2.3",
-      environment: "dev",
-      event_schema_version: 2,
-      is_demo: false,
+    await vi.waitFor(() => {
+      expect(posthog.register).toHaveBeenCalledWith({
+        client_type: "web",
+        app_version: "1.2.3",
+        environment: "dev",
+        event_schema_version: 2,
+        is_demo: false,
+      });
     });
   });
 
   it("omits app_version when not provided", async () => {
     const { analytics, posthog } = await loadModule();
     analytics.initAnalytics({ key: "k", host: "" });
-    expect(posthog.register).toHaveBeenCalledWith({
-      client_type: "web",
-      environment: "dev",
-      event_schema_version: 2,
-      is_demo: false,
+    await vi.waitFor(() => {
+      expect(posthog.register).toHaveBeenCalledWith({
+        client_type: "web",
+        environment: "dev",
+        event_schema_version: 2,
+        is_demo: false,
+      });
     });
   });
 
@@ -69,11 +77,13 @@ describe("initAnalytics super-properties", () => {
     vi.stubGlobal("window", { electron: {} });
     const { analytics, posthog } = await loadModule();
     analytics.initAnalytics({ key: "k", host: "" });
-    expect(posthog.register).toHaveBeenCalledWith({
-      client_type: "desktop",
-      environment: "dev",
-      event_schema_version: 2,
-      is_demo: false,
+    await vi.waitFor(() => {
+      expect(posthog.register).toHaveBeenCalledWith({
+        client_type: "desktop",
+        environment: "dev",
+        event_schema_version: 2,
+        is_demo: false,
+      });
     });
   });
 });
@@ -82,6 +92,7 @@ describe("resetAnalytics", () => {
   it("re-registers super-properties after reset so subsequent events keep client_type", async () => {
     const { analytics, posthog } = await loadModule();
     analytics.initAnalytics({ key: "k", host: "", appVersion: "1.2.3" });
+    await vi.waitFor(() => expect(posthog.register).toHaveBeenCalledTimes(1));
     posthog.register.mockClear();
 
     analytics.resetAnalytics();
@@ -117,7 +128,7 @@ describe("captureException", () => {
 
     // Init flushes the buffer in order.
     analytics.initAnalytics({ key: "k", host: "" });
-    expect(posthog.captureException).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(posthog.captureException).toHaveBeenCalledTimes(1));
     expect(posthog.captureException).toHaveBeenCalledWith(
       err,
       expect.objectContaining({ source: "global-error" }),
@@ -127,6 +138,7 @@ describe("captureException", () => {
   it("sends immediately once initialized", async () => {
     const { analytics, posthog } = await loadModule();
     analytics.initAnalytics({ key: "k", host: "" });
+    await vi.waitFor(() => expect(posthog.init).toHaveBeenCalledTimes(1));
     posthog.captureException.mockClear();
 
     const err = new Error("later");
@@ -186,6 +198,7 @@ describe("before_send $exception pipeline", () => {
   it("redacts the message, then drops repeats past the per-fingerprint limit", async () => {
     const { analytics, posthog } = await loadModule();
     analytics.initAnalytics({ key: "k", host: "" });
+    await vi.waitFor(() => expect(posthog.init).toHaveBeenCalledTimes(1));
     const beforeSend = getBeforeSend(posthog);
 
     const first = beforeSend(excEvent()) as { properties: { $exception_list: Array<{ value: string }> } };
@@ -201,9 +214,48 @@ describe("before_send $exception pipeline", () => {
   it("passes non-$exception events through untouched", async () => {
     const { analytics, posthog } = await loadModule();
     analytics.initAnalytics({ key: "k", host: "" });
+    await vi.waitFor(() => expect(posthog.init).toHaveBeenCalledTimes(1));
     const beforeSend = getBeforeSend(posthog);
 
     const evt = { event: "$pageview", properties: { $current_url: "/acme/issues" } };
     expect(beforeSend(evt)).toBe(evt);
+  });
+});
+
+describe("dynamic posthog-js init races", () => {
+  it("deduplicates concurrent initAnalytics calls", async () => {
+    const { analytics, posthog } = await loadModule();
+    expect(analytics.initAnalytics({ key: "k", host: "" })).toBe(true);
+    expect(analytics.initAnalytics({ key: "k", host: "" })).toBe(true);
+    await vi.waitFor(() => expect(posthog.init).toHaveBeenCalledTimes(1));
+  });
+
+  it("applies resetAnalytics called while initAnalytics is still in flight", async () => {
+    const { analytics, posthog } = await loadModule();
+    analytics.initAnalytics({ key: "k", host: "", appVersion: "1.2.3" });
+    analytics.identify("user-old");
+    analytics.captureEvent("stale_event");
+    analytics.resetAnalytics();
+
+    await vi.waitFor(() => expect(posthog.register).toHaveBeenCalledTimes(1));
+    expect(posthog.reset).toHaveBeenCalledTimes(1);
+    expect(posthog.identify).not.toHaveBeenCalled();
+    expect(posthog.capture).not.toHaveBeenCalled();
+  });
+
+  it("resets stale identity before identifying a new user when both happen before init settles", async () => {
+    const { analytics, posthog } = await loadModule();
+    analytics.initAnalytics({ key: "k", host: "" });
+    analytics.resetAnalytics();
+    analytics.identify("user-new");
+
+    await vi.waitFor(() => expect(posthog.identify).toHaveBeenCalledWith("user-new", undefined));
+    expect(posthog.reset).toHaveBeenCalledTimes(1);
+    expect(posthog.reset.mock.invocationCallOrder[0]!).toBeLessThan(
+      posthog.register.mock.invocationCallOrder[0]!,
+    );
+    expect(posthog.register.mock.invocationCallOrder[0]!).toBeLessThan(
+      posthog.identify.mock.invocationCallOrder[0]!,
+    );
   });
 });

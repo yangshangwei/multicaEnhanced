@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronUp, Layers, ListPlus, MessageCircleQuestion, MessageSquareQuote, PlusCircle, X } from "lucide-react";
 import { useAuthStore } from "@multica/core/auth";
@@ -17,9 +17,14 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@multica/ui/components/ui/dialog";
 import { usePopupVisibility } from "@multica/ui/components/ui/popup-visibility";
 import { useT } from "../i18n";
-import { SelectionChatActions } from "../chat/selection-chat-actions";
-import { SelectionTaskActions } from "./selection-task-actions";
 import { SelectionOperationRecovery } from "./selection-operation-recovery";
+
+const SelectionChatActions = lazy(() =>
+  import("../chat/selection-chat-actions").then((m) => ({ default: m.SelectionChatActions })),
+);
+const SelectionTaskActions = lazy(() =>
+  import("./selection-task-actions").then((m) => ({ default: m.SelectionTaskActions })),
+);
 
 export interface SelectionWorkspaceSwitcher {
   workspaces: Pick<Workspace, "id" | "name" | "slug">[];
@@ -372,9 +377,15 @@ function SelectionActionDestination({ operation, onClose, onDiscard, workspaceSw
           <DialogDescription>{t(($) => $.chat.privacy)}</DialogDescription>
         </DialogHeader>
         {sourceFeedback}
-        <SelectionChatActions operation={operation} onClose={onClose} onDiscard={onDiscard} sourceBlocked={sourceBlocked} />
+        <Suspense fallback={null}>
+          <SelectionChatActions operation={operation} onClose={onClose} onDiscard={onDiscard} sourceBlocked={sourceBlocked} />
+        </Suspense>
       </DialogContent>
     </Dialog>;
   }
-  return <SelectionTaskActions operation={operation} onClose={onClose} onDiscard={onDiscard} sourceBlocked={sourceBlocked} sourceFeedback={sourceFeedback} />;
+  return (
+    <Suspense fallback={null}>
+      <SelectionTaskActions operation={operation} onClose={onClose} onDiscard={onDiscard} sourceBlocked={sourceBlocked} sourceFeedback={sourceFeedback} />
+    </Suspense>
+  );
 }

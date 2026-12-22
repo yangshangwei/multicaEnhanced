@@ -1,13 +1,16 @@
 "use client";
 
-import { useLayoutEffect } from "react";
+import { lazy, Suspense, useLayoutEffect, useState } from "react";
 import { bindChatHostWorkspaceSlug, useChatStore } from "@multica/core/chat";
 import { useWorkspacePaths, useWorkspaceScope } from "@multica/core/paths";
 import { usePopupVisibility } from "@multica/ui/components/ui/popup-visibility";
 import { useNavigation } from "../navigation";
 import { ChatFab } from "./components/chat-fab";
-import { ChatWindow } from "./components/chat-window";
 import { isFloatingChatRouteSuppressed } from "./floating-chat-visibility";
+
+const ChatWindow = lazy(() =>
+  import("./components/chat-window").then((m) => ({ default: m.ChatWindow })),
+);
 
 /**
  * Mount point for the floating chat overlay (FAB + window). Rendered once in
@@ -23,6 +26,13 @@ import { isFloatingChatRouteSuppressed } from "./floating-chat-visibility";
  */
 export function FloatingChat() {
   const enabled = useChatStore((s) => s.floatingChatEnabled);
+  const isOpen = useChatStore((s) => s.isOpen);
+  const [hasOpened, setHasOpened] = useState(isOpen);
+  const [openedOnDemand, setOpenedOnDemand] = useState(false);
+  if (isOpen && !hasOpened) {
+    setHasOpened(true);
+    setOpenedOnDemand(true);
+  }
   const { pathname } = useNavigation();
   const wsPaths = useWorkspacePaths();
   const explicitScope = useWorkspaceScope();
@@ -41,7 +51,11 @@ export function FloatingChat() {
 
   return (
     <>
-      <ChatWindow />
+      {hasOpened && (
+        <Suspense fallback={null}>
+          <ChatWindow autoFocusOnMount={openedOnDemand} />
+        </Suspense>
+      )}
       <ChatFab />
     </>
   );

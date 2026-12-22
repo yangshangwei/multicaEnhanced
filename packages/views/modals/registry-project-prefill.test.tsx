@@ -17,8 +17,8 @@ import { ModalRegistry } from "./registry";
 
 afterEach(() => act(() => useModalStore.getState().close()));
 
-it("forwards catalog data into project creation", () => {
+it("forwards catalog data into project creation", async () => {
   useModalStore.getState().open("create-project", { squad_template_key: "feature-delivery" });
   render(<ModalRegistry />);
-  expect(screen.getByLabelText("Project prefill")).toHaveTextContent('"squad_template_key":"feature-delivery"');
+  expect(await screen.findByLabelText("Project prefill")).toHaveTextContent('"squad_template_key":"feature-delivery"');
 });

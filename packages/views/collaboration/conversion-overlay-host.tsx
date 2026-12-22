@@ -1,8 +1,11 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { lazy, Suspense, useEffect, useSyncExternalStore } from "react";
 import { conversionOperationRevision, subscribeConversionOperations, readConversionScopeOperations, openConversion, useCollaborationScope, useConversionOverlayStore, type ConversionOverlayTarget } from "@multica/core/collaboration";
 import { Button } from "@multica/ui/components/ui/button";
 import { useT } from "../i18n";
-import { CollaborationConversionEntry } from "./conversion-form";
+
+const CollaborationConversionEntry = lazy(() =>
+  import("./conversion-form").then((m) => ({ default: m.CollaborationConversionEntry })),
+);
 
 /** Stable shell ownership survives the ordinary-detail to collaboration bridge. */
 export function CollaborationConversionOverlayHost() {
@@ -37,5 +40,9 @@ function OwnedConversionOverlay({ target }: { target: ConversionOverlayTarget })
   const current = scope.server === target.scope.server && scope.userId === target.scope.userId && scope.apiScope === target.scope.apiScope;
   useEffect(() => { if (!current) dismissScope(target); }, [current, dismissScope, target]);
   if (!current) return null;
-  return <CollaborationConversionEntry key={`${scope.userId}:${scope.apiScope}:${target.sourceId}:${target.issueId}`} scope={scope} sourceId={target.sourceId} issueId={target.issueId} open={open} onOpenChange={setOpen} />;
+  return (
+    <Suspense fallback={null}>
+      <CollaborationConversionEntry key={`${scope.userId}:${scope.apiScope}:${target.sourceId}:${target.issueId}`} scope={scope} sourceId={target.sourceId} issueId={target.issueId} open={open} onOpenChange={setOpen} />
+    </Suspense>
+  );
 }

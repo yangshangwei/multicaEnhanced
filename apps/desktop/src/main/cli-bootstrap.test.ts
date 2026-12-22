@@ -28,6 +28,7 @@ it.each(["download", "checksum", "extract", "install", "success"])("retains the 
     "fs/promises": { ...fsPromises, rename: failure === "install" ? async () => { throw new Error("sensitive fixture path"); } : fsPromises.rename },
     "./daemon-diagnostics": diagnostics,
     "./cli-release-asset": { selectPlatformReleaseAssetName: () => "fixture.zip" },
+    "./shell-path": { ensureShellPathResolved: async () => {} },
   };
   const source = await readFile(join(__dirname, "cli-bootstrap.ts"), "utf8");
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;

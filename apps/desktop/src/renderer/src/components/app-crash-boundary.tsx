@@ -3,8 +3,9 @@ import { ErrorBoundary } from "@multica/ui/components/common/error-boundary";
 import { Button } from "@multica/ui/components/ui/button";
 import { captureException } from "@multica/core/analytics";
 import type { SupportedLocale } from "@multica/core/i18n";
-import { RESOURCES } from "@multica/views/locales";
-import { DragStrip } from "@multica/views/platform";
+import enDesktop from "@multica/views/locales/en/desktop.json";
+import zhHansDesktop from "@multica/views/locales/zh-Hans/desktop.json";
+import { DragStrip } from "@multica/views/platform/drag-strip";
 
 /**
  * Last-resort boundary around the entire desktop renderer.
@@ -59,24 +60,18 @@ export function AppCrashBoundary({ children }: { children: ReactNode }) {
  * the window all over again. DragStrip and Button are static markup with no
  * hooks, stores or workspace context.
  */
+const DESKTOP_CRASH_LOCALES = {
+  en: enDesktop,
+  "zh-Hans": zhHansDesktop,
+} as const;
+
 function getCrashCopy() {
   try {
     const rawLocale =
       window.desktopAPI?.systemLocale ??
       (typeof navigator !== "undefined" ? navigator.language : "en");
     const key: SupportedLocale = rawLocale?.startsWith("zh") ? "zh-Hans" : "en";
-    const desktop = RESOURCES[key].desktop as unknown as {
-      errors: {
-        app_crash: {
-          title: string;
-          description: string;
-          fallback_message: string;
-        };
-        actions: {
-          reload: string;
-        };
-      };
-    };
+    const desktop = DESKTOP_CRASH_LOCALES[key];
     return {
       title: desktop.errors.app_crash.title,
       description: desktop.errors.app_crash.description,

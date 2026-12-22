@@ -4,6 +4,7 @@ import { devNull } from "node:os";
 import { isAbsolute, join, posix, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { SourceGitDiff, SourceGitDiffFile, SourceSearchMatch, SourceTreeEntry } from "@multica/core/types/source-code";
+import { ensureShellPathResolved } from "./shell-path";
 
 const run = promisify(execFile);
 const maxOutput = 8 * 1024 * 1024;
@@ -79,6 +80,7 @@ function gitBaseArgs(root: string, gitDir: string, args: string[]): string[] {
 
 // Disable optional index writes and interactive helpers.
 async function runGit(root: string, gitDir: string, args: string[], maxBuffer = maxOutput): Promise<Buffer> {
+  await ensureShellPathResolved();
   const { stdout } = await run("git", gitBaseArgs(root, gitDir, args), {
     cwd: root,
     encoding: "buffer",
@@ -263,6 +265,9 @@ export async function gitGrep(
   const args = ["grep", "-n", "-I", "-i", "-F", "-z", "--max-count=20", "-e", query];
   if (commit) args.push(commit);
   args.push("--");
+
+  await ensureShellPathResolved();
+  if (signal?.aborted) throw createAbortError();
 
   return new Promise<{ matches: SourceSearchMatch[]; truncated: boolean }>((resolvePromise, rejectPromise) => {
     const child = spawn("git", gitBaseArgs(root, gitDir, args), {

@@ -3,11 +3,10 @@ import type { AppearanceSnapshot } from "../shared/appearance";
 import { registerAIAssistController } from "./ai-assist/controller";
 import { parseAccountDeepLink, parseDesktopAccountPath } from "../shared/account-navigation";
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, Notification, screen } from "electron";
-import { homedir } from "os";
 import { join } from "path";
 import { pathToFileURL } from "url";
 import { electronApp, optimizer, is } from "@electron-toolkit/utils";
-import fixPath from "fix-path";
+import { ensureShellPathResolved } from "./shell-path";
 import { setupAutoUpdater } from "./updater";
 import { getSourceDaemonSession, resetDaemonForServerSwitch, setupDaemonManager } from "./daemon-manager";
 import { setupLocalDirectory } from "./local-directory";
@@ -132,26 +131,6 @@ const BUNDLED_RESOURCES_DIR = join(__dirname, "../../resources").replace(
   "app.asar.unpacked",
 );
 const BUNDLED_ICON_PATH = join(BUNDLED_RESOURCES_DIR, "icon.png");
-
-// macOS/Linux GUI launches inherit a minimal PATH from launchd that omits
-// the user's shell config (~/.zshrc, Homebrew, nvm, ~/.local/bin, etc.).
-// Run the user's login shell once to recover the real PATH so the bundled
-// multica CLI can find agent binaries like claude/codex/opencode. Must run
-// before any child_process.spawn / execFile call in the main process —
-// ES module imports are hoisted, so this block executes before createWindow
-// or any daemon-manager spawn.
-if (process.platform !== "win32") {
-  fixPath();
-  // Fallback: prepend common install locations in case fix-path came up
-  // short (broken shell rc, non-interactive $SHELL, missing entries). Safe
-  // to duplicate — PATH lookups short-circuit on first match.
-  const fallbackPaths = [
-    "/opt/homebrew/bin",
-    "/usr/local/bin",
-    join(homedir(), ".local/bin"),
-  ];
-  process.env.PATH = `${fallbackPaths.join(":")}:${process.env.PATH ?? ""}`;
-}
 
 const PROTOCOL = "multica";
 const devLog = is.dev ? createBestEffortDevLog() : undefined;
@@ -456,6 +435,10 @@ function createWindow(): BrowserWindow {
       window.maximize();
     }
     window.show();
+    // Pre-warm login-shell PATH resolution in the background after the window is visible
+    // so cold launch is never blocked by user shell rc files, while subsequent CLI/daemon/git
+    // subprocesses await the same cached single-flight resolution.
+    void ensureShellPathResolved();
   });
 
   installLocaleRefresh(window);

@@ -4,9 +4,10 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { Label } from "@multica/ui/components/ui/label";
 import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
-import { DragStrip } from "@multica/views/platform";
-import { SettingsCard } from "@multica/views/settings";
-import { RESOURCES } from "@multica/views/locales";
+import { DragStrip } from "@multica/views/platform/drag-strip";
+import { SettingsCard } from "@multica/views/settings/layout";
+import enAuth from "@multica/views/locales/en/auth.json";
+import zhHansAuth from "@multica/views/locales/zh-Hans/auth.json";
 import type { SupportedLocale } from "@multica/core/i18n";
 import { CheckCircle2, Loader2, Server, XCircle } from "lucide-react";
 
@@ -28,12 +29,14 @@ interface Copy {
   networkError: string;
 }
 
+const AUTH_LOCALES = {
+  en: enAuth,
+  "zh-Hans": zhHansAuth,
+} as const;
+
 function copyForLocale(locale: string): Copy {
   const key: SupportedLocale = locale.startsWith("zh") ? "zh-Hans" : "en";
-  const auth = RESOURCES[key].auth as unknown as {
-    desktop: { runtime_config: Record<string, string> };
-  };
-  const translated = auth.desktop.runtime_config;
+  const translated = AUTH_LOCALES[key].desktop.runtime_config;
   return {
     title: translated.title,
     description: translated.description,
