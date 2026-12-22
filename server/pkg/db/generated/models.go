@@ -2669,6 +2669,7 @@ type KnowledgeFolder struct {
 	Position    int32              `json:"position"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+	Description string             `json:"description"`
 }
 
 type LarkBindingToken struct {

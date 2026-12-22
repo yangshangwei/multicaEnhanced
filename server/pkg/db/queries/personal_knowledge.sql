@@ -8,18 +8,27 @@ SELECT * FROM knowledge_folder
 WHERE id = $1 AND owner_user_id = $2;
 
 -- name: CreateKnowledgeFolder :one
-INSERT INTO knowledge_folder (owner_user_id, parent_id, name, position)
-VALUES ($1, $2, $3, $4)
+INSERT INTO knowledge_folder (owner_user_id, parent_id, name, description, position)
+VALUES ($1, $2, $3, $4, $5)
 RETURNING *;
 
 -- name: UpdateKnowledgeFolder :one
 UPDATE knowledge_folder
 SET parent_id = $3,
     name = $4,
-    position = $5,
+    description = $5,
+    position = $6,
     updated_at = now()
 WHERE id = $1 AND owner_user_id = $2
 RETURNING *;
+
+-- name: CountActiveKnowledgeDocumentsByFolder :many
+SELECT folder_id, count(*)::bigint AS doc_count
+FROM knowledge_document
+WHERE owner_user_id = $1
+  AND status = 'active'
+  AND folder_id IS NOT NULL
+GROUP BY folder_id;
 
 -- name: ReparentKnowledgeFolderChildren :exec
 UPDATE knowledge_folder
@@ -220,3 +229,27 @@ SET status = 'queued',
     updated_at = now()
 WHERE status = 'running'
   AND updated_at < $1;
+
+-- name: ListKnowledgeDistillationJobsByOwner :many
+SELECT * FROM knowledge_distillation_job
+WHERE owner_user_id = sqlc.arg(owner_user_id)
+  AND (sqlc.arg(status)::text = '' OR status = sqlc.arg(status)::text)
+ORDER BY created_at DESC, id DESC
+LIMIT sqlc.arg(page_limit)
+OFFSET sqlc.arg(page_offset);
+
+-- name: GetKnowledgeDistillationJobByIDAndOwner :one
+SELECT * FROM knowledge_distillation_job
+WHERE id = $1 AND owner_user_id = $2;
+
+-- name: RetryKnowledgeDistillationJob :one
+UPDATE knowledge_distillation_job
+SET status = 'queued',
+    error_code = '',
+    result_document_id = NULL,
+    completed_at = NULL,
+    updated_at = now()
+WHERE id = $1
+  AND owner_user_id = $2
+  AND status IN ('failed', 'skipped')
+RETURNING *;

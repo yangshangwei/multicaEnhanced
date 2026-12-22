@@ -113,6 +113,40 @@ func (q *Queries) CompleteKnowledgeDistillationJob(ctx context.Context, arg Comp
 	return i, err
 }
 
+const countActiveKnowledgeDocumentsByFolder = `-- name: CountActiveKnowledgeDocumentsByFolder :many
+SELECT folder_id, count(*)::bigint AS doc_count
+FROM knowledge_document
+WHERE owner_user_id = $1
+  AND status = 'active'
+  AND folder_id IS NOT NULL
+GROUP BY folder_id
+`
+
+type CountActiveKnowledgeDocumentsByFolderRow struct {
+	FolderID pgtype.UUID `json:"folder_id"`
+	DocCount int64       `json:"doc_count"`
+}
+
+func (q *Queries) CountActiveKnowledgeDocumentsByFolder(ctx context.Context, ownerUserID pgtype.UUID) ([]CountActiveKnowledgeDocumentsByFolderRow, error) {
+	rows, err := q.db.Query(ctx, countActiveKnowledgeDocumentsByFolder, ownerUserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountActiveKnowledgeDocumentsByFolderRow{}
+	for rows.Next() {
+		var i CountActiveKnowledgeDocumentsByFolderRow
+		if err := rows.Scan(&i.FolderID, &i.DocCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countKnowledgeDocumentsByOwnerStatus = `-- name: CountKnowledgeDocumentsByOwnerStatus :many
 SELECT status, count(*)::bigint AS doc_count
 FROM knowledge_document
@@ -234,15 +268,16 @@ func (q *Queries) CreateKnowledgeDocument(ctx context.Context, arg CreateKnowled
 }
 
 const createKnowledgeFolder = `-- name: CreateKnowledgeFolder :one
-INSERT INTO knowledge_folder (owner_user_id, parent_id, name, position)
-VALUES ($1, $2, $3, $4)
-RETURNING id, owner_user_id, parent_id, name, position, created_at, updated_at
+INSERT INTO knowledge_folder (owner_user_id, parent_id, name, description, position)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, owner_user_id, parent_id, name, position, created_at, updated_at, description
 `
 
 type CreateKnowledgeFolderParams struct {
 	OwnerUserID pgtype.UUID `json:"owner_user_id"`
 	ParentID    pgtype.UUID `json:"parent_id"`
 	Name        string      `json:"name"`
+	Description string      `json:"description"`
 	Position    int32       `json:"position"`
 }
 
@@ -251,6 +286,7 @@ func (q *Queries) CreateKnowledgeFolder(ctx context.Context, arg CreateKnowledge
 		arg.OwnerUserID,
 		arg.ParentID,
 		arg.Name,
+		arg.Description,
 		arg.Position,
 	)
 	var i KnowledgeFolder
@@ -262,6 +298,7 @@ func (q *Queries) CreateKnowledgeFolder(ctx context.Context, arg CreateKnowledge
 		&i.Position,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Description,
 	)
 	return i, err
 }
@@ -360,6 +397,38 @@ func (q *Queries) EnqueueKnowledgeDistillationJob(ctx context.Context, arg Enque
 	return i, err
 }
 
+const getKnowledgeDistillationJobByIDAndOwner = `-- name: GetKnowledgeDistillationJobByIDAndOwner :one
+SELECT id, owner_user_id, source_type, source_workspace_id, source_ref_id, source_fingerprint, source_message_count, trigger_mode, status, result_document_id, error_code, created_at, updated_at, completed_at FROM knowledge_distillation_job
+WHERE id = $1 AND owner_user_id = $2
+`
+
+type GetKnowledgeDistillationJobByIDAndOwnerParams struct {
+	ID          pgtype.UUID `json:"id"`
+	OwnerUserID pgtype.UUID `json:"owner_user_id"`
+}
+
+func (q *Queries) GetKnowledgeDistillationJobByIDAndOwner(ctx context.Context, arg GetKnowledgeDistillationJobByIDAndOwnerParams) (KnowledgeDistillationJob, error) {
+	row := q.db.QueryRow(ctx, getKnowledgeDistillationJobByIDAndOwner, arg.ID, arg.OwnerUserID)
+	var i KnowledgeDistillationJob
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerUserID,
+		&i.SourceType,
+		&i.SourceWorkspaceID,
+		&i.SourceRefID,
+		&i.SourceFingerprint,
+		&i.SourceMessageCount,
+		&i.TriggerMode,
+		&i.Status,
+		&i.ResultDocumentID,
+		&i.ErrorCode,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CompletedAt,
+	)
+	return i, err
+}
+
 const getKnowledgeDocumentByIDAndOwner = `-- name: GetKnowledgeDocumentByIDAndOwner :one
 SELECT id, owner_user_id, folder_id, title, summary, content, tags, status, origin, source_type, source_workspace_id, source_ref_id, source_title, suggested_action, suggested_target_doc_id, distillation_reason, created_at, updated_at, published_at FROM knowledge_document
 WHERE id = $1 AND owner_user_id = $2
@@ -398,7 +467,7 @@ func (q *Queries) GetKnowledgeDocumentByIDAndOwner(ctx context.Context, arg GetK
 }
 
 const getKnowledgeFolderByIDAndOwner = `-- name: GetKnowledgeFolderByIDAndOwner :one
-SELECT id, owner_user_id, parent_id, name, position, created_at, updated_at FROM knowledge_folder
+SELECT id, owner_user_id, parent_id, name, position, created_at, updated_at, description FROM knowledge_folder
 WHERE id = $1 AND owner_user_id = $2
 `
 
@@ -418,6 +487,7 @@ func (q *Queries) GetKnowledgeFolderByIDAndOwner(ctx context.Context, arg GetKno
 		&i.Position,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Description,
 	)
 	return i, err
 }
@@ -561,6 +631,62 @@ func (q *Queries) ListActiveKnowledgeDocumentsByIDsAndOwner(ctx context.Context,
 	return items, nil
 }
 
+const listKnowledgeDistillationJobsByOwner = `-- name: ListKnowledgeDistillationJobsByOwner :many
+SELECT id, owner_user_id, source_type, source_workspace_id, source_ref_id, source_fingerprint, source_message_count, trigger_mode, status, result_document_id, error_code, created_at, updated_at, completed_at FROM knowledge_distillation_job
+WHERE owner_user_id = $1
+  AND ($2::text = '' OR status = $2::text)
+ORDER BY created_at DESC, id DESC
+LIMIT $4
+OFFSET $3
+`
+
+type ListKnowledgeDistillationJobsByOwnerParams struct {
+	OwnerUserID pgtype.UUID `json:"owner_user_id"`
+	Status      string      `json:"status"`
+	PageOffset  int32       `json:"page_offset"`
+	PageLimit   int32       `json:"page_limit"`
+}
+
+func (q *Queries) ListKnowledgeDistillationJobsByOwner(ctx context.Context, arg ListKnowledgeDistillationJobsByOwnerParams) ([]KnowledgeDistillationJob, error) {
+	rows, err := q.db.Query(ctx, listKnowledgeDistillationJobsByOwner,
+		arg.OwnerUserID,
+		arg.Status,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []KnowledgeDistillationJob{}
+	for rows.Next() {
+		var i KnowledgeDistillationJob
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerUserID,
+			&i.SourceType,
+			&i.SourceWorkspaceID,
+			&i.SourceRefID,
+			&i.SourceFingerprint,
+			&i.SourceMessageCount,
+			&i.TriggerMode,
+			&i.Status,
+			&i.ResultDocumentID,
+			&i.ErrorCode,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.CompletedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listKnowledgeDocumentsByOwner = `-- name: ListKnowledgeDocumentsByOwner :many
 SELECT id, owner_user_id, folder_id, title, summary, content, tags, status, origin, source_type, source_workspace_id, source_ref_id, source_title, suggested_action, suggested_target_doc_id, distillation_reason, created_at, updated_at, published_at FROM knowledge_document
 WHERE owner_user_id = $1
@@ -648,7 +774,7 @@ func (q *Queries) ListKnowledgeDocumentsByOwner(ctx context.Context, arg ListKno
 }
 
 const listKnowledgeFoldersByOwner = `-- name: ListKnowledgeFoldersByOwner :many
-SELECT id, owner_user_id, parent_id, name, position, created_at, updated_at FROM knowledge_folder
+SELECT id, owner_user_id, parent_id, name, position, created_at, updated_at, description FROM knowledge_folder
 WHERE owner_user_id = $1
 ORDER BY position ASC, created_at ASC, id ASC
 `
@@ -670,6 +796,7 @@ func (q *Queries) ListKnowledgeFoldersByOwner(ctx context.Context, ownerUserID p
 			&i.Position,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Description,
 		); err != nil {
 			return nil, err
 		}
@@ -834,6 +961,46 @@ func (q *Queries) RequeueStaleKnowledgeDistillationJobs(ctx context.Context, upd
 	return result.RowsAffected(), nil
 }
 
+const retryKnowledgeDistillationJob = `-- name: RetryKnowledgeDistillationJob :one
+UPDATE knowledge_distillation_job
+SET status = 'queued',
+    error_code = '',
+    result_document_id = NULL,
+    completed_at = NULL,
+    updated_at = now()
+WHERE id = $1
+  AND owner_user_id = $2
+  AND status IN ('failed', 'skipped')
+RETURNING id, owner_user_id, source_type, source_workspace_id, source_ref_id, source_fingerprint, source_message_count, trigger_mode, status, result_document_id, error_code, created_at, updated_at, completed_at
+`
+
+type RetryKnowledgeDistillationJobParams struct {
+	ID          pgtype.UUID `json:"id"`
+	OwnerUserID pgtype.UUID `json:"owner_user_id"`
+}
+
+func (q *Queries) RetryKnowledgeDistillationJob(ctx context.Context, arg RetryKnowledgeDistillationJobParams) (KnowledgeDistillationJob, error) {
+	row := q.db.QueryRow(ctx, retryKnowledgeDistillationJob, arg.ID, arg.OwnerUserID)
+	var i KnowledgeDistillationJob
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerUserID,
+		&i.SourceType,
+		&i.SourceWorkspaceID,
+		&i.SourceRefID,
+		&i.SourceFingerprint,
+		&i.SourceMessageCount,
+		&i.TriggerMode,
+		&i.Status,
+		&i.ResultDocumentID,
+		&i.ErrorCode,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CompletedAt,
+	)
+	return i, err
+}
+
 const updateKnowledgeDocument = `-- name: UpdateKnowledgeDocument :one
 UPDATE knowledge_document
 SET folder_id = $3,
@@ -936,10 +1103,11 @@ const updateKnowledgeFolder = `-- name: UpdateKnowledgeFolder :one
 UPDATE knowledge_folder
 SET parent_id = $3,
     name = $4,
-    position = $5,
+    description = $5,
+    position = $6,
     updated_at = now()
 WHERE id = $1 AND owner_user_id = $2
-RETURNING id, owner_user_id, parent_id, name, position, created_at, updated_at
+RETURNING id, owner_user_id, parent_id, name, position, created_at, updated_at, description
 `
 
 type UpdateKnowledgeFolderParams struct {
@@ -947,6 +1115,7 @@ type UpdateKnowledgeFolderParams struct {
 	OwnerUserID pgtype.UUID `json:"owner_user_id"`
 	ParentID    pgtype.UUID `json:"parent_id"`
 	Name        string      `json:"name"`
+	Description string      `json:"description"`
 	Position    int32       `json:"position"`
 }
 
@@ -956,6 +1125,7 @@ func (q *Queries) UpdateKnowledgeFolder(ctx context.Context, arg UpdateKnowledge
 		arg.OwnerUserID,
 		arg.ParentID,
 		arg.Name,
+		arg.Description,
 		arg.Position,
 	)
 	var i KnowledgeFolder
@@ -967,6 +1137,7 @@ func (q *Queries) UpdateKnowledgeFolder(ctx context.Context, arg UpdateKnowledge
 		&i.Position,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Description,
 	)
 	return i, err
 }

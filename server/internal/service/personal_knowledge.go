@@ -35,13 +35,14 @@ const (
 	KnowledgeActionCreate = "create"
 	KnowledgeActionMerge  = "merge"
 
-	MaxKnowledgeFolderDepth   = 5
-	MaxKnowledgeFolderNameLen = 120
-	MaxKnowledgeTitleLen      = 240
-	MaxKnowledgeSummaryLen    = 1000
-	MaxKnowledgeContentBytes  = 128 * 1024
-	MaxKnowledgeTags          = 20
-	MaxKnowledgeTagLen        = 48
+	MaxKnowledgeFolderDepth          = 5
+	MaxKnowledgeFolderNameLen        = 120
+	MaxKnowledgeFolderDescriptionLen = 500
+	MaxKnowledgeTitleLen             = 240
+	MaxKnowledgeSummaryLen           = 1000
+	MaxKnowledgeContentBytes         = 128 * 1024
+	MaxKnowledgeTags                 = 20
+	MaxKnowledgeTagLen               = 48
 )
 
 var (
@@ -274,16 +275,99 @@ func validateDocumentFields(title, summary, content string) (string, string, str
 	return cleanTitle, cleanSummary, cleanContent, nil
 }
 
+func validateFolderDescription(raw string) (string, error) {
+	clean := strings.TrimSpace(util.SanitizeTextForPostgres(raw))
+	if utf8.RuneCountInString(clean) > MaxKnowledgeFolderDescriptionLen {
+		return "", fmt.Errorf("%w: folder description exceeds %d characters", ErrKnowledgeValidation, MaxKnowledgeFolderDescriptionLen)
+	}
+	return clean, nil
+}
+
+// ComputeKnowledgeFolderDocCounts rolls up active document counts across each
+// folder and all of its descendant subfolders. Cycle-safe against corrupt trees.
+func ComputeKnowledgeFolderDocCounts(
+	folders []db.KnowledgeFolder,
+	directCounts []db.CountActiveKnowledgeDocumentsByFolderRow,
+) map[[16]byte]int64 {
+	direct := make(map[[16]byte]int64, len(directCounts))
+	for _, row := range directCounts {
+		if !row.FolderID.Valid {
+			continue
+		}
+		direct[row.FolderID.Bytes] = row.DocCount
+	}
+
+	byID := make(map[[16]byte]struct{}, len(folders))
+	for _, f := range folders {
+		if f.ID.Valid {
+			byID[f.ID.Bytes] = struct{}{}
+		}
+	}
+
+	children := make(map[[16]byte][][16]byte, len(folders))
+	for _, f := range folders {
+		if !f.ID.Valid || !f.ParentID.Valid || f.ParentID.Bytes == f.ID.Bytes {
+			continue
+		}
+		if _, ok := byID[f.ParentID.Bytes]; !ok {
+			continue
+		}
+		children[f.ParentID.Bytes] = append(children[f.ParentID.Bytes], f.ID.Bytes)
+	}
+
+	totals := make(map[[16]byte]int64, len(folders))
+	for _, f := range folders {
+		if !f.ID.Valid {
+			continue
+		}
+		visited := map[[16]byte]struct{}{f.ID.Bytes: {}}
+		stack := [][16]byte{f.ID.Bytes}
+		var sum int64
+		for len(stack) > 0 {
+			curr := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			sum += direct[curr]
+			for _, child := range children[curr] {
+				if _, seen := visited[child]; seen {
+					continue
+				}
+				visited[child] = struct{}{}
+				stack = append(stack, child)
+			}
+		}
+		totals[f.ID.Bytes] = sum
+	}
+	return totals
+}
+
 // --- Folder Operations ---
 
 func (s *PersonalKnowledgeService) ListFolders(ctx context.Context, ownerUserID pgtype.UUID) ([]db.KnowledgeFolder, error) {
 	return s.Queries.ListKnowledgeFoldersByOwner(ctx, ownerUserID)
 }
 
+// CountActiveDocsByFolder returns the active document count for each folder in
+// folders, including documents inside descendant subfolders.
+func (s *PersonalKnowledgeService) CountActiveDocsByFolder(
+	ctx context.Context,
+	ownerUserID pgtype.UUID,
+	folders []db.KnowledgeFolder,
+) (map[[16]byte]int64, error) {
+	if len(folders) == 0 {
+		return map[[16]byte]int64{}, nil
+	}
+	rows, err := s.Queries.CountActiveKnowledgeDocumentsByFolder(ctx, ownerUserID)
+	if err != nil {
+		return nil, err
+	}
+	return ComputeKnowledgeFolderDocCounts(folders, rows), nil
+}
+
 type CreateFolderInput struct {
 	OwnerUserID pgtype.UUID
 	ParentID    pgtype.UUID
 	Name        string
+	Description string
 	Position    int32
 }
 
@@ -291,6 +375,10 @@ func (s *PersonalKnowledgeService) CreateFolder(ctx context.Context, in CreateFo
 	name := strings.TrimSpace(util.SanitizeTextForPostgres(in.Name))
 	if name == "" || utf8.RuneCountInString(name) > MaxKnowledgeFolderNameLen {
 		return db.KnowledgeFolder{}, fmt.Errorf("%w: folder name must be 1-%d characters", ErrKnowledgeValidation, MaxKnowledgeFolderNameLen)
+	}
+	description, err := validateFolderDescription(in.Description)
+	if err != nil {
+		return db.KnowledgeFolder{}, err
 	}
 	if in.ParentID.Valid {
 		folders, err := s.Queries.ListKnowledgeFoldersByOwner(ctx, in.OwnerUserID)
@@ -305,6 +393,7 @@ func (s *PersonalKnowledgeService) CreateFolder(ctx context.Context, in CreateFo
 		OwnerUserID: in.OwnerUserID,
 		ParentID:    in.ParentID,
 		Name:        name,
+		Description: description,
 		Position:    in.Position,
 	})
 	if err != nil {
@@ -319,6 +408,7 @@ type UpdateFolderInput struct {
 	FolderID    pgtype.UUID
 	ParentID    *pgtype.UUID
 	Name        *string
+	Description *string
 	Position    *int32
 }
 
@@ -346,6 +436,14 @@ func (s *PersonalKnowledgeService) UpdateFolder(ctx context.Context, in UpdateFo
 		}
 		nextName = trimmed
 	}
+	nextDesc := existing.Description
+	if in.Description != nil {
+		cleanDesc, err := validateFolderDescription(*in.Description)
+		if err != nil {
+			return db.KnowledgeFolder{}, err
+		}
+		nextDesc = cleanDesc
+	}
 	nextPos := existing.Position
 	if in.Position != nil {
 		nextPos = *in.Position
@@ -366,6 +464,7 @@ func (s *PersonalKnowledgeService) UpdateFolder(ctx context.Context, in UpdateFo
 		OwnerUserID: in.OwnerUserID,
 		ParentID:    nextParent,
 		Name:        nextName,
+		Description: nextDesc,
 		Position:    nextPos,
 	})
 	if err != nil {

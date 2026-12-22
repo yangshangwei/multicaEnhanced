@@ -192,7 +192,7 @@ func TestPersonalKnowledgeDistillWithLLMAndFallback(t *testing.T) {
 				{
 					"index": 0,
 					"message": map[string]any{
-						"role": "assistant",
+						"role":    "assistant",
 						"content": `{"worthy":true,"reason":"Reusable macOS signing fix","action":"create","target_document_id":"","title":"Unlock macOS Keychain Before Code Signing","summary":"Unlock login.keychain in CI/headless shells before codesign.","content":"# Unlock Keychain\n\nRun security unlock-keychain before signing.","tags":["macos","signing"]}`,
 					},
 					"finish_reason": "stop",
@@ -243,5 +243,72 @@ func TestPersonalKnowledgeAutoDistillChatThresholdAndFingerprint(t *testing.T) {
 	}
 	if fp1 == fp3 {
 		t.Fatal("different bodies must not share fingerprint")
+	}
+}
+
+func TestPersonalKnowledgeComputeFolderDocCounts(t *testing.T) {
+	root := newKnowledgeTestUUID(t)
+	childA := newKnowledgeTestUUID(t)
+	grandChild := newKnowledgeTestUUID(t)
+	childB := newKnowledgeTestUUID(t)
+	emptyRoot := newKnowledgeTestUUID(t)
+	cycleA := newKnowledgeTestUUID(t)
+	cycleB := newKnowledgeTestUUID(t)
+
+	folders := []db.KnowledgeFolder{
+		{ID: root, ParentID: pgtype.UUID{}},
+		{ID: childA, ParentID: root},
+		{ID: grandChild, ParentID: childA},
+		{ID: childB, ParentID: root},
+		{ID: emptyRoot, ParentID: pgtype.UUID{}},
+		{ID: cycleA, ParentID: cycleB},
+		{ID: cycleB, ParentID: cycleA},
+	}
+	direct := []db.CountActiveKnowledgeDocumentsByFolderRow{
+		{FolderID: root, DocCount: 2},
+		{FolderID: childA, DocCount: 3},
+		{FolderID: grandChild, DocCount: 4},
+		{FolderID: childB, DocCount: 1},
+		{FolderID: cycleA, DocCount: 5},
+		{FolderID: cycleB, DocCount: 6},
+	}
+
+	got := ComputeKnowledgeFolderDocCounts(folders, direct)
+	if got[root.Bytes] != 10 {
+		t.Fatalf("root count = %d, want 10", got[root.Bytes])
+	}
+	if got[childA.Bytes] != 7 {
+		t.Fatalf("childA count = %d, want 7", got[childA.Bytes])
+	}
+	if got[grandChild.Bytes] != 4 {
+		t.Fatalf("grandChild count = %d, want 4", got[grandChild.Bytes])
+	}
+	if got[childB.Bytes] != 1 {
+		t.Fatalf("childB count = %d, want 1", got[childB.Bytes])
+	}
+	if got[emptyRoot.Bytes] != 0 {
+		t.Fatalf("emptyRoot count = %d, want 0", got[emptyRoot.Bytes])
+	}
+	// Corrupt cycles must terminate without double-counting.
+	if got[cycleA.Bytes] != 11 || got[cycleB.Bytes] != 11 {
+		t.Fatalf("cycle counts = (%d, %d), want (11, 11)", got[cycleA.Bytes], got[cycleB.Bytes])
+	}
+}
+
+func TestPersonalKnowledgeValidateFolderDescription(t *testing.T) {
+	got, err := validateFolderDescription("  Architecture notes  ")
+	if err != nil || got != "Architecture notes" {
+		t.Fatalf("got (%q, %v), want (%q, nil)", got, err, "Architecture notes")
+	}
+
+	maxValid := strings.Repeat("知", MaxKnowledgeFolderDescriptionLen)
+	got, err = validateFolderDescription(maxValid)
+	if err != nil || got != maxValid {
+		t.Fatalf("expected %d runes to pass, got err=%v", MaxKnowledgeFolderDescriptionLen, err)
+	}
+
+	tooLong := strings.Repeat("知", MaxKnowledgeFolderDescriptionLen+1)
+	if _, err := validateFolderDescription(tooLong); !errors.Is(err, ErrKnowledgeValidation) {
+		t.Fatalf("expected ErrKnowledgeValidation for %d runes, got %v", MaxKnowledgeFolderDescriptionLen+1, err)
 	}
 }

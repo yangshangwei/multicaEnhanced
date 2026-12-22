@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -22,12 +23,14 @@ import (
 )
 
 type KnowledgeFolderResponse struct {
-	ID        string  `json:"id"`
-	ParentID  *string `json:"parent_id"`
-	Name      string  `json:"name"`
-	Position  int32   `json:"position"`
-	CreatedAt string  `json:"created_at"`
-	UpdatedAt string  `json:"updated_at"`
+	ID            string  `json:"id"`
+	ParentID      *string `json:"parent_id"`
+	Name          string  `json:"name"`
+	Description   string  `json:"description"`
+	DocumentCount int64   `json:"document_count"`
+	Position      int32   `json:"position"`
+	CreatedAt     string  `json:"created_at"`
+	UpdatedAt     string  `json:"updated_at"`
 }
 
 type KnowledgeDocumentResponse struct {
@@ -56,14 +59,48 @@ type KnowledgeTagResponse struct {
 	Count int64  `json:"count"`
 }
 
-func knowledgeFolderToResponse(f db.KnowledgeFolder) KnowledgeFolderResponse {
+type KnowledgeDistillationJobResponse struct {
+	ID                 string  `json:"id"`
+	SourceType         string  `json:"source_type"`
+	SourceWorkspaceID  string  `json:"source_workspace_id"`
+	SourceRefID        string  `json:"source_ref_id"`
+	SourceMessageCount int32   `json:"source_message_count"`
+	TriggerMode        string  `json:"trigger_mode"`
+	Status             string  `json:"status"`
+	ResultDocumentID   *string `json:"result_document_id"`
+	ErrorCode          string  `json:"error_code"`
+	CreatedAt          string  `json:"created_at"`
+	UpdatedAt          string  `json:"updated_at"`
+	CompletedAt        *string `json:"completed_at"`
+}
+
+func knowledgeDistillationJobToResponse(j db.KnowledgeDistillationJob) KnowledgeDistillationJobResponse {
+	return KnowledgeDistillationJobResponse{
+		ID:                 uuidToString(j.ID),
+		SourceType:         j.SourceType,
+		SourceWorkspaceID:  uuidToString(j.SourceWorkspaceID),
+		SourceRefID:        uuidToString(j.SourceRefID),
+		SourceMessageCount: j.SourceMessageCount,
+		TriggerMode:        j.TriggerMode,
+		Status:             j.Status,
+		ResultDocumentID:   uuidToPtr(j.ResultDocumentID),
+		ErrorCode:          j.ErrorCode,
+		CreatedAt:          timestampToString(j.CreatedAt),
+		UpdatedAt:          timestampToString(j.UpdatedAt),
+		CompletedAt:        timestampToPtr(j.CompletedAt),
+	}
+}
+
+func knowledgeFolderToResponse(f db.KnowledgeFolder, docCount int64) KnowledgeFolderResponse {
 	return KnowledgeFolderResponse{
-		ID:        uuidToString(f.ID),
-		ParentID:  uuidToPtr(f.ParentID),
-		Name:      f.Name,
-		Position:  f.Position,
-		CreatedAt: timestampToString(f.CreatedAt),
-		UpdatedAt: timestampToString(f.UpdatedAt),
+		ID:            uuidToString(f.ID),
+		ParentID:      uuidToPtr(f.ParentID),
+		Name:          f.Name,
+		Description:   f.Description,
+		DocumentCount: docCount,
+		Position:      f.Position,
+		CreatedAt:     timestampToString(f.CreatedAt),
+		UpdatedAt:     timestampToString(f.UpdatedAt),
 	}
 }
 
@@ -431,17 +468,23 @@ func (h *Handler) ListPersonalKnowledgeFolders(w http.ResponseWriter, r *http.Re
 		writeKnowledgeServiceError(w, err)
 		return
 	}
+	docCounts, err := h.PersonalKnowledgeService.CountActiveDocsByFolder(r.Context(), ownerUUID, folders)
+	if err != nil {
+		writeKnowledgeServiceError(w, err)
+		return
+	}
 	out := make([]KnowledgeFolderResponse, 0, len(folders))
 	for _, f := range folders {
-		out = append(out, knowledgeFolderToResponse(f))
+		out = append(out, knowledgeFolderToResponse(f, docCounts[f.ID.Bytes]))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"folders": out})
 }
 
 type createKnowledgeFolderRequest struct {
-	ParentID *string `json:"parent_id"`
-	Name     string  `json:"name"`
-	Position int32   `json:"position"`
+	ParentID    *string `json:"parent_id"`
+	Name        string  `json:"name"`
+	Description string  `json:"description"`
+	Position    int32   `json:"position"`
 }
 
 func (h *Handler) CreatePersonalKnowledgeFolder(w http.ResponseWriter, r *http.Request) {
@@ -468,19 +511,21 @@ func (h *Handler) CreatePersonalKnowledgeFolder(w http.ResponseWriter, r *http.R
 		OwnerUserID: ownerUUID,
 		ParentID:    parentUUID,
 		Name:        req.Name,
+		Description: req.Description,
 		Position:    req.Position,
 	})
 	if err != nil {
 		writeKnowledgeServiceError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, knowledgeFolderToResponse(folder))
+	writeJSON(w, http.StatusCreated, knowledgeFolderToResponse(folder, 0))
 }
 
 type updateKnowledgeFolderRequest struct {
-	ParentID NullableUUIDField `json:"parent_id"`
-	Name     *string           `json:"name"`
-	Position *int32            `json:"position"`
+	ParentID    NullableUUIDField `json:"parent_id"`
+	Name        *string           `json:"name"`
+	Description *string           `json:"description"`
+	Position    *int32            `json:"position"`
 }
 
 // NullableUUIDField distinguishes between an omitted JSON key and an explicit
@@ -544,13 +589,26 @@ func (h *Handler) UpdatePersonalKnowledgeFolder(w http.ResponseWriter, r *http.R
 		FolderID:    folderUUID,
 		ParentID:    parentPtr,
 		Name:        req.Name,
+		Description: req.Description,
 		Position:    req.Position,
 	})
 	if err != nil {
 		writeKnowledgeServiceError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, knowledgeFolderToResponse(folder))
+	var docCount int64
+	folders, lerr := h.PersonalKnowledgeService.ListFolders(r.Context(), ownerUUID)
+	if lerr != nil {
+		slog.WarnContext(r.Context(), "personal knowledge: failed to list folders for doc count after update", "error", lerr)
+	} else {
+		counts, cerr := h.PersonalKnowledgeService.CountActiveDocsByFolder(r.Context(), ownerUUID, folders)
+		if cerr != nil {
+			slog.WarnContext(r.Context(), "personal knowledge: failed to compute folder doc count after update", "error", cerr)
+		} else {
+			docCount = counts[folder.ID.Bytes]
+		}
+	}
+	writeJSON(w, http.StatusOK, knowledgeFolderToResponse(folder, docCount))
 }
 
 func (h *Handler) DeletePersonalKnowledgeFolder(w http.ResponseWriter, r *http.Request) {
@@ -995,6 +1053,64 @@ func (h *Handler) DistillPersonalKnowledge(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+func (h *Handler) ListPersonalKnowledgeDistillationJobs(w http.ResponseWriter, r *http.Request) {
+	userIDStr, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	ownerUUID, ok := parseUUIDOrBadRequest(w, userIDStr, "user_id")
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	status := strings.TrimSpace(q.Get("status"))
+	limit := int32(50)
+	if rawLimit := strings.TrimSpace(q.Get("limit")); rawLimit != "" {
+		if parsed, err := strconv.Atoi(rawLimit); err == nil && parsed > 0 {
+			limit = int32(parsed)
+		}
+	}
+	offset := int32(0)
+	if rawOffset := strings.TrimSpace(q.Get("offset")); rawOffset != "" {
+		if parsed, err := strconv.Atoi(rawOffset); err == nil && parsed >= 0 {
+			offset = int32(parsed)
+		}
+	}
+
+	jobs, err := h.PersonalKnowledgeService.ListDistillationJobs(r.Context(), ownerUUID, status, limit, offset)
+	if err != nil {
+		writeKnowledgeServiceError(w, err)
+		return
+	}
+	out := make([]KnowledgeDistillationJobResponse, 0, len(jobs))
+	for _, job := range jobs {
+		out = append(out, knowledgeDistillationJobToResponse(job))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"jobs": out})
+}
+
+func (h *Handler) RetryPersonalKnowledgeDistillationJob(w http.ResponseWriter, r *http.Request) {
+	userIDStr, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	ownerUUID, ok := parseUUIDOrBadRequest(w, userIDStr, "user_id")
+	if !ok {
+		return
+	}
+	jobUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "id")
+	if !ok {
+		return
+	}
+
+	job, err := h.PersonalKnowledgeService.RetryDistillationJob(r.Context(), ownerUUID, jobUUID)
+	if err != nil {
+		writeKnowledgeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, knowledgeDistillationJobToResponse(job))
 }
 
 // authorizeDistillSource enforces fine-grained source access controls matching

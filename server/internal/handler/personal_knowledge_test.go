@@ -676,3 +676,260 @@ func TestPersonalKnowledgeReferencedInIssueCreateAndQuickCreate(t *testing.T) {
 		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed' WHERE id = $1`, claimed.ID)
 	})
 }
+
+func TestPersonalKnowledgeFolderDescriptionAndDocumentCounts(t *testing.T) {
+	if testPool == nil || testHandler == nil || dbfx == nil {
+		t.Skip("database test environment not initialized")
+	}
+
+	userID := dbfx.User(t, "KB Folder Owner", "kb-folder-"+uuid.NewString()+"@example.com")
+	dbfx.Cleanup(t, `DELETE FROM knowledge_document WHERE owner_user_id = $1`, userID)
+	dbfx.Cleanup(t, `DELETE FROM knowledge_folder WHERE owner_user_id = $1`, userID)
+
+	// 1. Create root knowledge base with description.
+	var rootFolder KnowledgeFolderResponse
+	testutil.Call(t, testHandler.CreatePersonalKnowledgeFolder,
+		knowledgeRequest(http.MethodPost, "/api/me/knowledge/folders", userID, map[string]any{
+			"name":        "Architecture",
+			"description": "  System design decisions and runbooks  ",
+		}),
+	).Want(http.StatusCreated).JSON(&rootFolder)
+	if rootFolder.Description != "System design decisions and runbooks" {
+		t.Fatalf("created description = %q, want trimmed summary", rootFolder.Description)
+	}
+	if rootFolder.DocumentCount != 0 {
+		t.Fatalf("created document_count = %d, want 0", rootFolder.DocumentCount)
+	}
+
+	// Reject description over 500 runes.
+	testutil.Call(t, testHandler.CreatePersonalKnowledgeFolder,
+		knowledgeRequest(http.MethodPost, "/api/me/knowledge/folders", userID, map[string]any{
+			"name":        "Too Long Summary",
+			"description": strings.Repeat("a", service.MaxKnowledgeFolderDescriptionLen+1),
+		}),
+	).Want(http.StatusBadRequest)
+
+	// 2. Create child subfolder under root.
+	var childFolder KnowledgeFolderResponse
+	testutil.Call(t, testHandler.CreatePersonalKnowledgeFolder,
+		knowledgeRequest(http.MethodPost, "/api/me/knowledge/folders", userID, map[string]any{
+			"parent_id": rootFolder.ID,
+			"name":      "Migrations",
+		}),
+	).Want(http.StatusCreated).JSON(&childFolder)
+	if childFolder.Description != "" {
+		t.Fatalf("omitted description = %q, want empty", childFolder.Description)
+	}
+
+	// 3. Seed active, draft, and archived docs across root and child.
+	dbfx.Insert(t, "knowledge_document", testutil.Cols{
+		"owner_user_id": userID,
+		"folder_id":     rootFolder.ID,
+		"title":         "Root Active Note",
+		"status":        "active",
+	})
+	dbfx.Insert(t, "knowledge_document", testutil.Cols{
+		"owner_user_id": userID,
+		"folder_id":     childFolder.ID,
+		"title":         "Child Active Note 1",
+		"status":        "active",
+	})
+	dbfx.Insert(t, "knowledge_document", testutil.Cols{
+		"owner_user_id": userID,
+		"folder_id":     childFolder.ID,
+		"title":         "Child Active Note 2",
+		"status":        "active",
+	})
+	dbfx.Insert(t, "knowledge_document", testutil.Cols{
+		"owner_user_id": userID,
+		"folder_id":     childFolder.ID,
+		"title":         "Child Draft Note",
+		"status":        "draft",
+	})
+	dbfx.Insert(t, "knowledge_document", testutil.Cols{
+		"owner_user_id": userID,
+		"folder_id":     rootFolder.ID,
+		"title":         "Root Archived Note",
+		"status":        "archived",
+	})
+
+	// 4. List folders returns subtree active counts (root=3, child=2) and descriptions.
+	var listResp struct {
+		Folders []KnowledgeFolderResponse `json:"folders"`
+	}
+	testutil.Call(t, testHandler.ListPersonalKnowledgeFolders,
+		knowledgeRequest(http.MethodGet, "/api/me/knowledge/folders", userID, nil),
+	).Want(http.StatusOK).JSON(&listResp)
+	byID := make(map[string]KnowledgeFolderResponse, len(listResp.Folders))
+	for _, f := range listResp.Folders {
+		byID[f.ID] = f
+	}
+	if byID[rootFolder.ID].DocumentCount != 3 {
+		t.Fatalf("root list document_count = %d, want 3", byID[rootFolder.ID].DocumentCount)
+	}
+	if byID[childFolder.ID].DocumentCount != 2 {
+		t.Fatalf("child list document_count = %d, want 2", byID[childFolder.ID].DocumentCount)
+	}
+
+	// 5. PATCH renaming without description preserves existing description and returns accurate document_count.
+	var renamed KnowledgeFolderResponse
+	testutil.Call(t, testHandler.UpdatePersonalKnowledgeFolder, testutil.WithURLParams(
+		knowledgeRequest(http.MethodPatch, "/api/me/knowledge/folders/"+rootFolder.ID, userID, map[string]any{
+			"name": "Architecture Core",
+		}),
+		"id", rootFolder.ID,
+	)).Want(http.StatusOK).JSON(&renamed)
+	if renamed.Name != "Architecture Core" {
+		t.Fatalf("renamed name = %q, want Architecture Core", renamed.Name)
+	}
+	if renamed.Description != "System design decisions and runbooks" {
+		t.Fatalf("omitted description on PATCH must preserve existing value, got %q", renamed.Description)
+	}
+	if renamed.DocumentCount != 3 {
+		t.Fatalf("patched document_count = %d, want 3", renamed.DocumentCount)
+	}
+
+	// 6. PATCH updating description persists new summary.
+	var updatedDesc KnowledgeFolderResponse
+	testutil.Call(t, testHandler.UpdatePersonalKnowledgeFolder, testutil.WithURLParams(
+		knowledgeRequest(http.MethodPatch, "/api/me/knowledge/folders/"+rootFolder.ID, userID, map[string]any{
+			"description": "Updated overview",
+		}),
+		"id", rootFolder.ID,
+	)).Want(http.StatusOK).JSON(&updatedDesc)
+	if updatedDesc.Description != "Updated overview" {
+		t.Fatalf("updated description = %q, want Updated overview", updatedDesc.Description)
+	}
+}
+
+func TestPersonalKnowledgeDistillationJobs(t *testing.T) {
+	ownerA := dbfx.User(t, "Distill Owner A", "kb-distill-owner-a-"+uuid.NewString()+"@example.com")
+	ownerB := dbfx.User(t, "Distill Owner B", "kb-distill-owner-b-"+uuid.NewString()+"@example.com")
+
+	refA1 := uuid.NewString()
+	refA2 := uuid.NewString()
+	refA3 := uuid.NewString()
+	refB1 := uuid.NewString()
+
+	draftDocID := dbfx.Insert(t, "knowledge_document", testutil.Cols{
+		"owner_user_id": ownerA,
+		"title":         "Auto Distilled Draft",
+		"summary":       "Summary",
+		"content":       "Body",
+		"status":        "draft",
+		"origin":        "distill_auto",
+		"source_type":   "issue",
+	})
+
+	failedJobID := dbfx.Insert(t, "knowledge_distillation_job", testutil.Cols{
+		"owner_user_id":        ownerA,
+		"source_type":          "chat",
+		"source_workspace_id":  testWorkspaceID,
+		"source_ref_id":        refA1,
+		"source_fingerprint":   "fp-failed-" + uuid.NewString(),
+		"source_message_count": 8,
+		"trigger_mode":         "auto",
+		"status":               "failed",
+		"error_code":           "llm_error",
+	})
+	skippedJobID := dbfx.Insert(t, "knowledge_distillation_job", testutil.Cols{
+		"owner_user_id":        ownerA,
+		"source_type":          "code_review",
+		"source_workspace_id":  testWorkspaceID,
+		"source_ref_id":        refA2,
+		"source_fingerprint":   "fp-skipped-" + uuid.NewString(),
+		"source_message_count": 3,
+		"trigger_mode":         "auto",
+		"status":               "skipped",
+		"error_code":           "not_worthy",
+	})
+	completedJobID := dbfx.Insert(t, "knowledge_distillation_job", testutil.Cols{
+		"owner_user_id":        ownerA,
+		"source_type":          "issue",
+		"source_workspace_id":  testWorkspaceID,
+		"source_ref_id":        refA3,
+		"source_fingerprint":   "fp-done-" + uuid.NewString(),
+		"source_message_count": 5,
+		"trigger_mode":         "auto",
+		"status":               "completed",
+		"result_document_id":   draftDocID,
+	})
+	otherUserJobID := dbfx.Insert(t, "knowledge_distillation_job", testutil.Cols{
+		"owner_user_id":        ownerB,
+		"source_type":          "chat",
+		"source_workspace_id":  testWorkspaceID,
+		"source_ref_id":        refB1,
+		"source_fingerprint":   "fp-other-" + uuid.NewString(),
+		"source_message_count": 6,
+		"trigger_mode":         "auto",
+		"status":               "failed",
+		"error_code":           "llm_error",
+	})
+
+	// 1. Listing returns only the caller's jobs.
+	var listAll struct {
+		Jobs []KnowledgeDistillationJobResponse `json:"jobs"`
+	}
+	testutil.Call(t, testHandler.ListPersonalKnowledgeDistillationJobs,
+		knowledgeRequest(http.MethodGet, "/api/me/knowledge/distillation-jobs", ownerA, nil),
+	).Want(http.StatusOK).JSON(&listAll)
+	if len(listAll.Jobs) != 3 {
+		t.Fatalf("expected 3 jobs for ownerA, got %d: %+v", len(listAll.Jobs), listAll.Jobs)
+	}
+	for _, job := range listAll.Jobs {
+		if job.ID == otherUserJobID {
+			t.Fatalf("leaked other user's distillation job %s", otherUserJobID)
+		}
+	}
+
+	// 2. Status filter narrows results and rejects invalid statuses.
+	var listFailed struct {
+		Jobs []KnowledgeDistillationJobResponse `json:"jobs"`
+	}
+	testutil.Call(t, testHandler.ListPersonalKnowledgeDistillationJobs,
+		knowledgeRequest(http.MethodGet, "/api/me/knowledge/distillation-jobs?status=failed", ownerA, nil),
+	).Want(http.StatusOK).JSON(&listFailed)
+	if len(listFailed.Jobs) != 1 || listFailed.Jobs[0].ID != failedJobID || listFailed.Jobs[0].ErrorCode != "llm_error" {
+		t.Fatalf("unexpected failed jobs: %+v", listFailed.Jobs)
+	}
+	testutil.Call(t, testHandler.ListPersonalKnowledgeDistillationJobs,
+		knowledgeRequest(http.MethodGet, "/api/me/knowledge/distillation-jobs?status=bogus", ownerA, nil),
+	).Want(http.StatusBadRequest)
+
+	// 3. Retrying another user's job returns 404 (no cross-user disclosure).
+	testutil.Call(t, testHandler.RetryPersonalKnowledgeDistillationJob, testutil.WithURLParams(
+		knowledgeRequest(http.MethodPost, "/api/me/knowledge/distillation-jobs/"+otherUserJobID+"/retry", ownerA, nil),
+		"id", otherUserJobID,
+	)).Want(http.StatusNotFound)
+
+	// 4. Retrying a completed job returns 400.
+	testutil.Call(t, testHandler.RetryPersonalKnowledgeDistillationJob, testutil.WithURLParams(
+		knowledgeRequest(http.MethodPost, "/api/me/knowledge/distillation-jobs/"+completedJobID+"/retry", ownerA, nil),
+		"id", completedJobID,
+	)).Want(http.StatusBadRequest)
+
+	// 5. Retrying failed and skipped jobs re-queues them and clears error_code.
+	var retriedFailed KnowledgeDistillationJobResponse
+	testutil.Call(t, testHandler.RetryPersonalKnowledgeDistillationJob, testutil.WithURLParams(
+		knowledgeRequest(http.MethodPost, "/api/me/knowledge/distillation-jobs/"+failedJobID+"/retry", ownerA, nil),
+		"id", failedJobID,
+	)).Want(http.StatusOK).JSON(&retriedFailed)
+	if retriedFailed.Status != "queued" || retriedFailed.ErrorCode != "" || retriedFailed.CompletedAt != nil {
+		t.Fatalf("unexpected retried failed job: %+v", retriedFailed)
+	}
+
+	var retriedSkipped KnowledgeDistillationJobResponse
+	testutil.Call(t, testHandler.RetryPersonalKnowledgeDistillationJob, testutil.WithURLParams(
+		knowledgeRequest(http.MethodPost, "/api/me/knowledge/distillation-jobs/"+skippedJobID+"/retry", ownerA, nil),
+		"id", skippedJobID,
+	)).Want(http.StatusOK).JSON(&retriedSkipped)
+	if retriedSkipped.Status != "queued" || retriedSkipped.ErrorCode != "" {
+		t.Fatalf("unexpected retried skipped job: %+v", retriedSkipped)
+	}
+
+	// 6. Retrying an already-queued job returns 400.
+	testutil.Call(t, testHandler.RetryPersonalKnowledgeDistillationJob, testutil.WithURLParams(
+		knowledgeRequest(http.MethodPost, "/api/me/knowledge/distillation-jobs/"+failedJobID+"/retry", ownerA, nil),
+		"id", failedJobID,
+	)).Want(http.StatusBadRequest)
+}
