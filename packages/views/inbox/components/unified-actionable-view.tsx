@@ -23,7 +23,15 @@ import {
   type UnifiedActionableWorkspaceItem,
 } from "@multica/core/inbox";
 import { inboxPath, WorkspaceScopeProvider, type AccountInboxDestination } from "@multica/core/paths";
+import { useModalStore } from "@multica/core/modals";
 import { useCollaborationRealtime } from "@multica/core/realtime";
+import {
+  getShortcut,
+  isEditableShortcutTarget,
+  isPortalLayerShortcutTarget,
+  shortcutMatchesEvent,
+} from "@multica/core/shortcuts";
+import { isImeComposing } from "@multica/core/utils";
 import { ErrorBoundary } from "@multica/ui/components/common/error-boundary";
 import { Button } from "@multica/ui/components/ui/button";
 import {
@@ -78,6 +86,39 @@ const KNOWN_REASON_KEYS = new Set([
   "stage_proposal_created",
   "stage_proposal_revised",
 ]);
+
+type ActionableCategoryFilter =
+  | "all"
+  | "approval"
+  | "code_review"
+  | "fork_decision"
+  | "collaboration"
+  | "other";
+
+const CATEGORY_FILTER_ORDER: Exclude<ActionableCategoryFilter, "all">[] = [
+  "approval",
+  "code_review",
+  "fork_decision",
+  "collaboration",
+  "other",
+];
+
+function classifyActionableCategory(
+  entry: UnifiedActionableItem,
+): Exclude<ActionableCategoryFilter, "all"> {
+  if (entry.source === "collaboration") return "collaboration";
+  switch (entry.attention_reason) {
+    case "approval":
+      return "approval";
+    case "code_review":
+    case "review":
+      return "code_review";
+    case "fork_decision":
+      return "fork_decision";
+    default:
+      return "other";
+  }
+}
 
 function actionableItemKey(entry: UnifiedActionableItem): string {
   return entry.source === "workspace"
@@ -207,6 +248,8 @@ export function UnifiedActionableView({
 
   const items = useMemo(() => query.data?.items ?? [], [query.data?.items]);
 
+  const [categoryFilter, setCategoryFilter] = useState<ActionableCategoryFilter>("all");
+  const [workspaceFilter, setWorkspaceFilter] = useState<string>("all");
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [compactShowDetail, setCompactShowDetail] = useState(
     () => Boolean(destination.itemId || destination.notificationId),
@@ -217,6 +260,105 @@ export function UnifiedActionableView({
   } | null>(null);
   const [archivingKey, setArchivingKey] = useState<string | null>(null);
   const autoReadAttemptedRef = useRef<Set<string>>(new Set());
+  const listItemRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+
+  const workspaceOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const entry of items) {
+      if (entry.source === "workspace" && !map.has(entry.workspace_id)) {
+        map.set(entry.workspace_id, entry.workspace_name);
+      }
+    }
+    return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+  }, [items]);
+
+  // Fall back to "all" when the selected workspace no longer has any actionable items,
+  // avoiding a hidden/mismatched ghost filter without extra setState-in-effect churn.
+  const effectiveWorkspaceFilter = useMemo(() => {
+    if (workspaceFilter === "all") return "all";
+    return workspaceOptions.some((ws) => ws.id === workspaceFilter) ? workspaceFilter : "all";
+  }, [workspaceFilter, workspaceOptions]);
+
+  const categoryCounts = useMemo(() => {
+    const counts: Record<Exclude<ActionableCategoryFilter, "all">, number> = {
+      approval: 0,
+      code_review: 0,
+      fork_decision: 0,
+      collaboration: 0,
+      other: 0,
+    };
+    for (const entry of items) {
+      if (
+        effectiveWorkspaceFilter !== "all" &&
+        (entry.source !== "workspace" || entry.workspace_id !== effectiveWorkspaceFilter)
+      ) {
+        continue;
+      }
+      counts[classifyActionableCategory(entry)] += 1;
+    }
+    return counts;
+  }, [items, effectiveWorkspaceFilter]);
+
+  const visibleCategories = useMemo(
+    () =>
+      CATEGORY_FILTER_ORDER.filter(
+        (cat) => categoryCounts[cat] > 0 || categoryFilter === cat,
+      ),
+    [categoryCounts, categoryFilter],
+  );
+
+  const hasActiveFilters = categoryFilter !== "all" || effectiveWorkspaceFilter !== "all";
+  const showFilterBar =
+    items.length > 0 &&
+    (visibleCategories.length > 1 || workspaceOptions.length > 1 || hasActiveFilters);
+
+  const filteredItems = useMemo(() => {
+    if (!hasActiveFilters) return items;
+    return items.filter((entry) => {
+      if (effectiveWorkspaceFilter !== "all") {
+        if (entry.source !== "workspace" || entry.workspace_id !== effectiveWorkspaceFilter) {
+          return false;
+        }
+      }
+      if (categoryFilter !== "all") {
+        if (classifyActionableCategory(entry) !== categoryFilter) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [items, hasActiveFilters, effectiveWorkspaceFilter, categoryFilter]);
+
+  const sections = useMemo(() => {
+    const pinned: UnifiedActionableItem[] = [];
+    const blocking: UnifiedActionableItem[] = [];
+    const decision: UnifiedActionableItem[] = [];
+    for (const entry of filteredItems) {
+      if (entry.pinned_at) {
+        pinned.push(entry);
+      } else if (entry.attention_kind === "blocking") {
+        blocking.push(entry);
+      } else {
+        decision.push(entry);
+      }
+    }
+    const groups: { id: string; label: string; entries: UnifiedActionableItem[] }[] = [];
+    if (pinned.length > 0) {
+      groups.push({ id: "pinned", label: t(($) => $.actionable.pinned_heading), entries: pinned });
+    }
+    if (blocking.length > 0) {
+      groups.push({ id: "blocking", label: t(($) => $.actionable.blocking_heading), entries: blocking });
+    }
+    if (decision.length > 0) {
+      groups.push({ id: "decision", label: t(($) => $.actionable.decision_heading), entries: decision });
+    }
+    return groups;
+  }, [filteredItems, t]);
+
+  const orderedVisibleItems = useMemo(
+    () => sections.flatMap((section) => section.entries),
+    [sections],
+  );
 
   // Keep local selection in sync with URL navigation (deep links, browser back/forward).
   useEffect(() => {
@@ -251,13 +393,13 @@ export function UnifiedActionableView({
   }, [destination.itemId, destination.workspaceId, destination.notificationId, items, isCompact]);
 
   const selected: UnifiedActionableItem | null = useMemo(() => {
-    if (items.length === 0) return null;
+    if (orderedVisibleItems.length === 0) return null;
     if (selectedKey) {
-      const match = items.find((entry) => actionableItemKey(entry) === selectedKey);
+      const match = orderedVisibleItems.find((entry) => actionableItemKey(entry) === selectedKey);
       if (match) return match;
     }
     if (destination.itemId) {
-      const byItem = items.find(
+      const byItem = orderedVisibleItems.find(
         (entry): entry is UnifiedActionableWorkspaceItem =>
           entry.source === "workspace" &&
           entry.item.id === destination.itemId &&
@@ -266,22 +408,23 @@ export function UnifiedActionableView({
       if (byItem) return byItem;
     }
     if (destination.notificationId) {
-      const byNotif = items.find(
+      const byNotif = orderedVisibleItems.find(
         (entry): entry is UnifiedActionableCollaborationItem =>
           entry.source === "collaboration" &&
           entry.notification.id === destination.notificationId,
       );
       if (byNotif) return byNotif;
     }
-    return isCompact ? null : items[0] ?? null;
-  }, [items, selectedKey, destination.itemId, destination.workspaceId, destination.notificationId, isCompact]);
+    return isCompact ? null : orderedVisibleItems[0] ?? null;
+  }, [orderedVisibleItems, selectedKey, destination.itemId, destination.workspaceId, destination.notificationId, isCompact]);
 
   const activeKey = selected ? actionableItemKey(selected) : null;
 
   // Replace stale URL deep-link params when the referenced actionable item
-  // disappears (archived, snoozed, or gate resolved).
+  // disappears (archived, snoozed, or gate resolved). Do not rewrite the URL
+  // while local filters are hiding an otherwise existing item.
   useEffect(() => {
-    if (query.isPending || query.isError) return;
+    if (query.isPending || query.isError || hasActiveFilters) return;
     const hasRouteSelection = Boolean(destination.itemId || destination.notificationId);
     if (!hasRouteSelection) return;
     if (selected && destinationMatchesEntry(destination, selected)) return;
@@ -289,7 +432,7 @@ export function UnifiedActionableView({
       ? buildActionableEntryPath(selected)
       : inboxPath({ source: "actionable" });
     navigation.replace(fallbackPath);
-  }, [query.isPending, query.isError, destination, selected, isCompact, navigation]);
+  }, [query.isPending, query.isError, hasActiveFilters, destination, selected, isCompact, navigation]);
 
   // Automatically mark the active actionable entry as read on view.
   useEffect(() => {
@@ -306,32 +449,6 @@ export function UnifiedActionableView({
       updateCollabNotifications.mutate({ issueId: selected.notification.issue_id, action: "read" });
     }
   }, [selected, isCompact, compactShowDetail, markInboxRead, updateCollabNotifications]);
-
-  const sections = useMemo(() => {
-    const pinned: UnifiedActionableItem[] = [];
-    const blocking: UnifiedActionableItem[] = [];
-    const decision: UnifiedActionableItem[] = [];
-    for (const entry of items) {
-      if (entry.pinned_at) {
-        pinned.push(entry);
-      } else if (entry.attention_kind === "blocking") {
-        blocking.push(entry);
-      } else {
-        decision.push(entry);
-      }
-    }
-    const groups: { id: string; label: string; entries: UnifiedActionableItem[] }[] = [];
-    if (pinned.length > 0) {
-      groups.push({ id: "pinned", label: t(($) => $.actionable.pinned_heading), entries: pinned });
-    }
-    if (blocking.length > 0) {
-      groups.push({ id: "blocking", label: t(($) => $.actionable.blocking_heading), entries: blocking });
-    }
-    if (decision.length > 0) {
-      groups.push({ id: "decision", label: t(($) => $.actionable.decision_heading), entries: decision });
-    }
-    return groups;
-  }, [items, t]);
 
   function getReasonLabel(entry: UnifiedActionableItem): string {
     if (KNOWN_REASON_KEYS.has(entry.attention_reason)) {
@@ -420,14 +537,194 @@ export function UnifiedActionableView({
     }
   }
 
+  function openSnoozeForEntry(entry: UnifiedActionableItem, anchor?: HTMLElement | null) {
+    if (!canSnoozeActionableEntry(entry)) return;
+    const key = actionableItemKey(entry);
+    const resolvedAnchor =
+      anchor ??
+      listItemRefs.current.get(key)?.querySelector<HTMLElement>("[data-actionable-snooze]") ??
+      listItemRefs.current.get(key) ??
+      null;
+    setSnoozeState({ entry, anchor: resolvedAnchor });
+  }
+
+  const keyboardStateRef = useRef<{
+    orderedVisibleItems: UnifiedActionableItem[];
+    selected: UnifiedActionableItem | null;
+    snoozeOpen: boolean;
+    onSelect: (entry: UnifiedActionableItem) => void;
+    onArchive: (entry: UnifiedActionableItem) => void;
+    onSnooze: (entry: UnifiedActionableItem) => void;
+  }>({
+    orderedVisibleItems: [],
+    selected: null,
+    snoozeOpen: false,
+    onSelect: handleSelect,
+    onArchive: (entry) => { void handleArchive(entry); },
+    onSnooze: (entry) => openSnoozeForEntry(entry),
+  });
+
+  useEffect(() => {
+    keyboardStateRef.current = {
+      orderedVisibleItems,
+      selected,
+      snoozeOpen: snoozeState !== null,
+      onSelect: handleSelect,
+      onArchive: (entry) => { void handleArchive(entry); },
+      onSnooze: (entry) => openSnoozeForEntry(entry),
+    };
+  });
+
+  // Keyboard navigation flow: j/k (or ArrowDown/ArrowUp) to move between items,
+  // e (archiveInboxItem) to archive, h to open Snooze picker.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || isImeComposing(event)) return;
+      if (isEditableShortcutTarget(event.target)) return;
+      if (isPortalLayerShortcutTarget(event.target)) return;
+      if (useModalStore.getState().modal) return;
+      const state = keyboardStateRef.current;
+      if (state.snoozeOpen) return;
+
+      if (shortcutMatchesEvent(getShortcut("archiveInboxItem"), event)) {
+        if (!state.selected || !canArchiveActionableEntry(state.selected)) return;
+        event.preventDefault();
+        state.onArchive(state.selected);
+        return;
+      }
+
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      const key = event.key.toLowerCase();
+
+      if (key === "j" || event.key === "ArrowDown") {
+        if (state.orderedVisibleItems.length === 0) return;
+        event.preventDefault();
+        const currentIdx = state.selected
+          ? state.orderedVisibleItems.findIndex(
+              (entry) => actionableItemKey(entry) === actionableItemKey(state.selected!),
+            )
+          : -1;
+        const nextIdx =
+          currentIdx < 0
+            ? 0
+            : Math.min(currentIdx + 1, state.orderedVisibleItems.length - 1);
+        const next = state.orderedVisibleItems[nextIdx];
+        if (next) {
+          state.onSelect(next);
+          listItemRefs.current.get(actionableItemKey(next))?.scrollIntoView?.({ block: "nearest" });
+        }
+        return;
+      }
+
+      if (key === "k" || event.key === "ArrowUp") {
+        if (state.orderedVisibleItems.length === 0) return;
+        event.preventDefault();
+        const currentIdx = state.selected
+          ? state.orderedVisibleItems.findIndex(
+              (entry) => actionableItemKey(entry) === actionableItemKey(state.selected!),
+            )
+          : state.orderedVisibleItems.length;
+        const prevIdx = Math.max(currentIdx - 1, 0);
+        const prev = state.orderedVisibleItems[prevIdx];
+        if (prev) {
+          state.onSelect(prev);
+          listItemRefs.current.get(actionableItemKey(prev))?.scrollIntoView?.({ block: "nearest" });
+        }
+        return;
+      }
+
+      if (key === "h") {
+        if (!state.selected || !canSnoozeActionableEntry(state.selected)) return;
+        event.preventDefault();
+        state.onSnooze(state.selected);
+      }
+    };
+
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   const refreshHandle = {
     onRefresh: () => void query.refetch(),
     isFetching: query.isFetching,
   };
 
+  function getCategoryFilterLabel(cat: ActionableCategoryFilter): string {
+    switch (cat) {
+      case "all":
+        return t(($) => $.actionable.filters.all);
+      case "approval":
+        return t(($) => $.actionable.filters.approval);
+      case "code_review":
+        return t(($) => $.actionable.filters.code_review);
+      case "fork_decision":
+        return t(($) => $.actionable.filters.fork_decision);
+      case "collaboration":
+        return t(($) => $.actionable.filters.collaboration);
+      case "other":
+        return t(($) => $.actionable.filters.other);
+    }
+  }
+
   const listPane = (
     <div className="flex h-full min-h-0 min-w-0 flex-col border-r bg-background">
       {renderHeader(undefined, refreshHandle)}
+      {showFilterBar && (
+        <div
+          role="region"
+          aria-label={t(($) => $.actionable.filters.region_label)}
+          className="flex shrink-0 flex-col gap-1.5 border-b px-2.5 py-2"
+        >
+          {(workspaceOptions.length > 1 || effectiveWorkspaceFilter !== "all") && (
+            <select
+              aria-label={t(($) => $.actionable.filters.workspace_label)}
+              value={effectiveWorkspaceFilter}
+              onChange={(event) => setWorkspaceFilter(event.target.value)}
+              className="h-7 w-full min-w-0 truncate rounded-md border border-border bg-muted/40 px-2 text-caption font-medium text-foreground transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+            >
+              <option value="all">{t(($) => $.actionable.filters.all_workspaces)}</option>
+              {workspaceOptions.map((ws) => (
+                <option key={ws.id} value={ws.id}>
+                  {ws.name}
+                </option>
+              ))}
+            </select>
+          )}
+          {(visibleCategories.length > 1 || categoryFilter !== "all") && (
+            <div className="flex flex-wrap items-center gap-1">
+              {(["all", ...visibleCategories] as ActionableCategoryFilter[]).map((cat) => {
+                const active = categoryFilter === cat;
+                const count =
+                  cat === "all"
+                    ? effectiveWorkspaceFilter === "all"
+                      ? items.length
+                      : Object.values(categoryCounts).reduce((sum, n) => sum + n, 0)
+                    : categoryCounts[cat];
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      setCategoryFilter((current) => (current === cat && cat !== "all" ? "all" : cat))
+                    }
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-micro font-medium transition-colors",
+                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                      active
+                        ? "bg-accent text-accent-foreground"
+                        : "bg-muted/60 text-muted-foreground hover:bg-surface-hover hover:text-foreground",
+                    )}
+                  >
+                    <span>{getCategoryFilterLabel(cat)}</span>
+                    <span className="tabular-nums opacity-75">{count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
       <div
         role="region"
         aria-label={t(($) => $.unified.actionable)}
@@ -466,6 +763,26 @@ export function UnifiedActionableView({
               {t(($) => $.actionable.view_all)}
             </Button>
           </div>
+        ) : filteredItems.length === 0 ? (
+          <div className="flex flex-col items-center justify-center px-4 py-10 text-center">
+            <p className="text-body font-medium text-foreground">
+              {t(($) => $.actionable.filters.empty_title)}
+            </p>
+            <p className="mt-1 max-w-xs text-caption text-muted-foreground">
+              {t(($) => $.actionable.filters.empty_description)}
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-3"
+              onClick={() => {
+                setCategoryFilter("all");
+                setWorkspaceFilter("all");
+              }}
+            >
+              {t(($) => $.actionable.filters.clear)}
+            </Button>
+          </div>
         ) : (
           <div className="space-y-3" role="list">
             {sections.map((section) => (
@@ -497,6 +814,10 @@ export function UnifiedActionableView({
                   return (
                     <div
                       key={key}
+                      ref={(node) => {
+                        if (node) listItemRefs.current.set(key, node);
+                        else listItemRefs.current.delete(key);
+                      }}
                       role="listitem"
                       data-active={isActive ? "" : undefined}
                       data-actionable-source={entry.source}
@@ -561,13 +882,14 @@ export function UnifiedActionableView({
                               type="button"
                               variant="ghost"
                               size="icon"
+                              data-actionable-snooze=""
                               aria-label={t(($) => $.snooze.action)}
                               title={t(($) => $.snooze.action)}
                               disabled={snoozeInboxItem.isPending || collabPreference.isPending}
                               className="size-6 bg-background/85 text-muted-foreground hover:text-foreground"
                               onClick={(event) => {
                                 event.stopPropagation();
-                                setSnoozeState({ entry, anchor: event.currentTarget });
+                                openSnoozeForEntry(entry, event.currentTarget);
                               }}
                             >
                               <Clock className="size-3.5" aria-hidden="true" />

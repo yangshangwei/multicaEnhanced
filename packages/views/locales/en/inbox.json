@@ -310,6 +310,20 @@
     "badge_blocking": "Blocking",
     "badge_decision": "Decision",
     "badge_follow_up": "Follow-up",
+    "filters": {
+      "region_label": "Filter actionable items",
+      "all": "All",
+      "approval": "Approvals",
+      "code_review": "Code review",
+      "fork_decision": "Branches",
+      "collaboration": "Collaboration",
+      "other": "Other",
+      "workspace_label": "Filter by workspace",
+      "all_workspaces": "All workspaces",
+      "empty_title": "No matching actionable items",
+      "empty_description": "Try clearing the active filters to see all items waiting on you.",
+      "clear": "Clear filters"
+    },
     "reasons": {
       "approval": "Approval needed",
       "fork_decision": "Branch decision",

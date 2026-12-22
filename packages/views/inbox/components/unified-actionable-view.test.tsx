@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { UnifiedActionableItem } from "@multica/core/inbox";
 import type { AccountInboxDestination } from "@multica/core/paths";
@@ -183,7 +183,7 @@ function makeCollabEntry(id: string, issueId: string): UnifiedActionableItem {
 
 function renderView(destination: AccountInboxDestination = BASE_DEST) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return renderWithI18n(
+  const result = renderWithI18n(
     <QueryClientProvider client={qc}>
       <UnifiedActionableView
         destination={destination}
@@ -192,6 +192,7 @@ function renderView(destination: AccountInboxDestination = BASE_DEST) {
       />
     </QueryClientProvider>,
   );
+  return { ...result, queryClient: qc };
 }
 
 describe("UnifiedActionableView", () => {
@@ -273,5 +274,158 @@ describe("UnifiedActionableView", () => {
     await waitFor(() => {
       expect(mockReplace).toHaveBeenCalledWith(expect.stringContaining(`item=${ITEM_ID_1}`));
     });
+  });
+
+  it("filters items by category and workspace and clears empty filter results", async () => {
+    const ITEM_ID_WS2 = "77777777-7777-4777-8777-777777777777";
+    const ws2Review = makeWorkspaceEntry(ITEM_ID_WS2, WS_ID_99, true);
+    if (ws2Review.source === "workspace") {
+      ws2Review.attention_reason = "code_review";
+      ws2Review.attention_kind = "decision";
+    }
+    mockItems = [
+      makeWorkspaceEntry(ITEM_ID_1, WS_ID_1, false),
+      ws2Review,
+      makeCollabEntry(NOTIF_ID_2, COLLAB_ISSUE_ID_2),
+    ];
+
+    renderView();
+    await screen.findByText(`Approval item ${ITEM_ID_1}`);
+
+    // Filter by category: Code review.
+    const filterBar = screen.getByRole("region", { name: "Filter actionable items" });
+    fireEvent.click(within(filterBar).getByRole("button", { name: /Code review/ }));
+    expect(screen.getByText(`Approval item ${ITEM_ID_WS2}`)).toBeInTheDocument();
+    expect(screen.queryByText(`Approval item ${ITEM_ID_1}`)).not.toBeInTheDocument();
+    expect(screen.queryByText(`Collab issue ${NOTIF_ID_2}`)).not.toBeInTheDocument();
+
+    // Combine with workspace 1 -> 0 matches -> clear filters restores all.
+    fireEvent.change(screen.getByLabelText("Filter by workspace"), {
+      target: { value: WS_ID_1 },
+    });
+    expect(screen.getByText("No matching actionable items")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(screen.getByText(`Approval item ${ITEM_ID_1}`)).toBeInTheDocument();
+    expect(screen.getByText(`Approval item ${ITEM_ID_WS2}`)).toBeInTheDocument();
+    expect(screen.getByText(`Collab issue ${NOTIF_ID_2}`)).toBeInTheDocument();
+  });
+
+  it("supports j/k navigation, e archive, and h snooze while ignoring editable inputs", async () => {
+    renderView();
+    await screen.findByText(`Approval item ${ITEM_ID_1}`);
+
+    // Move down to the collaboration item via 'j'.
+    fireEvent.keyDown(document, { key: "j" });
+    expect(mockPush).toHaveBeenCalledWith(expect.stringContaining(`notification=${NOTIF_ID_2}`));
+
+    // Move back up via 'k'.
+    fireEvent.keyDown(document, { key: "k" });
+    expect(mockPush).toHaveBeenCalledWith(expect.stringContaining(`item=${ITEM_ID_1}`));
+
+    // Archive active item via 'e'.
+    fireEvent.keyDown(document, { key: "e" });
+    await waitFor(() => {
+      expect(mockArchiveAsync).toHaveBeenCalledWith({ id: ITEM_ID_1, workspaceId: WS_ID_1 });
+    });
+
+    // Open snooze picker via 'h'.
+    fireEvent.keyDown(document, { key: "h" });
+    expect(screen.getByTestId("snooze-picker")).toHaveAttribute(
+      "data-target-key",
+      `ws:${WS_ID_1}:${ITEM_ID_1}`,
+    );
+
+    // Editable input target must not trigger shortcuts.
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    mockPush.mockClear();
+    mockArchiveAsync.mockClear();
+    fireEvent.keyDown(input, { key: "j" });
+    fireEvent.keyDown(input, { key: "e" });
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(mockArchiveAsync).not.toHaveBeenCalled();
+    input.remove();
+  });
+
+  it("falls back workspace filter to 'all' when selected workspace has no remaining actionable items", async () => {
+    const WS_ID_3 = "88888888-8888-4888-8888-888888888888";
+    const ITEM_ID_WS2 = "77777777-7777-4777-8777-777777777777";
+    const ITEM_ID_WS3 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    mockItems = [
+      makeWorkspaceEntry(ITEM_ID_1, WS_ID_1, false),
+      makeWorkspaceEntry(ITEM_ID_WS2, WS_ID_99, false),
+      makeWorkspaceEntry(ITEM_ID_WS3, WS_ID_3, false),
+      makeCollabEntry(NOTIF_ID_2, COLLAB_ISSUE_ID_2),
+    ];
+
+    const { queryClient } = renderView();
+    await screen.findByText(`Approval item ${ITEM_ID_1}`);
+
+    const wsSelect = screen.getByLabelText("Filter by workspace") as HTMLSelectElement;
+    fireEvent.change(wsSelect, { target: { value: WS_ID_1 } });
+    expect(wsSelect.value).toBe(WS_ID_1);
+    expect(screen.getByText(`Approval item ${ITEM_ID_1}`)).toBeInTheDocument();
+    expect(screen.queryByText(`Approval item ${ITEM_ID_WS2}`)).not.toBeInTheDocument();
+
+    // Case 1: Selected workspace empties while >1 other workspaces remain.
+    mockItems = [
+      makeWorkspaceEntry(ITEM_ID_WS2, WS_ID_99, false),
+      makeWorkspaceEntry(ITEM_ID_WS3, WS_ID_3, false),
+      makeCollabEntry(NOTIF_ID_2, COLLAB_ISSUE_ID_2),
+    ];
+    await queryClient.invalidateQueries({ queryKey: ["inbox-actionable"] });
+
+    await screen.findByText(`Approval item ${ITEM_ID_WS2}`);
+    expect(screen.getByText(`Approval item ${ITEM_ID_WS3}`)).toBeInTheDocument();
+    expect(screen.getByText(`Collab issue ${NOTIF_ID_2}`)).toBeInTheDocument();
+    expect((screen.getByLabelText("Filter by workspace") as HTMLSelectElement).value).toBe("all");
+    expect(screen.queryByText("No matching actionable items")).not.toBeInTheDocument();
+
+    // Case 2: Select WS_ID_99, then WS_ID_99 empties leaving <=1 workspace + collaboration.
+    fireEvent.change(screen.getByLabelText("Filter by workspace"), { target: { value: WS_ID_99 } });
+    expect(screen.queryByText(`Approval item ${ITEM_ID_WS3}`)).not.toBeInTheDocument();
+
+    mockItems = [
+      makeWorkspaceEntry(ITEM_ID_WS3, WS_ID_3, false),
+      makeCollabEntry(NOTIF_ID_2, COLLAB_ISSUE_ID_2),
+    ];
+    await queryClient.invalidateQueries({ queryKey: ["inbox-actionable"] });
+
+    await screen.findByText(`Approval item ${ITEM_ID_WS3}`);
+    expect(screen.getByText(`Collab issue ${NOTIF_ID_2}`)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Filter by workspace")).not.toBeInTheDocument();
+    expect(screen.queryByText("No matching actionable items")).not.toBeInTheDocument();
+  });
+
+  it("keeps the workspace selector visible when another workspace clears while a workspace filter is still active", async () => {
+    const ITEM_ID_WS2 = "77777777-7777-4777-8777-777777777777";
+    mockItems = [
+      makeWorkspaceEntry(ITEM_ID_1, WS_ID_1, false),
+      makeWorkspaceEntry(ITEM_ID_WS2, WS_ID_99, false),
+      makeCollabEntry(NOTIF_ID_2, COLLAB_ISSUE_ID_2),
+    ];
+
+    const { queryClient } = renderView();
+    await screen.findByText(`Approval item ${ITEM_ID_1}`);
+
+    fireEvent.change(screen.getByLabelText("Filter by workspace"), { target: { value: WS_ID_1 } });
+    expect(screen.queryByText(`Collab issue ${NOTIF_ID_2}`)).not.toBeInTheDocument();
+
+    // WS_ID_99 clears, leaving only WS_ID_1 + collaboration.
+    mockItems = [
+      makeWorkspaceEntry(ITEM_ID_1, WS_ID_1, false),
+      makeCollabEntry(NOTIF_ID_2, COLLAB_ISSUE_ID_2),
+    ];
+    await queryClient.invalidateQueries({ queryKey: ["inbox-actionable"] });
+
+    await waitFor(() => {
+      expect(screen.queryByText(`Approval item ${ITEM_ID_WS2}`)).not.toBeInTheDocument();
+    });
+    const wsSelect = screen.getByLabelText("Filter by workspace") as HTMLSelectElement;
+    expect(wsSelect.value).toBe(WS_ID_1);
+
+    // User can still switch back to "all" to see the collaboration item.
+    fireEvent.change(wsSelect, { target: { value: "all" } });
+    expect(screen.getByText(`Collab issue ${NOTIF_ID_2}`)).toBeInTheDocument();
   });
 });

@@ -302,6 +302,20 @@
     "badge_blocking": "阻塞",
     "badge_decision": "待决策",
     "badge_follow_up": "待跟进",
+    "filters": {
+      "region_label": "筛选待处理事项",
+      "all": "全部",
+      "approval": "审批",
+      "code_review": "代码审阅",
+      "fork_decision": "分支采纳",
+      "collaboration": "协作",
+      "other": "其他",
+      "workspace_label": "按工作空间筛选",
+      "all_workspaces": "全部工作空间",
+      "empty_title": "没有匹配的待处理事项",
+      "empty_description": "清除当前筛选条件即可查看所有待处理事项。",
+      "clear": "清除筛选"
+    },
     "reasons": {
       "approval": "待审批",
       "fork_decision": "分支待采纳",
