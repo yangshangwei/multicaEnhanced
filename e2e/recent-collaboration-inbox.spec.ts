@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { authenticateCollaborationEditor } from "./fixtures/collaboration-editing";
 import {
@@ -6,6 +7,7 @@ import {
   notificationPath,
   seedCollaborationNotifications,
 } from "./fixtures/collaboration-notifications";
+import { CollaborationIssueSchema } from "../packages/core/collaboration/schema";
 import type { CollaborationNotificationView } from "../packages/core/collaboration/notification-view";
 import { compareInboxInstants } from "../packages/core/inbox/time-order";
 
@@ -58,10 +60,24 @@ test("recent collaboration inbox: attention groups, persistent pin, snooze, remi
   test.skip(!process.env.COLLABORATION_E2E_API_URL || !process.env.DATABASE_URL || !process.env.TASK_DATABASE_NAME,
     "Requires the allocated local API database and production Web server");
   const fixture = await seedCollaborationNotifications();
+  const waitingTitle = `Waiting collaboration ${randomUUID().slice(0, 8)}`;
+  await CollaborationIssueSchema.parseAsync(await fixture.records.source.requestJSON("/api/collaboration/issues", {
+    method: "POST",
+    headers: { "Idempotency-Key": randomUUID() },
+    body: {
+      source_workspace_id: fixture.records.workspace.id,
+      handler_user_id: fixture.records.viewerId,
+      title: waitingTitle,
+      description: "Assigned collaboration to exercise the waiting attention group.",
+      ai_policy: "manual",
+      attachment_ids: [],
+    },
+  }));
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await authenticateCollaborationEditor(page, fixture.records.viewer.getToken()!);
   const target = issueRow(page, fixture.title);
+  const waitingRow = issueRow(page, waitingTitle);
 
   await test.step("Three attention groups retain their semantic order and collapse independently", async () => {
     await navigateView(page, "all");
@@ -76,26 +92,31 @@ test("recent collaboration inbox: attention groups, persistent pin, snooze, remi
       expect((await nextPage).status()).toBe(200);
       await expect(list.getByRole("button", { name: "Loading notifications...", exact: true })).toHaveCount(0);
     }
-    const blocked = list.locator('[data-collaboration-group="blocked"]');
+    const actionRequired = list.locator('[data-collaboration-group="action_required"]');
     const waiting = list.locator('[data-collaboration-group="waiting"]');
     const other = list.locator('[data-collaboration-group="other"]');
-    await expect(blocked).toBeVisible();
+    await expect(actionRequired).toBeVisible();
     await expect(waiting).toBeVisible();
     await expect(other).toBeVisible();
-    await expect(target).toHaveAttribute("data-collaboration-attention", "waiting");
-    await expect(issueRow(page, fixture.records.issue.title)).toHaveAttribute("data-collaboration-attention", "blocked");
+    await expect(issueRow(page, fixture.records.issue.title)).toHaveAttribute("data-collaboration-attention", "action_required");
+    await expect(issueRow(page, fixture.records.issue.title)).toHaveAttribute("data-collaboration-attention-kind", "blocking");
+    await expect(target).toHaveAttribute("data-collaboration-attention", "action_required");
+    await expect(target).toHaveAttribute("data-collaboration-attention-kind", "decision");
+    await expect(waitingRow).toHaveAttribute("data-collaboration-attention", "waiting");
+    await expect(waitingRow).toHaveAttribute("data-collaboration-attention-kind", "follow_up");
     expect(await list.locator("[data-collaboration-group]").evaluateAll((elements) =>
-      elements.map((element) => element.getAttribute("data-collaboration-group")))).toEqual(["blocked", "waiting", "other"]);
+      elements.map((element) => element.getAttribute("data-collaboration-group")))).toEqual(["action_required", "waiting", "other"]);
     await waiting.click();
     await expect(waiting).toHaveAttribute("aria-expanded", "false");
-    await expect(target).toHaveCount(0);
+    await expect(waitingRow).toHaveCount(0);
     await expect(issueRow(page, fixture.records.issue.title)).toBeVisible();
-    await waiting.click();
     await expect(target).toBeVisible();
+    await waiting.click();
+    await expect(waitingRow).toBeVisible();
     await page.screenshot({ path: info.outputPath("attention-groups.png") });
   });
 
-  await test.step("Pin is persisted and stays ahead of blocked notifications after reload", async () => {
+  await test.step("Pin is persisted and stays ahead of action-required notifications after reload", async () => {
     const receipt = await writeFromUI(page, info, fixture.issue.id, "pin", () => target.getByRole("button", { name: "Pin", exact: true }).click());
     expect(receipt).toMatchObject({ group_id: fixture.issue.id, group_kind: "issue" });
     expect(receipt.pinned_at).toEqual(expect.any(String));
