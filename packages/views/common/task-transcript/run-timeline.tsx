@@ -149,6 +149,38 @@ export function formatLaneTotal(ms: number): string {
   return `${hours}h ${String(minutes % 60).padStart(2, "0")}m`;
 }
 
+/**
+ * Drops intermediate axis ticks that sit too close to the right-aligned end
+ * label or to a preceding tick, preventing label overlap in narrow sidebars
+ * (e.g. `3m` colliding with `4m 6s`).
+ */
+export function selectVisibleTicks(
+  ticks: readonly number[],
+  totalMs: number,
+  compact = false,
+): number[] {
+  if (ticks.length <= 2 || !Number.isFinite(totalMs) || totalMs <= 0) {
+    return [...ticks];
+  }
+  const minEdgeGapRatio = compact ? 0.3 : 0.16;
+  const minStepGapRatio = compact ? 0.24 : 0.12;
+  const last = ticks[ticks.length - 1]!;
+  const kept: number[] = [ticks[0]!];
+  let prevRatio = ticks[0]! / totalMs;
+
+  for (let i = 1; i < ticks.length - 1; i += 1) {
+    const tick = ticks[i]!;
+    const ratio = tick / totalMs;
+    if (ratio - prevRatio < minStepGapRatio) continue;
+    if (1 - ratio < minEdgeGapRatio) continue;
+    kept.push(tick);
+    prevRatio = ratio;
+  }
+
+  kept.push(last);
+  return kept;
+}
+
 function LaneLabel({ label, total, title }: { label: string; total: string; title?: string }) {
   return (
     <div
@@ -258,6 +290,7 @@ export function RunTimeline({
   lanes,
   toolKinds,
   selectedOffsetMs,
+  compact = false,
   onSeek,
 }: {
   lanes: TraceLanes;
@@ -265,6 +298,8 @@ export function RunTimeline({
   toolKinds?: ToolKindTotals;
   /** Offset of the selected step, drawn as a playhead across both lanes. */
   selectedOffsetMs?: number;
+  /** Narrow sidebar mode: reduces tick density and tightens outer padding. */
+  compact?: boolean;
   onSeek: (ms: number) => void;
 }) {
   const { t } = useT("agents");
@@ -273,7 +308,10 @@ export function RunTimeline({
 
   // More screen means more room for labels: ticks scale with zoom so their
   // on-screen density stays constant instead of thinning out as you zoom in.
-  const ticks = useMemo(() => timelineTicks(lanes.totalMs, 6 * zoom), [lanes.totalMs, zoom]);
+  const ticks = useMemo(() => {
+    const raw = timelineTicks(lanes.totalMs, (compact ? 3 : 6) * zoom);
+    return selectVisibleTicks(raw, lanes.totalMs, compact && zoom === 1);
+  }, [lanes.totalMs, zoom, compact]);
 
   const setZoomAround = useCallback(
     (next: number) => {
@@ -318,7 +356,12 @@ export function RunTimeline({
     : undefined;
 
   return (
-    <div className="group/timeline relative shrink-0 border-b px-4 pb-2.5 pt-2">
+    <div
+      className={cn(
+        "group/timeline relative shrink-0",
+        compact ? "px-0.5 pb-0.5 pt-1" : "border-b px-4 pb-2.5 pt-2",
+      )}
+    >
       <div className="flex items-start">
         {/* Labels stay put while the track scrolls — a total that scrolls away
             is a total you cannot read against the bars it belongs to. */}

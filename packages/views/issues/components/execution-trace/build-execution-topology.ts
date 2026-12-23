@@ -341,7 +341,14 @@ export function buildExecutionTopology({
 
     const agent = agentMap.get(task.agent_id);
     const issueMeta = task.issue_id ? issuesById.get(task.issue_id) : undefined;
-    const summary = task.issue_id ? (summaryByIssue.get(task.issue_id) ?? null) : null;
+    const isLatestForIssue =
+      !task.issue_id || latestTaskIdByIssue.get(task.issue_id) === task.id;
+    // Issue-level execution summary only reflects the focal/latest run; avoid
+    // projecting its live current_action onto historical completed/failed runs.
+    const summary =
+      task.issue_id && isLatestForIssue
+        ? (summaryByIssue.get(task.issue_id) ?? null)
+        : null;
 
     // Stall check derived from backend summary's last_activity_at when running.
     let silentMs = 0;
@@ -376,8 +383,7 @@ export function buildExecutionTopology({
       status: task.status,
       isActive: active,
       isCurrent: !!currentIssueId && task.issue_id === currentIssueId,
-      isLatestForIssue:
-        !task.issue_id || latestTaskIdByIssue.get(task.issue_id) === task.id,
+      isLatestForIssue,
       runNumber: runNumberByTaskId.get(task.id) ?? null,
       durationMs: durMs,
       summary,

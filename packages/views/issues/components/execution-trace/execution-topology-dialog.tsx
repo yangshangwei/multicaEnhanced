@@ -365,6 +365,12 @@ function WorkbenchTaskCard({
   onOpenCheckpointFork,
 }: WorkbenchTaskCardProps) {
   const normalizedError = normalizeTaskError(node.task.error);
+  const ownRunNote =
+    node.task.trigger_summary?.trim() || node.task.handoff_note?.trim() || "";
+  const fallbackStageLabel =
+    node.status === "completed"
+      ? (stageNames[stageNames.length - 1] ?? stageNames[0])
+      : stageNames[node.summary?.stage_index ?? 0];
   const statusLine =
     node.status === "failed"
       ? normalizedError || t(($) => $.execution_trace.micro_failed)
@@ -384,7 +390,8 @@ function WorkbenchTaskCard({
                   })
                 : node.summary.active_role_label
               : node.summary?.current_action ||
-                stageNames[node.summary?.stage_index ?? 0];
+                ownRunNote ||
+                fallbackStageLabel;
 
   const showReworkLimitAlert =
     node.summary?.attention === "rework_limit" && node.isLatestForIssue;

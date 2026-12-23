@@ -1410,6 +1410,7 @@ export function ExecutionTracePanel({
                   </span>
                 </div>
                 <RunTimeline
+                  compact
                   lanes={singleRunTrace.lanes}
                   onSeek={handleSeekTimelineOffset}
                 />

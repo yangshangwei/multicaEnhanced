@@ -576,4 +576,101 @@ describe("buildExecutionTopology & computeHighlightedTopology", () => {
       ["Cloud Box", 1],
     ]);
   });
+
+  it("attaches issue-level execution summary only to the focal/latest run, not historical completed or failed runs", () => {
+    const issue: TopologyIssueMeta = {
+      id: "issue-relay",
+      identifier: "TRC-2",
+      title: "Multi-turn squad delivery",
+    };
+
+    const tasks: AgentTask[] = [
+      makeTask({
+        id: "t-1",
+        issue_id: issue.id,
+        agent_id: "a-arch",
+        runtime_id: "rt-1",
+        status: "completed",
+        created_at: "2026-12-15T08:00:00Z",
+        started_at: "2026-12-15T08:00:02Z",
+        completed_at: "2026-12-15T08:04:02Z",
+      }),
+      makeTask({
+        id: "t-2",
+        issue_id: issue.id,
+        agent_id: "a-dev",
+        runtime_id: "rt-1",
+        status: "failed",
+        error: "race condition detected on quota mutex",
+        created_at: "2026-12-15T08:05:00Z",
+        started_at: "2026-12-15T08:05:02Z",
+        completed_at: "2026-12-15T08:09:02Z",
+      }),
+      makeTask({
+        id: "t-3",
+        issue_id: issue.id,
+        agent_id: "a-dev",
+        runtime_id: "rt-2",
+        status: "completed",
+        created_at: "2026-12-15T08:10:00Z",
+        started_at: "2026-12-15T08:10:02Z",
+        completed_at: "2026-12-15T08:17:02Z",
+      }),
+      makeTask({
+        id: "t-4",
+        issue_id: issue.id,
+        agent_id: "a-review",
+        runtime_id: "rt-2",
+        status: "running",
+        created_at: "2026-12-15T08:18:00Z",
+        started_at: "2026-12-15T08:18:02Z",
+      }),
+    ];
+
+    const summaries: IssueExecutionSummary[] = [
+      {
+        issue_id: issue.id,
+        mode: "single",
+        status: "running",
+        attention: "none",
+        last_activity_at: "2026-12-15T08:20:00Z",
+        total_duration_ms: 330_000,
+        stage_index: 2,
+        stage_total: 4,
+        stage_kind: "verify",
+        current_action: "Running stress concurrency regression check on Linux Runner",
+      },
+    ];
+
+    const graph = buildExecutionTopology({
+      scope: "issue",
+      tasks,
+      summaries,
+      agents: [
+        makeAgent("a-arch", "Architect"),
+        makeAgent("a-dev", "Fullstack"),
+        makeAgent("a-review", "Reviewer"),
+      ],
+      runtimes: [
+        makeRuntime("rt-1", "raw-1", "MacBook Pro", "local"),
+        makeRuntime("rt-2", "raw-2", "Linux Runner", "cloud"),
+      ],
+      issuesById: new Map([[issue.id, issue]]),
+      currentIssueId: issue.id,
+      parentIssue: issue,
+      nowMs: Date.parse("2026-12-15T08:23:32Z"),
+    });
+
+    const byId = new Map(graph.tasks.map((node) => [node.id, node]));
+    expect(byId.get("t-4")?.isLatestForIssue).toBe(true);
+    expect(byId.get("t-4")?.summary?.current_action).toBe(
+      "Running stress concurrency regression check on Linux Runner",
+    );
+    expect(byId.get("t-1")?.isLatestForIssue).toBe(false);
+    expect(byId.get("t-1")?.summary).toBeNull();
+    expect(byId.get("t-2")?.isLatestForIssue).toBe(false);
+    expect(byId.get("t-2")?.summary).toBeNull();
+    expect(byId.get("t-3")?.isLatestForIssue).toBe(false);
+    expect(byId.get("t-3")?.summary).toBeNull();
+  });
 });
