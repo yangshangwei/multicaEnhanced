@@ -194,7 +194,7 @@ export function InboxListItem({
       data-inbox-attention-kind={attention?.kind ?? undefined}
       className={cn(
         "group flex w-full cursor-default select-none items-center gap-3 rounded-md px-2 py-2.5 text-left outline-none transition-colors has-[:focus-visible]:ring-1 has-[:focus-visible]:ring-ring",
-        isSelected ? "bg-accent" : "hover:bg-accent/50 data-[popup-open]:bg-accent/50",
+        isSelected ? "bg-surface-selected text-surface-selected-foreground" : "hover:bg-surface-hover data-[popup-open]:bg-surface-hover",
         isBlockingAttention && "bg-destructive/5",
         isBlockingAttention && isSelected && "bg-destructive/10",
         isBrandAttention && "bg-brand/5",
@@ -269,7 +269,7 @@ export function InboxListItem({
                   pinAction.onSelect();
                 }}
                 onAuxClick={(event) => event.stopPropagation()}
-                className="hidden rounded p-0.5 text-muted-foreground outline-none hover:bg-accent hover:text-foreground aria-pressed:text-primary aria-disabled:opacity-50 focus-visible:ring-1 focus-visible:ring-ring [@media(hover:hover)]:group-hover:inline-flex [@media(hover:hover)]:group-focus-within:inline-flex"
+                className="hidden rounded p-0.5 text-muted-foreground outline-none hover:bg-surface-hover hover:text-foreground aria-pressed:text-primary aria-disabled:opacity-50 focus-visible:ring-1 focus-visible:ring-ring [@media(hover:hover)]:group-hover:inline-flex [@media(hover:hover)]:group-focus-within:inline-flex"
               >
                 {pinAction.icon}
               </button>
@@ -285,7 +285,7 @@ export function InboxListItem({
                   event.stopPropagation();
                   rowActions.onSnooze?.(item.id, event.currentTarget);
                 }}
-                className="hidden rounded p-0.5 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring [@media(hover:hover)]:group-hover:inline-flex [@media(hover:hover)]:group-focus-within:inline-flex [@media(hover:hover)]:group-data-[snooze-open]:inline-flex"
+                className="hidden rounded p-0.5 text-muted-foreground outline-none hover:bg-surface-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring [@media(hover:hover)]:group-hover:inline-flex [@media(hover:hover)]:group-focus-within:inline-flex [@media(hover:hover)]:group-data-[snooze-open]:inline-flex"
               >
                 <Clock className="h-3.5 w-3.5" />
               </button>
@@ -302,7 +302,7 @@ export function InboxListItem({
                 e.stopPropagation();
                 onAction();
               }}
-              className="hidden rounded p-0.5 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring [@media(hover:hover)]:group-hover:inline-flex [@media(hover:hover)]:group-focus-within:inline-flex"
+              className="hidden rounded p-0.5 text-muted-foreground outline-none hover:bg-surface-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring [@media(hover:hover)]:group-hover:inline-flex [@media(hover:hover)]:group-focus-within:inline-flex"
             >
               <ActionIcon className="h-3.5 w-3.5" />
             </button>

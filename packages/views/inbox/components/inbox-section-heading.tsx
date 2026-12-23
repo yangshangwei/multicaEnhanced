@@ -28,14 +28,14 @@ export function InboxSectionHeading({ ref, source, section, label, count, collap
       aria-label={`${label} ${count}`}
       onClick={() => onCollapsedChange(!collapsed)}
       className={cn(
-        "flex w-full items-center rounded px-2 text-left text-caption outline-none hover:bg-accent/40 focus-visible:ring-1 focus-visible:ring-ring pointer-coarse:min-h-11",
+        "flex w-full items-center rounded px-2 text-left text-label outline-none hover:bg-surface-hover focus-visible:ring-1 focus-visible:ring-ring pointer-coarse:min-h-11",
         actionable ? "h-9 gap-2 text-foreground" : "h-8 gap-1.5 text-muted-foreground hover:text-foreground",
       )}
     >
       {section === "pinned" && <Pin aria-hidden="true" className="size-3 shrink-0 -rotate-45 fill-current" />}
       {actionable && <span className={cn("size-1.5 rounded-full", section === "action_required" ? "bg-destructive" : "bg-brand")} />}
       <span className={cn("truncate", actionable && "font-medium")}>{label}</span>
-      <span className={cn("tabular-nums", section === "action_required" && "text-destructive", section === "waiting" && "text-brand")}>{count}</span>
+      <span className={cn("text-caption tabular-nums", section === "action_required" && "text-destructive", section === "waiting" && "text-brand")}>{count}</span>
       <Chevron aria-hidden="true" className="ml-auto size-3.5 shrink-0 text-muted-foreground" />
     </button>
   );

@@ -125,4 +125,25 @@ describe("ListRow intent prefetch wiring", () => {
     expect(keys).toContainEqual(issueKeys.detail("ws-1", "issue-42"));
     expect(keys).toContainEqual(issueKeys.timeline("issue-42", "ws-1"));
   });
+
+  it("protects title width from squeezing and upgrades identifier typography", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <WorkspaceSlugProvider slug="acme">
+          <NavigationProvider value={makeAdapter()}>
+            <ListRow issue={makeIssue({ title: "Long issue title that should remain readable" })} />
+          </NavigationProvider>
+        </WorkspaceSlugProvider>
+      </QueryClientProvider>,
+    );
+
+    const identifier = screen.getByText("MUL-42");
+    expect(identifier).toHaveClass("text-label", "tabular-nums");
+
+    const title = screen.getByText("Long issue title that should remain readable");
+    expect(title).toHaveClass("min-w-0", "truncate");
+    expect(title.parentElement).toHaveClass("min-w-0", "sm:min-w-[180px]", "flex-1", "overflow-hidden");
+  });
 });

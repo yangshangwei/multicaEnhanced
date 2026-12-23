@@ -318,7 +318,7 @@ export function SidebarGlobalRail({
                   <button
                     type="button"
                     disabled={acceptInvitation.isPending}
-                    className="min-h-8 rounded px-2 text-caption hover:bg-accent max-lg:min-h-11 [@media(any-pointer:coarse)]:min-h-11"
+                    className="min-h-8 rounded px-2 text-caption hover:bg-surface-hover max-lg:min-h-11 [@media(any-pointer:coarse)]:min-h-11"
                     onClick={() => acceptInvitation.mutate(invitation.id)}
                   >
                     {t(($) => $.sidebar.invitation_join)}
@@ -326,7 +326,7 @@ export function SidebarGlobalRail({
                   <button
                     type="button"
                     disabled={declineInvitation.isPending}
-                    className="min-h-8 rounded px-2 text-caption text-muted-foreground hover:bg-accent max-lg:min-h-11 [@media(any-pointer:coarse)]:min-h-11"
+                    className="min-h-8 rounded px-2 text-caption text-muted-foreground hover:bg-surface-hover max-lg:min-h-11 [@media(any-pointer:coarse)]:min-h-11"
                     onClick={() => declineInvitation.mutate(invitation.id)}
                   >
                     {t(($) => $.sidebar.invitation_decline)}

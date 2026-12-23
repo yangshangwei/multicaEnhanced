@@ -233,8 +233,8 @@ function PinMenuItem({
       render={<AppLink ref={linkRef} href={href} newTabTitle={label} />}
       aria-current={isActive ? "page" : undefined}
       className={cn(
-        "min-h-8 [@media(any-pointer:coarse)]:min-h-11",
-        isActive && "bg-accent font-medium text-accent-foreground",
+        "min-h-8 focus:bg-surface-hover focus:text-foreground [@media(any-pointer:coarse)]:min-h-11",
+        isActive && "bg-surface-selected font-medium text-surface-selected-foreground focus:bg-surface-selected focus:text-surface-selected-foreground",
       )}
       onClick={onNavigate}
     >

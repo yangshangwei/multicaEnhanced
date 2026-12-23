@@ -50,7 +50,7 @@ export const CollaborationCreationSignal = memo(function CollaborationCreationSi
         <circle cx="3" cy="66" r="2.7" fill={stroke} />
         <circle cx="517" cy="66" r="2.7" fill={stroke} />
       </svg>
-      <span className="relative grid size-6 shrink-0 place-items-center rounded-full border border-info/60 bg-background text-foreground sm:size-8">
+      <span className="relative grid size-6 shrink-0 place-items-center rounded-full border border-info/60 bg-surface-raised text-foreground sm:size-8">
         <ArrowRight className="size-3.5 sm:size-4" />
       </span>
     </div>

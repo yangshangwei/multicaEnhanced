@@ -452,7 +452,7 @@ function SortableColumnHeader({
           type="button"
           aria-label={reorderLabel}
           className={cn(
-            "-ml-2 mr-0.5 rounded p-0.5 text-muted-foreground opacity-0 hover:bg-accent hover:text-muted-foreground group-hover/header:opacity-100 focus-visible:opacity-100",
+            "-ml-2 mr-0.5 rounded p-0.5 text-muted-foreground opacity-0 hover:bg-surface-hover hover:text-foreground group-hover/header:opacity-100 group-focus-within/header:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100",
             isDragging ? "cursor-grabbing opacity-100" : "cursor-grab",
           )}
           {...attributes}
@@ -462,7 +462,7 @@ function SortableColumnHeader({
         </button>
       )}
       <DropdownMenu>
-        <DropdownMenuTrigger className="flex min-w-0 items-center gap-1 rounded px-1.5 py-1 hover:bg-accent">
+        <DropdownMenuTrigger className="flex min-w-0 items-center gap-1 rounded px-1.5 py-1 hover:bg-surface-hover">
           <span className="truncate">{label}</span>
           {active &&
             (sortDirection === "asc" ? (
@@ -613,7 +613,7 @@ export function TableIssueSearch({
         onChange={(event) => onChange(event.target.value)}
         aria-label={placeholder}
         placeholder={placeholder}
-        className="h-7 pl-7 pr-7 text-caption"
+        className="h-7 pl-7 pr-7 text-label"
       />
       {value && (
         <Button
@@ -708,7 +708,7 @@ export function InlineTitle({
         <button
           type="button"
           aria-label={toggleLabel}
-          className="rounded p-0.5 text-muted-foreground hover:bg-accent"
+          className="rounded p-0.5 text-muted-foreground hover:bg-surface-hover"
           onClick={(event) => {
             event.stopPropagation();
             onToggleParent();
@@ -724,7 +724,7 @@ export function InlineTitle({
       ) : (
         <span className="w-4 shrink-0" />
       )}
-      <span className="w-16 shrink-0 text-caption text-muted-foreground">
+      <span className="w-16 shrink-0 text-label tabular-nums text-muted-foreground">
         {row.issue.identifier}
       </span>
       <IssueAgentActivityIndicator issueId={row.issue.id} />
@@ -774,11 +774,11 @@ export function InlineTitle({
             * pointer while it is somewhere else entirely. The fade still
             * follows the row's hover colour, since that is what the cell is
             * painted with when they appear. */}
-          <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center gap-0.5 bg-gradient-to-l from-background from-70% to-transparent pr-1 pl-8 opacity-0 transition-opacity group-hover:from-[color-mix(in_oklab,var(--muted)_50%,var(--background))] group-hover/title:pointer-events-auto group-hover/title:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
+          <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center gap-0.5 bg-gradient-to-l from-background from-70% to-transparent pr-1 pl-8 opacity-0 transition-opacity group-hover:from-surface-hover group-data-[state=selected]:from-surface-selected group-data-[state=selected]:group-hover:from-surface-selected group-hover/title:pointer-events-auto group-hover/title:opacity-100 group-focus-within/title:pointer-events-auto group-focus-within/title:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
             <button
               type="button"
               aria-label={createSubIssueLabel}
-              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="rounded p-1 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
               onClick={(event) => {
                 event.stopPropagation();
                 onCreateSubIssue();
@@ -790,7 +790,7 @@ export function InlineTitle({
             <button
               type="button"
               aria-label={renameLabel}
-              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="rounded p-1 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
               onClick={(event) => {
                 event.stopPropagation();
                 setDraft(row.issue.title);
@@ -835,7 +835,7 @@ function LazyLabelCell({
   return (
     <button
       type="button"
-      className="flex max-w-full items-center gap-1 overflow-hidden rounded px-1 py-0.5 hover:bg-accent"
+      className="flex max-w-full items-center gap-1 overflow-hidden rounded px-1 py-0.5 hover:bg-surface-hover"
       onClick={(event) => {
         event.stopPropagation();
         onOpenChange(true);
@@ -877,13 +877,13 @@ export function IssueTableGroupRow({
   return (
     <TableRow
       {...rowProps}
-      className="bg-muted/40 hover:bg-muted/60"
+      className="bg-muted/40 hover:bg-surface-hover"
       onClick={onToggle}
     >
       <TableCell colSpan={colSpan} className="h-9 px-4 py-1.5">
         <button
           type="button"
-          className="sticky left-4 flex w-fit items-center gap-2 text-caption font-medium"
+          className="sticky left-4 flex w-fit items-center gap-2 text-label font-medium"
         >
           {group.collapsed ? (
             <ChevronRight className="size-3.5" />
@@ -1053,7 +1053,7 @@ function IssueTableAddColumnHeader({
         <button
           type="button"
           aria-label={t(($) => $.table.columns.add)}
-          className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+          className="rounded p-1 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
         >
           <Plus className="size-3.5" />
         </button>
@@ -1143,7 +1143,7 @@ function IssueTableBodyCell({
     else if (key === "start_date" || key === "due_date") content = issue[key] ?? t(($) => $.table.empty_value);
     else if (key === "project") content = (issue.project_id ? meta.projectMap.get(issue.project_id)?.title ?? issue.project_id : null) ?? t(($) => $.table.empty_value);
     else if (key === "labels") content = issue.labels?.length ? <span className="flex min-w-0 gap-1 overflow-hidden">{issue.labels.map((label) => <LabelChip key={label.id} label={label} />)}</span> : t(($) => $.table.empty_value);
-    if (content !== null) return key === "creator" ? content : <button type="button" className="flex min-w-0 max-w-full items-center rounded px-1 py-0.5 text-left hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+    if (content !== null) return key === "creator" ? content : <button type="button" className="flex min-w-0 max-w-full items-center rounded px-1 py-0.5 text-left hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-ring"
       onClick={(event) => { event.stopPropagation();
         if (meta.openCollaboration) meta.openCollaboration({ issueId: issue.id, action: key === "assignee" ? "transfer" : key === "status" ? "change_status" : "edit", status: key === "status" ? issue.status : undefined });
         else meta.openIssue(issue);
@@ -1181,7 +1181,7 @@ function IssueTableBodyCell({
       );
     case "identifier":
       return (
-        <span className="text-caption text-muted-foreground">{issue.identifier}</span>
+        <span className="text-label tabular-nums text-muted-foreground">{issue.identifier}</span>
       );
     case "status":
       return (
@@ -1239,7 +1239,7 @@ function IssueTableBodyCell({
             triggerRender={
               <button
                 type="button"
-                className="flex max-w-full items-center gap-1.5 rounded px-1 py-0.5 hover:bg-accent"
+                className="flex max-w-full items-center gap-1.5 rounded px-1 py-0.5 hover:bg-surface-hover"
               />
             }
           />
@@ -1270,7 +1270,7 @@ function IssueTableBodyCell({
     case "created_at":
     case "updated_at":
       return (
-        <span className="text-caption text-muted-foreground">
+        <span className="text-caption tabular-nums text-muted-foreground">
           {new Intl.DateTimeFormat(i18n.language, {
             month: "short",
             day: "numeric",
@@ -1281,7 +1281,7 @@ function IssueTableBodyCell({
     case "child_progress": {
       const progress = meta.childProgressMap.get(issue.id);
       return progress ? (
-        <span className="inline-flex items-center gap-1.5 text-caption text-muted-foreground">
+        <span className="inline-flex items-center gap-1.5 text-label tabular-nums text-muted-foreground">
           <ProgressRing done={progress.done} total={progress.total} size={15} />
           {progress.done}/{progress.total}
         </span>

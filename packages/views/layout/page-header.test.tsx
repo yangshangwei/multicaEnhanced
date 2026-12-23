@@ -142,4 +142,15 @@ describe("PageHeader base chrome", () => {
       expect(header).toHaveClass("gap-2", PAGE_GUTTER);
     }
   });
+
+  it("omits the fallback trigger when leading is explicitly null", () => {
+    const header = renderHeader(
+      <PageHeader leading={null}>
+        <h1>Detail</h1>
+      </PageHeader>,
+    );
+
+    expect(header.querySelector("[data-slot='sidebar-trigger']")).toBeNull();
+    expect(within(header).getByRole("heading")).toBe(header.firstElementChild);
+  });
 });

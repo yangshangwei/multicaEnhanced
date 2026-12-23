@@ -43,7 +43,7 @@ export function CreateKnowledgeBaseCard({
       type="button"
       onClick={onClick}
       className={cn(
-        "group flex h-full min-h-48 w-full flex-col items-center justify-center gap-2.5 rounded-2xl border-[1.5px] border-dashed border-surface-border bg-surface p-6 text-center transition-colors duration-150",
+        "group flex h-full min-h-48 w-full flex-col items-center justify-center gap-2.5 rounded-xl border-[1.5px] border-dashed border-surface-border bg-surface p-6 text-center transition-colors duration-150",
         "hover:border-ring/60 hover:bg-surface-hover/40",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface",
       )}
@@ -270,7 +270,7 @@ function FolderMoreMenu({
 }
 
 /**
- * Double-layered paper-tray Knowledge Base card with dual-entry rename
+ * Single-layer Knowledge Base card with dual-entry rename
  * (top-right `...` menu and double-click on title) and clean right-aligned date footer.
  */
 export function KnowledgeFolderGridCard({
@@ -311,13 +311,13 @@ export function KnowledgeFolderGridCard({
     <article
       onClick={handleOpen}
       className={cn(
-        "group relative flex h-full min-h-48 w-full cursor-pointer flex-col rounded-2xl border bg-app-shell/55 p-1.5 text-left transition-colors duration-150 dark:bg-page-canvas",
+        "group relative flex h-full min-h-48 w-full cursor-pointer flex-col overflow-hidden rounded-xl border bg-surface text-left shadow-surface transition-colors duration-150",
         isRenaming
           ? "border-brand/55 ring-3 ring-brand/10"
-          : "border-surface-border hover:border-ring/50 hover:bg-app-shell/85 dark:hover:bg-surface-hover/70",
+          : "border-surface-border hover:border-ring/50",
       )}
     >
-      <div className="relative flex flex-1 flex-col gap-3 rounded-xl border border-border bg-surface p-4">
+      <div className="relative flex flex-1 flex-col gap-3 p-4">
         <div className="flex items-start gap-3">
           <FolderIconTile isSubfolder={isSubfolder} />
           <div className="min-w-0 flex-1 space-y-1">
@@ -364,7 +364,7 @@ export function KnowledgeFolderGridCard({
         </p>
       </div>
 
-      <div className="flex min-h-7 items-center justify-between gap-2 px-2.5 pt-2 pb-1">
+      <div className="flex items-center justify-between gap-2 border-t border-border bg-surface-hover/50 px-4 py-2.5">
         {isRenaming ? (
           <span className="truncate text-caption text-muted-foreground tabular-nums">
             {countLabel}

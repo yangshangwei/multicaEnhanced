@@ -1,53 +1,28 @@
+.dialog,
+.panel {
+  --creation-copy: var(--foreground);
+  --creation-project: var(--brand);
+  --creation-properties: color-mix(in oklab, var(--muted) 45%, var(--surface-raised));
+  --creation-grid: color-mix(in oklab, var(--border) 75%, transparent);
+  --creation-route: linear-gradient(
+    110deg,
+    color-mix(in oklab, var(--brand) 7%, var(--surface-raised)),
+    var(--surface-raised) 50%,
+    color-mix(in oklab, var(--skill-research) 6%, var(--surface-raised))
+  );
+  --fiber-start: var(--surface-border);
+  --fiber-cyan: var(--skill-data);
+  --fiber-blue: var(--brand);
+  --fiber-purple: var(--skill-research);
+  --fiber-end: var(--info);
+}
+
 .dialog {
-  --background: var(--surface-raised);
-  --primary: var(--brand);
-  --primary-foreground: var(--brand-foreground);
-  --ring: var(--brand);
-  --creation-copy: #354863;
-  --creation-project: #5e50cb;
-  --creation-properties: #f5f8fc;
-  --creation-grid: #537fb428;
-  --creation-route: linear-gradient(110deg, #e0f8f6, #eef6ff 43%, #f0ebff);
-  --creation-submit: linear-gradient(105deg, #006d89, #205cc3);
-  --fiber-start: #007d70;
-  --fiber-cyan: #0089a8;
-  --fiber-blue: #355fcc;
-  --fiber-purple: #7441c7;
-  --fiber-end: #99399e;
   color: var(--foreground);
-  background: var(--background);
+  background: var(--surface-raised);
 }
 
-:global(.dark) .dialog {
-  --background: #111923;
-  --foreground: #f1f6fe;
-  --popover-foreground: var(--foreground);
-  --muted-foreground: #a5b4ca;
-  --faint-foreground: #89c9e9;
-  --border: #293542;
-  --surface-border: #344253;
-  --muted: #243346;
-  --accent: #29384d;
-  --accent-foreground: var(--foreground);
-  --primary: #83e1f1;
-  --primary-foreground: #0d2431;
-  --input: #435369;
-  --ring: var(--primary);
-  --destructive: #ff9184;
-  --creation-copy: #c8d2df;
-  --creation-project: #a7a1ff;
-  --creation-properties: #131d28;
-  --creation-grid: #96baff20;
-  --creation-route: linear-gradient(110deg, #10282e, #101b29 43%, #221e36);
-  --creation-submit: linear-gradient(105deg, #82efe0, #7edaff);
-  --fiber-start: #73ffda;
-  --fiber-cyan: #34e1fc;
-  --fiber-blue: #6d9dff;
-  --fiber-purple: #ae8bff;
-  --fiber-end: #f4bbff;
-}
-
-.symbol { color: var(--primary); width: 1.2em; height: 1.2em; }
+.symbol { color: var(--brand); width: 1.2em; height: 1.2em; }
 .dialog[data-maximized="false"]:not(:has(form)) {
   height: auto;
   max-width: min(36rem, calc(100vw - 1.5rem));
@@ -88,16 +63,16 @@
   min-height: 2.75rem;
   border-radius: 0.625rem;
 }
-.source:hover:not(:disabled) { background: color-mix(in srgb, var(--surface-raised) 72%, transparent); }
+.source:hover:not(:disabled) { background: color-mix(in oklab, var(--surface-hover) 72%, transparent); }
 .workspace {
   display: grid;
   place-items: center;
   flex: none;
   width: 2.75rem;
   aspect-ratio: 1;
-  border-radius: 0.75rem;
-  background: linear-gradient(140deg, #48eacf, #009caf);
-  color: #062b36;
+  border-radius: calc(var(--radius) * 1.2);
+  background: var(--brand);
+  color: var(--brand-foreground);
 }
 .recipient {
   grid-area: 1 / 2;
@@ -171,7 +146,7 @@
 }
 .row :is(input, select):focus-visible, .advanced:focus-visible { outline: 2px solid var(--ring); }
 .row input[type="date"] { padding-right: 0; }
-.row select option { background: var(--background); color: var(--foreground); }
+.row select option { background: var(--surface-raised); color: var(--foreground); }
 .advanced {
   display: flex;
   width: 100%;
@@ -184,7 +159,7 @@
   border-radius: 0.5rem;
 }
 .advanced[aria-expanded="true"] > svg:last-child { transform: rotate(90deg); }
-.advanced:hover, .row :is(input, select):hover { background-color: var(--accent); }
+.advanced:hover, .row :is(input, select):hover { background-color: var(--surface-hover); }
 .footer {
   grid-area: 3 / 1 / 4 / -1;
   display: flex;
@@ -194,11 +169,9 @@
   gap: 0.5rem;
   padding: 1rem var(--gutter);
   border-top: 1px solid var(--border);
-  background: var(--background);
+  background: var(--surface-raised);
 }
 .footer .submit {
-  background: var(--creation-submit);
-  color: var(--primary-foreground);
   min-height: 2.5rem;
   height: auto;
   padding: 0.5rem 1.25rem;
@@ -206,7 +179,6 @@
   font-weight: 600;
   white-space: normal;
 }
-.footer .submit:hover { filter: brightness(1.08); }
 
 @media (max-width: 48rem) {
   .dialog[data-maximized="false"]:has(form) { height: min(50rem, 92dvh); }

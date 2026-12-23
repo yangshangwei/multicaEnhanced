@@ -65,6 +65,7 @@ import {
 } from "@multica/ui/components/ui/alert-dialog";
 import { useNavigation } from "../navigation";
 import { useT } from "../i18n";
+import { PageHeader } from "../layout/page-header";
 import {
   buildKnowledgeFolderTree,
   findKnowledgeFolderNode,
@@ -1355,14 +1356,14 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
         ) : (
           <>
             {/* Single 48px Library / Folder Overview Header */}
-            <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-3 sm:px-4">
-              <div className="flex min-w-0 items-center gap-1.5">
+            <PageHeader className="border-border bg-surface">
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
                 {sidebarToggleButtons}
 
                 {activeFolderNode ? (
                   <nav
                     aria-label={t(($) => $.page.title)}
-                    className="flex min-w-0 items-center gap-1 text-label"
+                    className="flex min-w-0 items-center gap-1 text-body"
                   >
                     <button
                       type="button"
@@ -1389,7 +1390,7 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
                             aria-hidden="true"
                           />
                           {isLast ? (
-                            <span className="truncate font-semibold text-foreground">
+                            <span className="truncate font-medium text-foreground">
                               {node.folder.name}
                             </span>
                           ) : (
@@ -1413,7 +1414,7 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
                   </nav>
                 ) : (
                   <div className="flex min-w-0 items-center gap-2">
-                    <h1 className="truncate text-label font-semibold text-foreground">
+                    <h1 className="truncate text-body font-medium text-foreground">
                       {rightHeaderTitle}
                     </h1>
                     {isTopLevelGallery && !isTrueEmptyLibrary && (
@@ -1507,7 +1508,7 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
                   <span>{t(($) => $.list.new_note)}</span>
                 </Button>
               </div>
-            </header>
+            </PageHeader>
 
             {/* Right Pane Scrollable Gallery / List Body */}
             <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 pb-chat-launcher sm:px-6">

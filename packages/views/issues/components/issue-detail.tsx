@@ -161,7 +161,7 @@ import {
   useViewStateWriter,
 } from "../../platform";
 import { cn } from "@multica/ui/lib/utils";
-import { PAGE_GUTTER } from "../../layout/page-header";
+import { PageHeader, PAGE_GUTTER } from "../../layout/page-header";
 
 import { ProgressRing } from "./progress-ring";
 import { matchesPinyin } from "../../editor/extensions/pinyin-match";
@@ -786,8 +786,8 @@ function SubIssueRow({
     <IssueActionsContextMenu issue={child}>
       <div
         className={cn(
-          "flex items-center gap-2.5 px-3 py-2 hover:bg-accent/50 transition-colors group/row",
-          selected && "bg-accent/30",
+          "flex items-center gap-2.5 px-3 py-2 hover:bg-surface-hover transition-colors group/row",
+          selected && "bg-surface-selected text-surface-selected-foreground hover:bg-surface-selected",
         )}
       >
         {/* Priority ⇄ checkbox slot, mirroring the main list rows: the
@@ -801,7 +801,7 @@ function SubIssueRow({
                 "transition-opacity",
                 selected
                   ? "opacity-0"
-                  : "group-hover/row:opacity-0 group-focus-within/row:opacity-0",
+                  : "group-hover/row:opacity-0 group-focus-within/row:opacity-0 [@media(hover:none)]:opacity-0",
               )}
             />
           )}
@@ -816,7 +816,7 @@ function SubIssueRow({
               "absolute inset-0 cursor-pointer accent-primary transition-opacity",
               selected
                 ? "opacity-100"
-                : "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100",
+                : "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100",
             )}
           />
         </div>
@@ -966,7 +966,7 @@ function SubIssueDisplayPopover({
               render={
                 <button
                   type="button"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-hover hover:text-foreground transition-colors"
                   aria-label={t(($) => $.display.tooltip)}
                 >
                   <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -1101,9 +1101,7 @@ export function IssueNotFound({
 
   return (
     <div className="flex flex-1 min-h-0 flex-col">
-      {leading && (
-        <div className={cn("flex h-12 shrink-0 items-center gap-2 border-b", PAGE_GUTTER)}>{leading}</div>
-      )}
+      {leading && <PageHeader leading={leading}>{null}</PageHeader>}
       <div className="flex flex-1 min-h-0 flex-col items-center justify-center gap-3 text-body text-muted-foreground">
         <p>{t(($) => $.detail.not_found)}</p>
         {showBackLink && (
@@ -1133,7 +1131,7 @@ export function IssueLoadError({
   const { t } = useT("issues");
   return (
     <div className={retained ? "shrink-0 border-b border-surface-border" : "flex min-h-0 flex-1 flex-col"}>
-      {leading && <div className={cn("flex h-12 shrink-0 items-center gap-2 border-b", PAGE_GUTTER)}>{leading}</div>}
+      {leading && <PageHeader leading={leading}>{null}</PageHeader>}
       <div role="alert" className={cn("flex flex-wrap items-center gap-3 px-4 py-3 text-body", !retained && "flex-1 justify-center content-center")}>
         <p>{accessDenied ? t(($) => $.detail.access_denied) : retained ? t(($) => $.detail.refresh_failed) : t(($) => $.detail.load_failed)}</p>
         {!accessDenied && (
@@ -1161,15 +1159,15 @@ export function IssueDetailSkeleton({ leading, presentation = "default" }: { lea
       {/* The way back is real from the first frame, not once the issue lands:
           a host that gave up its own bar for `leadingAction` has nothing else
           to offer while this skeleton owns the screen. */}
-      <div className={cn("flex h-12 shrink-0 items-center gap-2 border-b", PAGE_GUTTER)}>
-        {leading ?? (
+      <PageHeader leading={leading}>
+        {!leading && (
           <>
             <Skeleton className="h-4 w-16" />
             <Skeleton className="h-4 w-4" />
             <Skeleton className="h-4 w-24" />
           </>
         )}
-      </div>
+      </PageHeader>
       <PageLoading>
       <div className="flex flex-1 min-h-0">
         {/* Same scrollbar-gutter as the loaded scroller below, so the skeleton
@@ -2685,7 +2683,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
         <div className="@container mb-2 flex items-center gap-2">
           <button
             type="button"
-            className={`flex w-full items-center gap-1 rounded-md px-2 py-1 text-caption font-medium transition-colors hover:bg-accent/70 ${propertiesOpen ? "" : "text-muted-foreground hover:text-foreground"}`}
+            className={`flex w-full items-center gap-1 rounded-md px-2 py-1 text-label font-medium transition-colors hover:bg-surface-hover ${propertiesOpen ? "" : "text-muted-foreground hover:text-foreground"}`}
             onClick={() => setPropertiesOpen(!propertiesOpen)}
             aria-expanded={propertiesOpen}
             aria-controls={`${disclosureId}-properties`}
@@ -2695,7 +2693,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
           </button>
           {!showTraceTab && widthButton}
         </div>
-        {propertiesOpen && <div id={`${disclosureId}-properties`} className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 pl-2">
+        {propertiesOpen && <div id={`${disclosureId}-properties`} className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 pl-2 [&>div>span:first-child]:text-label">
           {/* Core props — always rendered. */}
           <PropRow label={t(($) => $.detail.prop_status)}>
             {executionAllowed ? <StatusPicker status={issue.status} onUpdate={handleUpdateField} align="start" /> : <span className="text-caption text-muted-foreground">{issue.admission_status === "rejected" ? triageT(($) => $.rejected) : issue.admission_status === "duplicate" ? triageT(($) => $.duplicate) : triageT(($) => $.pending)}</span>}
@@ -2711,7 +2709,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
             />
           </PropRow>
 
-          {executionAllowed && <div className="col-span-2 grid min-w-0 grid-cols-subgrid gap-y-0.5"><IterationAssignment wsId={wsId} issueId={issue.id} currentIterationId={issue.current_iteration_id} rolloverCount={issue.iteration_rollover_count} /><IterationParticipation key={`${wsId}:${issue.id}`} wsId={wsId} issueId={issue.id} open={iterationHistoryOpen} onOpenChange={onIterationHistoryOpenChange} /></div>}
+          {executionAllowed && <div className="col-span-2 grid min-w-0 grid-cols-subgrid gap-y-0.5 [&>div>span:first-child]:text-label"><IterationAssignment wsId={wsId} issueId={issue.id} currentIterationId={issue.current_iteration_id} rolloverCount={issue.iteration_rollover_count} /><IterationParticipation key={`${wsId}:${issue.id}`} wsId={wsId} issueId={issue.id} open={iterationHistoryOpen} onOpenChange={onIterationHistoryOpenChange} /></div>}
 
           {/* Optional props — rendered only when set on the issue OR added
               via "+ Add property" in this session. Row order follows the
@@ -2802,13 +2800,13 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
             <div className="col-span-2 mt-1">
               <Popover open={addPropPopoverOpen} onOpenChange={setAddPropPopoverOpen}>
                 <PopoverTrigger
-                  className="flex items-center gap-1.5 rounded-md px-2 py-1 -mx-2 text-caption text-muted-foreground hover:bg-accent/50 hover:text-foreground transition-colors"
+                  className="flex items-center gap-1.5 rounded-md px-2 py-1 -mx-2 text-label text-muted-foreground hover:bg-surface-hover hover:text-foreground transition-colors"
                 >
                   <Plus className="h-3 w-3 shrink-0" />
                   <span>{t(($) => $.detail.add_property_action)}</span>
                 </PopoverTrigger>
                 {/* Item visuals mirror the inspector rows' typography
-                    (text-caption, muted icons) and each option leads with the
+                    (text-label, muted icons) and each option leads with the
                     icon the resulting picker uses, so the dropdown reads
                     as a preview of what will show up below. */}
                 <PopoverContent align="start" className="w-44 p-1">
@@ -2817,7 +2815,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
                       key={k}
                       type="button"
                       onClick={() => addOptionalProp(k)}
-                      className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-caption text-foreground transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                      className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-label text-foreground transition-colors hover:bg-surface-hover focus-visible:bg-surface-hover focus-visible:outline-none"
                     >
                       {k === "priority" && (
                         <PriorityIcon priority="medium" inheritColor className="text-muted-foreground" />
@@ -2859,7 +2857,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
                             key={p.id}
                             type="button"
                             onClick={() => addCustomProp(p.id)}
-                            className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-caption text-foreground transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                            className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-label text-foreground transition-colors hover:bg-surface-hover focus-visible:bg-surface-hover focus-visible:outline-none"
                           >
                             {p.icon ? (
                               <PropertyIcon property={p} className="size-3.5 text-caption" />
@@ -2897,7 +2895,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
         <div>
           <button
             type="button"
-            className={`flex w-full items-center gap-1 rounded-md px-2 py-1 text-caption font-medium transition-colors mb-2 hover:bg-accent/70 ${parentIssueOpen ? "" : "text-muted-foreground hover:text-foreground"}`}
+            className={`flex w-full items-center gap-1 rounded-md px-2 py-1 text-label font-medium transition-colors mb-2 hover:bg-surface-hover ${parentIssueOpen ? "" : "text-muted-foreground hover:text-foreground"}`}
             onClick={() => setParentIssueOpen(!parentIssueOpen)}
             aria-expanded={parentIssueOpen}
             aria-controls={`${disclosureId}-parent`}
@@ -2906,10 +2904,10 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
             <ChevronRight className={`!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-transform ${parentIssueOpen ? "rotate-90" : ""}`} />
           </button>
           {parentIssueOpen && <div id={`${disclosureId}-parent`} className="pl-2">
-            <div className="flex items-center gap-0.5 rounded-md px-2 -mx-2 hover:bg-accent/50 transition-colors group">
+            <div className="flex items-center gap-0.5 rounded-md px-2 -mx-2 hover:bg-surface-hover transition-colors group">
               <AppLink
                 href={paths.issueDetail(parentIssue.id)}
-                className="flex flex-1 min-w-0 items-center gap-1.5 py-1.5 text-caption"
+                className="flex flex-1 min-w-0 items-center gap-1.5 py-1.5 text-label"
               >
                 <StatusIcon
                   status={parentIssue.status}
@@ -2924,7 +2922,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
                 title={t(($) => $.actions.remove_parent_issue)}
                 aria-label={t(($) => $.actions.remove_parent_issue)}
                 onClick={() => actions.removeParent()}
-                className="shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
+                className="shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-surface-hover hover:text-foreground group-focus-within:opacity-100 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
               >
                 <Unlink className="h-3.5 w-3.5" />
               </button>
@@ -2941,7 +2939,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
         <div>
           <button
             type="button"
-            className={`flex w-full items-center gap-1 rounded-md px-2 py-1 text-caption font-medium transition-colors mb-2 hover:bg-accent/70 ${pullRequestsOpen ? "" : "text-muted-foreground hover:text-foreground"}`}
+            className={`flex w-full items-center gap-1 rounded-md px-2 py-1 text-label font-medium transition-colors mb-2 hover:bg-surface-hover ${pullRequestsOpen ? "" : "text-muted-foreground hover:text-foreground"}`}
             onClick={() => setPullRequestsOpen(!pullRequestsOpen)}
             aria-expanded={pullRequestsOpen}
             aria-controls={`${disclosureId}-pull-requests`}
@@ -2967,7 +2965,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
       <div>
         <button
           type="button"
-          className={`flex w-full items-center gap-1 rounded-md px-2 py-1 text-caption font-medium transition-colors mb-2 hover:bg-accent/70 ${detailsOpen ? "" : "text-muted-foreground hover:text-foreground"}`}
+          className={`flex w-full items-center gap-1 rounded-md px-2 py-1 text-label font-medium transition-colors mb-2 hover:bg-surface-hover ${detailsOpen ? "" : "text-muted-foreground hover:text-foreground"}`}
           onClick={() => setDetailsOpen(!detailsOpen)}
           aria-expanded={detailsOpen}
           aria-controls={`${disclosureId}-details`}
@@ -2975,7 +2973,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
           {t(($) => $.detail.section_details)}
           <ChevronRight className={`!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-transform ${detailsOpen ? "rotate-90" : ""}`} />
         </button>
-        {detailsOpen && <div id={`${disclosureId}-details`} className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 pl-2">
+        {detailsOpen && <div id={`${disclosureId}-details`} className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 pl-2 [&>div>span:first-child]:text-label">
           <PropRow label={t(($) => $.detail.prop_created_by)}>
             <ActorAvatar actorType={issue.creator_type} actorId={issue.creator_id} size="sm" enableHoverCard />
             <span className="cursor-pointer truncate">{getActorName(issue.creator_type, issue.creator_id)}</span>
@@ -3007,7 +3005,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
         <>
           <button
             type="button"
-            className="flex w-full items-center gap-1 rounded-md px-2 py-1 text-caption font-medium text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground"
+            className="flex w-full items-center gap-1 rounded-md px-2 py-1 text-label font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
             onClick={() => setMetadataOpen(true)}
           >
             {t(($) => $.detail.section_metadata)}
@@ -3044,7 +3042,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
             aria-selected={activeSidebarTab === "trace"}
             onClick={() => setSidebarTabChoice("trace")}
             className={cn(
-              "flex min-w-0 items-center justify-center gap-1.5 rounded-md px-1 py-1 text-caption font-medium transition-colors",
+              "flex min-w-0 items-center justify-center gap-1.5 rounded-md px-1 py-1 text-label font-medium transition-colors",
               activeSidebarTab === "trace"
                 ? "bg-background text-foreground shadow-2xs"
                 : "text-muted-foreground hover:text-foreground",
@@ -3065,7 +3063,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
             aria-selected={activeSidebarTab === "properties"}
             onClick={() => setSidebarTabChoice("properties")}
             className={cn(
-              "flex min-w-0 items-center justify-center rounded-md px-1 py-1 text-caption font-medium transition-colors",
+              "flex min-w-0 items-center justify-center rounded-md px-1 py-1 text-label font-medium transition-colors",
               activeSidebarTab === "properties"
                 ? "bg-background text-foreground shadow-2xs"
                 : "text-muted-foreground hover:text-foreground",
@@ -3715,7 +3713,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
                       "ml-1 cursor-pointer accent-primary transition-opacity",
                       someChildrenSelected
                         ? "opacity-100"
-                        : "opacity-0 group-hover/sub-issues:opacity-100 focus-visible:opacity-100",
+                        : "opacity-0 group-hover/sub-issues:opacity-100 group-focus-within/sub-issues:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100",
                     )}
                   />
                   <div className="ml-auto flex items-center gap-0.5">
@@ -3725,7 +3723,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
                         render={
                           <button
                             type="button"
-                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-hover hover:text-foreground transition-colors"
                             onClick={() => actions.openCreateSubIssue()}
                             aria-label={t(($) => $.detail.add_sub_issue_aria)}
                           >

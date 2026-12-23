@@ -97,7 +97,7 @@ function ListRowContent({
         {...containerProps}
         className={`group/row flex h-9 items-center gap-2 px-4 text-body transition-colors ${
           selected
-            ? "bg-surface-selected hover:not-data-[popup-open]:bg-surface-selected data-[popup-open]:bg-surface-selected"
+            ? "bg-surface-selected text-surface-selected-foreground hover:not-data-[popup-open]:bg-surface-selected data-[popup-open]:bg-surface-selected"
             : "hover:not-data-[popup-open]:bg-surface-hover data-[popup-open]:bg-surface-hover"
         } ${isDragging ? "opacity-30" : ""}`}
       >
@@ -122,7 +122,7 @@ function ListRowContent({
           className={`flex flex-1 items-center gap-2 min-w-0 ${isDragging ? "pointer-events-none" : ""}`}
           {...prefetchHandlers}
         >
-          <span className="w-16 shrink-0 text-caption text-muted-foreground">
+          <span className="w-16 shrink-0 text-label tabular-nums text-muted-foreground">
             {issue.identifier}
           </span>
           <IssueMicroProgress
@@ -131,8 +131,8 @@ function ListRowContent({
             fallback={<IssueAgentActivityIndicator issueId={issue.id} />}
           />
 
-          <span className="flex min-w-0 flex-1 items-center gap-1.5">
-            <span className="truncate">{issue.title}</span>
+          <span className="flex min-w-0 sm:min-w-[180px] flex-1 items-center gap-1.5 overflow-hidden">
+            <span className="min-w-0 truncate font-normal">{issue.title}</span>
             {/* List sections are categories, so a custom status needs to name
                 itself on the row. Silent for built-ins. (MUL-6243) */}
             <CustomStatusChip status={issue.status} className="shrink-0" />
@@ -144,46 +144,46 @@ function ListRowContent({
                 </span>
               </span>
             )}
-            {showLabels && (
-              <span className="ml-1.5 hidden md:inline-flex shrink-0 items-center gap-1 max-w-[260px] overflow-hidden">
-                {labels.slice(0, 3).map((label) => (
-                  <LabelChip key={label.id} label={label} />
-                ))}
-                {labels.length > 3 && (
-                  <span className="text-micro text-muted-foreground">
-                    +{labels.length - 3}
-                  </span>
-                )}
-              </span>
-            )}
-            {cardCustomProperties.length > 0 && (
-              <span className="ml-1.5 hidden md:inline-flex shrink-0 items-center gap-1 max-w-[260px] overflow-hidden">
-                {cardCustomProperties.slice(0, 3).map((property) => (
-                  <span
-                    key={property.id}
-                    className="inline-flex max-w-[120px] items-center gap-1 rounded-full bg-muted/60 px-1.5 py-0.5 text-micro text-muted-foreground"
-                  >
-                    <PropertyIcon property={property} className="size-3 text-micro" />
-                    <CustomPropertyValueDisplay property={property} value={issue.properties?.[property.id]} />
-                  </span>
-                ))}
-              </span>
-            )}
           </span>
+          {showLabels && (
+            <span className="hidden lg:inline-flex shrink-0 items-center gap-1 max-w-[180px] overflow-hidden">
+              {labels.slice(0, 3).map((label) => (
+                <LabelChip key={label.id} label={label} />
+              ))}
+              {labels.length > 3 && (
+                <span className="text-micro tabular-nums text-muted-foreground">
+                  +{labels.length - 3}
+                </span>
+              )}
+            </span>
+          )}
+          {cardCustomProperties.length > 0 && (
+            <span className="hidden xl:inline-flex shrink-0 items-center gap-1 max-w-[160px] overflow-hidden">
+              {cardCustomProperties.slice(0, 3).map((property) => (
+                <span
+                  key={property.id}
+                  className="inline-flex max-w-[120px] items-center gap-1 rounded-full bg-muted/60 px-1.5 py-0.5 text-micro text-muted-foreground"
+                >
+                  <PropertyIcon property={property} className="size-3 text-micro" />
+                  <CustomPropertyValueDisplay property={property} value={issue.properties?.[property.id]} />
+                </span>
+              ))}
+            </span>
+          )}
           {showProject && (
-            <span className="inline-flex shrink-0 items-center gap-1 text-caption text-muted-foreground max-w-[140px]">
+            <span className="hidden md:inline-flex shrink-0 items-center gap-1 text-label text-muted-foreground max-w-[120px]">
               <ProjectIcon project={project} size="sm" />
               <span className="truncate">{project!.title}</span>
             </span>
           )}
           {showStartDate && (
-            <span className="shrink-0 text-caption text-muted-foreground">
+            <span className="hidden xl:inline-flex shrink-0 text-caption tabular-nums text-muted-foreground">
               <IssueCalendarDate value={issue.start_date!} />
             </span>
           )}
           <IssueReminderBadge issueId={issue.id} />
           {showDueDate && (
-            <span className="shrink-0 text-caption text-muted-foreground">
+            <span className="shrink-0 text-caption tabular-nums text-muted-foreground">
               <IssueCalendarDate value={issue.due_date!} />
             </span>
           )}

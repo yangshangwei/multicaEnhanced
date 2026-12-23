@@ -48,7 +48,7 @@ export function CollapsedNavTrigger() {
 }
 
 interface PageHeaderProps {
-  children: React.ReactNode;
+  children?: React.ReactNode;
   /**
    * Replaces the mobile sidebar trigger at the far left.
    *
@@ -89,7 +89,7 @@ export function PageHeader({ children, leading, className }: PageHeaderProps) {
         PAGE_GUTTER,
       )}
     >
-      {leading ?? <CollapsedNavTrigger />}
+      {leading === undefined ? <CollapsedNavTrigger /> : leading}
       {children}
     </header>
   );

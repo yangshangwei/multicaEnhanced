@@ -40,7 +40,7 @@ export function SidebarNavigationEditor({ open, onOpenChange, entries, pinnedEnt
           const required = entry.id === "myIssues";
           const checked = pinnedEntryIds.includes(entry.id);
           const hint = required ? t(($) => $.navigation.required) : entry.availability === "unknown" ? t(($) => $.navigation.unknown) : entry.availability === "unavailable" ? t(($) => $.navigation.unavailable) : null;
-          return <label key={entry.id} className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md px-2 py-2 hover:bg-accent">
+          return <label key={entry.id} className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md px-2 py-2 hover:bg-surface-hover">
             <Checkbox aria-labelledby={`${id}-${entry.id}-label`} aria-describedby={hint ? `${id}-${entry.id}` : undefined} checked={checked} disabled={disabled || required} onCheckedChange={(next) => onPinnedEntryIdsChange(next ? [...pinnedEntryIds, entry.id] : pinnedEntryIds.filter((item) => item !== entry.id))} />
             <span className="min-w-0 text-body"><span id={`${id}-${entry.id}-label`}>{entry.label}</span>{hint && <span id={`${id}-${entry.id}`} className="block text-caption text-muted-foreground">{hint}</span>}</span>
           </label>;

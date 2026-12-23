@@ -603,9 +603,9 @@ function StatusAccordionItem({
   return (
     <Accordion.Item value={status} ref={dragEnabled ? setDroppableRef : undefined}>
       <Accordion.Header
-        className={`group/header sticky top-0 z-10 flex h-10 items-center rounded-lg bg-muted transition-colors hover:bg-accent ${
+        className={`group/header sticky top-0 z-10 flex h-10 items-center rounded-lg bg-muted transition-colors hover:bg-surface-hover ${
           isOver && !isExpanded
-            ? "ring-2 ring-brand/25 bg-accent/15"
+            ? "ring-2 ring-brand/25 bg-surface-selected"
             : ""
         }`}
       >
@@ -636,7 +636,8 @@ function StatusAccordionItem({
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  className="rounded-full text-muted-foreground opacity-0 group-hover/header:opacity-100 group-focus-within/header:opacity-100 focus-visible:opacity-100 transition-opacity"
+                  aria-label={t(($) => $.list.add_issue_tooltip)}
+                  className="rounded-full text-muted-foreground opacity-0 group-hover/header:opacity-100 group-focus-within/header:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity"
                   onClick={() => {
                     const defaults = {
                       status,

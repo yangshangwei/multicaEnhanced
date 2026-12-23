@@ -268,7 +268,7 @@ function InboxSession({ destination }: { destination: AccountInboxDestination })
       <PageHeader>
         <Inbox aria-hidden className="size-4 shrink-0 text-muted-foreground" />
         <div className="flex min-w-0 flex-1 items-center gap-1">
-          <h1 className="min-w-0 truncate text-body font-semibold">{t(($) => $.page.title)}</h1>
+          <h1 className="min-w-0 truncate text-body font-medium">{t(($) => $.page.title)}</h1>
           <PageGuideEntry
             compactMode="container"
             context={{ id: "inbox", variant: destination.inboxFilter === "archived" || destination.inboxFilter === "snoozed" ? destination.inboxFilter : "inbox" }}
@@ -310,7 +310,7 @@ function InboxSession({ destination }: { destination: AccountInboxDestination })
             data-active={topTab === "actionable" ? "" : undefined}
             onClick={() => switchSource("actionable")}
             className={cn(
-              "group/inbox-tab inline-flex min-w-0 items-center justify-center gap-1 rounded-md px-1.5 text-caption transition-colors @[280px]/inbox:gap-1.5 @[280px]/inbox:px-2 pointer-coarse:min-h-9",
+              "group/inbox-tab inline-flex min-w-0 items-center justify-center gap-1 rounded-md px-1.5 text-label transition-colors @[280px]/inbox:gap-1.5 @[280px]/inbox:px-2 pointer-coarse:min-h-9",
               "hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
               "data-active:bg-background data-active:font-semibold data-active:text-foreground data-active:shadow-xs",
             )}
@@ -337,14 +337,14 @@ function InboxSession({ destination }: { destination: AccountInboxDestination })
             data-active={topTab === "all" ? "" : undefined}
             onClick={() => { if (topTab !== "all") switchToAll(); }}
             className={cn(
-              "inline-flex min-w-0 items-center justify-center gap-1 rounded-md px-1.5 text-caption transition-colors @[280px]/inbox:gap-1.5 @[280px]/inbox:px-2 pointer-coarse:min-h-9",
+              "inline-flex min-w-0 items-center justify-center gap-1 rounded-md px-1.5 text-label transition-colors @[280px]/inbox:gap-1.5 @[280px]/inbox:px-2 pointer-coarse:min-h-9",
               "hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
               "data-active:bg-background data-active:font-semibold data-active:text-foreground data-active:shadow-xs",
             )}
           >
             <span className="truncate">{t(($) => $.unified.all)}</span>
             {allUnreadCount !== undefined && allUnreadCount > 0 && (
-              <span className="shrink-0 rounded bg-background/70 px-1 text-caption tabular-nums text-muted-foreground">
+              <span className="shrink-0 rounded bg-background/70 px-1 text-micro tabular-nums text-muted-foreground">
                 {allUnreadCount > 99 ? "99+" : allUnreadCount}
               </span>
             )}
@@ -354,9 +354,9 @@ function InboxSession({ destination }: { destination: AccountInboxDestination })
           <TabsList aria-label={t(($) => $.unified.sources)} className="grid h-8 w-full grid-cols-2">
             {(["workspace", "collaboration"] as const).map((source) => {
               const count = source === "workspace" ? workspaceCount : collaborationCount;
-              return <TabsTrigger key={source} value={source} disabled={source === "workspace" && !manualWorkspace} className="min-w-0 gap-1 px-1.5 text-caption data-active:font-semibold @[280px]/inbox:gap-1.5 @[280px]/inbox:px-2 pointer-coarse:min-h-9">
+              return <TabsTrigger key={source} value={source} disabled={source === "workspace" && !manualWorkspace} className="min-w-0 gap-1 px-1.5 text-label data-active:font-semibold @[280px]/inbox:gap-1.5 @[280px]/inbox:px-2 pointer-coarse:min-h-9">
                 <span className="truncate">{t(($) => $.unified[source])}</span>
-                <span className="shrink-0 rounded bg-background/70 px-1 text-caption tabular-nums text-muted-foreground" aria-label={count === undefined ? t(($) => $.unified.unknown) : undefined}>{count ?? "—"}</span>
+                <span className="shrink-0 rounded bg-background/70 px-1 text-micro tabular-nums text-muted-foreground" aria-label={count === undefined ? t(($) => $.unified.unknown) : undefined}>{count ?? "—"}</span>
               </TabsTrigger>;
             })}
           </TabsList>
@@ -364,7 +364,7 @@ function InboxSession({ destination }: { destination: AccountInboxDestination })
         {showScopeBar && <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground">
           {selectedSource === "collaboration" ? <p className="leading-snug">{t(($) => $.unified.scope)}</p>
             : showWorkspaceSelector ? <div className="relative w-full min-w-0">
-              <select aria-label={t(($) => $.unified.choose_workspace)} value={invalidWorkspace || workspaceDenied ? "" : workspaceId ?? ""} className="h-7 w-full min-w-0 appearance-none truncate rounded-md border border-border bg-muted/40 pl-2.5 pr-7 text-caption font-medium text-foreground transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 pointer-coarse:min-h-9" onChange={(event) => {
+              <select aria-label={t(($) => $.unified.choose_workspace)} value={invalidWorkspace || workspaceDenied ? "" : workspaceId ?? ""} className="h-7 w-full min-w-0 appearance-none truncate rounded-md border border-border bg-muted/40 pl-2.5 pr-7 text-label font-medium text-foreground transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 pointer-coarse:min-h-9" onChange={(event) => {
                 cancel(); const ws = event.target.value; navigation.push(memory[`workspace:${ws}`] ?? inboxPath({ source: "workspace", workspaceId: ws, inboxFilter: "all" }));
               }}><option value="" disabled>{t(($) => $.unified.choose_workspace)}</option>{directory.workspaces.map((item) => {
                 const count = item.id === workspaceId && workspaceCount !== undefined
@@ -375,7 +375,7 @@ function InboxSession({ destination }: { destination: AccountInboxDestination })
               })}</select>
               <ChevronDown aria-hidden className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
             </div>
-            : showSingleWorkspaceLabel && workspace ? <p className="truncate font-medium text-foreground">{workspace.name}</p> : null}
+            : showSingleWorkspaceLabel && workspace ? <p className="truncate text-label font-medium text-foreground">{workspace.name}</p> : null}
           {workspaceError && <p role="status" className="leading-snug">{t(($) => $.unified[workspaceError])}</p>}
           {directory.unavailable && <Button variant="link" size="sm" className="h-auto px-0 text-caption" onClick={retry}>{t(($) => $.unified.retry)}</Button>}
         </div>}
