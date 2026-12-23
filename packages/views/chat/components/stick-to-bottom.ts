@@ -83,15 +83,25 @@ export function isShowingLiveEndRow(scrollEl: HTMLElement): boolean {
  * content at the cost of showing the conversation later, lower it to paint
  * sooner and let late arrivals shift the view.
  */
-const LIVE_END_SETTLE_MS = 120;
+const LIVE_END_SETTLE_MS = 60;
+
+// Once the newest row has visibly landed inside the viewport, a continuously
+// streaming reply (40ms token deltas) would never hold a steady scrollHeight.
+// Cap the wait after the live row is visible so switching into an active
+// stream reveals immediately instead of stalling behind a 1000ms blank frame.
+const LIVE_END_STREAMING_REVEAL_MS = 80;
 
 // A list whose content never stops moving must not stay hidden. Past this,
 // reveal whatever Virtuoso has: a shift beats a blank chat.
-const REVEAL_DEADLINE_MS = 1000;
+const REVEAL_DEADLINE_MS = 180;
 
 export interface StickToBottom {
   /** For `followOutput`: the reader is still following the live end. */
   isFollowing(): boolean;
+  /** Reactive follow state for rendering a "Jump to latest" affordance. */
+  following: boolean;
+  /** Re-engage live-end following and jump straight to the newest row. */
+  jumpToLiveEnd(): void;
   /** Wire to Virtuoso's `totalListHeightChanged`: the content resized. */
   onContentHeightChanged(): void;
   /**
@@ -149,6 +159,17 @@ export function useStickToBottom(
   // on the frame the correcting scroll lands. A frame loop that stops as soon
   // as the list holds still costs a handful of rect reads at open.
   const [hasReachedLiveEnd, setHasReachedLiveEnd] = useState(false);
+  const [following, setFollowing] = useState(true);
+  const syncFollowing = useCallback(() => {
+    const next = follow.isFollowing();
+    setFollowing((prev) => (prev === next ? prev : next));
+  }, [follow]);
+  const jumpToLiveEnd = useCallback(() => {
+    follow.onAtEdgeChange(true);
+    setFollowing(true);
+    pin();
+  }, [follow, pin]);
+
   useEffect(() => {
     if (!scrollEl || hasReachedLiveEnd) return;
     let frame = 0;
@@ -156,10 +177,21 @@ export function useStickToBottom(
     // every late arrival that would shift the view also moves it.
     let lastHeight = -1;
     let steadySince: number | null = null;
+    let visibleSince: number | null = null;
     const poll = (now: number) => {
       const height = scrollEl.scrollHeight;
-      const steady = height === lastHeight && isShowingLiveEndRow(scrollEl);
+      const visible = isShowingLiveEndRow(scrollEl);
+      const steady = height === lastHeight && visible;
       lastHeight = height;
+      if (visible) {
+        if (visibleSince === null) visibleSince = now;
+        else if (now - visibleSince >= LIVE_END_STREAMING_REVEAL_MS) {
+          setHasReachedLiveEnd(true);
+          return;
+        }
+      } else {
+        visibleSince = null;
+      }
       if (!steady) steadySince = null;
       else if (steadySince === null) steadySince = now;
       else if (now - steadySince >= LIVE_END_SETTLE_MS) {
@@ -259,6 +291,7 @@ export function useStickToBottom(
       }
       // The list itself moved: this is what promotes staged input.
       if (follow.onScroll(distanceFromBottom(scrollEl))) pin();
+      syncFollowing();
     };
 
     // The composer growing (or banners appearing) shrinks the container's box
@@ -299,9 +332,11 @@ export function useStickToBottom(
   return useMemo(
     () => ({
       isFollowing: () => follow.isFollowing(),
+      following,
+      jumpToLiveEnd,
       onContentHeightChanged: onResize,
       hasReachedLiveEnd,
     }),
-    [follow, onResize, hasReachedLiveEnd],
+    [follow, following, jumpToLiveEnd, onResize, hasReachedLiveEnd],
   );
 }

@@ -23,7 +23,9 @@ import {
   Brain,
   AlertCircle,
   AlertTriangle,
+  ArrowDown,
   ArrowUpRight,
+  Check,
   Copy,
   RotateCw,
 } from "lucide-react";
@@ -55,6 +57,7 @@ import { FOLLOW_EDGE_THRESHOLD } from "../../common/task-transcript/transcript-f
 import { LIVE_END_ROW_ATTR, useStickToBottom } from "./stick-to-bottom";
 import { formatElapsedMs } from "../lib/format";
 import { splitTimeline, extractCopyText } from "../lib/copy-text";
+import { splitStableMarkdownBlocks } from "../lib/markdown-blocks";
 import { stripChatQuickActionsProtocol } from "../lib/quick-actions";
 import { useT } from "../../i18n";
 
@@ -201,10 +204,8 @@ export function ChatMessageList({
   const pinToLiveEnd = useCallback(() => {
     virtuosoRef.current?.scrollToIndex({ index: "LAST", align: "end" });
   }, []);
-  const { isFollowing, onContentHeightChanged, hasReachedLiveEnd } = useStickToBottom(
-    scrollContainerEl,
-    pinToLiveEnd,
-  );
+  const { isFollowing, following, jumpToLiveEnd, onContentHeightChanged, hasReachedLiveEnd } =
+    useStickToBottom(scrollContainerEl, pinToLiveEnd);
   // Soft edge fade hinting more content above/below. Kept small so it barely
   // grazes full-bleed previews (image / HTML) at the edges.
   const fadeStyle = useScrollFade(scrollRef, 16);
@@ -253,7 +254,9 @@ export function ChatMessageList({
     ...taskMessagesOptions(pendingTaskId ?? "", wsId),
     enabled: canFetchLiveTimeline,
   });
-  const hasLive = showLiveTimeline && (liveTaskMessages?.length ?? 0) > 0;
+  const hasLive =
+    showLiveTimeline &&
+    (liveTaskMessages?.some((m) => m.type !== "status") ?? false);
   const showStatusPill = !!pendingTaskId && !pendingAlreadyPersisted && !!pendingTask;
 
   // Persisted messages plus, while a task is in flight, one synthetic trailing
@@ -307,8 +310,11 @@ export function ChatMessageList({
     [messages],
   );
 
+  const { t } = useT("chat");
+
   return (
     <ImageSequenceProvider items={imageSequence}>
+    <div className="relative flex flex-1 min-h-0 flex-col">
     <div
       ref={setScrollContainerRef}
       data-tab-scroll-root
@@ -393,6 +399,21 @@ export function ChatMessageList({
       />
       </RichContentScrollRootProvider>
       )}
+    </div>
+    {!following && hasReachedLiveEnd && renderItems.length > 0 && (
+      <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="pointer-events-auto h-7 rounded-full bg-background/95 px-2.5 text-caption text-foreground shadow-sm backdrop-blur-xs"
+          onClick={jumpToLiveEnd}
+        >
+          <ArrowDown className="size-3" aria-hidden="true" />
+          <span>{t(($) => $.message_list.scroll_to_bottom)}</span>
+        </Button>
+      </div>
+    )}
     </div>
     </ImageSequenceProvider>
   );
@@ -1029,6 +1050,68 @@ function FailureBubble({
 // closed: preface + final, never middle. See extractCopyText for the
 // authoritative copy logic.
 
+const StableMarkdownBlock = memo(function StableMarkdownBlock({
+  content,
+  attachments,
+}: {
+  content: string;
+  attachments?: import("@multica/core/types").Attachment[];
+}) {
+  return (
+    <RichContent
+      content={content}
+      attachments={attachments}
+      density="compact"
+      phase="settled"
+      className="leading-relaxed"
+    />
+  );
+});
+
+function StreamingRichContent({
+  content,
+  attachments,
+  phase = "settled",
+}: {
+  content: string;
+  attachments?: import("@multica/core/types").Attachment[];
+  phase?: "streaming" | "settled";
+}) {
+  const blocks = useMemo(
+    () => (phase === "streaming" ? splitStableMarkdownBlocks(content) : null),
+    [content, phase],
+  );
+
+  if (!blocks || blocks.stableBlocks.length === 0) {
+    return (
+      <RichContent
+        content={content}
+        attachments={attachments}
+        density="compact"
+        phase={phase}
+        className="leading-relaxed"
+      />
+    );
+  }
+
+  return (
+    <div className="space-y-2.5">
+      {blocks.stableBlocks.map((block, index) => (
+        <StableMarkdownBlock key={index} content={block} attachments={attachments} />
+      ))}
+      {blocks.activeTail && (
+        <RichContent
+          content={blocks.activeTail}
+          attachments={attachments}
+          density="compact"
+          phase="streaming"
+          className="leading-relaxed"
+        />
+      )}
+    </div>
+  );
+}
+
 function TimelineView({
   items,
   selectionMessage,
@@ -1047,12 +1130,10 @@ function TimelineView({
   return (
     <>
       {preface.length > 0 && (
-        <RichContent
+        <StreamingRichContent
           content={preface.map((t) => t.content ?? "").join("")}
           attachments={attachments}
-          density="compact"
           phase={phase}
-          className="leading-relaxed"
         />
       )}
       {middle.length > 0 && (
@@ -1065,17 +1146,56 @@ function TimelineView({
       )}
       {final.length > 0 && (
         <ChatReplySelectionSource message={!isStreaming && phase === "settled" ? selectionMessage : undefined}>
-          <RichContent
+          <StreamingRichContent
             content={final.map((t) => t.content ?? "").join("")}
             attachments={attachments}
-            density="compact"
             phase={phase}
-            className="leading-relaxed"
           />
         </ChatReplySelectionSource>
       )}
     </>
   );
+}
+
+type FoldRenderEntry =
+  | { kind: "single"; key: number; item: ChatTimelineItem }
+  | { kind: "paired_tool"; key: number; call: ChatTimelineItem; result?: ChatTimelineItem };
+
+function pairMiddleTimelineItems(items: ChatTimelineItem[]): FoldRenderEntry[] {
+  const entries: FoldRenderEntry[] = [];
+  const consumedResultSeqs = new Set<number>();
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (!item) continue;
+    if (consumedResultSeqs.has(item.seq)) continue;
+
+    if (item.type === "tool_use") {
+      // Pair a tool_use with an immediately following tool_result for the same
+      // tool (or one without an explicit tool name) to keep the fold compact.
+      let matchedResult: ChatTimelineItem | undefined;
+      const next = items[i + 1];
+      if (
+        next &&
+        !consumedResultSeqs.has(next.seq) &&
+        next.type === "tool_result" &&
+        (!next.tool || !item.tool || next.tool === item.tool)
+      ) {
+        matchedResult = next;
+        consumedResultSeqs.add(next.seq);
+      }
+      entries.push({
+        kind: "paired_tool",
+        key: item.seq,
+        call: item,
+        result: matchedResult,
+      });
+      continue;
+    }
+
+    entries.push({ kind: "single", key: item.seq, item });
+  }
+  return entries;
 }
 
 function OuterProcessFold({
@@ -1101,28 +1221,42 @@ function OuterProcessFold({
     if (wasStreaming.current && !isStreaming) setOpen(false);
     wasStreaming.current = !!isStreaming;
   }, [isStreaming]);
-  const stepCount = items.length;
+
+  const entries = useMemo(() => pairMiddleTimelineItems(items), [items]);
+  const stepCount = entries.length;
+  const lastEntryKey = entries[entries.length - 1]?.key;
 
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger className="flex items-center gap-1 text-caption text-muted-foreground hover:text-foreground transition-colors">
+      <CollapsibleTrigger className="flex items-center gap-1 text-caption text-muted-foreground hover:text-foreground transition-colors tabular-nums">
         {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
         <span>{t(($) => $.message_list.process_steps, { count: stepCount })}</span>
       </CollapsibleTrigger>
       <CollapsibleContent>
         <div className="mt-1 rounded-lg border bg-muted/20 p-2 space-y-0.5">
-          {items.map((item) =>
-            item.type === "text" ? (
+          {entries.map((entry) => {
+            const isActiveRow = !!isStreaming && entry.key === lastEntryKey;
+            if (entry.kind === "paired_tool") {
+              return (
+                <PairedToolRow
+                  key={entry.key}
+                  call={entry.call}
+                  result={entry.result}
+                  isActive={isActiveRow && !entry.result}
+                />
+              );
+            }
+            return entry.item.type === "text" ? (
               <MiddleTextRow
-                key={item.seq}
-                item={item}
+                key={entry.key}
+                item={entry.item}
                 attachments={attachments}
                 phase={phase}
               />
             ) : (
-              <ItemRow key={item.seq} item={item} />
-            ),
-          )}
+              <ItemRow key={entry.key} item={entry.item} isActive={isActiveRow} />
+            );
+          })}
         </div>
       </CollapsibleContent>
     </Collapsible>
@@ -1156,19 +1290,90 @@ function MiddleTextRow({
 
 // ─── Individual item rows ────────────────────────────────────────────────
 
-function ItemRow({ item }: { item: ChatTimelineItem }) {
+function ItemRow({ item, isActive = false }: { item: ChatTimelineItem; isActive?: boolean }) {
   switch (item.type) {
     case "tool_use":
       return <ToolCallRow item={item} />;
     case "tool_result":
       return <ToolResultRow item={item} />;
     case "thinking":
-      return <ThinkingRow item={item} />;
+      return <ThinkingRow item={item} isActive={isActive} />;
     case "error":
       return <ErrorRow item={item} />;
     default:
       return null;
   }
+}
+
+function PairedToolRow({
+  call,
+  result,
+  isActive,
+}: {
+  call: ChatTimelineItem;
+  result?: ChatTimelineItem;
+  isActive: boolean;
+}) {
+  const { t } = useT("chat");
+  const [open, setOpen] = useState(false);
+  const summary = getToolSummary(call);
+  const hasInput = !!call.input && Object.keys(call.input).length > 0;
+  const output = result?.output ?? "";
+  const hasOutput = output.length > 0;
+  const expandable = hasInput || hasOutput;
+
+  return (
+    <Collapsible open={open} onOpenChange={setOpen}>
+      <CollapsibleTrigger
+        disabled={!expandable}
+        className="flex w-full items-center gap-1.5 rounded px-1 -mx-1 py-0.5 text-caption hover:bg-accent/30 transition-colors disabled:hover:bg-transparent"
+      >
+        <ChevronRight
+          className={cn(
+            "h-3 w-3 shrink-0 text-muted-foreground transition-transform",
+            open && "rotate-90",
+            !expandable && "invisible",
+          )}
+        />
+        {isActive ? (
+          <span
+            className="size-1.5 shrink-0 rounded-full bg-brand motion-safe:animate-pulse"
+            aria-hidden="true"
+          />
+        ) : result ? (
+          <Check className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+        ) : null}
+        <span className="font-medium text-foreground shrink-0">{call.tool}</span>
+        {summary && <span className="truncate text-muted-foreground">{summary}</span>}
+      </CollapsibleTrigger>
+      {expandable && (
+        <CollapsibleContent>
+          <div className="ml-[18px] mt-0.5 space-y-1">
+            {hasInput && (
+              <div>
+                <div className="text-micro text-muted-foreground mb-0.5">
+                  {t(($) => $.message_list.tool_input_label)}
+                </div>
+                <pre className="max-h-32 overflow-auto rounded bg-muted/50 p-2 text-caption text-muted-foreground whitespace-pre-wrap break-all">
+                  {JSON.stringify(call.input, null, 2)}
+                </pre>
+              </div>
+            )}
+            {hasOutput && (
+              <div>
+                <div className="text-micro text-muted-foreground mb-0.5">
+                  {t(($) => $.message_list.tool_output_label)}
+                </div>
+                <pre className="max-h-40 overflow-auto rounded bg-muted/50 p-2 text-caption text-muted-foreground whitespace-pre-wrap break-all">
+                  {output.length > 4000 ? output.slice(0, 4000) + "\n... (truncated)" : output}
+                </pre>
+              </div>
+            )}
+          </div>
+        </CollapsibleContent>
+      )}
+    </Collapsible>
+  );
 }
 
 function shortenPath(p: string): string {
@@ -1259,18 +1464,36 @@ function ToolResultRow({ item }: { item: ChatTimelineItem }) {
   );
 }
 
-function ThinkingRow({ item }: { item: ChatTimelineItem }) {
+function extractThinkingPreview(text: string, isActive: boolean): string {
+  const cleaned = text.trim();
+  if (!cleaned) return "";
+  if (isActive) {
+    const lines = cleaned.split("\n").map((l) => l.trim()).filter(Boolean);
+    const tail = lines[lines.length - 1] ?? cleaned;
+    return tail.length > 140 ? "…" + tail.slice(-140) : tail;
+  }
+  return cleaned.length > 150 ? cleaned.slice(0, 150) + "..." : cleaned;
+}
+
+function ThinkingRow({ item, isActive = false }: { item: ChatTimelineItem; isActive?: boolean }) {
   const [open, setOpen] = useState(false);
   const text = item.content ?? "";
   if (!text) return null;
 
-  const preview = text.length > 150 ? text.slice(0, 150) + "..." : text;
+  const preview = extractThinkingPreview(text, isActive);
 
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
       <CollapsibleTrigger className="flex w-full items-start gap-1.5 rounded px-1 -mx-1 py-0.5 text-caption hover:bg-accent/30 transition-colors">
-        <Brain className="h-3 w-3 shrink-0 text-faint-foreground mt-0.5" />
-        <span className="text-muted-foreground italic truncate">{preview}</span>
+        {isActive ? (
+          <span
+            className="mt-1.5 size-1.5 shrink-0 rounded-full bg-brand motion-safe:animate-pulse"
+            aria-hidden="true"
+          />
+        ) : (
+          <Brain className="h-3 w-3 shrink-0 text-muted-foreground mt-0.5" aria-hidden="true" />
+        )}
+        <span className="text-muted-foreground italic truncate text-left">{preview}</span>
       </CollapsibleTrigger>
       <CollapsibleContent>
         <pre className="ml-[18px] mt-0.5 max-h-40 overflow-auto rounded bg-muted/30 p-2 text-caption text-muted-foreground whitespace-pre-wrap break-words">

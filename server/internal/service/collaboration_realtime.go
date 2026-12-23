@@ -62,18 +62,35 @@ type collaborationRealtimeChange struct {
 }
 
 func (s *CollaborationRealtime) Run(ctx context.Context) {
-	ticker := time.NewTicker(500 * time.Millisecond)
-	defer ticker.Stop()
+	const (
+		minPollInterval = 500 * time.Millisecond
+		maxPollInterval = 10 * time.Second
+	)
+	interval := minPollInterval
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
 	for {
-		if _, err := s.DeliverPending(ctx, 100); err != nil && ctx.Err() == nil {
+		delivered, err := s.DeliverPending(ctx, 100)
+		if err != nil && ctx.Err() == nil {
 			// Database/relay errors can contain untrusted detail. Keep this
 			// operational signal free of persisted event payloads or credentials.
 			slog.Warn("collaboration realtime delivery deferred")
 		}
+		if delivered > 0 {
+			interval = minPollInterval
+			if ctx.Err() != nil {
+				return
+			}
+			continue
+		}
+		timer.Reset(interval)
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-timer.C:
+		}
+		if interval < maxPollInterval {
+			interval = min(interval*2, maxPollInterval)
 		}
 	}
 }

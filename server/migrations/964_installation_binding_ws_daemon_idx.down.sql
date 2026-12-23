@@ -1,0 +1,1 @@
+DROP INDEX IF EXISTS idx_installation_daemon_binding_ws_daemon;

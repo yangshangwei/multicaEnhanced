@@ -317,7 +317,7 @@ export function CollaborationAccountPicker({
     : <button type="button" aria-label={label} disabled={disabled} className="flex min-h-11 w-full min-w-0 items-center gap-2 rounded-md border border-input bg-background px-3 py-2 text-left text-body hover:bg-accent/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50" />;
   const trigger = compact
     ? <>
-      {selfSelected ? <span className="grid size-7 shrink-0 place-items-center rounded-full bg-accent text-accent-foreground sm:size-10"><UserRound aria-hidden className="size-4 sm:size-5" /></span>
+      {selfSelected ? <span className="grid size-7 shrink-0 place-items-center rounded-full border border-surface-border bg-surface text-foreground shadow-[var(--surface-shadow)] sm:size-10"><UserRound aria-hidden className="size-4 sm:size-5" /></span>
         : display && <ActorAvatar name={display.name} initials={initials(display.name)} avatarUrl={display.avatar_url} size="xl"
         className="bg-accent text-accent-foreground ring-1 ring-ring/60 ring-offset-2 ring-offset-background max-sm:size-7! max-sm:text-label!" />}
       <span className="min-w-0">

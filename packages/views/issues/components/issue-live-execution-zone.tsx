@@ -126,12 +126,20 @@ export function IssueLiveExecutionZone({
 export const IssueLiveExecutionBannerZone = memo(
   function IssueLiveExecutionBannerZone({
     onOpenTrace,
+    tracePanelOpen,
   }: {
     onOpenTrace: () => void;
+    tracePanelOpen?: boolean;
   }) {
     const ctx = useLiveExecutionZoneContext();
     if (!ctx) return null;
-    return <IssueExecutionBanner trace={ctx.trace} onOpenTrace={onOpenTrace} />;
+    return (
+      <IssueExecutionBanner
+        trace={ctx.trace}
+        onOpenTrace={onOpenTrace}
+        tracePanelOpen={tracePanelOpen}
+      />
+    );
   },
 );
 
@@ -159,12 +167,14 @@ export const IssueLiveExecutionSidebarPanel = memo(
   function IssueLiveExecutionSidebarPanel({
     issueId,
     workspaceId,
+    identifier,
     onJumpToComment,
     onPrefillComment,
     onOpenTopology,
   }: {
     issueId: string;
     workspaceId: string;
+    identifier?: string;
     onJumpToComment?: (commentId: string) => void;
     onPrefillComment?: (markdown: string) => void;
     onOpenTopology?: () => void;
@@ -175,6 +185,7 @@ export const IssueLiveExecutionSidebarPanel = memo(
       <ExecutionTracePanel
         issueId={issueId}
         workspaceId={workspaceId}
+        identifier={identifier}
         trace={ctx.trace}
         onSelectTask={ctx.setSelectedTaskId}
         onJumpToComment={onJumpToComment}

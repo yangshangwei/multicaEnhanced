@@ -43,7 +43,6 @@ import { AppLink } from "../../navigation";
 import { PluginPanelSection } from "../../plugins";
 import { ProjectPicker } from "../../projects/components/project-picker";
 import type { UseIssueActionsResult } from "../actions/use-issue-actions";
-import { ExecutionLogSection } from "./execution-log-section";
 import { IssueCalendarDate } from "./issue-calendar-date";
 import { AssigneePicker } from "./pickers/assignee-picker";
 import { CustomPropertyValueEditor } from "./pickers/custom-property-picker";
@@ -660,22 +659,8 @@ export const IssuePropertiesSidebar = memo(function IssuePropertiesSidebar({
         </div>
       )}
 
-      {/* Execution log — active runs + collapsed past runs, each carrying its
-          own token spend, with the issue total on the section header.
-          Self-contained; owns its own collapse state and WS subscriptions.
-          Hides itself when there are no runs to show. */}
-      {executionAllowed && (
-        <ExecutionLogSection
-          issueId={issueId}
-          workspaceId={wsId}
-          identifier={issue.identifier}
-        />
-      )}
-
-      {/* Details — creator and timestamps. Sits below the execution log
-          because it is the least-read block in the sidebar: the values
-          never change once the issue exists, while the log above it is
-          what people actually come here to check. */}
+      {/* Details — creator and timestamps. Execution runs & usage now live
+          exclusively in the unified right-side Execution panel (no duplicate log). */}
       <div>
         <button
           type="button"

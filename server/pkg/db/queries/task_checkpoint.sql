@@ -29,6 +29,13 @@ WHERE task_id = $1
   AND workspace_id = $2
 ORDER BY seq ASC, created_at ASC;
 
+-- name: ListTaskCheckpointsByTaskIDs :many
+SELECT *
+FROM task_checkpoint
+WHERE workspace_id = $1
+  AND task_id = ANY($2::uuid[])
+ORDER BY task_id ASC, seq ASC, created_at ASC;
+
 -- name: GetTaskCheckpoint :one
 SELECT *
 FROM task_checkpoint

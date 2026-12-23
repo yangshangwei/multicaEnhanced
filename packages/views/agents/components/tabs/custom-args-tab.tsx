@@ -13,6 +13,8 @@ import type { Agent, RuntimeDevice } from "@multica/core/types";
 import { createSafeId } from "@multica/core/utils";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
+import { Label } from "@multica/ui/components/ui/label";
+import { Switch } from "@multica/ui/components/ui/switch";
 import { toast } from "sonner";
 import { useT } from "../../../i18n";
 import {
@@ -42,6 +44,13 @@ function formatArgForPreview(value: string): string {
   return /\s/.test(value) ? JSON.stringify(value) : value;
 }
 
+function readInheritLocalConfig(runtimeConfig: unknown): boolean {
+  if (!runtimeConfig || typeof runtimeConfig !== "object" || Array.isArray(runtimeConfig)) {
+    return false;
+  }
+  return (runtimeConfig as Record<string, unknown>).inherit_local_config === true;
+}
+
 export function CustomArgsTab({
   agent,
   runtimeDevice,
@@ -54,6 +63,8 @@ export function CustomArgsTab({
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { t } = useT("agents");
+  const originalInheritLocal = readInheritLocalConfig(agent.runtime_config);
+  const [inheritLocalConfig, setInheritLocalConfig] = useState<boolean>(originalInheritLocal);
   const [entries, setEntries] = useState<ArgEntry[]>(
     argsToEntries(agent.custom_args ?? []),
   );
@@ -64,7 +75,9 @@ export function CustomArgsTab({
 
   const currentArgs = entriesToArgs(entries);
   const originalArgs = agent.custom_args ?? [];
-  const dirty = JSON.stringify(currentArgs) !== JSON.stringify(originalArgs);
+  const argsDirty = JSON.stringify(currentArgs) !== JSON.stringify(originalArgs);
+  const inheritLocalDirty = inheritLocalConfig !== originalInheritLocal;
+  const dirty = argsDirty || inheritLocalDirty;
 
   useEffect(() => {
     onDirtyChange?.(dirty);
@@ -113,7 +126,20 @@ export function CustomArgsTab({
   const handleSave = async () => {
     setSaving(true);
     try {
-      await onSave({ custom_args: currentArgs });
+      const updates: Partial<Agent> = { custom_args: currentArgs };
+      if (inheritLocalDirty) {
+        const baseConfig =
+          agent.runtime_config &&
+          typeof agent.runtime_config === "object" &&
+          !Array.isArray(agent.runtime_config)
+            ? (agent.runtime_config as Record<string, unknown>)
+            : {};
+        updates.runtime_config = {
+          ...baseConfig,
+          inherit_local_config: inheritLocalConfig,
+        };
+      }
+      await onSave(updates);
       toast.success(t(($) => $.tab_body.custom_args.saved_toast));
     } catch (err) {
       toast.error(
@@ -175,6 +201,33 @@ export function CustomArgsTab({
       <p className="max-w-2xl text-pretty text-body leading-6 text-muted-foreground">
         {t(($) => $.tab_body.custom_args.intro)}
       </p>
+
+      <SettingsSection
+        title={t(($) => $.tab_body.custom_args.local_config_section_label)}
+        description={t(($) => $.tab_body.custom_args.local_config_section_description)}
+      >
+        <SettingsCard>
+          <div className="flex items-start justify-between gap-4 p-4">
+            <div className="min-w-0 space-y-1">
+              <Label
+                htmlFor="agent-inherit-local-config"
+                className="text-body font-medium"
+              >
+                {t(($) => $.tab_body.custom_args.inherit_local_config_label)}
+              </Label>
+              <p className="text-caption leading-5 text-muted-foreground">
+                {t(($) => $.tab_body.custom_args.inherit_local_config_description)}
+              </p>
+            </div>
+            <Switch
+              id="agent-inherit-local-config"
+              checked={inheritLocalConfig}
+              onCheckedChange={setInheritLocalConfig}
+              className="mt-0.5 shrink-0"
+            />
+          </div>
+        </SettingsCard>
+      </SettingsSection>
 
       <SettingsSection
         title={t(($) => $.tab_body.custom_args.arguments_label)}

@@ -133,9 +133,20 @@ type ExecOptions struct {
 	// pattern. See issue #3260.
 	OpenclawMode string
 	// ClaudeSettingsPath is a daemon-owned, task-local settings file passed
-	// through Claude Code's --settings flag. It currently carries restrictive
-	// runtime-skill overrides only; other providers ignore it.
+	// through Claude Code's --settings flag. It carries restrictive
+	// runtime-skill overrides and local-config isolation settings; other
+	// providers ignore it.
 	ClaudeSettingsPath string
+	// IsolateLocalSettings instructs the Claude backend to omit user-level
+	// ~/.claude settings sources (`--setting-sources project,local`) so local
+	// user hooks/plugins do not slow down or interfere with managed tasks.
+	IsolateLocalSettings bool
+	// WarmPool enables session-scoped warm subprocess reuse for supported
+	// interactive backends (Claude and Codex). When nil or disabled, every run
+	// spawns a fresh subprocess.
+	WarmPool         *WarmPool
+	WarmSessionScope string
+	WarmAgentID      string
 }
 
 // runContext derives the execution context for an agent subprocess from the
@@ -232,6 +243,9 @@ type Result struct {
 	// a successful final answer. Failed Output keeps its existing empty shape.
 	KnowledgeOutput string `json:"-"`
 	DurationMs      int64
+	// WarmReused reports whether this execution reused a warm subprocess from
+	// WarmPool instead of spawning a fresh process.
+	WarmReused      bool                  `json:"-"`
 	SessionID       string
 	Usage           map[string]TokenUsage // keyed by model name
 	// ResumeRejected is positive evidence that this run's requested resume

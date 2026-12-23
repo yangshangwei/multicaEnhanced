@@ -146,6 +146,11 @@ func (s *TaskService) ApplyCancellationEffects(ctx context.Context, effects *Tas
 	}
 	s.ReconcileAgentStatus(ctx, task.AgentID)
 	s.broadcastTaskEvent(ctx, protocol.EventTaskCancelled, task)
+	if task.RuntimeID.Valid && s.Wakeup != nil {
+		if cn, ok := s.Wakeup.(interface{ NotifyTaskCancelled(runtimeID, taskID string) }); ok {
+			cn.NotifyTaskCancelled(util.UUIDToString(task.RuntimeID), util.UUIDToString(task.ID))
+		}
+	}
 	s.NotifyTaskFinished(task)
 	return &effects.Result
 }

@@ -197,6 +197,33 @@ func (q *Queries) DeleteTaskMessages(ctx context.Context, taskID pgtype.UUID) er
 	return err
 }
 
+const getTaskMessageBySeq = `-- name: GetTaskMessageBySeq :one
+SELECT id, task_id, seq, type, tool, content, input, output, created_at FROM task_message
+WHERE task_id = $1 AND seq = $2
+`
+
+type GetTaskMessageBySeqParams struct {
+	TaskID pgtype.UUID `json:"task_id"`
+	Seq    int32       `json:"seq"`
+}
+
+func (q *Queries) GetTaskMessageBySeq(ctx context.Context, arg GetTaskMessageBySeqParams) (TaskMessage, error) {
+	row := q.db.QueryRow(ctx, getTaskMessageBySeq, arg.TaskID, arg.Seq)
+	var i TaskMessage
+	err := row.Scan(
+		&i.ID,
+		&i.TaskID,
+		&i.Seq,
+		&i.Type,
+		&i.Tool,
+		&i.Content,
+		&i.Input,
+		&i.Output,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const listTaskMessages = `-- name: ListTaskMessages :many
 SELECT id, task_id, seq, type, tool, content, input, output, created_at FROM task_message
 WHERE task_id = $1

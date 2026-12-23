@@ -231,6 +231,7 @@ describe("KnowledgePage", () => {
       collapsedFolders: {},
       treeSidebarWidth: KNOWLEDGE_TREE_SIDEBAR_DEFAULT_WIDTH,
       treeSidebarCollapsed: false,
+      introCollapsed: false,
       openDocTabsByKb: {},
     });
     const counts: KnowledgeCounts = { active: 1, draft: 1, archived: 0 };
@@ -297,14 +298,26 @@ describe("KnowledgePage", () => {
     });
   });
 
-  it("renders single-shell workbench without Hero clutter, toggles grid/list, opens Tiptap editor + Source toggle, and pushes navigation history", async () => {
+  it("renders single-shell workbench with collapsible AI-Native intro hero, toggles grid/list, opens Tiptap editor + Source toggle, and pushes navigation history", async () => {
     const { adapter } = renderWithProviders(
       <KnowledgePage destination={makeDestination()} />,
     );
 
-    // Non-empty library skips the marketing Hero banner and shows concise summary in header.
+    // Top-level All notes gallery shows concise header summary and the collapsible AI-Native intro guide.
     expect(await screen.findByText(/1 knowledge base · 1 note/)).toBeInTheDocument();
-    expect(screen.queryByText("Build an AI-Native")).not.toBeInTheDocument();
+    const hero = screen.getByTestId("knowledge-intro-hero");
+    expect(within(hero).getByText("Build an AI-Native")).toBeInTheDocument();
+    expect(within(hero).getByText("Multi-source capture")).toBeInTheDocument();
+    expect(within(hero).getByText("Review & structure")).toBeInTheDocument();
+    expect(within(hero).getByText("Cross-workspace agent use")).toBeInTheDocument();
+
+    // Collapse and expand the intro guide via persisted store preference.
+    fireEvent.click(within(hero).getByRole("button", { name: "Collapse guide" }));
+    expect(useKnowledgeViewStore.getState().introCollapsed).toBe(true);
+    const collapsedHero = screen.getByTestId("knowledge-intro-hero-collapsed");
+    fireEvent.click(within(collapsedHero).getByRole("button", { name: "Expand guide" }));
+    expect(useKnowledgeViewStore.getState().introCollapsed).toBe(false);
+    expect(screen.getByTestId("knowledge-intro-hero")).toBeInTheDocument();
 
     const main = screen.getByRole("main");
 
@@ -497,6 +510,61 @@ describe("KnowledgePage", () => {
         name: "AI Architecture",
         description: "Agent runbooks and design decisions",
       });
+    });
+  });
+
+  it("filters by knowledge kind and navigates to pending drafts from the intro hero shortcuts", async () => {
+    const { adapter } = renderWithProviders(
+      <KnowledgePage destination={makeDestination()} />,
+    );
+
+    const hero = await screen.findByTestId("knowledge-intro-hero");
+
+    // Clicking the pending drafts CTA jumps straight to the Drafts tab.
+    fireEvent.click(
+      within(hero).getByRole("button", { name: "Review 1 pending draft" }),
+    );
+    expect(adapter.push).toHaveBeenCalledWith(
+      expect.stringContaining("tab=drafts"),
+    );
+
+    // Reset back to All notes and click a Kind shortcut chip inside the hero.
+    fireEvent.click(screen.getByRole("button", { name: /All notes/ }));
+    const reopenedHero = await screen.findByTestId("knowledge-intro-hero");
+    fireEvent.click(within(reopenedHero).getByRole("button", { name: /Spec card/ }));
+
+    await waitFor(() => {
+      expect(mockApi.listKnowledgeDocuments).toHaveBeenCalledWith(
+        expect.objectContaining({ status: "active", kind: "card" }),
+        expect.anything(),
+      );
+    });
+  });
+
+  it("displays the unfiled note count beside Unfiled in the sidebar", async () => {
+    const unfiledDoc = makeDoc({
+      id: DOC_2_ID,
+      folder_id: null,
+      title: "Standalone Scratchpad",
+    });
+    mockApi.listKnowledgeFolders.mockResolvedValue([
+      makeFolder({ id: FOLDER_1_ID, document_count: 4 }),
+    ]);
+    mockApi.getKnowledgeCounts.mockResolvedValue({
+      active: 5,
+      draft: 0,
+      archived: 1,
+    });
+    mockApi.listKnowledgeDocuments.mockResolvedValue([activeDoc, unfiledDoc]);
+
+    renderWithProviders(<KnowledgePage destination={makeDestination()} />);
+
+    const sidebar = screen.getByTestId("knowledge-tree-sidebar");
+    const unfiledBtn = await within(sidebar).findByRole("button", {
+      name: /Unfiled/,
+    });
+    await waitFor(() => {
+      expect(within(unfiledBtn).getByText("1")).toBeInTheDocument();
     });
   });
 
@@ -1387,7 +1455,7 @@ describe("KnowledgePage Batch 2 (distillation jobs, markdown import/export)", ()
     // Dragging onto the Unfiled view button clears folder_id to null.
     mockApi.updateKnowledgeDocument.mockClear();
     const sidebar = screen.getByTestId("knowledge-tree-sidebar");
-    const unfiledBtn = within(sidebar).getByRole("button", { name: "Unfiled" });
+    const unfiledBtn = within(sidebar).getByRole("button", { name: /Unfiled/ });
     fireEvent.dragStart(docRow, { dataTransfer });
     fireEvent.dragOver(unfiledBtn, { dataTransfer });
     fireEvent.drop(unfiledBtn, { dataTransfer });

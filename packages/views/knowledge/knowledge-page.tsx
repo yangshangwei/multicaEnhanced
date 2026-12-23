@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  BookOpen,
   ChevronRight,
   FolderPlus,
   LayoutGrid,
@@ -83,6 +82,7 @@ import {
 } from "./knowledge-folder-card";
 import { DistillationJobsSheet } from "./distillation-jobs-sheet";
 import { KnowledgeDocPane, type KnowledgeDocTabItem } from "./knowledge-doc-pane";
+import { KnowledgeIntroHero } from "./knowledge-intro-hero";
 import { KnowledgeSidebar } from "./knowledge-sidebar";
 import type { KnowledgeDocSavePayload } from "./use-knowledge-doc-draft";
 
@@ -150,6 +150,10 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
   const sidebarCollapsed = useKnowledgeViewStore((s) => s.treeSidebarCollapsed);
   const toggleSidebarCollapsed = useKnowledgeViewStore(
     (s) => s.toggleTreeSidebarCollapsed,
+  );
+  const introCollapsed = useKnowledgeViewStore((s) => s.introCollapsed);
+  const toggleIntroCollapsed = useKnowledgeViewStore(
+    (s) => s.toggleIntroCollapsed,
   );
   const setFolderExpanded = useKnowledgeViewStore((s) => s.setFolderExpanded);
   const openDocTab = useKnowledgeViewStore((s) => s.openDocTab);
@@ -435,6 +439,23 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
       draft: Math.max(0, base.draft - pendingDiscardIds.size),
     };
   }, [countsData, pendingDiscardIds.size]);
+
+  const unfiledCount = useMemo(() => {
+    if (countsData !== undefined && foldersData !== undefined) {
+      const filedCount = folderTree.reduce(
+        (sum, root) => sum + root.folder.document_count,
+        0,
+      );
+      return Math.max(0, counts.active - filedCount);
+    }
+    return unfiledActiveDocs.length;
+  }, [
+    counts.active,
+    countsData,
+    folderTree,
+    foldersData,
+    unfiledActiveDocs.length,
+  ]);
   const tags = useMemo(() => tagsData ?? [], [tagsData]);
 
   // Full document detail query (strict hydration: never fall back to catalog row).
@@ -1189,6 +1210,7 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
         allActiveDocs={allActiveDocs}
         serverMatchedDocIds={serverMatchedDocIds}
         counts={counts}
+        unfiledCount={unfiledCount}
         tags={tags}
         isLoading={foldersLoading && folders.length === 0}
         activeTab={activeTab}
@@ -1550,27 +1572,24 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
                   </div>
                 ) : isTopLevelGallery ? (
                   <>
-                    {/* Compact onboarding callout ONLY when library has 0 folders and 0 notes */}
-                    {isTrueEmptyLibrary && (
-                      <section className="rounded-xl border border-border bg-page-canvas px-5 py-4">
-                        <div className="flex items-start gap-3">
-                          <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-brand">
-                            <BookOpen className="size-4" aria-hidden="true" />
-                          </div>
-                          <div className="space-y-1">
-                            <h2 className="text-title-sm font-semibold text-foreground">
-                              {t(($) => $.hero.title_prefix)}{" "}
-                              <span className="text-brand">
-                                {t(($) => $.hero.title_accent)}
-                              </span>
-                            </h2>
-                            <p className="max-w-2xl text-body text-muted-foreground">
-                              {t(($) => $.hero.subtitle)}
-                            </p>
-                          </div>
-                        </div>
-                      </section>
-                    )}
+                    {/* Collapsible AI-Native Knowledge Base intro & workflow guide */}
+                    <KnowledgeIntroHero
+                      collapsed={introCollapsed}
+                      onToggleCollapsed={toggleIntroCollapsed}
+                      draftCount={counts.draft}
+                      onSelectKind={(kind) => setActiveKind(kind)}
+                      onOpenDrafts={() => {
+                        setSearchInput("");
+                        setActiveKind(null);
+                        setActiveScope("all");
+                        navigateKnowledge({
+                          tab: "drafts",
+                          folderId: null,
+                          tag: null,
+                          docId: null,
+                        });
+                      }}
+                    />
 
                     {/* Slot-1 Create Knowledge Base card + Root Folder cards */}
                     <section aria-label={t(($) => $.workspace.folders_heading)}>

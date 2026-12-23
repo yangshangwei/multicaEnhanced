@@ -32,6 +32,7 @@ import type {
 import type {
   DaemonStatus,
   DaemonPrefs,
+  DaemonTaskTiming,
   LocalRuntimeProbe,
 } from "../shared/daemon-types";
 import type {
@@ -198,6 +199,7 @@ interface DaemonAPI {
   stop: () => Promise<{ success: boolean; error?: string }>;
   restart: () => Promise<{ success: boolean; error?: string }>;
   getStatus: () => Promise<DaemonStatus>;
+  getTimings: () => Promise<DaemonTaskTiming[]>;
   probeRuntimes: () => Promise<LocalRuntimeProbe>;
   getHostName: () => Promise<string>;
   onStatusChange: (callback: (status: DaemonStatus) => void) => () => void;

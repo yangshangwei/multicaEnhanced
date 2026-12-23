@@ -41,6 +41,7 @@ import {
 import { AUTH_SESSION_STATE_CHANNEL } from "../shared/auth-session";
 import type {
   DaemonStatus,
+  DaemonTaskTiming,
   LocalRuntimeProbe,
 } from "../shared/daemon-types";
 import {
@@ -401,6 +402,8 @@ const daemonAPI = {
     ipcRenderer.invoke("daemon:restart"),
   getStatus: (): Promise<DaemonStatus> =>
     ipcRenderer.invoke("daemon:get-status"),
+  getTimings: (): Promise<DaemonTaskTiming[]> =>
+    ipcRenderer.invoke("daemon:get-timings"),
   probeRuntimes: (): Promise<LocalRuntimeProbe> =>
     ipcRenderer.invoke("daemon:probe-runtimes"),
   getHostName: (): Promise<string> =>

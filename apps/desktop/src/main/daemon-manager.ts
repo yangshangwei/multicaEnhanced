@@ -63,6 +63,7 @@ import { readManagementPrivateFile } from "./managed-installation";
 import { prepareManagedInstallationSession, type ManagedInstallationSession } from "./managed-session";
 import { transitionManagedDaemon, type ManagedPendingReason, type ManagedTransitionRecovery } from "./managed-transition";
 import type { InstallationMetadataProof } from "../shared/managed-installation";
+import type { DaemonTaskTiming } from "../shared/daemon-types";
 
 const POLL_INTERVAL_MS = 5_000;
 function prefsPath(): string {
@@ -352,6 +353,35 @@ async function fetchHealthAtPort(
   } finally {
     clearTimeout(timeout);
   }
+}
+
+async function fetchTimingsAtPort(
+  port: number,
+  timeoutMs = HEALTH_PROBE_TIMEOUT_MS,
+): Promise<DaemonTaskTiming[]> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/timings`, {
+      signal: controller.signal,
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { timings?: unknown };
+    return Array.isArray(data?.timings) ? (data.timings as DaemonTaskTiming[]) : [];
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function fetchTimings(): Promise<DaemonTaskTiming[]> {
+  if (currentState === "installing_cli" || currentState === "cli_not_found") {
+    return [];
+  }
+  const active = await ensureActiveProfile();
+  if (!active) return [];
+  return fetchTimingsAtPort(active.port);
 }
 
 /**
@@ -1810,6 +1840,7 @@ export function setupDaemonManager(
     return lifecycleOperations.runForeground(() => restartDaemon());
   });
   ipcMain.handle("daemon:get-status", () => fetchHealth());
+  ipcMain.handle("daemon:get-timings", () => fetchTimings());
   ipcMain.handle("daemon:get-installation-metadata", () => managedSession?.metadataProof ?? null);
   ipcMain.handle("daemon:end-installation-session", () => resetManagedSession());
   ipcMain.handle("daemon:refresh-managed-workspaces", () => { setDesiredDaemonRunning(true); return refreshManagedScopes(); });

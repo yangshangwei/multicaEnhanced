@@ -911,6 +911,9 @@ func isCodexBareTomlKey(s string) bool {
 }
 
 func (b *codexBackend) Execute(ctx context.Context, prompt string, opts ExecOptions) (*Session, error) {
+	if b.canUseWarmPool(opts) {
+		return b.executeWarm(ctx, prompt, opts)
+	}
 	if opts.Knowledge != nil || opts.CodexEphemeral {
 		if opts.Knowledge != nil {
 			intent := *opts.Knowledge
@@ -2260,7 +2263,7 @@ func codexFirstTurnNoProgressTimeout(semanticInactivityTimeout, configured time.
 }
 
 func isCodexFirstTurnProgressActivity(activity string) bool {
-	return activity != "" && activity != "status:running" && activity != "error:retry"
+	return activity != "" && activity != "status:running" && activity != "status:retrying" && activity != "error:retry"
 }
 
 func buildCodexTimeoutDiagnosticError(diag codexTimeoutDiagnostic, stderrTail string) string {
@@ -2429,6 +2432,7 @@ type codexClient struct {
 	onDiscardedNotification func(method string, params map[string]any)
 
 	notificationProtocol string // "unknown", "legacy", "raw"
+	turnStateMu          sync.Mutex
 	turnCompleted        bool
 
 	usageMu sync.Mutex
@@ -3420,7 +3424,7 @@ func (c *codexClient) handleRawNotification(method string, params map[string]any
 	switch method {
 	case "turn/started":
 		if turnID := extractNestedString(params, "turn", "id"); turnID != "" {
-			c.turnID = turnID
+			c.setTurnID(turnID)
 		}
 		if c.onMessage != nil {
 			c.onMessage(Message{Type: MessageStatus, Status: "running", SessionID: c.threadID})
@@ -3428,7 +3432,7 @@ func (c *codexClient) handleRawNotification(method string, params map[string]any
 
 	case "turn/completed":
 		turnID := extractNestedString(params, "turn", "id")
-		if c.strictKnowledge && (turnID == "" || c.turnID == "" || turnID != c.turnID) {
+		if c.strictKnowledge && (turnID == "" || c.getTurnID() == "" || turnID != c.getTurnID()) {
 			return
 		}
 		status := extractNestedString(params, "turn", "status")
@@ -3445,10 +3449,9 @@ func (c *codexClient) handleRawNotification(method string, params map[string]any
 		}
 		threadID, _ := params["threadId"].(string)
 		c.cfg.Logger.Info("codex turn/completed received", "thread_id", threadID, "turn_id", codexDiagnosticID(c.cfg.PrivateInput, turnID), "status", loggedStatus)
-		if c.turnCompleted {
+		if !c.markTurnCompleted() {
 			return
 		}
-		c.turnCompleted = true
 		aborted := status == "cancelled" || status == "canceled" ||
 			status == "aborted" || status == "interrupted"
 
@@ -3493,6 +3496,20 @@ func (c *codexClient) handleRawNotification(method string, params map[string]any
 				} else {
 					c.onSemanticActivity("error:terminal")
 				}
+			}
+			if willRetry && c.onMessage != nil {
+				notice := "upstream error"
+				if !c.cfg.PrivateInput {
+					if detail := cleanUpstreamRetryDetail(errMsg, 0); detail != "" {
+						notice = detail
+					}
+				}
+				c.onMessage(Message{
+					Type:      MessageStatus,
+					Status:    "retrying",
+					Content:   notice,
+					SessionID: c.threadID,
+				})
 			}
 			if !willRetry {
 				c.captureFailureDiagnostic(errMsg, extractNestedString(params, "error", "code"))

@@ -965,7 +965,14 @@
     "topology_stage_step": "Step",
     "topology_checkpoint_reused": "Reused #{{seq}}",
     "topology_checkpoint_fork_tooltip": "Fork from {{stage}} (seq #{{seq}})",
-    "topology_checkpoint_origin_badge": "Forked here"
+    "topology_checkpoint_origin_badge": "Forked here",
+    "workbench_tab_evidence": "Transcript",
+    "workbench_lanes_title": "Runtime lanes",
+    "workbench_lanes_empty_runtime": "No runs on this runtime",
+    "workbench_back_to_list": "Back to overview",
+    "workbench_filter_all": "All",
+    "workbench_filter_active": "Active",
+    "workbench_filter_failed": "Failed"
   },
   "usage_detail": {
     "title": "Usage breakdown",

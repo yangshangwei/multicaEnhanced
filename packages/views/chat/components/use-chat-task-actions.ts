@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api, ApiError } from "@multica/core/api";
@@ -41,6 +41,7 @@ export function useChatTaskActions(
   const { t } = useT("chat");
   const wsId = useWorkspaceId();
   const qc = useQueryClient();
+  const [stoppingTaskId, setStoppingTaskId] = useState<string | null>(null);
 
   const cancelChatTask = useCallback(
     async (
@@ -53,6 +54,7 @@ export function useChatTaskActions(
         sessionId,
         source: options.source,
       });
+      setStoppingTaskId(taskId);
       const pendingKey = chatKeys.pendingTask(sessionId);
       await qc.cancelQueries({ queryKey: pendingKey });
       const pendingSnapshot = qc.getQueryData<ChatPendingTask>(pendingKey);
@@ -120,6 +122,7 @@ export function useChatTaskActions(
         qc.invalidateQueries({ queryKey: chatKeys.messagesPage(sessionId) });
         return null;
       } finally {
+        setStoppingTaskId((current) => (current === taskId ? null : current));
         qc.invalidateQueries({ queryKey: pendingKey });
         if (queuedAction === "edit") {
           qc.invalidateQueries({ queryKey: chatKeys.draftRestores(sessionId) });
@@ -223,6 +226,7 @@ export function useChatTaskActions(
             : t(($) => $.queue.action_failed_toast),
         );
       } finally {
+        setStoppingTaskId((current) => (current === taskId ? null : current));
         qc.invalidateQueries({ queryKey: pendingKey });
       }
     },
@@ -230,6 +234,7 @@ export function useChatTaskActions(
   );
 
   return {
+    stoppingTaskId,
     cancelChatTask,
     handleEditQueuedTask,
     handleRemoveQueuedTask,

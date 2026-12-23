@@ -941,7 +941,14 @@
     "topology_stage_step": "步骤",
     "topology_checkpoint_reused": "复用 #{{seq}}",
     "topology_checkpoint_fork_tooltip": "从「{{stage}}」检查点 Fork 重试 (seq #{{seq}})",
-    "topology_checkpoint_origin_badge": "分叉起点"
+    "topology_checkpoint_origin_badge": "分叉起点",
+    "workbench_tab_evidence": "执行证据",
+    "workbench_lanes_title": "运行时泳道",
+    "workbench_lanes_empty_runtime": "该运行时暂无记录",
+    "workbench_back_to_list": "返回概览",
+    "workbench_filter_all": "全部",
+    "workbench_filter_active": "运行中",
+    "workbench_filter_failed": "失败"
   },
   "usage_detail": {
     "title": "用量明细",

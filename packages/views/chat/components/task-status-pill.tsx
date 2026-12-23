@@ -20,6 +20,7 @@ interface Props {
 interface Stage {
   label: string;
   static?: boolean;
+  warning?: boolean;
 }
 
 type StageKey =
@@ -67,6 +68,7 @@ export function pickStageKeys(
   toolKey?: ToolKey;
   static?: boolean;
   needsWaitReason?: boolean;
+  retryReason?: string;
 } {
   // A deferred chat task is an older turn waiting for its retry backoff, not
   // active model work. Keep this ahead of availability hints so the specific
@@ -110,6 +112,10 @@ export function pickStageKeys(
   }
 
   if (!latest) return { stageKey: "thinking" };
+  if (latest.type === "status") {
+    const retryReason = latest.content?.trim();
+    return retryReason ? { stageKey: "retrying", retryReason } : { stageKey: "retrying" };
+  }
   if (latest.type === "thinking") return { stageKey: "thinking" };
   if (latest.type === "text") return { stageKey: "typing" };
   if (latest.type === "tool_use") {
@@ -157,6 +163,14 @@ function useResolveStage(): (
           reason,
         }),
         static: decision.static,
+      };
+    }
+    if (decision.retryReason) {
+      return {
+        label: t(($) => $.status_pill.stages.retrying_reason, {
+          reason: decision.retryReason,
+        }),
+        warning: true,
       };
     }
     return {
@@ -209,17 +223,20 @@ export function TaskStatusPill({
 
   return (
     <div
-      className="flex items-center gap-1.5 px-1 text-caption text-muted-foreground"
+      className={cn(
+        "flex items-center gap-1.5 px-1 text-caption",
+        stage.warning ? "text-warning-foreground" : "text-muted-foreground",
+      )}
       aria-live="polite"
     >
       {!stage.static && (
         <UnicodeSpinner name="breathe" className="opacity-70" />
       )}
-      <span className="truncate">
+      <span className="truncate" title={stage.warning ? stage.label : undefined}>
         <span className={cn(!stage.static && "animate-chat-text-shimmer")}>
           {stage.label}
         </span>
-        <span className="opacity-70 tabular-nums"> · {formatElapsedSecs(elapsedSecs)}</span>
+        <span className="text-muted-foreground tabular-nums"> · {formatElapsedSecs(elapsedSecs)}</span>
       </span>
     </div>
   );

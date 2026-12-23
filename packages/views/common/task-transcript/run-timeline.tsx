@@ -4,9 +4,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus } from "lucide-react";
 import { cn } from "@multica/ui/lib/utils";
 import {
-  laneSegmentPosition,
   timelineTicks,
   type LaneSegment,
+  type LaneSegmentKind,
   type TraceLanes,
   type ToolKindTotals,
 } from "./build-steps";
@@ -15,33 +15,118 @@ import { useT } from "../../i18n";
 /**
  * Where a run's time went, on a real wall-clock axis.
  *
- * Two lanes, not one: model turns and tool calls never overlap in an agent
- * loop, so on a single row they can only occlude each other. Split, each lane
- * reads as its own comb and carries its own total — "was it the model or the
- * commands" is answerable without hovering anything.
- *
- * Two lanes, not four: the tool lane could split by what the calls did, but in
- * a real run one kind dominates by orders of magnitude (commands run for
- * minutes, reads and edits finish in milliseconds), so a lane per kind draws
- * three near-empty tracks. That breakdown rides the lane's tooltip instead.
- *
- * Colour carries state, never taxonomy: the token set has one blue lightness
- * ramp and no categorical palette, so which lane a bar sits in says what kind
- * of work it was, and colour is spent on delivered (success) and failed
- * (destructive) instead.
+ * Uses a single aggregated SVG per lane (capped at 120 buckets per 1x viewport)
+ * instead of one `<button>` per segment so 1,000-step runs stay under 120
+ * primitives while preserving semantic priority (`error > report > tool > think`)
+ * and exact click-to-seek offset calculation.
  */
 
-const SEGMENT_TONE: Record<LaneSegment["kind"], string> = {
-  tool: "bg-chart-2",
-  think: "bg-chart-3",
-  report: "bg-success",
-  error: "bg-destructive",
+const SEGMENT_FILL: Record<LaneSegmentKind, string> = {
+  tool: "fill-chart-2",
+  think: "fill-chart-3",
+  report: "fill-success",
+  error: "fill-destructive",
 };
+
+const KIND_PRIORITY: Record<LaneSegmentKind, number> = {
+  think: 1,
+  tool: 2,
+  report: 3,
+  error: 4,
+};
+
+const BASE_BUCKET_COUNT = 120;
 
 /** Fit-to-width, then powers of two. Past 8x a 30-minute run is 20 screens of
  *  scrolling, which stops being navigation. */
 const ZOOM_STEPS = [1, 2, 4, 8] as const;
 const LABEL_WIDTH = "5.75rem";
+
+export interface AggregatedLaneBar {
+  startBucket: number;
+  spanBuckets: number;
+  kind: LaneSegmentKind;
+  startMs: number;
+  durationMs: number;
+}
+
+/**
+ * Collapses arbitrarily many lane segments into at most `bucketCount` buckets
+ * and merges contiguous same-kind buckets into single SVG rects.
+ */
+export function aggregateLaneSegments(
+  segments: readonly LaneSegment[],
+  totalMs: number,
+  bucketCount = BASE_BUCKET_COUNT,
+): AggregatedLaneBar[] {
+  if (segments.length === 0 || !Number.isFinite(totalMs) || totalMs <= 0 || bucketCount <= 0) {
+    return [];
+  }
+
+  const buckets: (LaneSegmentKind | null)[] = new Array(bucketCount).fill(null);
+  const bucketStartMs: number[] = new Array(bucketCount).fill(0);
+
+  for (const seg of segments) {
+    if (seg.durationMs <= 0) continue;
+    const rawStart = Math.floor((seg.startMs / totalMs) * bucketCount);
+    const rawEnd = Math.ceil(((seg.startMs + seg.durationMs) / totalMs) * bucketCount);
+    const bStart = Math.max(0, Math.min(bucketCount - 1, rawStart));
+    const bEnd = Math.max(bStart + 1, Math.min(bucketCount, rawEnd));
+    const priority = KIND_PRIORITY[seg.kind];
+
+    for (let b = bStart; b < bEnd; b += 1) {
+      const existing = buckets[b];
+      if (!existing || priority > KIND_PRIORITY[existing]) {
+        buckets[b] = seg.kind;
+        bucketStartMs[b] = seg.startMs;
+      }
+    }
+  }
+
+  const bars: AggregatedLaneBar[] = [];
+  let idx = 0;
+  while (idx < bucketCount) {
+    const kind = buckets[idx];
+    if (!kind) {
+      idx += 1;
+      continue;
+    }
+    const startBucket = idx;
+    const firstStartMs = bucketStartMs[idx]!;
+    while (idx < bucketCount && buckets[idx] === kind) {
+      idx += 1;
+    }
+    const spanBuckets = idx - startBucket;
+    bars.push({
+      startBucket,
+      spanBuckets,
+      kind,
+      startMs: firstStartMs,
+      durationMs: Math.round((spanBuckets / bucketCount) * totalMs),
+    });
+  }
+
+  return bars;
+}
+
+function resolveSeekMs(segments: readonly LaneSegment[], targetMs: number): number {
+  if (segments.length === 0) return Math.max(0, Math.round(targetMs));
+  // Prefer a segment covering targetMs; otherwise snap to the nearest segment start.
+  let best = segments[0]!;
+  let bestDist = Infinity;
+  for (const seg of segments) {
+    const segEnd = seg.startMs + seg.durationMs;
+    if (targetMs >= seg.startMs && targetMs <= segEnd) {
+      return seg.startMs;
+    }
+    const dist = Math.min(Math.abs(targetMs - seg.startMs), Math.abs(targetMs - segEnd));
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = seg;
+    }
+  }
+  return best.startMs;
+}
 
 function formatTick(ms: number): string {
   const totalSeconds = Math.round(ms / 1000);
@@ -64,6 +149,38 @@ export function formatLaneTotal(ms: number): string {
   return `${hours}h ${String(minutes % 60).padStart(2, "0")}m`;
 }
 
+/**
+ * Drops intermediate axis ticks that sit too close to the right-aligned end
+ * label or to a preceding tick, preventing label overlap in narrow sidebars
+ * (e.g. `3m` colliding with `4m 6s`).
+ */
+export function selectVisibleTicks(
+  ticks: readonly number[],
+  totalMs: number,
+  compact = false,
+): number[] {
+  if (ticks.length <= 2 || !Number.isFinite(totalMs) || totalMs <= 0) {
+    return [...ticks];
+  }
+  const minEdgeGapRatio = compact ? 0.3 : 0.16;
+  const minStepGapRatio = compact ? 0.24 : 0.12;
+  const last = ticks[ticks.length - 1]!;
+  const kept: number[] = [ticks[0]!];
+  let prevRatio = ticks[0]! / totalMs;
+
+  for (let i = 1; i < ticks.length - 1; i += 1) {
+    const tick = ticks[i]!;
+    const ratio = tick / totalMs;
+    if (ratio - prevRatio < minStepGapRatio) continue;
+    if (1 - ratio < minEdgeGapRatio) continue;
+    kept.push(tick);
+    prevRatio = ratio;
+  }
+
+  kept.push(last);
+  return kept;
+}
+
 function LaneLabel({ label, total, title }: { label: string; total: string; title?: string }) {
   return (
     <div
@@ -80,29 +197,91 @@ function LaneTrack({
   label,
   segments,
   totalMs,
+  zoom,
   onSeek,
 }: {
   label: string;
   segments: LaneSegment[];
   totalMs: number;
+  zoom: number;
   onSeek: (ms: number) => void;
 }) {
+  const bucketCount = Math.min(BASE_BUCKET_COUNT, Math.max(60, Math.round(BASE_BUCKET_COUNT * Math.min(zoom, 1))));
+  const bars = useMemo(
+    () => aggregateLaneSegments(segments, totalMs, bucketCount),
+    [segments, totalMs, bucketCount],
+  );
+  const [hoverMs, setHoverMs] = useState<number | null>(null);
+
+  const offsetFromClientX = useCallback(
+    (el: HTMLElement, clientX: number): number => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0) return 0;
+      const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+      return ratio * totalMs;
+    },
+    [totalMs],
+  );
+
+  const handleClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      const targetMs = offsetFromClientX(e.currentTarget, e.clientX);
+      onSeek(resolveSeekMs(segments, targetMs));
+    },
+    [offsetFromClientX, onSeek, segments],
+  );
+
+  const handleMouseMove = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      setHoverMs(offsetFromClientX(e.currentTarget, e.clientX));
+    },
+    [offsetFromClientX],
+  );
+
+  const handleKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        onSeek(segments[0]?.startMs ?? 0);
+      }
+    },
+    [onSeek, segments],
+  );
+
   return (
-    <div className="relative h-[15px] rounded-sm bg-muted/55">
-      {segments.map((segment) => (
-        <button
-          key={`${segment.kind}:${segment.startMs}`}
-          type="button"
-          aria-label={`${label} ${formatLaneTotal(segment.durationMs)}`}
-          title={`${label} · ${formatLaneTotal(segment.durationMs)}`}
-          onClick={() => onSeek(segment.startMs)}
-          className={cn(
-            "absolute inset-y-0 rounded-[3px] transition-opacity hover:opacity-80",
-            SEGMENT_TONE[segment.kind],
-          )}
-          style={laneSegmentPosition(segment, totalMs)}
-        />
-      ))}
+    <div
+      role="button"
+      tabIndex={0}
+      aria-label={`${label} ${formatLaneTotal(totalMs)}`}
+      title={
+        hoverMs !== null
+          ? `${label} · ${formatTick(hoverMs)}`
+          : `${label} · ${formatLaneTotal(totalMs)}`
+      }
+      onClick={handleClick}
+      onMouseMove={handleMouseMove}
+      onMouseLeave={() => setHoverMs(null)}
+      onKeyDown={handleKeyDown}
+      className="relative h-[15px] cursor-pointer overflow-hidden rounded-sm bg-muted/55 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+    >
+      <svg
+        aria-hidden="true"
+        className="block h-full w-full"
+        viewBox={`0 0 ${bucketCount} 15`}
+        preserveAspectRatio="none"
+      >
+        {bars.map((bar) => (
+          <rect
+            key={`${bar.kind}:${bar.startBucket}`}
+            x={bar.startBucket}
+            y={0}
+            width={Math.max(0.85, bar.spanBuckets - 0.12)}
+            height={15}
+            rx={0.6}
+            className={cn(SEGMENT_FILL[bar.kind], "transition-opacity")}
+          />
+        ))}
+      </svg>
     </div>
   );
 }
@@ -111,6 +290,7 @@ export function RunTimeline({
   lanes,
   toolKinds,
   selectedOffsetMs,
+  compact = false,
   onSeek,
 }: {
   lanes: TraceLanes;
@@ -118,6 +298,8 @@ export function RunTimeline({
   toolKinds?: ToolKindTotals;
   /** Offset of the selected step, drawn as a playhead across both lanes. */
   selectedOffsetMs?: number;
+  /** Narrow sidebar mode: reduces tick density and tightens outer padding. */
+  compact?: boolean;
   onSeek: (ms: number) => void;
 }) {
   const { t } = useT("agents");
@@ -126,7 +308,10 @@ export function RunTimeline({
 
   // More screen means more room for labels: ticks scale with zoom so their
   // on-screen density stays constant instead of thinning out as you zoom in.
-  const ticks = useMemo(() => timelineTicks(lanes.totalMs, 6 * zoom), [lanes.totalMs, zoom]);
+  const ticks = useMemo(() => {
+    const raw = timelineTicks(lanes.totalMs, (compact ? 3 : 6) * zoom);
+    return selectVisibleTicks(raw, lanes.totalMs, compact && zoom === 1);
+  }, [lanes.totalMs, zoom, compact]);
 
   const setZoomAround = useCallback(
     (next: number) => {
@@ -171,7 +356,12 @@ export function RunTimeline({
     : undefined;
 
   return (
-    <div className="group/timeline relative shrink-0 border-b px-4 pb-2.5 pt-2">
+    <div
+      className={cn(
+        "group/timeline relative shrink-0",
+        compact ? "px-0.5 pb-0.5 pt-1" : "border-b px-4 pb-2.5 pt-2",
+      )}
+    >
       <div className="flex items-start">
         {/* Labels stay put while the track scrolls — a total that scrolls away
             is a total you cannot read against the bars it belongs to. */}
@@ -190,14 +380,6 @@ export function RunTimeline({
           </div>
         </div>
 
-        {/* Zoom scrolls this track sideways; nothing ever scrolls it down.
-            Saying so matters: `overflow-x: auto` alone computes `overflow-y`
-            to `auto` as well, so a stray pixel of paint below the lanes buys a
-            vertical scrollbar, and that scrollbar narrows the track, which
-            re-decides whether the horizontal one is needed. Two lanes 15px
-            tall have no fixed point to settle on, and any `:hover` inside
-            re-runs the decision every frame — the timeline shakes for as long
-            as the pointer rests on a bar (#6278). */}
         <div
           ref={scrollerRef}
           className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden overscroll-x-contain"
@@ -226,20 +408,20 @@ export function RunTimeline({
                 label={t(($) => $.transcript.lane_model)}
                 segments={lanes.model}
                 totalMs={lanes.totalMs}
+                zoom={zoom}
                 onSeek={onSeek}
               />
               <LaneTrack
                 label={t(($) => $.transcript.lane_tool)}
                 segments={lanes.tool}
                 totalMs={lanes.totalMs}
+                zoom={zoom}
                 onSeek={onSeek}
               />
             </div>
             {selectedOffsetMs !== undefined && (
               <div
                 aria-hidden
-                // Ends on the lanes, not below them: the track clips its own
-                // vertical overflow now, so an overhang would only be cropped.
                 className="pointer-events-none absolute bottom-0 top-2.5 w-0.5 rounded-full bg-brand"
                 style={{
                   left: `${
@@ -252,9 +434,6 @@ export function RunTimeline({
         </div>
       </div>
 
-      {/* Zoom is the answer to a long run compressing its bars to slivers.
-          Resting state stays clean: the control appears on hover, and stays
-          visible once zoomed so the way back is never hidden. */}
       <div
         className={cn(
           "absolute right-3 top-1 flex items-center gap-0.5 rounded-md border bg-surface/95 p-0.5 shadow-sm transition-opacity",

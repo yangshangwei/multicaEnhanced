@@ -23,8 +23,9 @@ import (
 )
 
 const (
-	prWebhookPollInterval   = time.Second
-	prWebhookConcurrency    = 2
+	prWebhookPollInterval    = time.Second
+	prWebhookMaxPollInterval = 15 * time.Second
+	prWebhookConcurrency     = 2
 	prWebhookRetentionDays  = 7
 	prWebhookCleanupEvery   = time.Hour
 	prWebhookFirstBackoff   = 30 * time.Second
@@ -182,21 +183,28 @@ func (w *PRWebhookWorker) Run(ctx context.Context) {
 }
 
 func (w *PRWebhookWorker) runLoop(ctx context.Context) {
-	ticker := time.NewTicker(prWebhookPollInterval)
-	defer ticker.Stop()
+	interval := prWebhookPollInterval
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
 	for {
 		worked, err := w.ProcessNext(ctx)
 		if err != nil && !errors.Is(err, context.Canceled) {
 			slog.Error("pr webhook worker: process delivery", "error", err)
 		}
 		if worked {
+			interval = prWebhookPollInterval
 			continue
 		}
+		timer.Reset(interval)
 		select {
 		case <-ctx.Done():
 			return
 		case <-w.notify:
-		case <-ticker.C:
+			interval = prWebhookPollInterval
+		case <-timer.C:
+			if interval < prWebhookMaxPollInterval {
+				interval = min(interval*2, prWebhookMaxPollInterval)
+			}
 		}
 	}
 }

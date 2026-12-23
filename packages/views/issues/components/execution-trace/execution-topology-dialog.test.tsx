@@ -44,6 +44,8 @@ vi.mock("@multica/core/api", () => ({
   },
 }));
 
+const batchCheckpointsSpy = vi.hoisted(() => vi.fn());
+
 vi.mock("@multica/core/agents/queries", () => ({
   agentTaskSnapshotOptions: (wsId: string) => ({
     queryKey: ["agent-task-snapshot", wsId],
@@ -53,9 +55,18 @@ vi.mock("@multica/core/agents/queries", () => ({
     queryKey: ["issue-execution-summaries", wsId],
     queryFn: async () => mockData.summaries,
   }),
-  taskCheckpointsOptions: (wsId: string, taskId: string) => ({
-    queryKey: ["task-checkpoints", wsId, taskId],
-    queryFn: async () => mockData.checkpointsByTaskId[taskId] ?? [],
+  taskCheckpointsBatchOptions: (wsId: string, taskIds: readonly string[]) => ({
+    queryKey: ["task-checkpoints-batch", wsId, [...taskIds].sort().join(",")],
+    queryFn: async () => {
+      batchCheckpointsSpy(taskIds);
+      const out: Record<string, TaskCheckpoint[]> = {};
+      for (const id of taskIds) {
+        if (mockData.checkpointsByTaskId[id]) {
+          out[id] = mockData.checkpointsByTaskId[id]!;
+        }
+      }
+      return out;
+    },
   }),
 }));
 
@@ -125,10 +136,14 @@ vi.mock("../../../common/task-transcript", () => ({
   TranscriptButton: ({
     open,
     task,
+    embedded,
+    onBack,
     onOpenChange,
   }: {
     open?: boolean;
     task: AgentTask;
+    embedded?: boolean;
+    onBack?: () => void;
     onOpenChange?: (open: boolean) => void;
   }) =>
     open ? (
@@ -136,7 +151,8 @@ vi.mock("../../../common/task-transcript", () => ({
         type="button"
         data-testid="mock-topology-transcript"
         data-task-id={task.id}
-        onClick={() => onOpenChange?.(false)}
+        data-embedded={String(Boolean(embedded))}
+        onClick={() => (onBack ? onBack() : onOpenChange?.(false))}
       >
         Transcript open
       </button>
@@ -301,6 +317,7 @@ function renderWithQuery(ui: React.ReactElement) {
 
 afterEach(() => {
   cleanup();
+  batchCheckpointsSpy.mockClear();
   mockData.snapshotTasks = [];
   mockData.summaries = [];
   mockData.workspaceIssues = [];
@@ -412,13 +429,13 @@ describe("ExecutionTopologyDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: /Local Mac Mini/ }));
     expect(screen.getByText(/feat\/child-ui · apps\/web/)).toBeTruthy();
 
-    // Full log button opens transcript for the currently focused task
+    // Full log button switches to embedded evidence view inside the same workbench (zero nested modals)
     fireEvent.click(screen.getByRole("button", { name: /Full log/i }));
-    expect(
-      screen.getByTestId("mock-topology-transcript").getAttribute("data-task-id"),
-    ).toBe("t-child");
+    const embeddedTranscript = screen.getByTestId("mock-topology-transcript");
+    expect(embeddedTranscript.getAttribute("data-task-id")).toBe("t-child");
+    expect(embeddedTranscript.getAttribute("data-embedded")).toBe("true");
 
-    // Switching to Workspace scope reveals tasks across the entire workspace
+    // Switching to Workspace scope reveals per-runtime swimlanes across the entire workspace
     fireEvent.click(screen.getByRole("tab", { name: "Workspace" }));
     expect(
       (await screen.findAllByText(/MUL-99 · Unrelated hotfix/)).length,
@@ -701,5 +718,98 @@ describe("ExecutionTopologyDialog", () => {
     // Clicking a stage checkpoint pill opens ForkRetryDrawer pre-locked to seq #14
     fireEvent.click(explorePill);
     expect(await screen.findByText(/seq #14/)).toBeTruthy();
+
+    // Checkpoints for all visible tasks were fetched in a single batched query (no N+1)
+    expect(batchCheckpointsSpy).toHaveBeenCalledTimes(1);
+    expect(batchCheckpointsSpy).toHaveBeenCalledWith(
+      expect.arrayContaining(["t-root", "t-fork-1"]),
+    );
+  });
+
+  it("does not leak the issue-level live current_action onto historical completed task cards", async () => {
+    const liveAction = "Running stress concurrency regression check on Linux Runner";
+    const historicalNoNote = makeTask({
+      id: "t-hist-1",
+      issue_id: "issue-relay",
+      agent_id: "a-1",
+      runtime_id: "rt-1",
+      status: "completed",
+      created_at: "2026-12-15T08:00:00Z",
+      started_at: "2026-12-15T08:00:02Z",
+      completed_at: "2026-12-15T08:04:02Z",
+    });
+    const historicalWithNote = makeTask({
+      id: "t-hist-2",
+      issue_id: "issue-relay",
+      agent_id: "a-2",
+      runtime_id: "rt-1",
+      status: "completed",
+      trigger_summary: "Fix quota mutex race condition",
+      created_at: "2026-12-15T08:05:00Z",
+      started_at: "2026-12-15T08:05:02Z",
+      completed_at: "2026-12-15T08:12:02Z",
+    });
+    const activeRun = makeTask({
+      id: "t-live-3",
+      issue_id: "issue-relay",
+      agent_id: "a-2",
+      runtime_id: "rt-1",
+      status: "running",
+      created_at: new Date(Date.now() - 30_000).toISOString(),
+      started_at: new Date(Date.now() - 25_000).toISOString(),
+    });
+
+    mockData.agents = [
+      makeAgent({ id: "a-1", name: "Architect" }),
+      makeAgent({ id: "a-2", name: "Fullstack" }),
+    ];
+    mockData.runtimes = [
+      makeRuntime({ id: "rt-1", name: "raw-linux", custom_name: "Linux Runner" }),
+    ];
+    mockData.summaries = [
+      {
+        issue_id: "issue-relay",
+        mode: "single",
+        status: "running",
+        attention: "none",
+        last_activity_at: new Date(Date.now() - 5_000).toISOString(),
+        total_duration_ms: 25_000,
+        stage_index: 2,
+        stage_total: 4,
+        stage_kind: "verify",
+        current_action: liveAction,
+      },
+    ];
+
+    renderWithQuery(
+      <ExecutionTopologyDialog
+        open
+        onOpenChange={vi.fn()}
+        workspaceId="ws-1"
+        defaultScope="issue"
+        issue={{
+          id: "issue-relay",
+          identifier: "TRC-2",
+          title: "Cross-runtime relay loop",
+        }}
+        issueTasks={[historicalNoNote, historicalWithNote, activeRun]}
+        childIssues={[]}
+      />,
+    );
+
+    // The active run (#3) shows the live current_action, and ONLY once across all cards.
+    const liveMatches = await screen.findAllByText(liveAction);
+    expect(liveMatches).toHaveLength(1);
+
+    const card3 = screen.getByRole("button", { name: /#3/ });
+    const card2 = screen.getByRole("button", { name: /#2/ });
+    const card1 = screen.getByRole("button", { name: /#1/ });
+
+    expect(card3.textContent).toContain(liveAction);
+    expect(card2.textContent).not.toContain(liveAction);
+    expect(card2.textContent).toContain("Fix quota mutex race condition");
+    expect(card1.textContent).not.toContain(liveAction);
+    // Completed run without its own trigger/handoff note falls back to the terminal stage label.
+    expect(card1.textContent).toContain("Summarize & deliver");
   });
 });

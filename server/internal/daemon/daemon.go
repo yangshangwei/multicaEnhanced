@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"sort"
 	"strconv"
@@ -379,6 +380,8 @@ type Daemon struct {
 	client        *Client
 	repoCache     repoCacheBackend
 	skillCache    *SkillBundleCache
+	warmPool      *agent.WarmPool
+	timingHistory taskTimingHistory
 	logger        *slog.Logger
 
 	mu           sync.Mutex
@@ -620,6 +623,9 @@ type Daemon struct {
 
 	runner             taskRunner    // executes agent tasks; set to d.runTask by New(), overridable in tests
 	cancelPollInterval time.Duration // how often handleTask polls for server-side cancellation; overridable in tests
+	// taskCancelTriggers maps active taskID -> chan struct{} so real-time
+	// daemon:task_cancel WS hints wake watchTaskCancellation immediately.
+	taskCancelTriggers sync.Map
 	// envRootBusyWait is how long a task that is entitled to a prior env root
 	// waits for the previous run to let go of it before giving up and preparing
 	// a fresh one. New() sets it; the zero value means "do not wait", which is
@@ -657,6 +663,7 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 		client:                    client,
 		repoCache:                 repocache.New(cacheRoot, logger),
 		skillCache:                NewSkillBundleCache(skillCacheRoot),
+		warmPool:                  agent.NewWarmPoolFromEnv(logger),
 		logger:                    logger,
 		workspaces:                make(map[string]*workspaceState),
 		runtimeIndex:              make(map[string]Runtime),
@@ -676,7 +683,7 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 		pendingWorkLastRun:        make(map[string]time.Time),
 		reregisterNextAttempt:     make(map[string]time.Time),
 		reregisterLastCompletedAt: make(map[string]time.Time),
-		cancelPollInterval:        5 * time.Second,
+		cancelPollInterval:        15 * time.Second,
 		envRootBusyWait:           15 * time.Second,
 		taskPrepareTimeout:        defaultTaskPrepareTimeout,
 		reconcile:                 newReconcileBroadcaster(),
@@ -1972,6 +1979,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 	// Wrap context so handleUpdate can cancel the daemon for restart.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if d.warmPool != nil {
+		defer d.warmPool.Shutdown()
+	}
 	d.cancelFunc = cancel
 	d.rootCtx = ctx
 
@@ -4938,7 +4948,9 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 			d.exitClaim()
 			continue
 		}
+		claimStart := time.Now()
 		tasks, err := d.ClaimTasksWSFirst(pollerCtx, d.cfg.DaemonID, runtimeIDs, len(slots))
+		claimDurationMs := time.Since(claimStart).Milliseconds()
 		if err != nil {
 			d.exitClaim()
 			releaseSlots(slots)
@@ -4960,6 +4972,7 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 				break
 			}
 			t := *tasks[i]
+			t.ClaimDurationMs = claimDurationMs
 			slot := slots[i]
 			taskTarget := t.IssueID
 			if taskTarget == "" && t.ChatSessionID != "" {
@@ -5114,8 +5127,56 @@ func shouldInterruptAgent(status string, err error) bool {
 // interval and returns a channel that is closed when the running agent
 // should be interrupted. The polling goroutine stops when ctx is cancelled,
 // so callers should pass the runCtx that was set up around the agent run.
+// signalTaskCancel wakes any active watchTaskCancellation loop for taskID
+// immediately when the server pushes a daemon:task_cancel WebSocket hint.
+func (d *Daemon) signalTaskCancel(taskID string) {
+	if taskID == "" {
+		return
+	}
+	if raw, ok := d.taskCancelTriggers.Load(taskID); ok {
+		ch := raw.(chan struct{})
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// sendTaskStreamDelta pushes an ephemeral text/thinking delta over the active
+// daemon WebSocket control connection (non-blocking, best-effort).
+func (d *Daemon) sendTaskStreamDelta(taskID string, payload protocol.TaskStreamDeltaPayload) {
+	if d == nil || taskID == "" || payload.Content == "" {
+		return
+	}
+	var rpc *wsRPCClient
+	if d.client != nil && d.client.managed != nil {
+		d.client.managed.mu.RLock()
+		if wsID, ok := d.client.managed.tasks[taskID]; ok {
+			if ws := d.client.managed.workspaces[wsID]; ws != nil {
+				rpc = ws.rpc
+			}
+		}
+		d.client.managed.mu.RUnlock()
+	} else {
+		rpc = d.wsRPC
+	}
+	if rpc == nil {
+		return
+	}
+	frame, err := json.Marshal(protocol.Message{
+		Type:    protocol.EventDaemonTaskStreamDelta,
+		Payload: marshalRaw(payload),
+	})
+	if err != nil {
+		return
+	}
+	rpc.SendFireAndForget(frame)
+}
+
 func (d *Daemon) watchTaskCancellation(ctx context.Context, taskID string, pollInterval time.Duration, taskLog *slog.Logger) <-chan struct{} {
 	cancelled := make(chan struct{})
+	cancelHint := make(chan struct{}, 1)
+	d.taskCancelTriggers.Store(taskID, cancelHint)
 	// Subscribe to the reconcile broadcaster before launching the inner
 	// goroutine. A WS reconnect that fires between the goroutine starting
 	// and its first notify() call would otherwise be dropped; the ticker
@@ -5126,6 +5187,7 @@ func (d *Daemon) watchTaskCancellation(ctx context.Context, taskID string, pollI
 		reconcileCh = d.reconcile.notify()
 	}
 	go func() {
+		defer d.taskCancelTriggers.Delete(taskID)
 		ticker := time.NewTicker(pollInterval)
 		defer ticker.Stop()
 		check := func() bool {
@@ -5149,6 +5211,10 @@ func (d *Daemon) watchTaskCancellation(ctx context.Context, taskID string, pollI
 			select {
 			case <-ctx.Done():
 				return
+			case <-cancelHint:
+				if check() {
+					return
+				}
 			case <-reconcileCh:
 				// Refresh the subscription before issuing the request so a
 				// second broadcast that overlaps GetTaskStatus is not lost.
@@ -6708,15 +6774,19 @@ func (d *Daemon) prepareExecutionEnvironment(ctx context.Context, params execenv
 	return execenv.PrepareIsolated(ctx, command, params, d.logger)
 }
 
-func (d *Daemon) reuseExecutionEnvironment(ctx context.Context, params execenv.ReuseParams) (*execenv.Environment, error) {
+func (d *Daemon) reuseExecutionEnvironment(ctx context.Context, params execenv.ReuseParams) (*execenv.Environment, bool, error) {
+	if fastEnv := execenv.TryFastReuse(params, d.logger); fastEnv != nil {
+		return fastEnv, true, nil
+	}
 	if d.executionEnvironmentCommand == nil {
-		return execenv.Reuse(params, d.logger), nil
+		return execenv.Reuse(params, d.logger), false, nil
 	}
 	command, err := d.executionEnvironmentCommand()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return execenv.ReuseIsolated(ctx, command, params, d.logger)
+	env, err := execenv.ReuseIsolated(ctx, command, params, d.logger)
+	return env, false, err
 }
 
 func (d *Daemon) effectiveTaskPrepareTimeout() time.Duration {
@@ -6808,7 +6878,11 @@ func resolveTaskModelSelection(
 	loadCatalog := func() (agent.Catalog, error) {
 		if !read {
 			read = true
-			catalog, catalogErr = listModels(ctx, provider, runtimeCmd)
+			if reflect.ValueOf(listModels).Pointer() == reflect.ValueOf(agent.ListModels).Pointer() {
+				catalog, catalogErr = agent.ListModelsPreferCached(ctx, provider, runtimeCmd)
+			} else {
+				catalog, catalogErr = listModels(ctx, provider, runtimeCmd)
+			}
 		}
 		return catalog, catalogErr
 	}
@@ -6923,6 +6997,13 @@ func qualifyTaskModel(
 }
 
 func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot int, taskLog *slog.Logger) (taskResult TaskResult, returnErr error) {
+	timing := newTaskTiming(task, provider)
+	ctx = withTaskTiming(ctx, timing)
+	defer func() {
+		rec := timing.emit(taskLog, taskResult, returnErr)
+		d.timingHistory.add(rec)
+	}()
+
 	diagnosticModel := ""
 	diagnosticStage := "prepare"
 	defer func() {
@@ -7058,11 +7139,19 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}
 	}
 
+	inheritLocalConfig := false
+	if task.Agent != nil {
+		inheritLocalConfig = shouldInheritLocalConfig(task.Agent.RuntimeConfig)
+	} else {
+		inheritLocalConfig = shouldInheritLocalConfig(nil)
+	}
+
 	// Prepare isolated execution environment.
 	// Repos are passed as metadata only — the agent checks them out on demand
 	// via `multica repo checkout <url>`.
 	taskCtx := execenv.TaskContextForEnv{
-		IssueID:             task.IssueID,
+		IssueID:                    task.IssueID,
+		IsolateLocalClaudeSettings: !inheritLocalConfig && provider == "claude",
 		TriggerCommentID:    task.TriggerCommentID,
 		TriggerThreadID:     task.TriggerThreadID,
 		CommentReplyTargets: commentReplyThreads(task),
@@ -7226,7 +7315,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if task.Agent != nil {
 		agentMcpConfig = task.Agent.McpConfig
 		effectiveMcpConfig = agentMcpConfig
-		if merged, mergeErr := mergeRuntimeAndAgentMcpConfig(provider, agentMcpConfig); mergeErr != nil {
+		if merged, mergeErr := resolveEffectiveAgentMcpConfig(provider, agentMcpConfig, inheritLocalConfig); mergeErr != nil {
 			taskLog.Warn("mcp_config: runtime merge failed; using agent configuration only",
 				"provider", provider,
 				"error", mergeErr,
@@ -7368,7 +7457,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			defer d.unmarkActiveStore(store)
 		}
 	}
+	execenvStart := time.Now()
 	envReused := false
+	fastReuseHit := false
 	priorClaim, priorWorkDir, lockedPriorInfo, reusable, reuseErr := d.lockReusablePriorEnvRoot(ctx, task, localAssignment, envClaim.RootDir())
 	if reuseErr != nil {
 		// Cancelled while waiting for the previous run to let go of its
@@ -7386,7 +7477,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			reuseBeforeUseTestHook()
 		}
 		var err error
-		env, err = d.reuseExecutionEnvironment(prepareCtx, execenv.ReuseParams{
+		env, fastReuseHit, err = d.reuseExecutionEnvironment(prepareCtx, execenv.ReuseParams{
 			WorkspacesRoot: d.cfg.WorkspacesRoot,
 			Profile:        d.cfg.Profile,
 			// The canonical path the lock was taken on. Handing Reuse the raw
@@ -7424,6 +7515,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				taskLog.Info("reused workdir is not the directory that was claimed; starting a fresh environment",
 					"task", shortID(task.ID))
 				env = nil
+				fastReuseHit = false
 			}
 		}
 		// Reuse can decline (nil) and fall through to a fresh Prepare below.
@@ -7545,6 +7637,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			}
 		}
 	}
+	timing.recordExecenv(time.Since(execenvStart), envReused, fastReuseHit)
 	if target := task.DeliveryVerificationTarget; target != nil {
 		if env.LocalWorktree == nil || env.LocalWorktree.Verification == nil || *env.LocalWorktree.Verification != target.Candidate {
 			// An incompatible preparation helper may have ignored the target.
@@ -7755,14 +7848,20 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// taskfailure.Classify path records the failure with the same
 	// "start task failed: <…>" string and the same failure_reason
 	// taxonomy as before — see MUL-2946 for the classifier contract.
+	startTaskAt := time.Now()
 	if err := d.client.StartTask(prepareCtx, task.ID, taskKnowledgeFence(task)); err != nil {
 		stopPrepareLease()
 		return TaskResult{}, fmt.Errorf("start task failed: %w", err)
 	}
+	timing.recordStartTask(time.Since(startTaskAt))
 	stopPrepareLease()
 	prepareComplete = true
 	cancelPrepare()
-	_ = d.client.ReportProgress(ctx, task.ID, fmt.Sprintf("Launching %s", provider), 1, 2)
+	launchProgressCtx, cancelLaunchProgress := context.WithTimeout(ctx, 5*time.Second)
+	defer cancelLaunchProgress()
+	go func(taskID, launchProvider string) {
+		_ = d.client.ReportProgress(launchProgressCtx, taskID, fmt.Sprintf("Launching %s", launchProvider), 1, 2)
+	}(task.ID, provider)
 
 	var resumeReachable bool
 	if forkSession {
@@ -7819,6 +7918,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		return TaskResult{}, err
 	}
 	agentEnv := taskMulticaEnvironment(task, agentName, agentToken, env.MulticaConfigRoot, d.cfg.WorkspacesRoot, d.cfg.ServerBaseURL, d.cfg.HealthPort, slot, taskTempDir)
+	if task.IssueID != "" {
+		agentEnv["MULTICA_ISSUE_ID"] = task.IssueID
+	}
 	if checkoutMode := repoCheckoutModeFor(provider, runtime.GOOS); checkoutMode != "" {
 		agentEnv[repoCheckoutModeEnv] = checkoutMode
 	}
@@ -7840,6 +7942,18 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			} else {
 				taskLog.Warn("quick-create attachment ids: marshal failed; skipping env injection", "error", err)
 			}
+		}
+	}
+	// Refresh the per-turn credential file before launching/reusing a warm
+	// subprocess, and clear it immediately when the turn exits so idle pooled
+	// processes never retain an active task token.
+	if env.MulticaConfigRoot != "" {
+		taskEnvFile := filepath.Join(env.MulticaConfigRoot, "task_env.json")
+		if err := cli.WriteTaskEnvFile(taskEnvFile, agentEnv); err != nil {
+			taskLog.Warn("write task env file failed; disabling warm pool for this turn", "error", err)
+		} else {
+			agentEnv[cli.TaskEnvFileEnv] = taskEnvFile
+			defer cli.ClearTaskEnvFile(taskEnvFile)
 		}
 	}
 	// Ensure the multica CLI is on PATH inside the agent's environment.
@@ -8016,6 +8130,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		taskModelSelection{Model: model, ThinkingLevel: thinkingLevel, ServiceTier: serviceTier}, taskLog)
 	model, thinkingLevel, serviceTier = selection.Model, selection.ThinkingLevel, selection.ServiceTier
 	diagnosticModel = model
+	timing.recordModel(model)
 
 	var idleWatchdogTimeout time.Duration
 	if provider == "opencode" || provider == "codearts" {
@@ -8053,7 +8168,20 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		ServiceTier:            serviceTier,
 		OpenclawMode:           openclawMode,
 		ClaudeSettingsPath:     env.ClaudeSettingsPath,
+		IsolateLocalSettings:   !inheritLocalConfig && provider == "claude",
 		QwenpawWorkspace:       env.QwenpawWorkspace,
+	}
+	if d.warmPool != nil &&
+		!env.LocalDirectory &&
+		!forkSession &&
+		task.KnowledgeContext == nil &&
+		agentEnv[cli.TaskEnvFileEnv] != "" &&
+		(provider == "claude" || provider == "codex") {
+		if scope := warmSessionScope(task); scope != "" {
+			execOpts.WarmPool = d.warmPool
+			execOpts.WarmSessionScope = scope
+			execOpts.WarmAgentID = task.AgentID
+		}
 	}
 	// Some providers do not reliably load the per-task runtime config files we
 	// write into the task workdir:
@@ -8681,7 +8809,7 @@ func freshSessionMayHelp(errText string) bool {
 // messages and is owned by the caller so a same-task retry continues the
 // sequence instead of restarting at 1 — the server orders the transcript by
 // seq alone, and duplicate seqs would interleave the two attempts' rows.
-func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, prompt string, opts agent.ExecOptions, taskLog *slog.Logger, taskID, codexHome string, msgSeq *atomic.Int32) (agent.Result, int32, error) {
+func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, prompt string, opts agent.ExecOptions, taskLog *slog.Logger, taskID, codexHome string, msgSeq *atomic.Int32) (finalRes agent.Result, finalTools int32, finalErr error) {
 	// Wrap the caller's ctx so the idle watchdog (below) can interrupt both
 	// the agent subprocess (via the ctx passed to backend.Execute) AND the
 	// drain loop with a single cancel. Without this layer the backend would
@@ -8690,6 +8818,12 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	agentCtx, agentCancel := context.WithCancel(ctx)
 	defer agentCancel()
 
+	timing := taskTimingFrom(ctx)
+	execStart := time.Now()
+	defer func() {
+		timing.recordRunDone(time.Since(execStart), finalRes.WarmReused, finalTools)
+	}()
+
 	finishProcess := func(bool) {}
 	if opts.Knowledge == nil {
 		finishProcess = beginCancellationProcess(ctx)
@@ -8697,6 +8831,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	// Negotiated execution records actual processes in its synchronous launch
 	// callbacks. An authorization refusal is not a process with unknown exit.
 	session, err := backend.Execute(agentCtx, prompt, opts)
+	timing.recordSpawn(time.Since(execStart))
 	if err != nil {
 		markBudgetUsageStartFailed(ctx)
 		if reason := agent.KnowledgeFailureReason(err); reason != "" {
@@ -8786,30 +8921,86 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		defer close(drainFinished)
 		var mu sync.Mutex
 		var pendingText strings.Builder
+		var pendingTextSeq int32
+		var deltaText strings.Builder
 		var pendingThinking strings.Builder
+		var pendingThinkingSeq int32
+		var deltaThinking strings.Builder
 		var batch []TaskMessageData
 		callIDToTool := map[string]string{}
 
+		sealPendingThinkingLocked := func() {
+			if pendingThinking.Len() == 0 {
+				return
+			}
+			s := pendingThinkingSeq
+			if s == 0 {
+				s = msgSeq.Add(1)
+			}
+			batch = append(batch, TaskMessageData{
+				Seq:     int(s),
+				Type:    "thinking",
+				Content: pendingThinking.String(),
+			})
+			pendingThinking.Reset()
+			deltaThinking.Reset()
+			pendingThinkingSeq = 0
+		}
+		sealPendingTextLocked := func() {
+			if pendingText.Len() == 0 {
+				return
+			}
+			s := pendingTextSeq
+			if s == 0 {
+				s = msgSeq.Add(1)
+			}
+			batch = append(batch, TaskMessageData{
+				Seq:     int(s),
+				Type:    "text",
+				Content: pendingText.String(),
+			})
+			pendingText.Reset()
+			deltaText.Reset()
+			pendingTextSeq = 0
+		}
+
+		flushDeltas := func() {
+			if opts.Knowledge != nil {
+				return
+			}
+			mu.Lock()
+			var deltas []protocol.TaskStreamDeltaPayload
+			if deltaThinking.Len() > 0 && pendingThinkingSeq > 0 {
+				deltas = append(deltas, protocol.TaskStreamDeltaPayload{
+					TaskID:  taskID,
+					Seq:     int(pendingThinkingSeq),
+					Type:    "thinking",
+					Content: deltaThinking.String(),
+				})
+				deltaThinking.Reset()
+			}
+			if deltaText.Len() > 0 && pendingTextSeq > 0 {
+				deltas = append(deltas, protocol.TaskStreamDeltaPayload{
+					TaskID:  taskID,
+					Seq:     int(pendingTextSeq),
+					Type:    "text",
+					Content: deltaText.String(),
+				})
+				deltaText.Reset()
+			}
+			mu.Unlock()
+			for _, delta := range deltas {
+				delta.Content = redact.Text(delta.Content)
+				if delta.Content != "" {
+					d.sendTaskStreamDelta(taskID, delta)
+				}
+			}
+		}
+
 		flush := func() {
 			mu.Lock()
-			if pendingThinking.Len() > 0 {
-				s := msgSeq.Add(1)
-				batch = append(batch, TaskMessageData{
-					Seq:     int(s),
-					Type:    "thinking",
-					Content: pendingThinking.String(),
-				})
-				pendingThinking.Reset()
-			}
-			if pendingText.Len() > 0 {
-				s := msgSeq.Add(1)
-				batch = append(batch, TaskMessageData{
-					Seq:     int(s),
-					Type:    "text",
-					Content: pendingText.String(),
-				})
-				pendingText.Reset()
-			}
+			sealPendingThinkingLocked()
+			sealPendingTextLocked()
 			toSend := batch
 			batch = nil
 			mu.Unlock()
@@ -8845,6 +9036,8 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 
 		ticker := time.NewTicker(500 * time.Millisecond)
 		defer ticker.Stop()
+		deltaTicker := time.NewTicker(40 * time.Millisecond)
+		defer deltaTicker.Stop()
 
 		done := make(chan struct{})
 		tickerDone := make(chan struct{})
@@ -8852,6 +9045,8 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			defer close(tickerDone)
 			for {
 				select {
+				case <-deltaTicker.C:
+					flushDeltas()
 				case <-ticker.C:
 					flush()
 				case <-done:
@@ -8875,6 +9070,17 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 				lastActivityAt.Store(time.Now().UnixNano())
 				switch msg.Type {
 				case agent.MessageStatus:
+					if opts.Knowledge == nil && msg.Status == "retrying" && msg.Content != "" {
+						notice := redact.Text(msg.Content)
+						if notice != "" {
+							d.sendTaskStreamDelta(taskID, protocol.TaskStreamDeltaPayload{
+								TaskID:  taskID,
+								Seq:     0,
+								Type:    "status",
+								Content: notice,
+							})
+						}
+					}
 					// Persist the session/work_dir as soon as the backend
 					// reveals them. Without this, a daemon crash mid-run
 					// loses the resume pointer and the auto-retry fires
@@ -8908,6 +9114,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 						}()
 					}
 				case agent.MessageToolUse:
+					timing.recordFirstToken(execStart)
 					n := toolCount.Add(1)
 					inFlightTools.Add(1)
 					if opts.Knowledge == nil {
@@ -8915,13 +9122,13 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					} else {
 						taskLog.Info("knowledge task tool observed", "number", n)
 					}
-					if msg.CallID != "" {
-						mu.Lock()
-						callIDToTool[msg.CallID] = msg.Tool
-						mu.Unlock()
-					}
-					s := msgSeq.Add(1)
 					mu.Lock()
+					if msg.CallID != "" {
+						callIDToTool[msg.CallID] = msg.Tool
+					}
+					sealPendingThinkingLocked()
+					sealPendingTextLocked()
+					s := msgSeq.Add(1)
 					batch = append(batch, TaskMessageData{
 						Seq:  int(s),
 						Type: "tool_use",
@@ -8953,22 +9160,17 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 							break
 						}
 					}
-					s := msgSeq.Add(1)
 					// Redact the complete result before truncation can split a
 					// credential, JSON value or private-key block.
 					output := toolOutputPreview(redact.Text(msg.Output))
 					toolName := msg.Tool
-					if toolName == "" && msg.CallID != "" {
-						mu.Lock()
-						toolName = callIDToTool[msg.CallID]
-						mu.Unlock()
-					}
-					if opts.Knowledge == nil {
-						taskLog.Info("tool_result observed", "seq", s, "tool", toolName, "call_id", msg.CallID)
-					} else {
-						taskLog.Info("knowledge task tool result observed", "seq", s)
-					}
 					mu.Lock()
+					if toolName == "" && msg.CallID != "" {
+						toolName = callIDToTool[msg.CallID]
+					}
+					sealPendingThinkingLocked()
+					sealPendingTextLocked()
+					s := msgSeq.Add(1)
 					batch = append(batch, TaskMessageData{
 						Seq:    int(s),
 						Type:   "tool_result",
@@ -8976,27 +9178,46 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 						Output: output,
 					})
 					mu.Unlock()
+					if opts.Knowledge == nil {
+						taskLog.Info("tool_result observed", "seq", s, "tool", toolName, "call_id", msg.CallID)
+					} else {
+						taskLog.Info("knowledge task tool result observed", "seq", s)
+					}
 				case agent.MessageThinking:
 					if msg.Content != "" {
+						timing.recordFirstToken(execStart)
 						mu.Lock()
+						sealPendingTextLocked()
+						if pendingThinkingSeq == 0 {
+							pendingThinkingSeq = msgSeq.Add(1)
+						}
 						pendingThinking.WriteString(msg.Content)
+						deltaThinking.WriteString(msg.Content)
 						mu.Unlock()
 					}
 				case agent.MessageText:
 					if msg.Content != "" {
+						timing.recordFirstToken(execStart)
 						if opts.Knowledge == nil {
 							taskLog.Debug("agent", "text", truncateLog(msg.Content, 200))
 						}
 						mu.Lock()
+						sealPendingThinkingLocked()
+						if pendingTextSeq == 0 {
+							pendingTextSeq = msgSeq.Add(1)
+						}
 						pendingText.WriteString(msg.Content)
+						deltaText.WriteString(msg.Content)
 						mu.Unlock()
 					}
 				case agent.MessageError:
 					if opts.Knowledge == nil {
 						taskLog.Error("agent error", "content", msg.Content)
 					}
-					s := msgSeq.Add(1)
 					mu.Lock()
+					sealPendingThinkingLocked()
+					sealPendingTextLocked()
+					s := msgSeq.Add(1)
 					batch = append(batch, TaskMessageData{
 						Seq:     int(s),
 						Type:    "error",

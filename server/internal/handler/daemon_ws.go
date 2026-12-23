@@ -3,7 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/auth"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -142,18 +142,46 @@ func (h *Handler) AuthorizeDaemonConnection(ctx context.Context, identity daemon
 			return err
 		}
 	}
+	if len(identity.RuntimeIDs) == 0 {
+		return nil
+	}
+
+	runtimeUUIDs := make([]pgtype.UUID, 0, len(identity.RuntimeIDs))
+	seenUUIDs := make(map[pgtype.UUID]struct{}, len(identity.RuntimeIDs))
 	for _, id := range identity.RuntimeIDs {
 		runtimeID, err := util.ParseUUID(id)
 		if err != nil {
 			return daemonws.ErrRuntimeScope
 		}
-		runtime, err := h.getAgentRuntime(ctx, obsmetrics.RuntimeLookupSourceDaemonAPI, runtimeID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return daemonws.ErrRuntimeScope
+		if _, ok := seenUUIDs[runtimeID]; ok {
+			continue
 		}
-		if err != nil {
-			return err
-		}
+		seenUUIDs[runtimeID] = struct{}{}
+		runtimeUUIDs = append(runtimeUUIDs, runtimeID)
+	}
+
+	runtimes, err := h.Queries.GetAgentRuntimes(ctx, runtimeUUIDs)
+	if err != nil {
+		h.Metrics.RecordAgentRuntimeLookup(obsmetrics.RuntimeLookupSourceDaemonAPI, obsmetrics.RuntimeLookupResultError)
+		return err
+	}
+	h.Metrics.RecordAgentRuntimeLookup(obsmetrics.RuntimeLookupSourceDaemonAPI, obsmetrics.RuntimeLookupResultOK)
+	if len(runtimes) != len(runtimeUUIDs) {
+		return daemonws.ErrRuntimeScope
+	}
+
+	type namespaceKey struct {
+		workspace pgtype.UUID
+		daemon    string
+	}
+	var seenNS map[namespaceKey]struct{}
+	var nsWorkspaces []pgtype.UUID
+	var nsDaemons []string
+	if !managedBinding.ID.Valid {
+		seenNS = make(map[namespaceKey]struct{})
+	}
+
+	for _, runtime := range runtimes {
 		if !identity.AllowsWorkspace(uuidToString(runtime.WorkspaceID)) {
 			return daemonws.ErrRuntimeScope
 		}
@@ -166,11 +194,26 @@ func (h *Handler) AuthorizeDaemonConnection(ctx context.Context, identity daemon
 			}
 			continue
 		}
-		if _, err = service.ValidateManagedRuntime(ctx, h.runtimeLookup(obsmetrics.RuntimeLookupSourceDaemonAPI), runtime); err != nil {
-			if errors.Is(err, service.ErrManagedRuntimeSource) {
-				return daemonws.ErrRuntimeScope
+		if runtime.DaemonID.Valid && runtime.DaemonID.String != "" {
+			key := namespaceKey{workspace: runtime.WorkspaceID, daemon: runtime.DaemonID.String}
+			if _, ok := seenNS[key]; !ok {
+				seenNS[key] = struct{}{}
+				nsWorkspaces = append(nsWorkspaces, runtime.WorkspaceID)
+				nsDaemons = append(nsDaemons, runtime.DaemonID.String)
 			}
+		}
+	}
+
+	if !managedBinding.ID.Valid && len(nsWorkspaces) > 0 {
+		hasBinding, err := h.Queries.HasAnyInstallationBindingForNamespaces(ctx, db.HasAnyInstallationBindingForNamespacesParams{
+			WorkspaceIds: nsWorkspaces,
+			DaemonIds:    nsDaemons,
+		})
+		if err != nil {
 			return err
+		}
+		if hasBinding {
+			return daemonws.ErrRuntimeScope
 		}
 	}
 	return nil

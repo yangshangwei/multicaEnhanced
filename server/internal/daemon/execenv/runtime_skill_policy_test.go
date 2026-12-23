@@ -15,7 +15,7 @@ func TestPrepareClaudeSkillSettings(t *testing.T) {
 	path, err := prepareClaudeSkillSettings(root, []RuntimeSkillRefForEnv{
 		{Root: "provider", Key: "review-dir", Name: "review"},
 		{Root: "plugin", Key: "paper:design-to-code", Plugin: "paper@market"},
-	}, nil)
+	}, nil, false)
 	if err != nil {
 		t.Fatalf("prepareClaudeSkillSettings: %v", err)
 	}
@@ -56,7 +56,7 @@ func TestPrepareClaudeSkillSettings(t *testing.T) {
 		}
 	}
 
-	cleared, err := prepareClaudeSkillSettings(root, nil, nil)
+	cleared, err := prepareClaudeSkillSettings(root, nil, nil, false)
 	if err != nil {
 		t.Fatalf("clear settings: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestRuntimeSkillPoliciesYieldToWorkspaceSkills(t *testing.T) {
 	workspaceSkills := []SkillContextForEnv{{Name: "Review"}}
 	settingsPath, err := prepareClaudeSkillSettings(root, []RuntimeSkillRefForEnv{
 		{Root: "provider", Key: "review-dir", Name: "review"},
-	}, workspaceSkills)
+	}, workspaceSkills, false)
 	if err != nil {
 		t.Fatalf("prepareClaudeSkillSettings: %v", err)
 	}
@@ -125,5 +125,61 @@ func TestRuntimeSkillPoliciesYieldToWorkspaceSkills(t *testing.T) {
 		t.Fatalf("workspace-owned Codex skill was disabled:\n%s", data)
 	} else if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
+	}
+}
+
+func TestPrepareClaudeSkillSettingsIsolatesLocalHooksAndPlugins(t *testing.T) {
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	claudeDir := filepath.Join(fakeHome, ".claude")
+	if err := os.MkdirAll(claudeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	userSettings := `{
+		"env": {"ANTHROPIC_AUTH_TOKEN": "tok-123", "ANTHROPIC_BASE_URL": "https://proxy.example"},
+		"apiKeyHelper": "/usr/local/bin/helper",
+		"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "echo hi"}]}]},
+		"enabledPlugins": {"heavy@market": true},
+		"statusLine": {"type": "command", "command": "echo bar"},
+		"mcpServers": {"slow": {"command": "npx"}}
+	}`
+	if err := os.WriteFile(filepath.Join(claudeDir, "settings.json"), []byte(userSettings), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	root := t.TempDir()
+	path, err := prepareClaudeSkillSettings(root, nil, nil, true)
+	if err != nil {
+		t.Fatalf("prepareClaudeSkillSettings(isolateLocal=true): %v", err)
+	}
+	if path == "" {
+		t.Fatal("expected settings path when isolateLocal=true")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read settings: %v", err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatalf("decode settings: %v", err)
+	}
+	if got["disableAllHooks"] != true {
+		t.Fatalf("disableAllHooks = %v, want true", got["disableAllHooks"])
+	}
+	plugins, ok := got["enabledPlugins"].(map[string]any)
+	if !ok || len(plugins) != 0 {
+		t.Fatalf("enabledPlugins = %v, want empty object", got["enabledPlugins"])
+	}
+	envMap, ok := got["env"].(map[string]any)
+	if !ok || envMap["ANTHROPIC_AUTH_TOKEN"] != "tok-123" || envMap["ANTHROPIC_BASE_URL"] != "https://proxy.example" {
+		t.Fatalf("env = %v, want preserved auth/base_url", got["env"])
+	}
+	if got["apiKeyHelper"] != "/usr/local/bin/helper" {
+		t.Fatalf("apiKeyHelper = %v, want preserved helper", got["apiKeyHelper"])
+	}
+	for _, stripped := range []string{"hooks", "statusLine", "mcpServers"} {
+		if _, exists := got[stripped]; exists {
+			t.Fatalf("unexpected leaked key %q in isolated settings: %v", stripped, got[stripped])
+		}
 	}
 }

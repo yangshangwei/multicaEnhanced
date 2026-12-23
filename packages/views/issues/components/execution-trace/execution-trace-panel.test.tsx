@@ -483,4 +483,44 @@ describe("ExecutionTracePanel & IssueExecutionBanner", () => {
       workspaceId: "ws-1",
     });
   });
+
+  it("hides IssueExecutionBanner while tracePanelOpen is true for healthy runs, but keeps stall warnings visible", () => {
+    const runningTask = makeTask({ id: "t-healthy", agent_id: "a-1", status: "running" });
+    const agent = makeAgent({ id: "a-1", name: "Codex" });
+    const nowMs = Date.parse("2026-12-15T00:01:00Z");
+    const baseTrace: LiveExecutionTraceState = {
+      tasks: [runningTask],
+      activeTasks: [runningTask],
+      hasTasks: true,
+      hasActiveTask: true,
+      focusTask: runningTask,
+      focusAgent: agent,
+      focusRuntime: mockRuntime,
+      focusItems: [],
+      singleRunTrace: buildSemanticStages([], runningTask, nowMs),
+      squadRelay: null,
+      stall: null,
+      agents: [agent],
+      runtimes: [mockRuntime],
+      nowMs,
+      loadingFocusMessages: false,
+    };
+
+    const { container, rerender } = renderWithI18n(
+      <IssueExecutionBanner trace={baseTrace} tracePanelOpen onOpenTrace={vi.fn()} />,
+    );
+    expect(container.firstChild).toBeNull();
+
+    rerender(
+      <IssueExecutionBanner
+        trace={{
+          ...baseTrace,
+          stall: { isStalled: true, silentMs: 180_000, lastSeq: 12 },
+        }}
+        tracePanelOpen
+        onOpenTrace={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/Quiet 3m 00s/)).toBeTruthy();
+  });
 });

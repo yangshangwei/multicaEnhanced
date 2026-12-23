@@ -645,7 +645,7 @@ describe("ChatInput project context", () => {
     expect(onProjectChange).toHaveBeenCalledWith(null);
   });
 
-  it("swaps Stop for Queue Send when the running composer has content", async () => {
+  it("keeps Stop alongside Queue Send when the running composer has content", async () => {
     const onSend = vi.fn<ChatInputOnSend>(async () => true);
     const onStop = vi.fn();
     renderInput({ isRunning: true, allowSubmitWhileRunning: true, onSend, onStop });
@@ -657,7 +657,10 @@ describe("ChatInput project context", () => {
       target: { value: "follow-up" },
     });
 
-    expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+    // Stop remains directly clickable alongside Queue Send so typing a draft
+    // never hides the cancellation affordance.
+    const stopButton = screen.getByRole("button", { name: "Stop" });
+    expect(stopButton).not.toBeDisabled();
     const queueButton = screen.getByRole("button", { name: "Queue message" });
     expect(queueButton).not.toBeDisabled();
     fireEvent.click(queueButton);
@@ -1576,5 +1579,47 @@ describe("ChatInput visual diagram shortcut", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     fireEvent.click(await screen.findByText("Include visual diagrams"));
     expect(insertMarkdownSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("ChatInput keyboard shortcuts", () => {
+  it("triggers onStop on Mod+. while running and ignores when already stopping", () => {
+    const onStop = vi.fn();
+    const { rerender } = renderInput({ isRunning: true, onStop });
+    const editor = screen.getByTestId("editor");
+
+    fireEvent.keyDown(editor, { key: ".", metaKey: true });
+    expect(onStop).toHaveBeenCalledTimes(1);
+
+    rerender(element({ isRunning: true, isStopping: true, onStop }));
+    fireEvent.keyDown(editor, { key: ".", metaKey: true });
+    expect(onStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("triggers onStop on Escape only when the composer is empty", () => {
+    const onStop = vi.fn();
+    renderInput({ isRunning: true, onStop });
+    const editor = screen.getByTestId("editor");
+
+    fireEvent.change(editor, { target: { value: "queued draft" } });
+    fireEvent.keyDown(editor, { key: "Escape" });
+    expect(onStop).not.toHaveBeenCalled();
+
+    fireEvent.change(editor, { target: { value: "" } });
+    fireEvent.keyDown(editor, { key: "Escape" });
+    expect(onStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("triggers onEditLastQueued on ArrowUp when empty", () => {
+    const onEditLastQueued = vi.fn();
+    renderInput({ onEditLastQueued });
+    const editor = screen.getByTestId("editor");
+
+    fireEvent.keyDown(editor, { key: "ArrowUp" });
+    expect(onEditLastQueued).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(editor, { target: { value: "draft" } });
+    fireEvent.keyDown(editor, { key: "ArrowUp" });
+    expect(onEditLastQueued).toHaveBeenCalledTimes(1);
   });
 });

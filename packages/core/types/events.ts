@@ -43,6 +43,7 @@ export type WSEventType =
   | "task:completed"
   | "task:failed"
   | "task:message"
+  | "task:stream_delta"
   | "task:code_review_updated"
   | "task:branch_adopted"
   | "task:cancelled"
@@ -326,11 +327,26 @@ export interface TaskMessagePayload {
   issue_id: string;
   chat_session_id?: string;
   seq: number;
-  type: "text" | "thinking" | "tool_use" | "tool_result" | "error";
+  type: "text" | "thinking" | "tool_use" | "tool_result" | "error" | "status";
   tool?: string;
   content?: string;
   input?: Record<string, unknown>;
   output?: string;
+  /** True when the server returned a summary preview that can be expanded via GET /messages/:seq. */
+  output_truncated?: boolean;
+  /** Original byte length of `output` when `output_truncated` is true. */
+  output_byte_length?: number;
+  created_at?: string;
+  /** Client-only flag marking an ephemeral streamed draft not yet replaced by persisted task:message. */
+  _streaming?: true;
+}
+
+export interface TaskStreamDeltaPayload {
+  task_id: string;
+  issue_id?: string;
+  seq: number;
+  type: "text" | "thinking" | "status";
+  content: string;
   created_at?: string;
 }
 

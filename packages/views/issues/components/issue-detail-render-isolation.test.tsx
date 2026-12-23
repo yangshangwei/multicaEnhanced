@@ -677,11 +677,9 @@ describe("IssueDetail subscription boundary render isolation", () => {
       });
     }
 
-    // The live execution banner MUST have re-rendered for the 5 ticks.
-    expect(renderCounts.executionBanner - beforeTicks.executionBanner).toBeGreaterThanOrEqual(5);
-
-    // Header, description editor, properties sidebar, sub-issues, and reactions
-    // MUST incur 0 additional renders.
+    // With leaf <LiveElapsedTimer /> and IssueLiveExecutionZone, 1s timer ticks
+    // trigger 0 re-renders across the banner shell and all surrounding sections.
+    expect(renderCounts.executionBanner - beforeTicks.executionBanner).toBe(0);
     expect(renderCounts.header - beforeTicks.header).toBe(0);
     expect(renderCounts.descriptionEditor - beforeTicks.descriptionEditor).toBe(0);
     expect(renderCounts.propertiesSidebar - beforeTicks.propertiesSidebar).toBe(0);

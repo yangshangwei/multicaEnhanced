@@ -436,37 +436,37 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		ArtifactConfig:                         artifact.Config{StagingRoot: strings.TrimSpace(os.Getenv("MULTICA_ARTIFACT_STAGING_ROOT")), OutputRoot: strings.TrimSpace(os.Getenv("MULTICA_ARTIFACT_OUTPUT_ROOT")), Identity: strings.TrimSpace(os.Getenv("MULTICA_ARTIFACT_CONFIG_ID"))},
 		KnowledgeContextEnabled:                knowledgeSetting == "" || knowledgeSetting == "true",
 		LegacyCollabKnowledgeAutomationEnabled: os.Getenv("MULTICA_LEGACY_COLLAB_KNOWLEDGE_AUTOMATION_ENABLED") == "true",
-		ManagedInstallationsEnabled:   os.Getenv("MULTICA_MANAGED_INSTALLATIONS_ENABLED") == "true",
-		DeploymentID:                  auth.ManagedDeploymentID(),
-		PlatformAdminEnabled:          os.Getenv("MULTICA_PLATFORM_ADMIN_ENABLED") == "true",
-		ResourcePublishDir:            strings.TrimSpace(os.Getenv("MULTICA_RESOURCE_PUBLISH_DIR")),
-		AllowSignup:                   os.Getenv("ALLOW_SIGNUP") != "false",
-		AllowedEmails:                 splitAndTrim(os.Getenv("ALLOWED_EMAILS")),
-		AllowedEmailDomains:           splitAndTrim(os.Getenv("ALLOWED_EMAIL_DOMAINS")),
-		DisableWorkspaceCreation:      os.Getenv("DISABLE_WORKSPACE_CREATION") == "true",
-		MessagingIntegrationsDisabled: !envBool("MULTICA_MESSAGING_INTEGRATIONS_ENABLED", true),
-		VCSIntegrationEnabled:         os.Getenv("MULTICA_VCS_INTEGRATION_ENABLED") == "true",
-		DeviceAuthEnabled:             handler.DeviceAuthEnabledFromEnv(),
-		DeviceAuthWorkspaceSlug:       strings.TrimSpace(os.Getenv("MULTICA_DEVICE_AUTH_WORKSPACE")),
-		DeviceAuthWorkspaceName:       strings.TrimSpace(os.Getenv("MULTICA_DEVICE_AUTH_WORKSPACE_NAME")),
-		DeviceAuthRole:                strings.TrimSpace(os.Getenv("MULTICA_DEVICE_AUTH_ROLE")),
-		PublicURL:                     strings.TrimRight(strings.TrimSpace(os.Getenv("MULTICA_PUBLIC_URL")), "/"),
-		AppURL:                        appURLFromEnv(),
-		TrustedProxies:                parseTrustedProxies(os.Getenv("MULTICA_TRUSTED_PROXIES")),
-		CloudURL:                      strings.TrimSpace(os.Getenv("MULTICA_CLOUD_URL")),
-		CloudTimeout:                  35 * time.Second,
-		AttachmentDownloadMode:        os.Getenv("ATTACHMENT_DOWNLOAD_MODE"),
-		AttachmentDownloadURLTTL:      envDuration("ATTACHMENT_DOWNLOAD_URL_TTL", 30*time.Minute),
-		AttachmentFrameAncestors:      origins,
-		PluginSurfaceOrigin:           strings.TrimRight(strings.TrimSpace(os.Getenv("MULTICA_PLUGIN_SURFACE_ORIGIN")), "/"),
-		LLMAPIKey:                     strings.TrimSpace(os.Getenv("MULTICA_LLM_API_KEY")),
-		LLMBaseURL:                    strings.TrimSpace(os.Getenv("MULTICA_LLM_BASE_URL")),
-		LLMDefaultModel:               strings.TrimSpace(os.Getenv("MULTICA_LLM_DEFAULT_MODEL")),
-		LLMMaxRetries:                 opts.LLMMaxRetries,
-		ServerVersion:                 normalizeServerVersion(version),
-		ChangelogFile:                 strings.TrimSpace(os.Getenv("CHANGELOG_FILE")),
-		CollaborationMemoryMaxBytes:   service.EffectiveCollaborationMemoryMaxBytes(opts.CollaborationMemoryMaxBytes),
-		CollaborationDirectoryEnabled: os.Getenv("MULTICA_COLLABORATION_DIRECTORY_ENABLED") != "false",
+		ManagedInstallationsEnabled:            os.Getenv("MULTICA_MANAGED_INSTALLATIONS_ENABLED") == "true",
+		DeploymentID:                           auth.ManagedDeploymentID(),
+		PlatformAdminEnabled:                   os.Getenv("MULTICA_PLATFORM_ADMIN_ENABLED") == "true",
+		ResourcePublishDir:                     strings.TrimSpace(os.Getenv("MULTICA_RESOURCE_PUBLISH_DIR")),
+		AllowSignup:                            os.Getenv("ALLOW_SIGNUP") != "false",
+		AllowedEmails:                          splitAndTrim(os.Getenv("ALLOWED_EMAILS")),
+		AllowedEmailDomains:                    splitAndTrim(os.Getenv("ALLOWED_EMAIL_DOMAINS")),
+		DisableWorkspaceCreation:               os.Getenv("DISABLE_WORKSPACE_CREATION") == "true",
+		MessagingIntegrationsDisabled:          !envBool("MULTICA_MESSAGING_INTEGRATIONS_ENABLED", true),
+		VCSIntegrationEnabled:                  os.Getenv("MULTICA_VCS_INTEGRATION_ENABLED") == "true",
+		DeviceAuthEnabled:                      handler.DeviceAuthEnabledFromEnv(),
+		DeviceAuthWorkspaceSlug:                strings.TrimSpace(os.Getenv("MULTICA_DEVICE_AUTH_WORKSPACE")),
+		DeviceAuthWorkspaceName:                strings.TrimSpace(os.Getenv("MULTICA_DEVICE_AUTH_WORKSPACE_NAME")),
+		DeviceAuthRole:                         strings.TrimSpace(os.Getenv("MULTICA_DEVICE_AUTH_ROLE")),
+		PublicURL:                              strings.TrimRight(strings.TrimSpace(os.Getenv("MULTICA_PUBLIC_URL")), "/"),
+		AppURL:                                 appURLFromEnv(),
+		TrustedProxies:                         parseTrustedProxies(os.Getenv("MULTICA_TRUSTED_PROXIES")),
+		CloudURL:                               strings.TrimSpace(os.Getenv("MULTICA_CLOUD_URL")),
+		CloudTimeout:                           35 * time.Second,
+		AttachmentDownloadMode:                 os.Getenv("ATTACHMENT_DOWNLOAD_MODE"),
+		AttachmentDownloadURLTTL:               envDuration("ATTACHMENT_DOWNLOAD_URL_TTL", 30*time.Minute),
+		AttachmentFrameAncestors:               origins,
+		PluginSurfaceOrigin:                    strings.TrimRight(strings.TrimSpace(os.Getenv("MULTICA_PLUGIN_SURFACE_ORIGIN")), "/"),
+		LLMAPIKey:                              strings.TrimSpace(os.Getenv("MULTICA_LLM_API_KEY")),
+		LLMBaseURL:                             strings.TrimSpace(os.Getenv("MULTICA_LLM_BASE_URL")),
+		LLMDefaultModel:                        strings.TrimSpace(os.Getenv("MULTICA_LLM_DEFAULT_MODEL")),
+		LLMMaxRetries:                          opts.LLMMaxRetries,
+		ServerVersion:                          normalizeServerVersion(version),
+		ChangelogFile:                          strings.TrimSpace(os.Getenv("CHANGELOG_FILE")),
+		CollaborationMemoryMaxBytes:            service.EffectiveCollaborationMemoryMaxBytes(opts.CollaborationMemoryMaxBytes),
+		CollaborationDirectoryEnabled:          os.Getenv("MULTICA_COLLABORATION_DIRECTORY_ENABLED") != "false",
 	}
 	if signupConfig.CollaborationDirectoryEnabled && signupConfig.AllowSignup {
 		slog.Warn("collaboration recipient directory is on while self-service signup is allowed: any self-registered account can list the names and avatars of every available account",
@@ -1324,6 +1324,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// Wire WS heartbeat after stores are finalized so the WS path uses the
 	// same (possibly Redis-backed) stores as the HTTP path.
 	daemonHub.SetHeartbeatHandler(h.HandleDaemonWSHeartbeat)
+	daemonHub.SetHeartbeatBatchHandler(h.HandleDaemonWSHeartbeatBatch)
+	daemonHub.SetTaskStreamDeltaHandler(h.HandleDaemonWSTaskStreamDelta)
 	daemonHub.SetRuntimeAuthorizer(h.AuthorizeDaemonConnection)
 	// WS-first claim (MUL-4257): route daemon:rpc_request frames (e.g.
 	// tasks.claim) through the same handlers as the HTTP endpoints.
@@ -2418,7 +2420,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			// Task messages & code review (user-facing, not daemon auth)
 			r.Get("/api/tasks/{taskId}/messages", h.ListTaskMessagesByUser)
+			r.Get("/api/tasks/{taskId}/messages/{seq}", h.GetTaskMessageBySeqByUser)
 			r.Get("/api/tasks/{taskId}/checkpoints", h.ListTaskCheckpoints)
+			r.Get("/api/task-checkpoints", h.ListTaskCheckpointsBatch)
 			r.Get("/api/tasks/{taskId}/code-review", h.GetTaskCodeReview)
 			r.Get("/api/tasks/{taskId}/code-review/files/{fileId}", h.GetTaskCodeReviewFileDiff)
 			r.With(handler.RequireHumanActor).Post("/api/tasks/{taskId}/code-review/comments", h.CreateTaskCodeReviewComment)

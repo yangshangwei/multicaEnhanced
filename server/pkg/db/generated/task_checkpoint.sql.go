@@ -99,6 +99,55 @@ func (q *Queries) ListTaskCheckpointsByTask(ctx context.Context, arg ListTaskChe
 	return items, nil
 }
 
+const listTaskCheckpointsByTaskIDs = `-- name: ListTaskCheckpointsByTaskIDs :many
+SELECT id, workspace_id, task_id, issue_id, seq, stage_kind, label, git_snapshot_sha, git_ref, tree_oid, base_tree_oid, changed_files_count, summary_json, status, created_at
+FROM task_checkpoint
+WHERE workspace_id = $1
+  AND task_id = ANY($2::uuid[])
+ORDER BY task_id ASC, seq ASC, created_at ASC
+`
+
+type ListTaskCheckpointsByTaskIDsParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	Column2     []pgtype.UUID `json:"column_2"`
+}
+
+func (q *Queries) ListTaskCheckpointsByTaskIDs(ctx context.Context, arg ListTaskCheckpointsByTaskIDsParams) ([]TaskCheckpoint, error) {
+	rows, err := q.db.Query(ctx, listTaskCheckpointsByTaskIDs, arg.WorkspaceID, arg.Column2)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TaskCheckpoint{}
+	for rows.Next() {
+		var i TaskCheckpoint
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.TaskID,
+			&i.IssueID,
+			&i.Seq,
+			&i.StageKind,
+			&i.Label,
+			&i.GitSnapshotSha,
+			&i.GitRef,
+			&i.TreeOid,
+			&i.BaseTreeOid,
+			&i.ChangedFilesCount,
+			&i.SummaryJson,
+			&i.Status,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const upsertTaskCheckpoint = `-- name: UpsertTaskCheckpoint :one
 INSERT INTO task_checkpoint (
     id, workspace_id, task_id, issue_id, seq, stage_kind, label,

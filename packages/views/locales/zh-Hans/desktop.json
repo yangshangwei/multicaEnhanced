@@ -76,6 +76,33 @@
       "start_hint": "启动守护进程后即可查看日志。",
       "waiting": "等待日志…",
       "realtime_hint": "新日志会实时显示在这里。"
+    },
+    "tabs": {
+      "logs": "日志",
+      "timings": "耗时"
+    },
+    "timings": {
+      "refresh": "刷新",
+      "count": "最近 {{count}} 条任务",
+      "warm_rate": "热池命中 {{rate}}",
+      "fast_reuse_rate": "快复用 {{rate}}",
+      "median_ttft": "首字中位 {{value}}",
+      "median_total": "总耗时中位 {{value}}",
+      "col_time": "完成时间",
+      "col_provider": "引擎 / 模型",
+      "col_status": "状态",
+      "col_claim": "领单",
+      "col_env": "环境",
+      "col_spawn": "启动",
+      "col_ttft": "首字",
+      "col_run": "执行",
+      "col_total": "总计",
+      "col_hits": "复用",
+      "badge_warm": "热池",
+      "badge_fast": "快复用",
+      "badge_resume": "续聊",
+      "empty_title": "暂无任务耗时记录",
+      "empty_hint": "本地守护进程执行完任务后，会在这里展示各阶段耗时与复用命中情况。"
     }
   },
   "errors": {

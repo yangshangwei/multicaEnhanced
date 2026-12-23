@@ -479,16 +479,14 @@ describe("ChatMessageList auto-scroll", () => {
     if (!liveEndRow) throw new Error("the newest row is not marked as the live end");
     box(liveEndRow, VIEWPORT - 200, VIEWPORT - 16);
 
-    // Content keeps arriving: every settle window restarts.
+    // Content keeps arriving on every frame while the newest row is already
+    // visible: the list reveals promptly once the streaming reveal cap elapses
+    // instead of remaining blank for a full second.
     for (let i = 0; i < 6; i++) {
       scroll.grow(120);
       act(() => renderFrame());
       act(() => renderFrame());
     }
-    expect(scroll.el.className).toContain("invisible");
-
-    // It stops, and the list appears.
-    for (let i = 0; i < 20; i++) act(() => renderFrame());
     expect(scroll.el.className).not.toContain("invisible");
   });
 

@@ -267,6 +267,27 @@ export function ChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- consume when the URL param or the resolving agent list changes
   }, [urlAgent, c.availableAgents, c.agentsSettled]);
 
+  // Desktop shortcut: Mod+N starts a new conversation with the active agent.
+  const startNewChatRef = useRef(startNewChat);
+  startNewChatRef.current = startNewChat;
+  useEffect(() => {
+    if (isCompact) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing) return;
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
+        if (document.querySelector('[role="dialog"][data-open], [data-slot="dialog-content"]')) {
+          return;
+        }
+        if (c.activeAgent) {
+          e.preventDefault();
+          startNewChatRef.current(c.activeAgent);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isCompact, c.activeAgent]);
+
   const newChatButton = (
     <NewChatButton
       agents={c.availableAgents}
@@ -434,6 +455,15 @@ export function ChatPage() {
         uploadEnabled={c.uploadEnabled && !c.isAgentAccessRevoked}
         onStop={c.handleStop}
         isRunning={!!c.pendingTaskId}
+        isStopping={c.isStopping}
+        onEditLastQueued={
+          queuedTasks.length > 0
+            ? () => {
+                const last = queuedTasks[queuedTasks.length - 1];
+                if (last) void c.handleEditQueuedTask(last.task_id);
+              }
+            : undefined
+        }
         allowSubmitWhileRunning={c.pendingTask?.supports_queue === true}
         disabled={
           c.isSessionArchived ||
@@ -446,6 +476,16 @@ export function ChatPage() {
         agentAccessRevoked={c.isAgentAccessRevoked}
         agentRuntimeRequired={!c.isAgentRuntimeBound}
         agentName={c.activeAgent?.name}
+        leftAdornment={
+          !c.activeSessionId && c.availableAgents.length > 1 ? (
+            <NewChatButton
+              agents={c.availableAgents}
+              userId={c.user?.id}
+              onStart={startNewChat}
+              label={c.activeAgent?.name}
+            />
+          ) : undefined
+        }
         projects={c.projects}
         projectId={c.activeProjectId}
         projectContextUnsupported={c.projectContextUnsupported}
@@ -509,11 +549,13 @@ export function ChatPage() {
     );
   }
 
-  // -- Desktop: resizable two-panel. The conversation pane appears only once
-  // there is a chat target — an open thread or a new chat whose agent was just
-  // picked via ⊕. With nothing selected there is no agent, so we show a neutral
-  // prompt instead of an orphaned compose box. -------------------------------
-  const hasTarget = !!c.activeSessionId || composingNew;
+  // Desktop: allow direct composing when the workspace already has threads and
+  // an active agent is available (without overriding a pending/denied `?agent=`
+  // deep link), avoiding a dead-end "Pick a conversation" screen on entry.
+  const hasTarget =
+    !!c.activeSessionId ||
+    composingNew ||
+    (c.sessions.length > 0 && !urlAgent && !!c.activeAgent);
   return withPageGuide(
     <ResizablePanelGroup
       orientation="horizontal"

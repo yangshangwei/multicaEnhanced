@@ -1882,11 +1882,10 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
     const panel = sidebarRef.current;
     const sidebarCollapsed = panel ? panel.isCollapsed() : !desktopSidebarOpen;
 
-    // When the right sidebar is already expanded on the trace tab, clicking
-    // "View trace" on the top banner opens the full execution topology dialog
-    // instead of acting as a no-op.
+    // When the right sidebar is already expanded on the trace tab, pulse and
+    // focus it in place instead of abruptly launching another modal.
     if (!sidebarCollapsed && activeSidebarTab === "trace") {
-      setTopologyOpen(true);
+      revealSidebarTrace();
       return;
     }
 
@@ -2047,6 +2046,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
           <IssueLiveExecutionSidebarPanel
             issueId={id}
             workspaceId={wsId}
+            identifier={issue.identifier}
             onJumpToComment={handleJumpToTraceComment}
             onPrefillComment={handlePrefillTraceComment}
             onOpenTopology={handleOpenTopology}
@@ -2370,7 +2370,10 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
         )}
 
         {executionAllowed && (
-          <IssueLiveExecutionBannerZone onOpenTrace={handleOpenExecutionTrace} />
+          <IssueLiveExecutionBannerZone
+            onOpenTrace={handleOpenExecutionTrace}
+            tracePanelOpen={desktopSidebarOpen && showTraceTab && activeSidebarTab === "trace"}
+          />
         )}
 
         {/* scrollbar-gutter both-edges: with classic (space-taking) scrollbars —

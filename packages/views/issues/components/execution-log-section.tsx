@@ -393,59 +393,61 @@ export function ActiveTaskRow({
     <RowShell task={task}>
       <TriggerText text={trigger} />
       <TaskCommentCoverage task={task} />
-      <RowStatus title={label}>
-        {task.status === "running" ? (
-          <>
-            <span className="text-info tabular-nums">{elapsed}</span>
-            <span className="sr-only">{label}</span>
-          </>
-        ) : (
-          <span className={`${tone} min-w-0 truncate`}>{label}</span>
-        )}
-      </RowStatus>
-      <RowActions>
-        {workspaceId && (
-          <TaskKnowledgeTrigger
-            workspaceId={workspaceId}
-            issueId={issueId}
-            taskId={task.id}
-            compact
-          />
-        )}
-        {showTranscript && (
-          <CodeReviewButton task={task} workspaceId={workspaceId} compact />
-        )}
-        {showTranscript && (
-          <TranscriptButton
-            task={task}
-            headerSlot={workspaceId ? <TaskKnowledgePanel workspaceId={workspaceId} issueId={issueId} taskId={task.id} /> : undefined}
-            agentName=""
-            isLive={task.status === "running"}
-            title={t(($) => $.execution_log.transcript_tooltip)}
-            onOpenChange={onTranscriptOpenChange}
-          />
-        )}
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                onClick={requestCancel}
-                disabled={cancelling}
-                aria-label={t(($) => $.execution_log.cancel_task_aria)}
-              />
-            }
-            className="flex items-center justify-center rounded p-1 text-destructive-foreground transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {cancelling ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Square className="h-3.5 w-3.5" />
-            )}
-          </TooltipTrigger>
-          <TooltipContent>{t(($) => $.execution_log.cancel_task_tooltip)}</TooltipContent>
-        </Tooltip>
-      </RowActions>
+      <RowEndSlot>
+        <RowStatus title={label}>
+          {task.status === "running" ? (
+            <>
+              <span className="text-info tabular-nums">{elapsed}</span>
+              <span className="sr-only">{label}</span>
+            </>
+          ) : (
+            <span className={`${tone} min-w-0 truncate`}>{label}</span>
+          )}
+        </RowStatus>
+        <RowActions>
+          {workspaceId && (
+            <TaskKnowledgeTrigger
+              workspaceId={workspaceId}
+              issueId={issueId}
+              taskId={task.id}
+              compact
+            />
+          )}
+          {showTranscript && (
+            <CodeReviewButton task={task} workspaceId={workspaceId} compact />
+          )}
+          {showTranscript && (
+            <TranscriptButton
+              task={task}
+              headerSlot={workspaceId ? <TaskKnowledgePanel workspaceId={workspaceId} issueId={issueId} taskId={task.id} /> : undefined}
+              agentName=""
+              isLive={task.status === "running"}
+              title={t(($) => $.execution_log.transcript_tooltip)}
+              onOpenChange={onTranscriptOpenChange}
+            />
+          )}
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  onClick={requestCancel}
+                  disabled={cancelling}
+                  aria-label={t(($) => $.execution_log.cancel_task_aria)}
+                />
+              }
+              className="flex items-center justify-center rounded p-1 text-destructive-foreground transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {cancelling ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Square className="h-3.5 w-3.5" />
+              )}
+            </TooltipTrigger>
+            <TooltipContent>{t(($) => $.execution_log.cancel_task_tooltip)}</TooltipContent>
+          </Tooltip>
+        </RowActions>
+      </RowEndSlot>
       <TerminateTaskConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
@@ -545,51 +547,53 @@ function PastRow({ task, issueId, workspaceId }: { task: AgentTask; issueId: str
     <RowShell task={task} title={rowTitle}>
       <TriggerText text={trigger} />
       <TaskCommentCoverage task={task} />
-      <RowStatus title={statusTitle}>
-        <TaskStatusIcon status={task.status} />
-        <span className="sr-only">
-          {[failureLabel ?? label, time].filter(Boolean).join(" · ")}
-        </span>
-        {usage ? (
-          <span className="tabular-nums">{formatTokens(usage.tokens)}</span>
-        ) : (
-          <span className="text-faint-foreground">—</span>
-        )}
-      </RowStatus>
-      <RowActions>
-        {workspaceId && (
-          <TaskKnowledgeTrigger
-            workspaceId={workspaceId}
-            issueId={issueId}
-            taskId={task.id}
-            compact
-          />
-        )}
-        <CodeReviewButton task={task} workspaceId={workspaceId} compact />
-        <TranscriptButton task={task} headerSlot={workspaceId ? <TaskKnowledgePanel workspaceId={workspaceId} issueId={issueId} taskId={task.id} /> : undefined} agentName="" title={t(($) => $.execution_log.transcript_tooltip)} />
-        {canRetry && (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <button
-                  type="button"
-                  onClick={handleRetry}
-                  disabled={retrying}
-                  aria-label={t(($) => $.execution_log.retry_task_aria)}
-                />
-              }
-              className="flex items-center justify-center rounded p-1 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {retrying ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RotateCcw className="h-3.5 w-3.5" />
-              )}
-            </TooltipTrigger>
-            <TooltipContent>{t(($) => $.execution_log.retry_task_tooltip)}</TooltipContent>
-          </Tooltip>
-        )}
-      </RowActions>
+      <RowEndSlot>
+        <RowStatus title={statusTitle}>
+          <TaskStatusIcon status={task.status} />
+          <span className="sr-only">
+            {[failureLabel ?? label, time].filter(Boolean).join(" · ")}
+          </span>
+          {usage ? (
+            <span className="tabular-nums">{formatTokens(usage.tokens)}</span>
+          ) : (
+            <span className="text-faint-foreground">—</span>
+          )}
+        </RowStatus>
+        <RowActions>
+          {workspaceId && (
+            <TaskKnowledgeTrigger
+              workspaceId={workspaceId}
+              issueId={issueId}
+              taskId={task.id}
+              compact
+            />
+          )}
+          <CodeReviewButton task={task} workspaceId={workspaceId} compact />
+          <TranscriptButton task={task} headerSlot={workspaceId ? <TaskKnowledgePanel workspaceId={workspaceId} issueId={issueId} taskId={task.id} /> : undefined} agentName="" title={t(($) => $.execution_log.transcript_tooltip)} />
+          {canRetry && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    onClick={handleRetry}
+                    disabled={retrying}
+                    aria-label={t(($) => $.execution_log.retry_task_aria)}
+                  />
+                }
+                className="flex items-center justify-center rounded p-1 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {retrying ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RotateCcw className="h-3.5 w-3.5" />
+                )}
+              </TooltipTrigger>
+              <TooltipContent>{t(($) => $.execution_log.retry_task_tooltip)}</TooltipContent>
+            </Tooltip>
+          )}
+        </RowActions>
+      </RowEndSlot>
     </RowShell>
   );
 }
@@ -676,6 +680,17 @@ export function TaskCommentCoverage({ task }: { task: AgentTask }) {
   );
 }
 
+// Stacks RowStatus and RowActions in a shared grid cell on hover-capable
+// surfaces so cross-fading never changes row width or shifts TriggerText.
+// On touch devices (no hover:hover), both stay side-by-side and visible.
+function RowEndSlot({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex shrink-0 items-center gap-1 [@media(hover:hover)]:grid [@media(hover:hover)]:items-center [@media(hover:hover)]:justify-items-end">
+      {children}
+    </div>
+  );
+}
+
 function RowStatus({
   children,
   title,
@@ -686,7 +701,7 @@ function RowStatus({
   return (
     <div
       title={title}
-      className="flex h-7 shrink-0 items-center justify-end gap-1 overflow-hidden whitespace-nowrap text-caption [@media(hover:hover)]:group-hover/execution-log-row:hidden"
+      className="flex h-7 shrink-0 items-center justify-end gap-1 overflow-hidden whitespace-nowrap text-caption transition-opacity [@media(hover:hover)]:col-start-1 [@media(hover:hover)]:row-start-1 [@media(hover:hover)]:group-hover/execution-log-row:opacity-0 [@media(hover:hover)]:group-hover/execution-log-row:pointer-events-none [@media(hover:hover)]:group-focus-within/execution-log-row:opacity-0 [@media(hover:hover)]:group-focus-within/execution-log-row:pointer-events-none"
     >
       {children}
     </div>
@@ -694,10 +709,10 @@ function RowStatus({
 }
 
 // Action slot — visible by default for touch devices. On hover-capable
-// surfaces, it replaces the status column in place on row hover.
+// surfaces, it cross-fades cleanly in the same grid cell without width jitter.
 function RowActions({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex h-7 items-center gap-0.5 [@media(hover:hover)]:hidden [@media(hover:hover)]:group-hover/execution-log-row:flex">
+    <div className="flex h-7 shrink-0 items-center gap-0.5 transition-opacity [@media(hover:hover)]:col-start-1 [@media(hover:hover)]:row-start-1 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:group-hover/execution-log-row:opacity-100 [@media(hover:hover)]:group-hover/execution-log-row:pointer-events-auto [@media(hover:hover)]:group-focus-within/execution-log-row:opacity-100 [@media(hover:hover)]:group-focus-within/execution-log-row:pointer-events-auto">
       {children}
     </div>
   );

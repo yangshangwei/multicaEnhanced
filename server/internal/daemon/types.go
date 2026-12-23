@@ -131,6 +131,9 @@ type Task struct {
 	KnowledgeContext     *protocol.TaskKnowledgeClaimDescriptor `json:"knowledge_context,omitempty"`
 	ExecutionFence       *ExecutionFence                        `json:"execution_fence,omitempty"`
 	ID                   string                                 `json:"id"`
+	// ClaimDurationMs is the daemon-local wall-clock duration spent claiming
+	// this task (set by the poller; never serialized over the wire).
+	ClaimDurationMs      int64                                  `json:"-"`
 	AgentID              string                                 `json:"agent_id"`
 	RuntimeID            string                                 `json:"runtime_id"`
 	IssueID              string                                 `json:"issue_id"`

@@ -168,3 +168,77 @@ func TestTaskCheckpoint_ReportListAndStepLevelForkContextSlicing(t *testing.T) {
 		"id", issueID, "taskId", otherTaskID,
 	)).Want(http.StatusNotFound)
 }
+
+func TestListTaskCheckpointsBatch(t *testing.T) {
+	if testPool == nil || testHandler == nil {
+		t.Skip("database test environment not initialized")
+	}
+
+	runtimeID := dbfx.Runtime(t, "Batch CP runtime", testutil.Cols{
+		"runtime_mode": "local",
+		"provider":     "claude",
+	})
+	agentID := dbfx.Agent(t, "Batch CP coder", runtimeID, testutil.Cols{"runtime_mode": "local"})
+	issueID := dbfx.Issue(t, "Batch CP issue", testutil.Cols{
+		"assignee_type": "agent",
+		"assignee_id":   agentID,
+	})
+	taskA := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": runtimeID,
+		"issue_id":   issueID,
+		"status":     "completed",
+	})
+	taskB := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": runtimeID,
+		"issue_id":   issueID,
+		"status":     "failed",
+	})
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(context.Background(), `DELETE FROM task_checkpoint WHERE task_id = ANY($1::uuid[])`, []string{taskA, taskB})
+	})
+
+	dbfx.Insert(t, "task_checkpoint", testutil.Cols{
+		"workspace_id":        testWorkspaceID,
+		"task_id":             taskA,
+		"seq":                 3,
+		"stage_kind":          "explore",
+		"label":               "Explore A",
+		"git_snapshot_sha":    strings.Repeat("a", 40),
+		"changed_files_count": 0,
+		"status":              "available",
+	})
+	dbfx.Insert(t, "task_checkpoint", testutil.Cols{
+		"workspace_id":        testWorkspaceID,
+		"task_id":             taskB,
+		"seq":                 9,
+		"stage_kind":          "implement",
+		"label":               "Impl B",
+		"git_snapshot_sha":    strings.Repeat("b", 40),
+		"changed_files_count": 2,
+		"status":              "available",
+	})
+
+	var batch map[string][]protocol.TaskCheckpointResponse
+	req := forkRequest(
+		http.MethodGet,
+		"/api/task-checkpoints?task_ids="+taskA+","+taskB,
+		testUserID,
+		nil,
+	)
+	testutil.Call(t, testHandler.ListTaskCheckpointsBatch, req).Want(http.StatusOK).JSON(&batch)
+
+	if len(batch[taskA]) != 1 || batch[taskA][0].Label != "Explore A" {
+		t.Fatalf("unexpected batch checkpoints for taskA: %+v", batch[taskA])
+	}
+	if len(batch[taskB]) != 1 || batch[taskB][0].Label != "Impl B" {
+		t.Fatalf("unexpected batch checkpoints for taskB: %+v", batch[taskB])
+	}
+
+	// Empty task_ids returns an empty JSON object without hitting an error.
+	var emptyBatch map[string][]protocol.TaskCheckpointResponse
+	emptyReq := forkRequest(http.MethodGet, "/api/task-checkpoints", testUserID, nil)
+	testutil.Call(t, testHandler.ListTaskCheckpointsBatch, emptyReq).Want(http.StatusOK).JSON(&emptyBatch)
+	if len(emptyBatch) != 0 {
+		t.Fatalf("expected empty map for empty task_ids, got %+v", emptyBatch)
+	}
+}

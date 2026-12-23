@@ -663,7 +663,11 @@
       "edit_aria": "编辑参数 {{index}}",
       "remove_aria": "移除参数 {{index}}",
       "saved_toast": "已保存自定义参数",
-      "save_failed_toast": "保存自定义参数失败"
+      "save_failed_toast": "保存自定义参数失败",
+      "local_config_section_label": "本机 CLI 环境隔离",
+      "local_config_section_description": "控制托管任务是否继承本机 CLI 的全局 MCP、Hooks 与插件。",
+      "inherit_local_config_label": "继承本机 CLI 全局配置（MCP / Hooks / 插件）",
+      "inherit_local_config_description": "默认关闭以显著加快启动并减少无关上下文；仅当该智能体明确需要本机全局 MCP 或 Hooks 时再开启。"
     },
     "mcp_config": {
       "managed_title": "由 Multica 管理",
@@ -1047,7 +1051,13 @@
     "tool_kind_command": "命令",
     "tool_kind_write": "编辑",
     "tool_kind_read": "读取",
-    "tool_kind_misc": "其他"
+    "tool_kind_misc": "其他",
+    "focus_changes": "仅改动与命令",
+    "focus_changes_hint": "仅展示文件改动、命令与错误 (f)",
+    "jump_to_latest": "跳回最新",
+    "jump_to_latest_new": "跳回最新 (+{{count}})",
+    "shortcuts_hint": "j/k 导航 · e 错误 · / 搜索 · f 仅改动 · Esc 关闭",
+    "back_to_workbench": "返回"
   },
   "task_failure": {
     "cancelled_by_system": "系统已取消",

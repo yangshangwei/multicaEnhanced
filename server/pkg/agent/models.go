@@ -142,11 +142,54 @@ type modelCacheEntry struct {
 }
 
 var (
-	modelCacheMu sync.Mutex
-	modelCache   = map[string]modelCacheEntry{}
+	modelCacheMu         sync.Mutex
+	modelCache           = map[string]modelCacheEntry{}
+	modelRefreshInFlight = map[string]bool{}
 )
 
-const modelCacheTTL = 60 * time.Second
+const (
+	modelCacheTTL      = 60 * time.Second
+	modelCacheStaleTTL = 24 * time.Hour
+)
+
+// ListModelsPreferCached returns the model catalog for task hot-path checks
+// without blocking on a 2s CLI refresh when a stale-but-recent cached catalog
+// is already in memory (stale-while-revalidate). On a cold cache miss it falls
+// back to ListModels synchronously.
+func ListModelsPreferCached(ctx context.Context, providerType string, runtimeCmd Command) (Catalog, error) {
+	key := discoveryCacheKey(providerType, runtimeCmd)
+	now := time.Now()
+	modelCacheMu.Lock()
+	entry, ok := modelCache[key]
+	if ok && now.Before(entry.expiresAt) {
+		out, unavailable := entry.models, entry.unavailable
+		modelCacheMu.Unlock()
+		return Catalog{Models: out, Unavailable: unavailable}, nil
+	}
+	if ok && now.Before(entry.expiresAt.Add(modelCacheStaleTTL)) && len(entry.models) > 0 {
+		out, unavailable := entry.models, entry.unavailable
+		shouldRefresh := !modelRefreshInFlight[key]
+		if shouldRefresh {
+			modelRefreshInFlight[key] = true
+		}
+		modelCacheMu.Unlock()
+		if shouldRefresh {
+			go func() {
+				defer func() {
+					modelCacheMu.Lock()
+					delete(modelRefreshInFlight, key)
+					modelCacheMu.Unlock()
+				}()
+				refreshCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				_, _ = ListModels(refreshCtx, providerType, runtimeCmd)
+			}()
+		}
+		return Catalog{Models: out, Unavailable: unavailable}, nil
+	}
+	modelCacheMu.Unlock()
+	return ListModels(ctx, providerType, runtimeCmd)
+}
 
 // ListModels returns the models supported by the given agent provider.
 // For providers with a known static catalog it returns the baked-in

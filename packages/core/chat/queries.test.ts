@@ -7,6 +7,7 @@ vi.mock("../api", () => ({ api: { listChatSessions } }));
 import type { TaskMessagePayload } from "../types/events";
 import type { ChatSession } from "../types/chat";
 import {
+  applyTaskStreamDeltasBySeq,
   chatSessionsOptions,
   countUnreadChatSessions,
   isChatSessionSnoozed,
@@ -115,6 +116,54 @@ describe("mergeTaskMessagesBySeq", () => {
     // Query observers don't re-render on replayed events.
     expect(mergeTaskMessagesBySeq(existing, [])).toBe(existing);
     expect(mergeTaskMessagesBySeq(existing, [msg(1), msg(2)])).toBe(existing);
+  });
+
+  it("replaces ephemeral streaming drafts in place when the authoritative seq arrives", () => {
+    const draft = applyTaskStreamDeltasBySeq([], [
+      { task_id: "task-1", issue_id: "issue-1", seq: 1, type: "text", content: "Hel" },
+      { task_id: "task-1", issue_id: "issue-1", seq: 1, type: "text", content: "lo" },
+    ]);
+    expect(draft).toHaveLength(1);
+    expect(draft[0]?.content).toBe("Hello");
+    expect(draft[0]?._streaming).toBe(true);
+
+    const authoritative: TaskMessagePayload = {
+      task_id: "task-1",
+      issue_id: "issue-1",
+      seq: 1,
+      type: "text",
+      content: "Hello world",
+      created_at: "2026-01-01T00:00:00Z",
+    };
+    const replaced = mergeTaskMessagesBySeq(draft, [authoritative]);
+    expect(replaced).toEqual([authoritative]);
+    expect(replaced[0]?._streaming).toBeUndefined();
+
+    // Late out-of-order delta for the same seq must be ignored once persisted.
+    const afterLateDelta = applyTaskStreamDeltasBySeq(replaced, [
+      { task_id: "task-1", issue_id: "issue-1", seq: 1, type: "text", content: " stale" },
+    ]);
+    expect(afterLateDelta).toBe(replaced);
+  });
+
+  it("replaces ephemeral retry status in place and clears it once output resumes", () => {
+    const first = applyTaskStreamDeltasBySeq([], [
+      { task_id: "task-1", issue_id: "", seq: 0, type: "status", content: "HTTP 429 (1/10)" },
+    ]);
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatchObject({ seq: 0, type: "status", content: "HTTP 429 (1/10)", _streaming: true });
+
+    const second = applyTaskStreamDeltasBySeq(first, [
+      { task_id: "task-1", issue_id: "", seq: 0, type: "status", content: "HTTP 429 (2/10)" },
+    ]);
+    expect(second).toHaveLength(1);
+    expect(second[0]?.content).toBe("HTTP 429 (2/10)");
+
+    const resumed = applyTaskStreamDeltasBySeq(second, [
+      { task_id: "task-1", issue_id: "", seq: 1, type: "text", content: "PONG" },
+    ]);
+    expect(resumed).toHaveLength(1);
+    expect(resumed[0]).toMatchObject({ seq: 1, type: "text", content: "PONG", _streaming: true });
   });
 });
 

@@ -13,6 +13,7 @@ import { ApiError, api } from "@multica/core/api";
 import {
   chatKeys,
   isTaskMessageTaskId,
+  mergeTaskMessagesBySeq,
   taskMessagesOptions,
 } from "@multica/core/chat/queries";
 import type { AgentTask } from "@multica/core/types/agent";
@@ -48,6 +49,10 @@ interface TranscriptButtonProps {
   headerSlot?: React.ReactNode;
   /** Optional step seq to focus when the transcript opens. */
   initialSeq?: number | null;
+  /** Render inline inside a parent workbench instead of opening a nested Dialog. */
+  embedded?: boolean;
+  /** Optional back action shown in the header when rendered in embedded mode. */
+  onBack?: () => void;
 }
 
 /**
@@ -76,6 +81,8 @@ export function TranscriptButton({
   onOpenChange: controlledOnOpenChange,
   headerSlot,
   initialSeq,
+  embedded = false,
+  onBack,
 }: TranscriptButtonProps) {
   const workspaceId = useOptionalWorkspaceId();
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
@@ -184,6 +191,8 @@ export function TranscriptButton({
             onOpenChange={setOpen}
             headerSlot={headerSlot}
             initialSeq={initialSeq}
+            embedded={embedded}
+            onBack={onBack}
           />
         ) : (
           <AgentTranscriptDialog
@@ -196,6 +205,8 @@ export function TranscriptButton({
             isLive={isLive}
             headerSlot={headerSlot}
             initialSeq={initialSeq}
+            embedded={embedded}
+            onBack={onBack}
           />
         ))}
     </>
@@ -209,6 +220,8 @@ interface LiveTranscriptDialogProps {
   onOpenChange: (open: boolean) => void;
   headerSlot?: React.ReactNode;
   initialSeq?: number | null;
+  embedded?: boolean;
+  onBack?: () => void;
 }
 
 /**
@@ -229,6 +242,8 @@ function LiveTranscriptDialog({
   onOpenChange,
   headerSlot,
   initialSeq,
+  embedded = false,
+  onBack,
 }: LiveTranscriptDialogProps) {
   const workspaceId = useOptionalWorkspaceId();
   const queryClient = useQueryClient();
@@ -249,13 +264,22 @@ function LiveTranscriptDialog({
     if (!isTaskMessageTaskId(task.id)) return;
     let cancelled = false;
     setReadError(null);
+    const existing = queryClient.getQueryData<TaskMessagePayload[]>(
+      chatKeys.taskMessages(task.id, workspaceId),
+    );
+    const lastSeq =
+      existing && existing.length > 0
+        ? existing.reduce((max, m) => (m.seq > max ? m.seq : max), 0)
+        : 0;
+    const reqOpts: { workspaceId?: string; since?: number } =
+      lastSeq > 0 ? { workspaceId, since: lastSeq } : { workspaceId };
     api
-      .listTaskMessages(task.id, { workspaceId })
+      .listTaskMessages(task.id, reqOpts)
       .then((msgs) => {
         if (cancelled) return;
         queryClient.setQueryData<TaskMessagePayload[]>(
           chatKeys.taskMessages(task.id, workspaceId),
-          msgs,
+          (prev) => (prev && prev.length > 0 ? mergeTaskMessagesBySeq(prev, msgs) : msgs),
         );
       })
       .catch((err: unknown) => {
@@ -282,6 +306,8 @@ function LiveTranscriptDialog({
       isLive={isLive}
       headerSlot={headerSlot}
       initialSeq={initialSeq}
+      embedded={embedded}
+      onBack={onBack}
     />
   );
 }

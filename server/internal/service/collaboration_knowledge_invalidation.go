@@ -107,14 +107,21 @@ func (s *CollaborationKnowledgeInvalidation) hintDeliveryTimeout() time.Duration
 }
 
 func (s *CollaborationKnowledgeInvalidation) Run(ctx context.Context) {
-	ticker := time.NewTicker(500 * time.Millisecond)
-	defer ticker.Stop()
+	const (
+		minPollInterval = 500 * time.Millisecond
+		maxPollInterval = 10 * time.Second
+	)
+	interval := minPollInterval
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
 	lastDiagnostic := time.Now()
 	for {
-		if _, err := s.ScanPending(ctx, 100); err != nil && ctx.Err() == nil {
+		scanned, err := s.ScanPending(ctx, 100)
+		if err != nil && ctx.Err() == nil {
 			slog.Warn("knowledge invalidation scan deferred")
 		}
-		if _, err := s.DeliverPending(ctx, 100); err != nil && ctx.Err() == nil {
+		delivered, err := s.DeliverPending(ctx, 100)
+		if err != nil && ctx.Err() == nil {
 			slog.Warn("knowledge invalidation delivery deferred")
 		}
 		if s.Queries != nil && time.Since(lastDiagnostic) >= time.Minute {
@@ -126,10 +133,21 @@ func (s *CollaborationKnowledgeInvalidation) Run(ctx context.Context) {
 			}
 			lastDiagnostic = time.Now()
 		}
+		if scanned > 0 || delivered > 0 {
+			interval = minPollInterval
+			if ctx.Err() != nil {
+				return
+			}
+			continue
+		}
+		timer.Reset(interval)
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-timer.C:
+		}
+		if interval < maxPollInterval {
+			interval = min(interval*2, maxPollInterval)
 		}
 	}
 }

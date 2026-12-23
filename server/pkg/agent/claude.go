@@ -42,6 +42,9 @@ type claudeBackend struct {
 }
 
 func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOptions) (*Session, error) {
+	if b.canUseWarmPool(opts) {
+		return b.executeWarm(ctx, prompt, opts)
+	}
 	if opts.Knowledge != nil {
 		intent := *opts.Knowledge
 		opts.Knowledge = &intent
@@ -197,6 +200,8 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		assistantEventCount := 0
 		toolUseCount := 0
 		unreadableAssistantCount := 0
+		streamedText := false
+		streamedThinking := false
 		var nativeSessionErr error
 
 		// On cancellation / timeout, terminate claude (and every MCP server and
@@ -248,9 +253,11 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			eventCount++
 
 			switch msg.Type {
+			case "stream_event":
+				b.handleStreamEvent(msg.Event, msgCh, &streamedText, &streamedThinking)
 			case "assistant":
 				assistantEventCount++
-				turn := b.handleAssistant(msg, msgCh, usage)
+				turn := b.handleAssistantWithStreamState(msg, msgCh, usage, &streamedText, &streamedThinking)
 				toolUseCount += turn.toolUses
 				if !turn.understood {
 					unreadableAssistantCount++
@@ -269,7 +276,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 				if msg.SessionID != "" {
 					sessionID = msg.SessionID
 				}
-				trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
+				b.emitClaudeSystemStatus(msg, msgCh, sessionID)
 			case "result":
 				diagnosticCode = msg.TerminalReason
 				if diagnosticCode == "" {
@@ -452,11 +459,50 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	return &Session{Messages: msgCh, Result: resCh}, nil
 }
 
+func (b *claudeBackend) handleStreamEvent(raw json.RawMessage, ch chan<- Message, streamedText, streamedThinking *bool) {
+	if len(raw) == 0 {
+		return
+	}
+	var ev claudeStreamEvent
+	if err := json.Unmarshal(raw, &ev); err != nil {
+		return
+	}
+	switch ev.Type {
+	case "message_start":
+		*streamedText = false
+		*streamedThinking = false
+	case "content_block_delta":
+		if ev.Delta == nil {
+			return
+		}
+		switch ev.Delta.Type {
+		case "text_delta":
+			if ev.Delta.Text != "" {
+				*streamedText = true
+				trySend(ch, Message{Type: MessageText, Content: ev.Delta.Text})
+			}
+		case "thinking_delta":
+			if ev.Delta.Thinking != "" {
+				*streamedThinking = true
+				trySend(ch, Message{Type: MessageThinking, Content: ev.Delta.Thinking})
+			}
+		}
+	}
+}
+
 func (b *claudeBackend) handleAssistant(msg claudeSDKMessage, ch chan<- Message, usage map[string]TokenUsage) assistantTurn {
 	return handleClaudeAssistant(msg, ch, usage)
 }
 
+func (b *claudeBackend) handleAssistantWithStreamState(msg claudeSDKMessage, ch chan<- Message, usage map[string]TokenUsage, streamedText, streamedThinking *bool) assistantTurn {
+	return handleClaudeAssistantWithStreamState(msg, ch, usage, streamedText, streamedThinking)
+}
+
 func handleClaudeAssistant(msg claudeSDKMessage, ch chan<- Message, usage map[string]TokenUsage) assistantTurn {
+	return handleClaudeAssistantWithStreamState(msg, ch, usage, nil, nil)
+}
+
+func handleClaudeAssistantWithStreamState(msg claudeSDKMessage, ch chan<- Message, usage map[string]TokenUsage, streamedText, streamedThinking *bool) assistantTurn {
 	var content claudeMessageContent
 	if err := json.Unmarshal(msg.Message, &content); err != nil {
 		// Unreadable body: understood stays false so the caller drops any
@@ -466,6 +512,10 @@ func handleClaudeAssistant(msg claudeSDKMessage, ch chan<- Message, usage map[st
 	turn := assistantTurn{understood: true}
 	var assistantText strings.Builder
 	toolUseCount := 0
+	sawTextBlock := false
+	sawThinkingBlock := false
+	skipText := streamedText != nil && *streamedText
+	skipThinking := streamedThinking != nil && *streamedThinking
 
 	// Accumulate token usage per model.
 	if content.Usage != nil && content.Model != "" {
@@ -481,12 +531,18 @@ func handleClaudeAssistant(msg claudeSDKMessage, ch chan<- Message, usage map[st
 		switch block.Type {
 		case "text":
 			if block.Text != "" {
+				sawTextBlock = true
 				assistantText.WriteString(block.Text)
-				trySend(ch, Message{Type: MessageText, Content: block.Text})
+				if !skipText {
+					trySend(ch, Message{Type: MessageText, Content: block.Text})
+				}
 			}
 		case "thinking":
 			if block.Text != "" {
-				trySend(ch, Message{Type: MessageThinking, Content: block.Text})
+				sawThinkingBlock = true
+				if !skipThinking {
+					trySend(ch, Message{Type: MessageThinking, Content: block.Text})
+				}
 			}
 		case "tool_use":
 			toolUseCount++
@@ -509,6 +565,12 @@ func handleClaudeAssistant(msg claudeSDKMessage, ch chan<- Message, usage map[st
 			// addition here, not an accident of falling through.
 			turn.understood = false
 		}
+	}
+	if sawTextBlock && streamedText != nil {
+		*streamedText = false
+	}
+	if sawThinkingBlock && streamedThinking != nil {
+		*streamedThinking = false
 	}
 	turn.text = assistantText.String()
 	turn.toolUses = toolUseCount
@@ -641,6 +703,7 @@ func claudeMapHasAsyncLaunchStatus(value map[string]any) bool {
 type claudeSDKMessage struct {
 	Type      string          `json:"type"`
 	Message   json.RawMessage `json:"message,omitempty"`
+	Event     json.RawMessage `json:"event,omitempty"`
 	Subtype   string          `json:"subtype,omitempty"`
 	SessionID string          `json:"session_id,omitempty"`
 	Model     string          `json:"model,omitempty"`
@@ -663,11 +726,160 @@ type claudeSDKMessage struct {
 	// control request fields
 	RequestID string          `json:"request_id,omitempty"`
 	Request   json.RawMessage `json:"request,omitempty"`
+
+	// system api_retry (stream-json stdout) / api_error (transcript) fields
+	Error        json.RawMessage `json:"error,omitempty"`
+	ErrorStatus  int             `json:"error_status,omitempty"`
+	Attempt      int             `json:"attempt,omitempty"`
+	MaxRetriesSC int             `json:"max_retries,omitempty"`
+	RetryDelayMs int             `json:"retry_delay_ms,omitempty"`
+	RetryInMs    int             `json:"retryInMs,omitempty"`
+	RetryAttempt int             `json:"retryAttempt,omitempty"`
+	MaxRetries   int             `json:"maxRetries,omitempty"`
+}
+
+type claudeSystemAPIError struct {
+	Status        int    `json:"status,omitempty"`
+	Formatted     string `json:"formatted,omitempty"`
+	Message       string `json:"message,omitempty"`
+	IsNetworkDown bool   `json:"isNetworkDown,omitempty"`
+}
+
+func (b *claudeBackend) emitClaudeSystemStatus(msg claudeSDKMessage, msgCh chan<- Message, sessionID string) {
+	if notice := formatClaudeSystemRetryStatus(msg, b.cfg.PrivateInput); notice != "" {
+		trySend(msgCh, Message{
+			Type:      MessageStatus,
+			Status:    "retrying",
+			Content:   notice,
+			SessionID: sessionID,
+		})
+		return
+	}
+	trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
+}
+
+func formatClaudeSystemRetryStatus(msg claudeSDKMessage, privateInput bool) string {
+	attempt := msg.Attempt
+	if attempt <= 0 {
+		attempt = msg.RetryAttempt
+	}
+	maxRetries := msg.MaxRetriesSC
+	if maxRetries <= 0 {
+		maxRetries = msg.MaxRetries
+	}
+	delayMs := msg.RetryDelayMs
+	if delayMs <= 0 {
+		delayMs = msg.RetryInMs
+	}
+	if msg.Subtype != "api_retry" && msg.Subtype != "api_error" && attempt <= 0 {
+		return ""
+	}
+
+	status := msg.ErrorStatus
+	var errCode string
+	var apiErr claudeSystemAPIError
+	if len(msg.Error) > 0 {
+		if err := json.Unmarshal(msg.Error, &errCode); err != nil {
+			_ = json.Unmarshal(msg.Error, &apiErr)
+		}
+	}
+	if status <= 0 {
+		status = apiErr.Status
+	}
+
+	var head string
+	switch {
+	case status > 0:
+		head = fmt.Sprintf("HTTP %d", status)
+	case apiErr.IsNetworkDown:
+		head = "network error"
+	case errCode != "":
+		head = errCode
+	default:
+		head = "upstream error"
+	}
+	if attempt > 0 {
+		if maxRetries > 0 {
+			head = fmt.Sprintf("%s (%d/%d)", head, attempt, maxRetries)
+		} else {
+			head = fmt.Sprintf("%s (#%d)", head, attempt)
+		}
+	}
+	if delayMs >= 1000 {
+		head = fmt.Sprintf("%s · %.1fs", head, float64(delayMs)/1000.0)
+	}
+	if privateInput {
+		return head
+	}
+	detail := strings.TrimSpace(apiErr.Formatted)
+	if detail == "" {
+		detail = strings.TrimSpace(apiErr.Message)
+	}
+	if detail == "" && errCode != "" && status > 0 {
+		detail = strings.ReplaceAll(errCode, "_", " ")
+	}
+	detail = cleanUpstreamRetryDetail(detail, status)
+	if detail == "" {
+		return head
+	}
+	return head + " · " + detail
+}
+
+func cleanUpstreamRetryDetail(raw string, status int) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	// Strip leading duplicate HTTP status code (e.g. "429 ...").
+	if status > 0 {
+		prefix := fmt.Sprintf("%d", status)
+		if strings.HasPrefix(s, prefix) {
+			s = strings.TrimSpace(strings.TrimPrefix(s, prefix))
+			s = strings.TrimSpace(strings.TrimPrefix(s, ":"))
+		}
+	}
+	// Unwrap embedded JSON error envelopes like `{"error":{"message":"..."}}`.
+	if strings.HasPrefix(s, "{") {
+		var envelope struct {
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+			Message string `json:"message"`
+		}
+		if json.Unmarshal([]byte(s), &envelope) == nil {
+			if envelope.Error.Message != "" {
+				s = strings.TrimSpace(envelope.Error.Message)
+			} else if envelope.Message != "" {
+				s = strings.TrimSpace(envelope.Message)
+			}
+		}
+	}
+	// Strip noisy trailing "(request id: ...)" suffix.
+	if idx := strings.Index(strings.ToLower(s), "(request id:"); idx > 0 {
+		s = strings.TrimSpace(s[:idx])
+	}
+	s = strings.Join(strings.Fields(s), " ")
+	runes := []rune(s)
+	if len(runes) > 96 {
+		s = string(runes[:95]) + "…"
+	}
+	return s
 }
 
 type claudeLogEntry struct {
 	Level   string `json:"level"`
 	Message string `json:"message"`
+}
+
+type claudeStreamEvent struct {
+	Type  string            `json:"type"`
+	Delta *claudeEventDelta `json:"delta,omitempty"`
+}
+
+type claudeEventDelta struct {
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	Thinking string `json:"thinking,omitempty"`
 }
 
 type claudeMessageContent struct {
@@ -820,6 +1032,7 @@ func buildClaudeArgs(opts ExecOptions, logger *slog.Logger) []string {
 		"--output-format", "stream-json",
 		"--input-format", "stream-json",
 		"--verbose",
+		"--include-partial-messages",
 		"--permission-mode", "bypassPermissions",
 		// AskUserQuestion is Claude Code's built-in interactive question tool.
 		// The daemon runs Claude in non-interactive stream-json mode and has
@@ -859,15 +1072,25 @@ func buildClaudeArgs(opts ExecOptions, logger *slog.Logger) []string {
 		}
 	}
 	blockedArgs := claudeBlockedArgs
-	if opts.ClaudeSettingsPath != "" {
-		// The daemon-owned --settings file is the enforcement layer for disabled
-		// inherited skills. Drop competing per-agent/default flags only while that
-		// policy is active. Place it before configured options so a trailing
-		// required-value option cannot consume the managed flag or its path.
-		blockedArgs = make(map[string]blockedArgMode, len(claudeBlockedArgs)+1)
+	if opts.ClaudeSettingsPath != "" || opts.IsolateLocalSettings {
+		// Copy blockedArgs only when adding per-run managed flags.
+		blockedArgs = make(map[string]blockedArgMode, len(claudeBlockedArgs)+2)
 		for key, mode := range claudeBlockedArgs {
 			blockedArgs[key] = mode
 		}
+	}
+	if opts.IsolateLocalSettings {
+		// Exclude user-level (~/.claude) settings sources while keeping
+		// project/local workspace CLAUDE.md and skills intact.
+		blockedArgs["--setting-sources"] = blockedWithValue
+		args = append(args, "--setting-sources", "project,local")
+	}
+	if opts.ClaudeSettingsPath != "" {
+		// The daemon-owned --settings file is the enforcement layer for disabled
+		// inherited skills and local hook/plugin isolation. Drop competing
+		// per-agent/default flags only while that policy is active. Place it
+		// before configured options so a trailing required-value option cannot
+		// consume the managed flag or its path.
 		blockedArgs["--settings"] = blockedWithValue
 		args = append(args, "--settings", opts.ClaudeSettingsPath)
 	}

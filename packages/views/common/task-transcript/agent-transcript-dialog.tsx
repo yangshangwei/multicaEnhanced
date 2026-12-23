@@ -1,7 +1,8 @@
 "use client";
 
 import { useFailureLabel, FailureDetails } from "../task-failure";
-import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, forwardRef } from "react";
+import { useState, useRef, useCallback, useContext, useEffect, useLayoutEffect, useMemo, forwardRef } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { Virtuoso, type VirtuosoHandle, type Components } from "react-virtuoso";
 import {
   Bot,
@@ -22,7 +23,10 @@ import {
   Terminal,
   Wrench,
   MoreHorizontal,
+  ArrowDown,
   ArrowDownNarrowWide,
+  ArrowLeft,
+  ArrowUp,
   ArrowUpNarrowWide,
   Info,
   Coins,
@@ -42,17 +46,21 @@ import {
   DropdownMenuItem,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { ActorAvatar } from "../actor-avatar";
+import { LiveElapsedTimer } from "../live-elapsed-timer";
 import { AttributionBadge } from "../../issues/components/attribution-badge";
 import { CodeReviewButton } from "../../code-review";
 import { cancelReasonLabel, failureReasonLabel } from "../../agents/components/tabs/task-failure";
 import { RichContent } from "../../rich-content";
 import { useOptionalWorkspaceId } from "@multica/core/hooks";
 import { api } from "@multica/core/api";
+import { runtimeListOptions } from "@multica/core/runtimes/queries";
+import { agentListOptions } from "@multica/core/workspace/queries";
 import {
   useTranscriptViewStore,
   type TranscriptFilterKey,
   type TranscriptSortDirection,
 } from "@multica/core/agents/stores";
+import { classifyTool } from "@multica/core/agents/tool-classify";
 import type { AgentTask, Agent, AgentRuntime } from "@multica/core/types/agent";
 import { resolveWorkdirCopyTarget } from "@multica/core/issues";
 import { runtimeDisplayName, providerDisplayName } from "@multica/core/runtimes";
@@ -129,6 +137,47 @@ interface AgentTranscriptDialogProps {
   readState?: React.ReactNode;
   /** Optional step seq to select and scroll into view once items load. */
   initialSeq?: number | null;
+  /** Render inline inside a parent workbench shell instead of wrapping in a Dialog. */
+  embedded?: boolean;
+  /** Optional back action shown in the header when rendered in embedded mode. */
+  onBack?: () => void;
+}
+
+const FAILURE_OUTPUT_RE =
+  /(?:^|\n)\s*(?:error:|fatal:|panic:|traceback|command failed|exit (?:status|code) [1-9]\d*|FAIL\b)/i;
+
+/** Returns true when a step represents an error or a failed tool output. */
+export function isErrorLikeStep(step: TraceStep): boolean {
+  if (step.kind === "error") return true;
+  if (step.kind !== "call") return false;
+  const output = step.result?.output;
+  if (!output) return false;
+  return FAILURE_OUTPUT_RE.test(output.slice(0, 4000));
+}
+
+/**
+ * Finds the most likely root-cause step seq for a failed run:
+ * prefers the last explicit `error` step, falling back to the last call step
+ * whose output looks like an error or non-zero exit.
+ */
+export function findRootCauseStepSeq(steps: readonly TraceStep[]): number | null {
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const step = steps[i]!;
+    if (step.kind === "error") return step.seq;
+  }
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const step = steps[i]!;
+    if (step.kind === "call" && isErrorLikeStep(step)) return step.seq;
+  }
+  return null;
+}
+
+/** Returns true when a step modifies files, runs commands, or reports an error. */
+export function isChangeOrCommandStep(step: TraceStep): boolean {
+  if (step.kind === "error") return true;
+  if (step.kind !== "call") return false;
+  const category = classifyTool(step.tool, step.call?.input);
+  return category === "write" || category === "command";
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -313,13 +362,18 @@ export function AgentTranscriptDialog({
   headerSlot,
   readState,
   initialSeq = null,
+  embedded = false,
+  onBack,
 }: AgentTranscriptDialogProps) {
   const workspaceId = useOptionalWorkspaceId();
   const { t } = useT("agents");
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<Set<number>>(() => new Set());
   const [query, setQuery] = useState("");
-  const [elapsed, setElapsed] = useState("");
+  const [focusChangesOnly, setFocusChangesOnly] = useState(false);
+  const [followPaused, setFollowPaused] = useState(false);
+  const pausedBaselineCountRef = useRef(0);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [copied, showCopied] = useCopyFeedback();
   const [copiedWorkdir, showCopiedWorkdir] = useCopyFeedback();
   const [copiedBranch, showCopiedBranch] = useCopyFeedback();
@@ -456,6 +510,8 @@ export function AgentTranscriptDialog({
   useEffect(() => {
     setSelectedSeq(null);
     setExpandedGroups(new Set());
+    setFollowPaused(false);
+    pausedBaselineCountRef.current = 0;
   }, [task.id]);
 
   // ── Derived model ────────────────────────────────────────────────────────
@@ -499,13 +555,16 @@ export function AgentTranscriptDialog({
   const trimmedQuery = query.trim().toLowerCase();
 
   const filteredSteps = useMemo(() => {
-    if (activeFilterSet.size === 0 && trimmedQuery.length === 0) return steps;
+    if (activeFilterSet.size === 0 && trimmedQuery.length === 0 && !focusChangesOnly) {
+      return steps;
+    }
     return steps.filter((step) => {
+      if (focusChangesOnly && !isChangeOrCommandStep(step)) return false;
       if (activeFilterSet.size > 0 && !activeFilterSet.has(stepFilterKey(step))) return false;
       if (trimmedQuery.length > 0 && !stepHaystack(step).includes(trimmedQuery)) return false;
       return true;
     });
-  }, [steps, activeFilterSet, trimmedQuery]);
+  }, [steps, activeFilterSet, trimmedQuery, focusChangesOnly]);
 
   // Grouping runs on what the reader is looking at: filtering breaks adjacency,
   // and a group that spans a hidden step would be a lie about what ran.
@@ -562,7 +621,7 @@ export function AgentTranscriptDialog({
   // instance (fresh at top) instead of letting firstItemIndex climb.
   const firstItemIndex =
     sortDirection === "newest_first" ? 1_000_000 - displayRows.length : 0;
-  const listEpoch = `${task.id}:${sortDirection}:${activeFilterKeys.join(",")}:${trimmedQuery}`;
+  const listEpoch = `${task.id}:${sortDirection}:${activeFilterKeys.join(",")}:${trimmedQuery}:${focusChangesOnly ? "1" : "0"}`;
 
   const handleSortDirectionChange = useCallback(
     (dir: TranscriptSortDirection) => {
@@ -581,6 +640,8 @@ export function AgentTranscriptDialog({
   // the follow engaged — the same contract as first open.
   useLayoutEffect(() => {
     followCtl.reset();
+    setFollowPaused(false);
+    pausedBaselineCountRef.current = 0;
   }, [followCtl, listEpoch]);
 
   // Live follow for newest-first (#5921): while the latch is engaged, every
@@ -595,18 +656,41 @@ export function AgentTranscriptDialog({
     virtuosoRef.current?.scrollToIndex({ index: 0, align: "start", behavior: "auto" });
   }, [followCtl, displayCount]);
 
-  // Fetch agent and runtime metadata when dialog opens
+  const optionalQueryClient = useContext(QueryClientContext);
+
+  // Resolve agent and runtime metadata from React Query caches first to avoid
+  // redundant naked API fetches every time the transcript opens.
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
 
-    if (task.agent_id) {
+    const cachedAgents =
+      optionalQueryClient && workspaceId
+        ? optionalQueryClient.getQueryData<Agent[]>(agentListOptions(workspaceId).queryKey)
+        : undefined;
+    const cachedAgent = task.agent_id
+      ? cachedAgents?.find((a) => a.id === task.agent_id)
+      : undefined;
+
+    if (cachedAgent) {
+      setAgentInfo(cachedAgent);
+    } else if (task.agent_id) {
       api.getAgent(task.agent_id, { workspaceId }).then((agent) => {
         if (!cancelled) setAgentInfo(agent);
       }).catch(() => {});
     }
 
-    if (task.runtime_id) {
+    const cachedRuntimes =
+      optionalQueryClient && workspaceId
+        ? optionalQueryClient.getQueryData<AgentRuntime[]>(runtimeListOptions(workspaceId).queryKey)
+        : undefined;
+    const cachedRuntime = task.runtime_id
+      ? cachedRuntimes?.find((r) => r.id === task.runtime_id)
+      : undefined;
+
+    if (cachedRuntime) {
+      setRuntimeInfo(cachedRuntime);
+    } else if (task.runtime_id) {
       api.listRuntimes(undefined, undefined, { workspaceId }).then((runtimes) => {
         if (cancelled) return;
         const rt = runtimes.find((r) => r.id === task.runtime_id);
@@ -615,17 +699,10 @@ export function AgentTranscriptDialog({
     }
 
     return () => { cancelled = true; };
-  }, [open, task.agent_id, task.runtime_id, workspaceId]);
+  }, [open, optionalQueryClient, task.agent_id, task.runtime_id, workspaceId]);
 
-  // Elapsed time for live tasks
-  useEffect(() => {
-    if (!isLive || (!task.started_at && !task.dispatched_at)) return;
-    const startRef = task.started_at ?? task.dispatched_at!;
-    const update = () => setElapsed(formatElapsedMs(Date.now() - new Date(startRef).getTime()));
-    update();
-    const interval = setInterval(update, 1000);
-    return () => clearInterval(interval);
-  }, [isLive, task.started_at, task.dispatched_at]);
+  // Elapsed time for live runs is rendered directly by the leaf
+  // <LiveElapsedTimer /> so the dialog tree never re-renders every second.
 
   const scrollToStep = useCallback(
     (seq: number) => {
@@ -666,6 +743,182 @@ export function AgentTranscriptDialog({
     setSelectedSeq(initialSeq);
     requestAnimationFrame(() => scrollToStep(initialSeq));
   }, [open, initialSeq, task.id, steps, displayRows, scrollToStep]);
+
+  // Auto-focus the most likely root-cause step when opening a failed run
+  // without an explicit initialSeq deep-link.
+  const autoFocusedFailureRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!open || task.status !== "failed" || initialSeq !== null) {
+      if (!open) autoFocusedFailureRef.current = null;
+      return;
+    }
+    if (autoFocusedFailureRef.current === task.id) return;
+    const rootSeq = findRootCauseStepSeq(steps);
+    if (rootSeq === null) return;
+    autoFocusedFailureRef.current = task.id;
+    const enclosingGroup = displayRows.find(
+      (row) => isGroupRow(row) && row.steps.some((step) => step.seq === rootSeq),
+    );
+    if (enclosingGroup && isGroupRow(enclosingGroup)) {
+      setExpandedGroups((prev) => {
+        if (prev.has(enclosingGroup.seq)) return prev;
+        const next = new Set(prev);
+        next.add(enclosingGroup.seq);
+        return next;
+      });
+    }
+    setSelectedSeq((prev) => prev ?? rootSeq);
+    requestAnimationFrame(() => scrollToStep(rootSeq));
+  }, [open, task.id, task.status, initialSeq, steps, displayRows, scrollToStep]);
+
+  // Flat navigable step sequence matching the visible display order (for j/k/e).
+  const navigableSteps = useMemo(() => {
+    const list: TraceStep[] = [];
+    for (const row of displayRows) {
+      if (isGroupRow(row)) {
+        for (const s of row.steps) list.push(s);
+      } else if (row.kind !== "text") {
+        list.push(row);
+      }
+    }
+    return list;
+  }, [displayRows]);
+
+  const errorStepSeqs = useMemo(
+    () => navigableSteps.filter(isErrorLikeStep).map((s) => s.seq),
+    [navigableSteps],
+  );
+
+  const selectAndRevealSeq = useCallback(
+    (seq: number) => {
+      const enclosingGroup = displayRows.find(
+        (row) => isGroupRow(row) && row.steps.some((step) => step.seq === seq),
+      );
+      if (enclosingGroup && isGroupRow(enclosingGroup)) {
+        setExpandedGroups((prev) => {
+          if (prev.has(enclosingGroup.seq)) return prev;
+          const next = new Set(prev);
+          next.add(enclosingGroup.seq);
+          return next;
+        });
+      }
+      setSelectedSeq(seq);
+      scrollToStep(seq);
+    },
+    [displayRows, scrollToStep],
+  );
+
+  // Developer keyboard navigation: j/k step navigation, e next error, / search,
+  // f toggle changes & commands only, Esc closes inspector before dialog.
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        Boolean(target?.isContentEditable);
+
+      if (e.key === "Escape") {
+        if (target === searchInputRef.current) {
+          e.preventDefault();
+          e.stopPropagation();
+          searchInputRef.current?.blur();
+          return;
+        }
+        if (selectedSeq !== null) {
+          e.preventDefault();
+          e.stopPropagation();
+          setSelectedSeq(null);
+        }
+        return;
+      }
+
+      if (isEditable) return;
+
+      if (e.key === "/") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
+
+      if (e.key === "f") {
+        e.preventDefault();
+        setFocusChangesOnly((prev) => !prev);
+        return;
+      }
+
+      if (e.key === "j" || e.key === "k") {
+        if (navigableSteps.length === 0) return;
+        e.preventDefault();
+        const currentIdx =
+          selectedSeq === null
+            ? -1
+            : navigableSteps.findIndex((s) => s.seq === selectedSeq);
+        const nextIdx =
+          e.key === "j"
+            ? currentIdx < 0
+              ? 0
+              : Math.min(navigableSteps.length - 1, currentIdx + 1)
+            : currentIdx < 0
+              ? navigableSteps.length - 1
+              : Math.max(0, currentIdx - 1);
+        const nextStep = navigableSteps[nextIdx];
+        if (nextStep) selectAndRevealSeq(nextStep.seq);
+        return;
+      }
+
+      if (e.key === "e") {
+        if (errorStepSeqs.length === 0) return;
+        e.preventDefault();
+        const currentErrIdx =
+          selectedSeq === null ? -1 : errorStepSeqs.indexOf(selectedSeq);
+        const nextErrSeq =
+          errorStepSeqs[(currentErrIdx + 1) % errorStepSeqs.length];
+        if (nextErrSeq !== undefined) selectAndRevealSeq(nextErrSeq);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
+  }, [open, selectedSeq, navigableSteps, errorStepSeqs, selectAndRevealSeq]);
+
+  const handleLiveEdgeChange = useCallback(
+    (atLiveEdge: boolean) => {
+      if (!isLive) {
+        setFollowPaused(false);
+        return;
+      }
+      setFollowPaused((wasPaused) => {
+        if (atLiveEdge) {
+          pausedBaselineCountRef.current = 0;
+          return false;
+        }
+        if (!wasPaused) {
+          pausedBaselineCountRef.current = steps.length;
+        }
+        return true;
+      });
+    },
+    [isLive, steps.length],
+  );
+
+  const handleJumpToLatest = useCallback(() => {
+    setFollowPaused(false);
+    pausedBaselineCountRef.current = 0;
+    if (sortDirection === "newest_first") {
+      followCtl.reset();
+      virtuosoRef.current?.scrollToIndex({ index: 0, align: "start", behavior: "auto" });
+    } else {
+      virtuosoRef.current?.scrollToIndex({ index: "LAST", align: "end", behavior: "auto" });
+    }
+  }, [followCtl, sortDirection]);
+
+  const missedLiveCount = followPaused
+    ? Math.max(0, steps.length - pausedBaselineCountRef.current)
+    : 0;
 
   // Clicking the timeline lands on the first step at or after that offset.
   const handleSeek = useCallback(
@@ -739,16 +992,15 @@ export function AgentTranscriptDialog({
     });
   }, []);
 
-  const duration =
+  const liveStartRef = task.started_at ?? task.dispatched_at ?? undefined;
+  const staticDuration =
     task.started_at && task.completed_at
       ? formatDuration(task.started_at, task.completed_at)
-      : isLive
-        ? elapsed
-        : null;
+      : null;
 
   const copyTranscriptLabel = copied
     ? t(($) => $.transcript.copied)
-    : activeFilterKeys.length > 0 || trimmedQuery.length > 0
+    : activeFilterKeys.length > 0 || trimmedQuery.length > 0 || focusChangesOnly
       ? t(($) => $.transcript.copy_filtered)
       : t(($) => $.transcript.copy_all);
 
@@ -880,21 +1132,26 @@ export function AgentTranscriptDialog({
     !!completedLabel ||
     !!usage;
 
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        className="!max-w-5xl !w-[calc(100vw-4rem)] !max-h-[calc(100vh-4rem)] !h-[calc(100vh-4rem)] flex flex-col !p-0 !gap-0 overflow-hidden"
-        showCloseButton={false}
-        showMaximizeButton={false}
-      >
-        <DialogTitle className="sr-only">{t(($) => $.transcript.dialog_title)}</DialogTitle>
-
+  const surfaceContent = (
+    <>
         {/* ── Header: outcome, identity, spend ─────────────────────────
             Everything a viewer needs BEFORE reading: how it ended, who ran
             it, why it exists, how long it took and what it cost. Diagnostics
             stay in the ⓘ popover. */}
         <div className="border-b px-4 py-3 shrink-0">
           <div className="flex min-w-0 items-center gap-3">
+            {embedded && onBack && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={onBack}
+                className="-ml-1.5 h-7 gap-1 px-2 text-caption text-muted-foreground hover:text-foreground"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>{t(($) => $.transcript.back_to_workbench)}</span>
+              </Button>
+            )}
             {statusBadge}
             {/* Primary identity: the agent that ran this. It is the one
                 foreground entity — avatar + medium weight. */}
@@ -927,14 +1184,23 @@ export function AgentTranscriptDialog({
                 </>
               )}
               <span className="shrink-0">{triggerLabel}</span>
-              {duration && (
+              {staticDuration ? (
                 <>
                   <FactDot />
                   <span className="shrink-0 tabular-nums">
-                    {t(($) => $.transcript.fact_took, { duration })}
+                    {t(($) => $.transcript.fact_took, { duration: staticDuration })}
                   </span>
                 </>
-              )}
+              ) : isLive && liveStartRef ? (
+                <>
+                  <FactDot />
+                  <LiveElapsedTimer
+                    startedAt={liveStartRef}
+                    active
+                    className="shrink-0 tabular-nums"
+                  />
+                </>
+              ) : null}
             </div>
 
             {/* What this run cost, in the header of the run you are reading —
@@ -1091,16 +1357,18 @@ export function AgentTranscriptDialog({
                   </PopoverContent>
                 </Popover>
               )}
-              <DialogMaximize />
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                onClick={() => onOpenChange(false)}
-                aria-label={t(($) => $.transcript.close)}
-                className="text-muted-foreground"
-              >
-                <X className="h-4 w-4" />
-              </Button>
+              {!embedded && <DialogMaximize />}
+              {!embedded && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => onOpenChange(false)}
+                  aria-label={t(($) => $.transcript.close)}
+                  className="text-muted-foreground"
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              )}
             </div>
           </div>
         </div>
@@ -1127,11 +1395,12 @@ export function AgentTranscriptDialog({
           </div>
         )}
 
-        {/* ── List toolbar: search left, the two menus right ── */}
+        {/* ── List toolbar: search left, focus toggle & menus right ── */}
         <div className="flex items-center gap-2 border-b px-4 py-1.5 shrink-0">
           <label className="flex h-7 min-w-0 max-w-xs flex-1 items-center gap-1.5 rounded-md bg-muted px-2 text-caption">
             <Search aria-hidden className="h-3 w-3 shrink-0 text-faint-foreground" />
             <input
+              ref={searchInputRef}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t(($) => $.transcript.search_placeholder)}
@@ -1139,8 +1408,23 @@ export function AgentTranscriptDialog({
               className="min-w-0 flex-1 bg-transparent text-caption outline-none placeholder:text-muted-foreground"
             />
           </label>
+          <Button
+            type="button"
+            variant={focusChangesOnly ? "brand" : "ghost"}
+            size="sm"
+            aria-pressed={focusChangesOnly}
+            title={t(($) => $.transcript.focus_changes_hint)}
+            onClick={() => setFocusChangesOnly((prev) => !prev)}
+            className={cn(
+              "h-7 shrink-0 gap-1 px-2 text-micro",
+              !focusChangesOnly && "text-muted-foreground",
+            )}
+          >
+            <FilePen className="h-3 w-3" />
+            <span className="hidden md:inline">{t(($) => $.transcript.focus_changes)}</span>
+          </Button>
           <span className="ml-auto shrink-0 whitespace-nowrap text-caption text-muted-foreground">
-            {activeFilterKeys.length > 0 || trimmedQuery.length > 0
+            {activeFilterKeys.length > 0 || trimmedQuery.length > 0 || focusChangesOnly
               ? t(($) => $.transcript.steps_filtered, {
                   shown: filteredSteps.length,
                   total: steps.length,
@@ -1237,7 +1521,7 @@ export function AgentTranscriptDialog({
 
         {/* ── Steps, and the inspector when one is selected ───────────── */}
         <div className="flex min-h-0 flex-1">
-          <div className="flex min-w-0 flex-1 flex-col">
+          <div className="relative flex min-w-0 flex-1 flex-col">
             {readState ? readState : displayRows.length === 0 ? (
               <div className="flex h-full items-center justify-center text-body text-muted-foreground">
                 {isAntigravityLiveEmpty ? (
@@ -1278,7 +1562,13 @@ export function AgentTranscriptDialog({
                 }
                 atBottomThreshold={FOLLOW_EDGE_THRESHOLD}
                 atTopThreshold={FOLLOW_EDGE_THRESHOLD}
-                atTopStateChange={(atTop) => followCtl.onAtEdgeChange(atTop)}
+                atTopStateChange={(atTop) => {
+                  followCtl.onAtEdgeChange(atTop);
+                  if (sortDirection === "newest_first") handleLiveEdgeChange(atTop);
+                }}
+                atBottomStateChange={(atBottom) => {
+                  if (sortDirection !== "newest_first") handleLiveEdgeChange(atBottom);
+                }}
                 scrollerRef={handleScrollerRef}
                 computeItemKey={(_, row) => row.seq}
                 components={LIST_COMPONENTS}
@@ -1295,15 +1585,67 @@ export function AgentTranscriptDialog({
                 )}
               />
             )}
+
+            {/* Explicit live-follow recovery capsule when scrolled away from live edge */}
+            {isLive && followPaused && displayRows.length > 0 && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center">
+                <button
+                  type="button"
+                  onClick={handleJumpToLatest}
+                  className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-info/40 bg-background/95 px-3 py-1 text-micro font-medium text-info shadow-md backdrop-blur-xs transition-colors hover:bg-info hover:text-background"
+                >
+                  {sortDirection === "newest_first" ? (
+                    <ArrowUp className="h-3 w-3" />
+                  ) : (
+                    <ArrowDown className="h-3 w-3" />
+                  )}
+                  <span>
+                    {missedLiveCount > 0
+                      ? t(($) => $.transcript.jump_to_latest_new, {
+                          count: missedLiveCount,
+                        })
+                      : t(($) => $.transcript.jump_to_latest)}
+                  </span>
+                </button>
+              </div>
+            )}
           </div>
           {selectedStep && (
             <StepInspector
               step={selectedStep}
+              taskId={task.id}
+              workspaceId={workspaceId}
               runStartMs={runStartMs}
               onClose={() => setSelectedSeq(null)}
             />
           )}
         </div>
+
+        {/* Subtle keyboard shortcuts footer */}
+        <div className="hidden shrink-0 items-center justify-end border-t bg-muted/20 px-4 py-1 text-micro text-faint-foreground sm:flex">
+          <span>{t(($) => $.transcript.shortcuts_hint)}</span>
+        </div>
+    </>
+  );
+
+  if (embedded) {
+    if (!open) return null;
+    return (
+      <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background">
+        {surfaceContent}
+      </div>
+    );
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        className="!max-w-5xl !w-[calc(100vw-4rem)] !max-h-[calc(100vh-4rem)] !h-[calc(100vh-4rem)] flex flex-col !p-0 !gap-0 overflow-hidden"
+        showCloseButton={false}
+        showMaximizeButton={false}
+      >
+        <DialogTitle className="sr-only">{t(($) => $.transcript.dialog_title)}</DialogTitle>
+        {surfaceContent}
       </DialogContent>
     </Dialog>
   );
@@ -1664,10 +2006,14 @@ function firstLineOf(value: string | undefined): string {
  */
 function StepInspector({
   step,
+  taskId,
+  workspaceId,
   runStartMs,
   onClose,
 }: {
   step: TraceStep;
+  taskId: string;
+  workspaceId?: string;
   runStartMs?: number;
   onClose: () => void;
 }) {
@@ -1740,12 +2086,12 @@ function StepInspector({
           <>
             {call.call && (
               <InspectorSection label={t(($) => $.transcript.step_input)}>
-                <StepBody item={call.call} />
+                <StepBody item={call.call} taskId={taskId} workspaceId={workspaceId} />
               </InspectorSection>
             )}
             {call.result && (
               <InspectorSection label={t(($) => $.transcript.step_result)}>
-                <StepBody item={call.result} />
+                <StepBody item={call.result} taskId={taskId} workspaceId={workspaceId} />
               </InspectorSection>
             )}
           </>
@@ -1770,11 +2116,52 @@ function InspectorSection({ label, children }: { label: string; children: React.
   );
 }
 
-/** One payload, rendered as what it is. */
-function StepBody({ item }: { item: TimelineItem }) {
+/** One payload, rendered as what it is. Hydrates full output on demand when summary-truncated. */
+function StepBody({
+  item,
+  taskId,
+  workspaceId,
+}: {
+  item: TimelineItem;
+  taskId?: string;
+  workspaceId?: string;
+}) {
   const { t } = useT("agents");
-  const detail = useMemo(() => traceEventDetail(item), [item]);
-  const image = useMemo(() => readImageResult(item.output), [item.output]);
+  const [hydratedOutput, setHydratedOutput] = useState<string | null>(null);
+  const [hydrating, setHydrating] = useState(false);
+
+  useEffect(() => {
+    setHydratedOutput(null);
+    if (!item.output_truncated || !taskId) {
+      setHydrating(false);
+      return;
+    }
+    let cancelled = false;
+    setHydrating(true);
+    api
+      .getTaskMessage(taskId, item.seq, { workspaceId })
+      .then((full) => {
+        if (!cancelled && typeof full.output === "string") {
+          setHydratedOutput(full.output);
+        }
+      })
+      .catch(() => {
+        // Keep the truncated preview if on-demand hydration fails.
+      })
+      .finally(() => {
+        if (!cancelled) setHydrating(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [item.output_truncated, item.seq, taskId, workspaceId]);
+
+  const effectiveItem = useMemo(
+    () => (hydratedOutput !== null ? { ...item, output: hydratedOutput, output_truncated: false } : item),
+    [item, hydratedOutput],
+  );
+  const detail = useMemo(() => traceEventDetail(effectiveItem), [effectiveItem]);
+  const image = useMemo(() => readImageResult(effectiveItem.output), [effectiveItem.output]);
 
   // A screenshot is a picture, not a 200KB base64 string in a <pre>.
   if (image) {
@@ -1805,8 +2192,17 @@ function StepBody({ item }: { item: TimelineItem }) {
       const text = detail.text;
       const clipped =
         text.length > 8000 ? `${redactSecrets(text.slice(0, 8000))}\n... (truncated)` : redactSecrets(text);
-      const path = item.type === "tool_use" ? readPathFromInput(item.input) : undefined;
-      return <ToolDetailSurface text={clipped} language={path ? languageForPath(path) : undefined} />;
+      const path = effectiveItem.type === "tool_use" ? readPathFromInput(effectiveItem.input) : undefined;
+      return (
+        <div>
+          <ToolDetailSurface text={clipped} language={path ? languageForPath(path) : undefined} />
+          {hydrating && (
+            <div className="flex items-center gap-1.5 px-2 pt-1 text-micro text-muted-foreground">
+              <Loader2 className="h-3 w-3 animate-spin" />
+            </div>
+          )}
+        </div>
+      );
     }
   }
 }

@@ -42,6 +42,20 @@ SELECT * FROM installation_daemon_binding WHERE id=$1;
 -- name: GetLatestInstallationBinding :one
 SELECT * FROM installation_daemon_binding WHERE workspace_id=$1 AND daemon_id=$2 ORDER BY binding_epoch DESC,created_at DESC,id DESC LIMIT 1;
 
+-- name: HasAnyInstallationBindingForNamespaces :one
+WITH ns AS (
+    SELECT
+        unnest(sqlc.arg('workspace_ids')::uuid[]) AS workspace_id,
+        unnest(sqlc.arg('daemon_ids')::text[]) AS daemon_id
+)
+SELECT EXISTS (
+    SELECT 1
+    FROM ns
+    JOIN installation_daemon_binding b
+      ON b.workspace_id = ns.workspace_id
+     AND b.daemon_id = ns.daemon_id
+);
+
 -- name: CreateInstallationBinding :one
 INSERT INTO installation_daemon_binding (installation_id,workspace_id,daemon_id,principal_user_id,auth_version,binding_epoch)
 VALUES ($1,$2,$3,$4,$5,$6) RETURNING *;

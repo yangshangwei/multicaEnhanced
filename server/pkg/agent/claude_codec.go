@@ -169,8 +169,9 @@ func (c *ClaudeStreamCodec) Consume(line []byte) ([]byte, bool, error) {
 		c.state.terminalReasonError = claudeTerminalReasonFailure(frame.TerminalReason, frame.Result)
 		c.usage = c.readUsage(frame.Usage, frame.ModelUsage, frame.Cost)
 		return nil, true, nil
-	case "system", "log", "rate_limit_event":
-		// Lifecycle/log frames are not arbitrary objects in the retained record.
+	case "system", "log", "rate_limit_event", "stream_event":
+		// Lifecycle/log/partial-stream frames are not arbitrary objects in the
+		// retained record; final assistant frames carry the authoritative blocks.
 	default:
 		c.partial = true
 	}

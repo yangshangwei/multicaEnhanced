@@ -676,7 +676,11 @@
       "edit_aria": "Edit argument {{index}}",
       "remove_aria": "Remove argument {{index}}",
       "saved_toast": "Custom arguments saved",
-      "save_failed_toast": "Failed to save custom arguments"
+      "save_failed_toast": "Failed to save custom arguments",
+      "local_config_section_label": "Local CLI environment",
+      "local_config_section_description": "Control whether managed tasks inherit global MCP servers, hooks, and plugins from the host CLI.",
+      "inherit_local_config_label": "Inherit local CLI global config (MCP / Hooks / Plugins)",
+      "inherit_local_config_description": "Off by default for faster startup and cleaner context. Turn on only if this agent needs host-level MCP servers or hooks."
     },
     "mcp_config": {
       "managed_title": "Managed by Multica",
@@ -1067,7 +1071,13 @@
     "tool_kind_command": "Commands",
     "tool_kind_write": "Edits",
     "tool_kind_read": "Reads",
-    "tool_kind_misc": "Other"
+    "tool_kind_misc": "Other",
+    "focus_changes": "Changes & commands",
+    "focus_changes_hint": "Show only file edits, commands, and errors (f)",
+    "jump_to_latest": "Jump to latest",
+    "jump_to_latest_new": "Jump to latest (+{{count}})",
+    "shortcuts_hint": "j/k Navigate · e Errors · / Search · f Changes · Esc Close",
+    "back_to_workbench": "Back"
   },
   "task_failure": {
     "cancelled_by_system": "Cancelled by the system",

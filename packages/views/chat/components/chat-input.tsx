@@ -2,9 +2,15 @@
 
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { TriangleAlert } from "lucide-react";
+import { Loader2, Square, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@multica/ui/lib/utils";
+import { Button } from "@multica/ui/components/ui/button";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@multica/ui/components/ui/tooltip";
 import {
   ContentEditor,
   type ContentEditorRef,
@@ -111,6 +117,10 @@ interface ChatInputProps {
   uploadEnabled?: boolean;
   onStop?: () => void;
   isRunning?: boolean;
+  /** True while a stop request for the active task is in flight. */
+  isStopping?: boolean;
+  /** Recall the newest queued follow-up back into the composer on ArrowUp when empty. */
+  onEditLastQueued?: () => void;
   /** Enabled only after the server explicitly advertises follow-up queues. */
   allowSubmitWhileRunning?: boolean;
   disabled?: boolean;
@@ -173,6 +183,8 @@ export function ChatInput({
   uploadEnabled: uploadAllowed,
   onStop,
   isRunning,
+  isStopping = false,
+  onEditLastQueued,
   allowSubmitWhileRunning,
   disabled,
   noAgent,
@@ -766,6 +778,37 @@ export function ChatInput({
       <div
         data-slot="chat-input-surface"
         {...(uploadEnabled ? dropZoneProps : {})}
+        onKeyDown={(e) => {
+          if (e.defaultPrevented || e.nativeEvent.isComposing) return;
+          if (isRunning && onStop && !isStopping) {
+            const isModDot =
+              (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === ".";
+            const isEmptyEscape =
+              e.key === "Escape" &&
+              !e.metaKey &&
+              !e.ctrlKey &&
+              !e.shiftKey &&
+              !e.altKey &&
+              hasNothingToSend;
+            if (isModDot || isEmptyEscape) {
+              e.preventDefault();
+              onStop();
+              return;
+            }
+          }
+          if (
+            e.key === "ArrowUp" &&
+            !e.metaKey &&
+            !e.ctrlKey &&
+            !e.shiftKey &&
+            !e.altKey &&
+            hasNothingToSend &&
+            onEditLastQueued
+          ) {
+            e.preventDefault();
+            onEditLastQueued();
+          }
+        }}
         className={cn(
           // max-h-96 is the absolute ceiling on top of the wrapper's 50%: on a
           // tall surface half the height is more composer than anyone reads at
@@ -869,22 +912,46 @@ export function ChatInput({
           </div>
         )}
         {isVisible && <div className="absolute bottom-1 right-1.5 flex items-center gap-1">
+          {isRunning && allowSubmitWhileRunning && !hasNothingToSend && !gate.uploading && onStop && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    className="rounded-full text-muted-foreground hover:text-foreground"
+                    disabled={isStopping}
+                    aria-label={isStopping
+                      ? t(($) => $.input.stopping_tooltip)
+                      : t(($) => $.input.stop_tooltip)}
+                    onClick={onStop}
+                  />
+                }
+              >
+                {isStopping ? (
+                  <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Square className="size-3 fill-current" aria-hidden="true" />
+                )}
+              </TooltipTrigger>
+              <TooltipContent side="top">
+                {isStopping
+                  ? t(($) => $.input.stopping_tooltip)
+                  : t(($) => $.input.stop_tooltip)}
+              </TooltipContent>
+            </Tooltip>
+          )}
           <SubmitButton
             onClick={submit}
             disabled={hasNothingToSend || submitting || !!disabled || !!noAgent}
-            loading={submitting}
+            loading={submitting || (!!isStopping && (!allowSubmitWhileRunning || hasNothingToSend || gate.uploading))}
             busy={gate.uploading}
-            // Queue-capable runs reuse this one action slot: an empty composer
-            // offers Stop, while live content swaps it to Queue Send. Older
-            // servers cannot accept follow-ups, so they remain stop-only. An
-            // upload blocks submit, so it also falls back to Stop rather than
-            // removing chat's only cancellation path; the attachment node
-            // remains the visible upload-progress surface in the editor.
             running={
               !!isRunning &&
               (!allowSubmitWhileRunning || hasNothingToSend || gate.uploading)
             }
-            onStop={onStop}
+            onStop={isStopping ? undefined : onStop}
             tooltip={gate.uploading
               ? tEditor(($) => $.upload.in_progress)
               : isRunning
@@ -897,8 +964,12 @@ export function ChatInput({
               : isRunning
                 ? t(($) => $.input.queue_send_tooltip)
               : t(($) => $.input.send_tooltip)}
-            stopTooltip={t(($) => $.input.stop_tooltip)}
-            stopAriaLabel={t(($) => $.input.stop_tooltip)}
+            stopTooltip={isStopping
+              ? t(($) => $.input.stopping_tooltip)
+              : t(($) => $.input.stop_tooltip)}
+            stopAriaLabel={isStopping
+              ? t(($) => $.input.stopping_tooltip)
+              : t(($) => $.input.stop_tooltip)}
           />
         </div>}
         {uploadEnabled && isDragOver && <FileDropOverlay />}

@@ -86,11 +86,12 @@ type wsRPCClient struct {
 	mu        sync.Mutex
 	pending   map[string]chan protocol.RPCResponsePayload
 	sendFrame func([]byte) (*wsOutbound, error)
-	// rpcV1Supported belongs to the currently attached connection. attach
-	// clears it before exposing a replacement sender so a claim that races a
-	// reconnect can never carry negotiation state across connections.
-	rpcV1Supported bool
-	generation     uint64
+	// rpcV1Supported and heartbeatBatchV1Supported belong to the currently
+	// attached connection. attach clears them before exposing a replacement
+	// sender so capability negotiation never leaks across connections.
+	rpcV1Supported            bool
+	heartbeatBatchV1Supported bool
+	generation                uint64
 	// grace is added to a call's server-side timeout budget to get how long the
 	// daemon waits for the response, so a claim that committed just before the
 	// server deadline still reports back before the daemon gives up (MUL-4257).
@@ -113,6 +114,7 @@ func (c *wsRPCClient) attach(sendFrame func([]byte) (*wsOutbound, error)) uint64
 	c.mu.Lock()
 	c.generation++
 	c.rpcV1Supported = false
+	c.heartbeatBatchV1Supported = false
 	c.sendFrame = sendFrame
 	for id, ch := range c.pending {
 		close(ch)
@@ -135,6 +137,43 @@ func (c *wsRPCClient) markRPCV1Supported(generation uint64) {
 		c.rpcV1Supported = true
 	}
 	c.mu.Unlock()
+}
+
+func (c *wsRPCClient) markHeartbeatBatchV1Supported(generation uint64) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	if c.sendFrame != nil && c.generation == generation {
+		c.heartbeatBatchV1Supported = true
+	}
+	c.mu.Unlock()
+}
+
+func (c *wsRPCClient) supportsHeartbeatBatchV1() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sendFrame != nil && c.heartbeatBatchV1Supported
+}
+
+// SendFireAndForget pushes an ephemeral frame onto the currently attached
+// WebSocket connection without waiting for a reply. Returns false if no
+// connection is attached or its write buffer is full.
+func (c *wsRPCClient) SendFireAndForget(frame []byte) bool {
+	if c == nil || len(frame) == 0 {
+		return false
+	}
+	c.mu.Lock()
+	send := c.sendFrame
+	c.mu.Unlock()
+	if send == nil {
+		return false
+	}
+	_, err := send(frame)
+	return err == nil
 }
 
 func (c *wsRPCClient) currentGeneration() uint64 {

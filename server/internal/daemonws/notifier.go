@@ -48,6 +48,33 @@ func (n *RelayNotifier) NotifyTaskAvailable(runtimeID, taskID string) {
 	M.WakeupPublishedTotal.Add(1)
 }
 
+// NotifyTaskCancelled fans a task cancellation hint out to the local daemon
+// hub and through the Redis relay so the daemon running taskID interrupts it
+// immediately instead of waiting for its fallback poll tick.
+func (n *RelayNotifier) NotifyTaskCancelled(runtimeID, taskID string) {
+	if runtimeID == "" || taskID == "" {
+		return
+	}
+	eventID := ulid.Make().String()
+	if n.local != nil {
+		n.local.notifyTaskCancelled(runtimeID, taskID, eventID)
+	}
+	if n.relay == nil {
+		return
+	}
+	frame, err := taskCancelFrame(runtimeID, taskID)
+	if err != nil {
+		M.WakeupPublishErrors.Add(1)
+		return
+	}
+	if err := n.relay.PublishWithID(realtime.ScopeDaemonRuntime, taskID, "", frame, eventID); err != nil {
+		M.WakeupPublishErrors.Add(1)
+		slog.Warn("daemon websocket cancel publish failed", "error", err, "runtime_id", runtimeID, "task_id", taskID)
+		return
+	}
+	M.WakeupPublishedTotal.Add(1)
+}
+
 func (n *RelayNotifier) NotifyRuntimeProfilesChanged(workspaceID, profileID string) {
 	if workspaceID == "" {
 		return
