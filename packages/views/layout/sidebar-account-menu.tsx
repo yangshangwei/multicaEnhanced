@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
-import { ChevronRight, ChevronUp, CircleHelp, Keyboard, LogOut, Moon, PanelLeft, SlidersHorizontal } from "lucide-react";
+import { ChevronRight, ChevronUp, CircleHelp, Keyboard, LogOut, Moon, PanelLeft, Settings, SlidersHorizontal } from "lucide-react";
 import { getApi } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
@@ -27,7 +27,7 @@ import type { useSidebarNavigationPreferences } from "./use-sidebar-navigation-p
 const rowClass = "min-h-9 gap-2.5 px-2 max-lg:min-h-11 [@media(any-pointer:coarse)]:min-h-11";
 const radioClass = "min-h-8 min-w-0 flex-1 justify-center px-2 text-muted-foreground data-checked:bg-background data-checked:font-medium data-checked:text-foreground data-checked:focus:bg-background focus-visible:ring-2 focus-visible:ring-ring [&_[data-slot=dropdown-menu-radio-item-indicator]]:hidden max-lg:min-h-11 [@media(any-pointer:coarse)]:min-h-11";
 
-export function SidebarAccountMenu({ preferences, triggerRef, onEditNavigation, onOpenSettings, onFeedback, returnFocus, versionSlot, appearanceAvailable = false, pageGuide, onPageIntroduction, iconOnly = false }: {
+export function SidebarAccountMenu({ preferences, triggerRef, onEditNavigation, onOpenSettings, onFeedback, returnFocus, versionSlot, pageGuide, onPageIntroduction, iconOnly = false }: {
   preferences: ReturnType<typeof useSidebarNavigationPreferences>;
   triggerRef: RefObject<HTMLButtonElement | null>;
   onEditNavigation: () => void;
@@ -35,7 +35,6 @@ export function SidebarAccountMenu({ preferences, triggerRef, onEditNavigation, 
   onFeedback: () => void;
   returnFocus: () => HTMLElement | null;
   versionSlot?: ReactNode;
-  appearanceAvailable?: boolean;
   pageGuide?: PageGuideContext | null;
   onPageIntroduction?: () => void;
   iconOnly?: boolean;
@@ -176,7 +175,7 @@ export function SidebarAccountMenu({ preferences, triggerRef, onEditNavigation, 
           {!isCompact && <><DropdownMenuSeparator /><SidebarWidthOptions onSelect={() => setOpen(false)} /></>}
         </DropdownMenuSubContent>
       </DropdownMenuSub>
-      <DropdownMenuItem className={rowClass} aria-label={settings(($) => $.page.tabs.preferences)} onClick={() => handoff(() => onOpenSettings("preferences"))}><SlidersHorizontal aria-hidden /><span className="flex-1">{settings(($) => $.page.tabs.preferences)}</span><span className="text-caption text-muted-foreground">{appearanceAvailable ? t(($) => $.account_menu.preferences_hint) : settings(($) => $.preferences.language.title)}</span><ChevronRight aria-hidden className="size-4 text-muted-foreground" /></DropdownMenuItem>
+      <DropdownMenuItem className={rowClass} onClick={() => handoff(() => onOpenSettings("preferences"))}><Settings aria-hidden /><span className="flex-1">{settings(($) => $.page.title)}</span><ChevronRight aria-hidden className="size-4 text-muted-foreground" /></DropdownMenuItem>
       <DropdownMenuItem className={rowClass} onClick={() => handoff(() => onOpenSettings("shortcuts"))}><Keyboard aria-hidden /><span className="flex-1">{settings(($) => $.page.tabs.shortcuts)}</span><ChevronRight aria-hidden className="size-4 text-muted-foreground" /></DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuSub onOpenChange={(next, details) => {

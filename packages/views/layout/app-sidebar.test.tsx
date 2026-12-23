@@ -574,7 +574,7 @@ describe("collaboration draft across responsive sidebar branches", () => {
     const opener = screen.getByRole("button", { name: "Open navigation sheet" });
     await user.click(opener);
     await user.click(await screen.findByRole("button", { name: "Alex" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Preferences" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Settings" }));
     const settings = await screen.findByRole("dialog", { name: "Personal settings preferences" });
     await waitFor(() => expect(settings).toContainElement(document.activeElement as HTMLElement));
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();

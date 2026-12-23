@@ -1855,6 +1855,9 @@
   "personal_panel": {
     "title": "个人设置",
     "sections": "设置栏目",
+    "groups": {
+      "account": "个人账户"
+    },
     "close": "关闭",
     "saving": "正在保存最新修改...",
     "save_failed": "修改尚未保存。请修正内容或重试后再离开。",

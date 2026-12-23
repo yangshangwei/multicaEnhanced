@@ -1858,6 +1858,9 @@
   "personal_panel": {
     "title": "Personal settings",
     "sections": "Settings sections",
+    "groups": {
+      "account": "Account"
+    },
     "close": "Close",
     "saving": "Saving your latest changes...",
     "save_failed": "Changes could not be saved. Correct the fields or retry before leaving.",

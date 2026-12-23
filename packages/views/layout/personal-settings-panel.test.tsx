@@ -27,10 +27,20 @@ vi.mock("../navigation", async (importOriginal) => ({
   useNavigation: () => ({ pathname: mocks.path, searchParams: new URLSearchParams(), hash: "" }),
 }));
 vi.mock("sonner", () => ({ toast: mocks.notices }));
-// General preferences, notifications, and tokens have their own dedicated test suites.
+// General preferences, notifications, tokens, and workspace settings tabs have their own dedicated test suites.
 vi.mock("../settings/components/personal-preferences", () => ({ PersonalPreferences: () => <p>General personal preferences</p> }));
 vi.mock("../settings/components/notifications-tab", () => ({ NotificationsTab: () => <p>Account notifications settings</p> }));
 vi.mock("../settings/components/tokens-tab", () => ({ TokensTab: () => <p>Account API tokens settings</p> }));
+vi.mock("../settings/components/workspace-tab", () => ({ WorkspaceTab: () => <p>Workspace general settings</p> }));
+vi.mock("../settings/components/members-tab", () => ({ MembersTab: () => <p>Workspace members settings</p> }));
+vi.mock("../settings/components/integrations-tab", () => ({
+  IntegrationsTab: ({ selectedProvider, onSelectProvider }: { selectedProvider?: string | null; onSelectProvider?: (p: string | null) => void }) => (
+    <div>
+      <p>{selectedProvider ? `Integration detail: ${selectedProvider}` : "Workspace integrations catalog"}</p>
+      {!selectedProvider && <button type="button" onClick={() => onSelectProvider?.("github")}>Open GitHub</button>}
+    </div>
+  ),
+}));
 vi.mock("@multica/core/hooks/use-file-upload", () => ({ useFileUpload: () => ({ upload: async () => ({ link: "/avatar.png" }) }) }));
 // Keep actual crop Dialog and upload control; canvas geometry has canonical pure tests.
 vi.mock("../common/avatar-crop", () => ({
@@ -69,10 +79,12 @@ function Harness({
   initial = "profile",
   appearance = false,
   extraTabs,
+  workspaceScope,
 }: {
   initial?: PersonalSettingsSection;
   appearance?: boolean;
   extraTabs?: readonly PersonalSettingsExtraTab[];
+  workspaceScope?: { id: string; slug: string } | null;
 }) {
   const [section, setSection] = useState<PersonalSettingsSection | null>(initial);
   return <>
@@ -82,6 +94,7 @@ function Harness({
       onClose={() => setSection(null)}
       appearanceSlot={appearance ? <p>Native appearance controls</p> : undefined}
       extraTabs={extraTabs}
+      workspaceScope={workspaceScope}
     />
   </>;
 }
@@ -266,7 +279,7 @@ describe("PersonalSettingsPanel", () => {
     await waitFor(() => expect(mocks.updateMe).toHaveBeenCalledWith({ avatar_url: "/avatar.png" }));
     await user.keyboard("{Escape}");
     expect(screen.getByRole("dialog", { name: "Edit avatar" })).toBeVisible();
-    expect(document.querySelector('[data-slot="sheet-content"][data-open]')).toBeInTheDocument();
+    expect(document.querySelectorAll('[data-slot="dialog-content"][data-open]')).toHaveLength(2);
     await act(async () => pending.resolve({ ...account, avatar_url: "/avatar.png" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit avatar" })).not.toBeInTheDocument());
     expect(screen.getByRole("dialog", { name: "Personal settings" })).toBeVisible();
@@ -341,6 +354,70 @@ describe("PersonalSettingsPanel", () => {
       }),
     );
     expect(await screen.findByText("Account notifications settings")).toBeVisible();
+  });
+
+  it("groups account and desktop tabs in a vertical navigation rail on desktop", async () => {
+    renderWithI18n(<Harness initial="preferences" />);
+    const tablist = await screen.findByRole("tablist", { name: "Settings sections" });
+    expect(tablist).toHaveAttribute("aria-orientation", "vertical");
+    expect(screen.getByRole("group", { name: "Account" })).toBeVisible();
+    expect(screen.queryByRole("group", { name: "Desktop app" })).not.toBeInTheDocument();
+
+    cleanup();
+    const extraTabs: PersonalSettingsExtraTab[] = [
+      { value: "appearance", label: "Appearance", content: () => <p>Desktop appearance settings</p> },
+      { value: "daemon", label: "Daemon", content: () => <p>Desktop daemon settings</p> },
+    ];
+    renderWithI18n(<Harness initial="preferences" extraTabs={extraTabs} />);
+    expect(await screen.findByRole("group", { name: "Account" })).toBeVisible();
+    const desktopGroup = screen.getByRole("group", { name: "Desktop app" });
+    expect(desktopGroup).toBeVisible();
+    expect(desktopGroup).toContainElement(screen.getByRole("tab", { name: "Appearance" }));
+    expect(desktopGroup).toContainElement(screen.getByRole("tab", { name: "Daemon" }));
+  });
+
+  it("renders all five settings groups when a workspace scope is active and lazily mounts workspace tabs", async () => {
+    const user = userEvent.setup();
+    const extraTabs: PersonalSettingsExtraTab[] = [
+      { value: "appearance", label: "Appearance", content: () => <p>Desktop appearance settings</p> },
+      { value: "behavior", label: "Behavior", content: () => <p>Desktop behavior settings</p> },
+    ];
+    renderWithI18n(
+      <Harness
+        initial="profile"
+        extraTabs={extraTabs}
+        workspaceScope={{ id: "ws-1", slug: "acme" }}
+      />,
+    );
+
+    expect(await screen.findByRole("dialog", { name: "Settings" })).toBeVisible();
+    expect(screen.getByRole("group", { name: "Account" })).toBeVisible();
+    expect(screen.getByRole("group", { name: "Workspace" })).toBeVisible();
+    expect(screen.getByRole("group", { name: "Issues" })).toBeVisible();
+    expect(screen.getByRole("group", { name: "Connections" })).toBeVisible();
+    const desktopGroup = screen.getByRole("group", { name: "Desktop app" });
+    expect(desktopGroup).toBeVisible();
+    expect(desktopGroup).toContainElement(screen.getByRole("tab", { name: "Behavior" }));
+    expect(screen.queryByText("Workspace members settings")).not.toBeInTheDocument();
+
+    // Unsaved profile edits still flush before navigating to a workspace tab.
+    fireEvent.change(await screen.findByRole("textbox", { name: "Name" }), { target: { value: "Before members" } });
+    await user.click(screen.getByRole("tab", { name: "Members" }));
+    await waitFor(() =>
+      expect(mocks.updateMe).toHaveBeenCalledWith({
+        name: "Before members",
+        profile_description: "Original profile",
+      }),
+    );
+    expect(await screen.findByText("Workspace members settings")).toBeVisible();
+
+    // Embedded integrations keeps provider navigation inside the modal and resets on re-clicking Integrations.
+    await user.click(screen.getByRole("tab", { name: "Integrations" }));
+    expect(await screen.findByText("Workspace integrations catalog")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Open GitHub" }));
+    expect(await screen.findByText("Integration detail: github")).toBeVisible();
+    await user.click(screen.getByRole("tab", { name: "Integrations" }));
+    expect(await screen.findByText("Workspace integrations catalog")).toBeVisible();
   });
 
   it("closes on a complete route change without starting a workspace navigation", async () => {

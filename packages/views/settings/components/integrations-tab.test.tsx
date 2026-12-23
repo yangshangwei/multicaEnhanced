@@ -223,4 +223,31 @@ describe("Settings integration catalog", () => {
       .toEqual(["孚信", "企业微信", "飞书", "钉钉"]);
     expect(screen.getAllByText("待规划")).toHaveLength(4);
   });
+
+  it("supports controlled in-modal provider navigation without mutating URL links", async () => {
+    function ControlledHarness() {
+      const [selected, setSelected] = useState<string | null>(null);
+      return (
+        <NavigationProvider value={{
+          pathname: "/acme/issues",
+          searchParams: new URLSearchParams(),
+          hash: "",
+          push,
+          replace,
+          back: vi.fn(),
+          getShareableUrl: (p) => `https://app.example${p}`,
+        }}>
+          <IntegrationsTab selectedProvider={selected} onSelectProvider={setSelected} />
+        </NavigationProvider>
+      );
+    }
+    renderWithI18n(<ControlledHarness />);
+    await userEvent.click(screen.getByRole("button", { name: "GitHub" }));
+    expect(screen.getByTestId("github-tab")).toBeInTheDocument();
+    expect(push).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole("button", { name: "All integrations" }));
+    expect(screen.getByRole("button", { name: "GitHub" })).toBeInTheDocument();
+  });
 });

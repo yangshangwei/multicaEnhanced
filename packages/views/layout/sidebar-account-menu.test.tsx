@@ -75,7 +75,7 @@ describe("C account menu", () => {
     // Base UI opens pointer-triggered menus on the next animation frame.
     const root = await screen.findByRole("menu");
     expect(within(root).getAllByRole("menuitem").map((node) => node.getAttribute("aria-label") || node.textContent)).toEqual([
-      "Edit profile", "Sidebar settings", "Preferences", "Shortcuts", "Help and feedback", "Log out",
+      "Edit profile", "Sidebar settings", "Settings", "Shortcuts", "Help and feedback", "Log out",
     ]);
     expect(within(root).getAllByRole("menuitemradio").map((node) => node.textContent)).toEqual(["Light", "Dark", "System"]);
     expect(screen.getByRole("menuitem", { name: "Edit profile" })).toHaveAccessibleDescription("Alex · alex@example.test");
@@ -83,7 +83,7 @@ describe("C account menu", () => {
     expect(mocks.settings).toHaveBeenLastCalledWith("profile");
     await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
     await userEvent.click(screen.getByRole("button", { name: "Alex" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Preferences" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Settings" }));
     expect(mocks.settings).toHaveBeenLastCalledWith("preferences");
     await userEvent.click(screen.getByRole("button", { name: "Alex" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "Shortcuts" }));
@@ -229,7 +229,7 @@ describe("C account menu", () => {
     expect(profile).toHaveAccessibleDescription(`${name} · alex@example.test`);
     expect(screen.getByRole("menuitemradio", { name: "跟随系统" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("menuitem", { name: "侧栏设置" })).toBeVisible();
-    expect(screen.getByRole("menuitem", { name: "偏好设置" })).toBeVisible();
+    expect(screen.getByRole("menuitem", { name: "设置" })).toBeVisible();
     await userEvent.click(screen.getByRole("menuitem", { name: "退出登录" }));
     expect(mocks.logout).toHaveBeenCalledOnce();
     mocks.auth.user.name = originalName;

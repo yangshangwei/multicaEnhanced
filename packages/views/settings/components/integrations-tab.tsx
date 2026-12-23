@@ -42,26 +42,33 @@ type CatalogEntry = { id: Provider; planned?: false } | {
   planned: true;
 };
 
+export interface IntegrationsTabProps extends SettingsIntroductionProps {
+  /** Controlled provider selection for embedded surfaces (e.g. unified settings modal) that must not mutate page URL search params. */
+  selectedProvider?: string | null;
+  onSelectProvider?: (provider: string | null) => void;
+}
+
 // Only the selected provider mounts its form. Composio keeps its existing
 // deployment-gated surface and callback handling, outside this catalog change.
-export function IntegrationsTab({ introduction }: SettingsIntroductionProps = {}) {
+export function IntegrationsTab({ introduction, selectedProvider, onSelectProvider }: IntegrationsTabProps = {}) {
   const { t } = useT("settings");
   const navigation = useNavigation();
+  const controlled = onSelectProvider !== undefined;
   const messagingEnabled = useConfigStore((s) => s.messagingIntegrationsEnabled);
   const vcsAvailable = useConfigStore((s) => s.vcsIntegrationAvailable);
   const composioEnabled = useFeatureEnabled(COMPOSIO_MCP_APPS_FLAG, false);
   const composioToolkits = useQuery({ ...composioToolkitsOptions(), enabled: composioEnabled });
   const composioUnconfigured = composioToolkits.data === undefined &&
     composioToolkits.error instanceof ApiError && composioToolkits.error.status === 503;
-  const requested = getRequestedIntegration(navigation.searchParams);
+  const requested = controlled ? (selectedProvider ?? null) : getRequestedIntegration(navigation.searchParams);
   const availableProviders: Provider[] = ["github", ...(vcsAvailable ? ["vcs" as const] : []), ...(messagingEnabled ? CHANNELS : [])];
   // Config loads independently of auth. Keep gated deep links intact so a
   // slow config response can still reveal the requested, authorized detail.
   const selected = availableProviders.find((id) => id === requested);
-  const catalogHref = buildSettingsHref(navigation, "integrations");
+  const catalogHref = controlled ? undefined : buildSettingsHref(navigation, "integrations");
   const previousProvider = useRef<Provider | null>(null);
-  const cardRefs = useRef(new Map<string, HTMLAnchorElement>());
-  const backRef = useRef<HTMLAnchorElement>(null);
+  const cardRefs = useRef(new Map<string, HTMLElement>());
+  const backRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     if (selected) {
@@ -75,12 +82,25 @@ export function IntegrationsTab({ introduction }: SettingsIntroductionProps = {}
 
   if (selected) {
     const ProviderTab = PROVIDER_TABS[selected];
+    const backClassName = "inline-flex min-h-11 items-center gap-2 rounded-md text-body text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-foreground focus-visible:outline-offset-2";
     return (
       <div className="space-y-5 [overflow-wrap:anywhere]">
-        <AppLink ref={backRef} href={catalogHref} className="inline-flex min-h-11 items-center gap-2 rounded-md text-body text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-foreground focus-visible:outline-offset-2">
-          <ArrowLeft className="size-4" aria-hidden="true" />
-          {t(($) => $.integrations.back)}
-        </AppLink>
+        {controlled ? (
+          <button
+            ref={(el) => { backRef.current = el; }}
+            type="button"
+            onClick={() => onSelectProvider(null)}
+            className={backClassName}
+          >
+            <ArrowLeft className="size-4" aria-hidden="true" />
+            {t(($) => $.integrations.back)}
+          </button>
+        ) : (
+          <AppLink ref={(el) => { backRef.current = el; }} href={catalogHref!} className={backClassName}>
+            <ArrowLeft className="size-4" aria-hidden="true" />
+            {t(($) => $.integrations.back)}
+          </AppLink>
+        )}
         <SettingsTab introduction={introduction}
           title={<span className="flex items-center gap-3"><ProviderIcon id={selected} />{t(($) => $.integrations.providers[selected].name)}</span>}
           description={t(($) => $[selected].page_description)}
@@ -109,7 +129,10 @@ export function IntegrationsTab({ introduction }: SettingsIntroductionProps = {}
               {group.entries.map((entry) => {
                 const CatalogCard = entry.id === "github" ? GitHubIntegrationCard
                   : entry.id === "vcs" ? VCSIntegrationCard : IntegrationCard;
-                return <CatalogCard key={entry.id} entry={entry} href={entry.planned ? undefined : buildSettingsHref(navigation, "integrations", entry.id)} registerRef={(element) => {
+                return <CatalogCard key={entry.id} entry={entry}
+                  href={entry.planned || controlled ? undefined : buildSettingsHref(navigation, "integrations", entry.id)}
+                  onSelect={entry.planned || !controlled ? undefined : () => onSelectProvider(entry.id)}
+                  registerRef={(element) => {
                     if (element) cardRefs.current.set(entry.id, element);
                     else cardRefs.current.delete(entry.id);
                   }} />;
@@ -130,11 +153,12 @@ export function IntegrationsTab({ introduction }: SettingsIntroductionProps = {}
 type IntegrationCardProps = {
   entry: CatalogEntry;
   href?: string;
-  registerRef: (element: HTMLAnchorElement | null) => void;
+  onSelect?: () => void;
+  registerRef: (element: HTMLElement | null) => void;
   status?: ReactNode;
 };
 
-function IntegrationCard({ entry, href, registerRef, status }: IntegrationCardProps) {
+function IntegrationCard({ entry, href, onSelect, registerRef, status }: IntegrationCardProps) {
   const { t } = useT("settings");
   const id = useId();
   const content = <>
@@ -154,8 +178,17 @@ function IntegrationCard({ entry, href, registerRef, status }: IntegrationCardPr
     {!entry.planned && <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
   </>;
   const className = "flex min-h-24 min-w-0 items-center gap-3 rounded-xl border border-surface-border px-4 py-4";
-  return entry.planned ? <div className={className}>{content}</div> : (
-    <AppLink ref={registerRef} href={href!} aria-labelledby={`${id}-title`} aria-describedby={`${id}-description ${id}-status`} className={cn(className, "bg-card transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-foreground focus-visible:outline-offset-2")}>
+  const interactiveClassName = cn(className, "bg-card transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-foreground focus-visible:outline-offset-2");
+  if (entry.planned) return <div className={className}>{content}</div>;
+  if (onSelect) {
+    return (
+      <button type="button" ref={registerRef} onClick={onSelect} aria-labelledby={`${id}-title`} aria-describedby={`${id}-description ${id}-status`} className={cn(interactiveClassName, "w-full text-left cursor-pointer")}>
+        {content}
+      </button>
+    );
+  }
+  return (
+    <AppLink ref={registerRef} href={href!} aria-labelledby={`${id}-title`} aria-describedby={`${id}-description ${id}-status`} className={interactiveClassName}>
       {content}
     </AppLink>
   );

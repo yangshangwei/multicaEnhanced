@@ -39,6 +39,7 @@ export function useDesktopPersonalSettingsTabs(): readonly PersonalSettingsExtra
       directory.map((entry) => ({
         value: entry.value,
         label: entry.label,
+        icon: entry.icon,
         content: DESKTOP_PERSONAL_TAB_CONTENT[entry.value],
       })),
     [directory],

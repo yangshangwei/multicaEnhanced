@@ -18,10 +18,10 @@ type AppearanceWindow = Window & { desktopAPI: { appearance: AppearanceAPI } };
 const navigation = (page: Page) => page.getByRole("navigation", { name: /^(Application navigation|应用导航)$/ });
 const accountButton = (page: Page) => navigation(page).getByTestId("sidebar-footer-row").getByRole("button").filter({ has: page.locator('[data-slot="avatar"]') });
 const sidebarToggle = (page: Page) => page.locator('[data-slot="sidebar-trigger"]:visible').first();
-const panel = (page: Page) => page.getByRole("dialog", { name: /^(Personal settings|个人设置)$/ });
+const panel = (page: Page) => page.getByRole("dialog", { name: /^(Personal settings|个人设置|Settings|设置)$/ });
 const copy = {
-  en: { profile: "Edit profile", sidebar: "Sidebar settings", preferences: "Preferences", shortcuts: "Shortcuts", help: "Help and feedback", logout: "Log out", theme: "Theme", light: "Light", dark: "Dark", system: "System", close: "Close", appearance: "Appearance", feedback: "Feedback", helpTrigger: "Help", docs: "Docs", changelog: "Changelog" },
-  "zh-Hans": { profile: "编辑个人资料", sidebar: "侧栏设置", preferences: "偏好设置", shortcuts: "快捷键", help: "帮助与反馈", logout: "退出登录", theme: "主题", light: "浅色", dark: "深色", system: "跟随系统", close: "关闭", appearance: "外观", feedback: "意见反馈", helpTrigger: "帮助", docs: "使用文档", changelog: "变更说明" },
+  en: { profile: "Edit profile", sidebar: "Sidebar settings", settings: "Settings", preferences: "Preferences", shortcuts: "Shortcuts", help: "Help and feedback", logout: "Log out", theme: "Theme", light: "Light", dark: "Dark", system: "System", close: "Close", appearance: "Appearance", feedback: "Feedback", helpTrigger: "Help", docs: "Docs", changelog: "Changelog" },
+  "zh-Hans": { profile: "编辑个人资料", sidebar: "侧栏设置", settings: "设置", preferences: "偏好设置", shortcuts: "快捷键", help: "帮助与反馈", logout: "退出登录", theme: "主题", light: "浅色", dark: "深色", system: "跟随系统", close: "关闭", appearance: "外观", feedback: "意见反馈", helpTrigger: "帮助", docs: "使用文档", changelog: "变更说明" },
 } as const;
 
 function prerequisites(platform: Platform) {
@@ -203,7 +203,7 @@ async function verifyRoot(page: Page, locale: Locale) {
   const c = copy[locale];
   const menu = await rootMenu(page, locale);
   // Six visual rows: the theme row is one radio group containing three native items.
-  await expect(menu.getByRole("menuitem")).toHaveText([new RegExp(".+"), new RegExp(c.sidebar), new RegExp(c.preferences), c.shortcuts, c.help, c.logout]);
+  await expect(menu.getByRole("menuitem")).toHaveText([new RegExp(".+"), new RegExp(c.sidebar), c.settings, c.shortcuts, c.help, c.logout]);
   await expect(menu.getByRole("menuitem", { name: c.profile, exact: true })).toHaveCount(1);
   await expect(menu.getByText(c.theme, { exact: true })).toBeVisible();
   await expect(menu.getByRole("menuitemradio")).toHaveText([c.light, c.dark, c.system]);
@@ -307,7 +307,8 @@ async function dismissRoot(page: Page) {
 
 async function openSection(page: Page, section: "profile" | "preferences" | "shortcuts", locale: Locale = "en") {
   await rootMenu(page, locale);
-  await page.getByRole("menuitem", { name: copy[locale][section], exact: true }).click();
+  const menuKey = section === "preferences" ? "settings" : section;
+  await page.getByRole("menuitem", { name: copy[locale][menuKey], exact: true }).click();
   await expect(panel(page)).toBeVisible();
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(page.getByRole("dialog")).toHaveCount(1);
@@ -643,7 +644,7 @@ for (const platform of ["Web", "Desktop"] as const) {
             await settled(page);
             await verifyThemeText(menu, info, `${platform}-${locale}-${theme}-${size}-menu`);
             await capture(page, native, info, `${platform}-${locale}-${theme}-${size}-menu`, menu);
-            await menu.getByRole("menuitem", { name: c.preferences, exact: true }).click();
+            await menu.getByRole("menuitem", { name: c.settings, exact: true }).click();
             await expect(panel(page)).toBeVisible(); await expect(page.getByRole("dialog")).toHaveCount(1);
             await expect(page.getByRole("menu")).toHaveCount(0);
             if (size === "compact320") await verifyCompactSettingsTabs(page, locale, info, `${platform}-${locale}-${theme}-${size}`);
@@ -666,7 +667,7 @@ for (const platform of ["Web", "Desktop"] as const) {
             await settled(page);
             await verifyThemeText(menu, info, `${platform}-${skin}-${colorMode}-menu`);
             await capture(page, native, info, `${platform}-${skin}-${colorMode}-menu`, menu);
-            await menu.getByRole("menuitem", { name: copy["zh-Hans"].preferences, exact: true }).click();
+            await menu.getByRole("menuitem", { name: copy["zh-Hans"].settings, exact: true }).click();
             await capture(page, native, info, `${platform}-${skin}-${colorMode}-preferences`, panel(page));
             await closePanel(page, "zh-Hans");
           }

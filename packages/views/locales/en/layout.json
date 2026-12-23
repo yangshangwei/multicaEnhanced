@@ -195,7 +195,6 @@
   "account_menu": {
     "profile": "Edit profile",
     "sidebar_settings": "Sidebar settings",
-    "preferences_hint": "Language · Appearance",
     "help_feedback": "Help and feedback",
     "favorites_hint": "Favorites appear in Simple mode. Editing them keeps your current mode.",
     "theme_failed": "Could not save the theme. Try again."
