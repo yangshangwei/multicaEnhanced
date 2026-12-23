@@ -36,11 +36,19 @@ export interface WorkspaceIssueCreationContext {
   workspaceSlug?: string | null;
 }
 
+export type PersonalSettingsSection = "profile" | "preferences" | "shortcuts";
+
+export interface PersonalSettingsOpenRequest {
+  section: PersonalSettingsSection;
+  seq: number;
+}
+
 interface ModalStore {
   modal: ModalType;
   data: Record<string, unknown> | null;
   issueLimitRecoveryWorkspaceId: string | null;
   workspaceIssueCreation: WorkspaceIssueCreationIntent | null;
+  personalSettingsRequest: PersonalSettingsOpenRequest | null;
   open: (modal: NonNullable<ModalType>, data?: Record<string, unknown> | null) => void;
   close: () => void;
   queueWorkspaceIssueCreation: (intent: WorkspaceIssueCreationIntent) => void;
@@ -49,17 +57,22 @@ interface ModalStore {
     intent: WorkspaceIssueCreationIntent,
     context: WorkspaceIssueCreationContext,
   ) => boolean;
+  requestOpenPersonalSettings: (section?: PersonalSettingsSection) => void;
+  clearPersonalSettingsRequest: () => void;
   showIssueLimitRecovery: (workspaceId: string) => void;
   dismissIssueLimitRecovery: () => void;
 }
+
+let personalSettingsSeq = 0;
 
 export const useModalStore = create<ModalStore>((set, get) => ({
   modal: null,
   data: null,
   issueLimitRecoveryWorkspaceId: null,
   workspaceIssueCreation: null,
+  personalSettingsRequest: null,
   open: (modal, data = null) => set({ modal, data, workspaceIssueCreation: null }),
-  close: () => set({ modal: null, data: null, workspaceIssueCreation: null }),
+  close: () => set({ modal: null, data: null, workspaceIssueCreation: null, personalSettingsRequest: null }),
   queueWorkspaceIssueCreation: (intent) =>
     set({ workspaceIssueCreation: intent, modal: null, data: null }),
   cancelWorkspaceIssueCreation: () => {
@@ -81,6 +94,13 @@ export const useModalStore = create<ModalStore>((set, get) => ({
       return true;
     }
     return false;
+  },
+  requestOpenPersonalSettings: (section = "profile") => {
+    personalSettingsSeq += 1;
+    set({ personalSettingsRequest: { section, seq: personalSettingsSeq } });
+  },
+  clearPersonalSettingsRequest: () => {
+    if (get().personalSettingsRequest) set({ personalSettingsRequest: null });
   },
   showIssueLimitRecovery: (workspaceId) =>
     set({ issueLimitRecoveryWorkspaceId: workspaceId }),
