@@ -136,7 +136,10 @@
     },
     "navigation": {
       "title": "Navigation",
-      "hint": "Choose simple navigation or keep the full directory. Favorites are saved on this device for this server and account."
+      "hint": "Choose simple navigation or keep the full directory. Favorites are saved on this device for this server and account.",
+      "sidebar_width": "Sidebar width",
+      "sidebar_width_value": "{{width}} px",
+      "sidebar_width_default_value": "{{width}} px (Default)"
     }
   },
   "shortcuts": {

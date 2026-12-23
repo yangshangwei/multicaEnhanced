@@ -70,28 +70,27 @@ async function painted(control: Locator) {
   }), { message: "Compact controls must have painted, clickable 44px targets" }).toBe(true);
 }
 
-async function openAccountPreferences(page: Page) {
-  await accountButton(page).click();
-  await page.getByRole("menuitem", { name: "Sidebar settings", exact: true }).click();
+const customizeSidebarButton = (page: Page, locale: "en" | "zh-Hans" = "en") =>
+  nav(page).getByRole("button", { name: locale === "zh-Hans" ? "自定义侧栏" : "Customize sidebar", exact: true });
+
+async function openSidebarMenu(page: Page) {
+  await customizeSidebarButton(page).click();
   await expect(page.getByRole("menuitemradio", { name: "Simple", exact: true })).toBeVisible();
 }
 
 async function mode(page: Page, value: "Simple" | "Full") {
-  await openAccountPreferences(page);
+  await openSidebarMenu(page);
   const option = page.getByRole("menuitemradio", { name: value, exact: true });
   await option.click();
   await expect(option).toBeVisible();
   await expect(option).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("menuitem", { name: "Sidebar settings", exact: true })).toBeFocused();
-  await page.keyboard.press("Escape");
-  await expect(accountButton(page)).toBeFocused();
+  await expect(customizeSidebarButton(page)).toBeFocused();
 }
 
 async function expectMode(page: Page, value: "Simple" | "Full") {
-  await openAccountPreferences(page);
+  await openSidebarMenu(page);
   await expect(page.getByRole("menuitemradio", { name: value, exact: true })).toHaveAttribute("aria-checked", "true");
-  await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
 }
 
@@ -100,7 +99,7 @@ async function preferences(page: Page) {
 }
 
 async function openEditor(page: Page) {
-  await openAccountPreferences(page);
+  await openSidebarMenu(page);
   await page.getByRole("menuitem", { name: "Edit simple navigation", exact: true }).click();
   await expect(editorDialog(page)).toBeVisible();
   return editorDialog(page);
@@ -151,8 +150,7 @@ test("Desktop More toggles favorites and account editing remains usable", async 
     await page.keyboard.press("Escape");
     await resize(page, native, 600, 900);
     await openSidebarNavigation(page);
-    await accountButton(page).click();
-    await page.getByRole("menuitem", { name: "侧栏设置", exact: true }).click();
+    await customizeSidebarButton(page, "zh-Hans").click();
     await page.getByRole("menuitem", { name: "编辑精简导航", exact: true }).click();
     const compactEditor = page.getByRole("dialog", { name: "编辑导航", exact: true });
     await expect(compactEditor).toBeVisible();
@@ -200,7 +198,7 @@ test("Web account menu keeps both modes, editor focus and compact controls", asy
     await expect(nav(page)).toBeVisible();
     await expect(nav(page).getByRole("button", { name: "Navigation mode", exact: true })).toHaveCount(0);
     await expect(nav(page).getByRole("button", { name: "Customize navigation", exact: true })).toHaveCount(0);
-    await openAccountPreferences(page);
+    await openSidebarMenu(page);
     await expect(page.getByRole("menuitemradio", { name: "Simple", exact: true })).toHaveAttribute("aria-checked", "true");
     await expect(page.getByRole("menuitem", { name: "Edit simple navigation", exact: true })).toBeVisible();
     await capture(page, undefined, info, "account-menu-en-light");
@@ -215,16 +213,21 @@ test("Web account menu keeps both modes, editor focus and compact controls", asy
     await expect(page.getByRole("menu")).toHaveCount(0);
     await editor.getByRole("checkbox", { name: "MCP", exact: true }).check();
     await page.keyboard.press("Escape");
-    await expect(accountButton(page)).toBeFocused();
+    await expect(customizeSidebarButton(page)).toBeFocused();
     await expect(nav(page).getByRole("link", { name: "MCP", exact: true })).toBeVisible();
     await page.setViewportSize({ width: 1100, height: 960 });
     await expect(page.locator('[data-slot="sidebar"][data-collapsible="icon"]')).toBeVisible();
-    await mode(page, "Full");
-    await mode(page, "Simple");
+    await accountButton(page).click();
+    await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+    const settingsDialog = page.getByRole("dialog", { name: /^(Personal settings|Settings)$/ });
+    await expect(settingsDialog).toBeVisible();
+    await settingsDialog.getByRole("button", { name: "Full", exact: true }).click();
+    await settingsDialog.getByRole("button", { name: "Simple", exact: true }).click();
+    await page.keyboard.press("Escape");
     await expect(page.locator('[data-slot="sidebar"][data-collapsible="icon"]')).toBeVisible();
     await page.setViewportSize({ width: 390, height: 844 });
     await openSidebarNavigation(page);
-    await openAccountPreferences(page);
+    await openSidebarMenu(page);
     await painted(page.getByRole("menuitemradio", { name: "Simple", exact: true }));
     await painted(page.getByRole("menuitemradio", { name: "Full", exact: true }));
     await capture(page, undefined, info, "account-menu-compact");
@@ -241,12 +244,10 @@ test("Web account menu keeps both modes, editor focus and compact controls", asy
     });
     await page.setViewportSize({ width: 1440, height: 960 });
     await page.reload();
-    await accountButton(page).click();
-    await page.getByRole("menuitem", { name: "侧栏设置", exact: true }).click();
+    await customizeSidebarButton(page, "zh-Hans").click();
     await expect(page.getByRole("menuitemradio", { name: "精简", exact: true })).toHaveAttribute("aria-checked", "true");
     await expect(page.getByRole("menuitem", { name: "编辑精简导航", exact: true })).toBeVisible();
     await capture(page, undefined, info, "account-menu-zh-dark");
-    await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
     expect(errors).toEqual([]);
   } finally {
@@ -442,11 +443,9 @@ for (const platform of ["Web", "Desktop"] as const) {
       await expect(nav(page).getByRole("button", { name: "更多功能", exact: true })).toBeVisible();
       await expect(page.locator("html")).toHaveClass(/dark/);
       await capture(page, native, info, `${platform}-simple-zh-dark`);
-      await accountButton(page).click();
-      await page.getByRole("menuitem", { name: "侧栏设置", exact: true }).click();
+      await customizeSidebarButton(page, "zh-Hans").click();
       await expect(page.getByRole("menuitemradio", { name: "精简", exact: true })).toHaveAttribute("aria-checked", "true");
       await capture(page, native, info, `${platform}-account-menu-zh-dark`);
-      await page.keyboard.press("Escape");
       await page.keyboard.press("Escape");
       await nav(page).getByRole("button", { name: "更多功能", exact: true }).click();
       const chinesePanel = page.getByRole("dialog", { name: "更多功能", exact: true });

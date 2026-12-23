@@ -1,16 +1,6 @@
 "use client";
 
 import type { SettingsIntroductionProps } from "./settings-layout";
-import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { useCurrentWorkspace } from "@multica/core/paths";
-import { iterationCapabilitiesOptions } from "@multica/core/iterations";
-import { triageSettingsOptions } from "@multica/core/triage";
-import { Button } from "@multica/ui/components/ui/button";
-import { SidebarNavigationModeControl } from "../../layout/sidebar-navigation-mode-control";
-import { SidebarNavigationEditor } from "../../layout/sidebar-navigation-editor";
-import { SIDEBAR_NAVIGATION_ENTRIES, sidebarEntryAvailability } from "../../layout/sidebar-navigation-model";
-import { useSidebarNavigationPreferences } from "../../layout/use-sidebar-navigation-preferences";
 import { toast } from "sonner";
 import { Switch } from "@multica/ui/components/ui/switch";
 import {
@@ -20,6 +10,7 @@ import {
 } from "@multica/core/issues/stores/issue-create-settings-store";
 import { useChatStore } from "@multica/core/chat";
 import { useT } from "../../i18n";
+import { NavigationPreferencesSection } from "./navigation-preferences-section";
 import { PersonalPreferences } from "./personal-preferences";
 import {
   SettingsCard,
@@ -38,37 +29,6 @@ export function PreferencesTab({ introduction }: SettingsIntroductionProps = {})
       <FloatingChatSection />
     </SettingsTab>
   );
-}
-
-function NavigationPreferencesSection() {
-  const { t } = useT("settings");
-  const { t: layoutT } = useT("layout");
-  const preferences = useSidebarNavigationPreferences();
-  const workspace = useCurrentWorkspace();
-  const [editorOpen, setEditorOpen] = useState(false);
-  // Editing the directory only observes existing capability snapshots.
-  const { data: iteration } = useQuery({ ...iterationCapabilitiesOptions(workspace?.id ?? ""), enabled: false });
-  const { data: triage } = useQuery({ ...triageSettingsOptions(workspace?.id ?? ""), enabled: false });
-  const capabilities = {
-    hasWorkspace: !!workspace,
-    iterationEnabled: iteration ? iteration.supported === true && iteration.manual === true && iteration.enabled === true : undefined,
-    triageEnabled: triage?.enabled,
-  };
-  const entries = Object.values(SIDEBAR_NAVIGATION_ENTRIES).map((entry) => ({
-    id: entry.id,
-    label: layoutT(($) => $.nav[entry.labelKey]),
-    availability: sidebarEntryAvailability(entry.id, capabilities),
-  }));
-  return <SettingsSection title={t(($) => $.preferences.navigation.title)} description={t(($) => $.preferences.navigation.hint)}>
-    <SettingsCard>
-      <SettingsRow label={layoutT(($) => $.navigation.mode)}>
-        <SidebarNavigationModeControl mode={preferences.mode} disabled={!preferences.ready} onModeChange={(mode) => { setEditorOpen(false); preferences.setMode(mode); }} />
-      </SettingsRow>
-      <SettingsRow label={layoutT(($) => $.navigation.favorites)}>
-        <SidebarNavigationEditor open={editorOpen} onOpenChange={setEditorOpen} entries={entries} pinnedEntryIds={preferences.pinnedEntryIds} onPinnedEntryIdsChange={preferences.setPinnedEntryIds} onReset={preferences.resetPinnedEntryIds} disabled={!preferences.ready} trigger={<Button variant="outline" disabled={!preferences.ready} className="max-lg:min-h-11 [@media(any-pointer:coarse)]:min-h-11">{layoutT(($) => $.navigation.edit)}</Button>} />
-      </SettingsRow>
-    </SettingsCard>
-  </SettingsSection>;
 }
 
 /**

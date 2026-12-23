@@ -18,6 +18,7 @@ import { useT } from "../i18n";
 import { currentPath, useNavigation } from "../navigation";
 import { AccountTab, type ProfileLeaveGuard } from "../settings/components/account-tab";
 import { KeyboardShortcutsTab } from "../settings/components/keyboard-shortcuts-tab";
+import { NavigationPreferencesSection } from "../settings/components/navigation-preferences-section";
 import { PersonalPreferences } from "../settings/components/personal-preferences";
 import { SettingsTab } from "../settings/components/settings-layout";
 import {
@@ -481,7 +482,12 @@ function OwnedPersonalSettingsPanel({ section, onClose, appearanceSlot, extraTab
                   }}>{t(($) => $.personal_panel.retry_read)}</Button>}
                 </div> : <AccountTab onLeaveGuardChange={registerGuard} onPendingSave={trackPending} />}
               </TabsContent>
-              <TabsContent value="preferences" aria-label={t(($) => $.page.tabs.preferences)}><SettingsTab title={t(($) => $.page.tabs.preferences)}><PersonalPreferences /></SettingsTab></TabsContent>
+              <TabsContent value="preferences" aria-label={t(($) => $.page.tabs.preferences)}>
+                <SettingsTab title={t(($) => $.page.tabs.preferences)}>
+                  <PersonalPreferences />
+                  <NavigationPreferencesSection workspaceId={resolvedWorkspaceScope?.id ?? null} />
+                </SettingsTab>
+              </TabsContent>
               <TabsContent value="notifications" aria-label={t(($) => $.page.tabs.notifications)}>
                 {resolvedActive === "notifications" && (
                   <Suspense fallback={<PageLoading />}>

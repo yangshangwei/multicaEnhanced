@@ -136,7 +136,10 @@
     },
     "navigation": {
       "title": "导航",
-      "hint": "选择精简导航或保留完整目录。常用入口仅在本机按服务器和账号保存。"
+      "hint": "选择精简导航或保留完整目录。常用入口仅在本机按服务器和账号保存。",
+      "sidebar_width": "侧栏宽度",
+      "sidebar_width_value": "{{width}} px",
+      "sidebar_width_default_value": "{{width}} px（默认）"
     }
   },
   "shortcuts": {

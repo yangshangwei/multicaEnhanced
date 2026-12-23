@@ -20,8 +20,8 @@ const accountButton = (page: Page) => navigation(page).getByTestId("sidebar-foot
 const sidebarToggle = (page: Page) => page.locator('[data-slot="sidebar-trigger"]:visible').first();
 const panel = (page: Page) => page.getByRole("dialog", { name: /^(Personal settings|个人设置|Settings|设置)$/ });
 const copy = {
-  en: { profile: "Edit profile", sidebar: "Sidebar settings", settings: "Settings", preferences: "Preferences", shortcuts: "Shortcuts", help: "Help and feedback", logout: "Log out", theme: "Theme", light: "Light", dark: "Dark", system: "System", close: "Close", appearance: "Appearance", feedback: "Feedback", helpTrigger: "Help", docs: "Docs", changelog: "Changelog" },
-  "zh-Hans": { profile: "编辑个人资料", sidebar: "侧栏设置", settings: "设置", preferences: "偏好设置", shortcuts: "快捷键", help: "帮助与反馈", logout: "退出登录", theme: "主题", light: "浅色", dark: "深色", system: "跟随系统", close: "关闭", appearance: "外观", feedback: "意见反馈", helpTrigger: "帮助", docs: "使用文档", changelog: "变更说明" },
+  en: { profile: "Edit profile", settings: "Settings", preferences: "Preferences", shortcuts: "Shortcuts", help: "Help and feedback", logout: "Log out", theme: "Theme", light: "Light", dark: "Dark", system: "System", close: "Close", appearance: "Appearance", feedback: "Feedback", helpTrigger: "Help", docs: "Docs", changelog: "Changelog" },
+  "zh-Hans": { profile: "编辑个人资料", settings: "设置", preferences: "偏好设置", shortcuts: "快捷键", help: "帮助与反馈", logout: "退出登录", theme: "主题", light: "浅色", dark: "深色", system: "跟随系统", close: "关闭", appearance: "外观", feedback: "意见反馈", helpTrigger: "帮助", docs: "使用文档", changelog: "变更说明" },
 } as const;
 
 function prerequisites(platform: Platform) {
@@ -202,13 +202,15 @@ async function rootMenu(page: Page, locale: Locale = "en") {
 async function verifyRoot(page: Page, locale: Locale) {
   const c = copy[locale];
   const menu = await rootMenu(page, locale);
-  // Six visual rows: the theme row is one radio group containing three native items.
-  await expect(menu.getByRole("menuitem")).toHaveText([new RegExp(".+"), new RegExp(c.sidebar), c.settings, c.shortcuts, c.help, c.logout]);
+  // Five menuitem rows plus the inline theme icon radio group.
+  await expect(menu.getByRole("menuitem")).toHaveText([new RegExp(".+"), c.settings, c.shortcuts, c.help, c.logout]);
   await expect(menu.getByRole("menuitem", { name: c.profile, exact: true })).toHaveCount(1);
   await expect(menu.getByText(c.theme, { exact: true })).toBeVisible();
-  await expect(menu.getByRole("menuitemradio")).toHaveText([c.light, c.dark, c.system]);
+  for (const label of [c.light, c.dark, c.system]) {
+    await expect(menu.getByRole("menuitemradio", { name: label, exact: true })).toBeVisible();
+  }
   const order = await menu.locator('[role="menuitem"], [role="menuitemradio"]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label") ?? node.textContent?.trim()));
-  expect(order.slice(1, 4)).toEqual([c.light, c.dark, c.system]);
+  expect(order.slice(2, 5)).toEqual([c.light, c.dark, c.system]);
   return menu;
 }
 

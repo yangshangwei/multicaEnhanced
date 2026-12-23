@@ -256,6 +256,23 @@ describe("PreferencesTab — Navigation", () => {
       simpleModeHintSeen: false,
     });
   });
+  it("updates and persists sidebar width presets when rendered inside SidebarProvider", async () => {
+    const { SidebarProvider } = await import("@multica/ui/components/ui/sidebar");
+    localStorage.removeItem("sidebar_width");
+    const user = userEvent.setup();
+    render(
+      <SidebarProvider defaultOpen>
+        <PreferencesTab />
+      </SidebarProvider>,
+      { wrapper: I18nWrapper },
+    );
+    const widthTrigger = screen.getByRole("combobox", { name: "Sidebar width" });
+    expect(widthTrigger).toHaveTextContent("276 px (Default)");
+    await user.click(widthTrigger);
+    await user.click(await screen.findByRole("option", { name: "320 px" }));
+    expect(localStorage.getItem("sidebar_width")).toBe("320");
+    expect(widthTrigger).toHaveTextContent("320 px");
+  });
 });
 
 // Personal behavior matrices live in personal-preferences.test.tsx.

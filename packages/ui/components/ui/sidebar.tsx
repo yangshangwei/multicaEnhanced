@@ -36,6 +36,12 @@ import { PanelLeftIcon, XIcon } from "lucide-react"
 const SIDEBAR_WIDTH_DEFAULT = 276
 const SIDEBAR_WIDTH_MIN = 232
 const SIDEBAR_WIDTH_MAX = 400
+const SIDEBAR_WIDTH_PRESETS = [
+  SIDEBAR_WIDTH_MIN,
+  SIDEBAR_WIDTH_DEFAULT,
+  320,
+  SIDEBAR_WIDTH_MAX,
+] as const
 const SIDEBAR_WIDTH_STORAGE_KEY = "sidebar_width"
 const SIDEBAR_WIDTH_MOBILE = "18rem"
 const SIDEBAR_WIDTH_ICON = 48
@@ -127,6 +133,10 @@ function useSidebarResize() {
   }
 
   return context
+}
+
+function useSidebarResizeSafe() {
+  return React.use(SidebarResizeContext)
 }
 
 function SidebarProvider({
@@ -1062,7 +1072,9 @@ function SidebarMenuSubButton({
 }
 
 export {
+  SIDEBAR_WIDTH_DEFAULT,
   SIDEBAR_WIDTH_INSET_ICON,
+  SIDEBAR_WIDTH_PRESETS,
   SIDEBAR_WRAPPER_FILL_CLASS,
   Sidebar,
   SidebarContent,
@@ -1089,5 +1101,6 @@ export {
   SidebarTrigger,
   SidebarWidthOptions,
   useSidebar,
+  useSidebarResizeSafe,
   useSidebarSafe,
 }

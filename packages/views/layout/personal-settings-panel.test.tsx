@@ -428,4 +428,10 @@ describe("PersonalSettingsPanel", () => {
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "Name" })).not.toBeInTheDocument());
     expect(mocks.updateMe).not.toHaveBeenCalled();
   });
+
+  it("includes sidebar navigation preferences inside the Preferences section", async () => {
+    renderWithI18n(<Harness initial="preferences" />);
+    expect(await screen.findByText("Navigation")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Customize navigation" })).toBeVisible();
+  });
 });

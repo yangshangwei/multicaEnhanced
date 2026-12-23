@@ -163,6 +163,8 @@
     "simple_description": "只显示常用入口，其他功能可从“更多功能”进入。",
     "full_description": "显示全部可用的导航分组和功能入口。",
     "edit_simple": "编辑精简导航",
+    "customize_sidebar": "自定义侧栏",
+    "favorites_hint": "常用入口在精简模式中显示，编辑后仍保持当前模式。",
     "favorites": "常用入口",
     "pin": "将{{name}}固定到常用入口",
     "unpin": "将{{name}}从常用入口移除",
@@ -192,9 +194,7 @@
   },
   "account_menu": {
     "profile": "编辑个人资料",
-    "sidebar_settings": "侧栏设置",
     "help_feedback": "帮助与反馈",
-    "favorites_hint": "常用入口在精简模式中显示，编辑后仍保持当前模式。",
     "theme_failed": "无法保存主题，请重试。"
   },
   "dispatch_pulse": {

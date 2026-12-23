@@ -1,13 +1,13 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
-import { ChevronRight, ChevronUp, CircleHelp, Keyboard, LogOut, Moon, PanelLeft, Settings, SlidersHorizontal } from "lucide-react";
+import { ChevronUp, CircleHelp, Keyboard, LogOut, Monitor, Moon, Settings, Sun } from "lucide-react";
 import { getApi } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import { ActorAvatar } from "@multica/ui/components/common/actor-avatar";
 import { useTheme } from "@multica/ui/components/common/theme-provider";
-import { SidebarWidthOptions, useSidebar } from "@multica/ui/components/ui/sidebar";
+import { useSidebar } from "@multica/ui/components/ui/sidebar";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
   DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator,
@@ -22,15 +22,20 @@ import { currentPath, useNavigation } from "../navigation";
 import { HelpMenuContent } from "./help-launcher";
 import type { PageGuideContext } from "../help/page-guide-catalog";
 import type { PersonalSettingsSection } from "./personal-settings-panel";
-import type { useSidebarNavigationPreferences } from "./use-sidebar-navigation-preferences";
 
 const rowClass = "min-h-9 gap-2.5 px-2 max-lg:min-h-11 [@media(any-pointer:coarse)]:min-h-11";
-const radioClass = "min-h-8 min-w-0 flex-1 justify-center px-2 text-muted-foreground data-checked:bg-background data-checked:font-medium data-checked:text-foreground data-checked:focus:bg-background focus-visible:ring-2 focus-visible:ring-ring [&_[data-slot=dropdown-menu-radio-item-indicator]]:hidden max-lg:min-h-11 [@media(any-pointer:coarse)]:min-h-11";
+const themeRadioClass =
+  "h-7 w-7 min-w-0 flex-none justify-center rounded-sm p-0 text-muted-foreground hover:text-foreground data-checked:bg-background data-checked:text-foreground data-checked:shadow-xs data-checked:hover:bg-background data-checked:focus:bg-background focus-visible:ring-2 focus-visible:ring-ring [&_[data-slot=dropdown-menu-radio-item-indicator]]:hidden max-lg:h-10 max-lg:w-10 [@media(any-pointer:coarse)]:h-10 [@media(any-pointer:coarse)]:w-10";
 
-export function SidebarAccountMenu({ preferences, triggerRef, onEditNavigation, onOpenSettings, onFeedback, returnFocus, versionSlot, pageGuide, onPageIntroduction, iconOnly = false }: {
-  preferences: ReturnType<typeof useSidebarNavigationPreferences>;
+const THEME_OPTIONS = [
+  { value: "light", Icon: Sun },
+  { value: "dark", Icon: Moon },
+  { value: "system", Icon: Monitor },
+] as const;
+
+export function SidebarAccountMenu({ ownerKey, triggerRef, onOpenSettings, onFeedback, returnFocus, versionSlot, pageGuide, onPageIntroduction, iconOnly = false }: {
+  ownerKey?: string | null;
   triggerRef: RefObject<HTMLButtonElement | null>;
-  onEditNavigation: () => void;
   onOpenSettings: (section: PersonalSettingsSection) => void;
   onFeedback: () => void;
   returnFocus: () => HTMLElement | null;
@@ -49,7 +54,6 @@ export function SidebarAccountMenu({ preferences, triggerRef, onEditNavigation, 
   const [themePending, setThemePending] = useState(false);
   const themeOperation = useRef<symbol | null>(null);
   const handingOff = useRef(false);
-  const sidebarSettingsTrigger = useRef<HTMLDivElement>(null);
   const helpTrigger = useRef<HTMLDivElement>(null);
   const restoreEscapeFocus = useRef(false);
   const navigation = useNavigation();
@@ -58,16 +62,16 @@ export function SidebarAccountMenu({ preferences, triggerRef, onEditNavigation, 
   const sessionScope = client.getSessionScope();
   const viewerId = user?.id;
   const { theme, setTheme } = useTheme();
-  const modeLabelId = useId();
-  const modeDescriptionId = useId();
   const themeLabelId = useId();
   const { state, isCompact } = useSidebar();
   const iconCollapsed = iconOnly || (state === "collapsed" && !isCompact);
+
   useEffect(() => {
     restoreEscapeFocus.current = false;
     setEscapeCloseComplete(false);
     setOpen(false);
-  }, [preferences.owner, fullPath, client, sessionScope, authStatus, isCompact]);
+  }, [ownerKey, fullPath, client, sessionScope, authStatus, isCompact]);
+
   useEffect(() => {
     if (!escapeCloseComplete) return;
     setEscapeCloseComplete(false);
@@ -81,24 +85,25 @@ export function SidebarAccountMenu({ preferences, triggerRef, onEditNavigation, 
       returnFocus()?.focus({ preventScroll: true });
     }
   }, [escapeCloseComplete, open, returnFocus]);
+
   useEffect(() => {
     themeOperation.current = null;
     setThemePending(false);
   }, [client, sessionScope, viewerId, authStatus]);
+
   const ownerIsCurrent = () => {
     const auth = useAuthStore.getState();
     return getApi() === client && client.getSessionScope() === sessionScope
       && auth.status === "authenticated" && auth.user?.id === viewerId;
   };
+
   const chooseTheme = async (value: string) => {
     if ((value !== "light" && value !== "dark" && value !== "system") || themeOperation.current !== null || value === theme || !ownerIsCurrent()) return;
     const operation = Symbol();
     themeOperation.current = operation;
     setThemePending(true);
     try {
-      const saved = await setTheme(value);
-      // Native persistence reports its own failure; false is never success.
-      if (saved !== false && ownerIsCurrent()) toast.success(settings(($) => $.auto_save.toast_saved), { id: "settings-auto-save" });
+      await setTheme(value);
     } catch {
       if (ownerIsCurrent()) toast.error(t(($) => $.account_menu.theme_failed));
     } finally {
@@ -108,15 +113,21 @@ export function SidebarAccountMenu({ preferences, triggerRef, onEditNavigation, 
       }
     }
   };
+
   const handoff = (action: () => void) => {
     handingOff.current = true;
     restoreEscapeFocus.current = false;
     setOpen(false);
     action();
   };
+
   const name = user?.name || user?.email || "Multica";
   const initials = (user?.name || user?.email || "U").charAt(0).toUpperCase();
   const avatarUrl = resolvePublicFileUrl(user?.avatar_url);
+  const email = user?.email?.trim() || "";
+  const subtitle = email || t(($) => $.account_menu.profile);
+  const ActiveThemeIcon = theme === "light" ? Sun : theme === "dark" ? Moon : Monitor;
+
   return <DropdownMenu open={open} onOpenChange={(next, details) => {
     if (next) {
       handingOff.current = false;
@@ -141,49 +152,54 @@ export function SidebarAccountMenu({ preferences, triggerRef, onEditNavigation, 
     </Tooltip>
     <DropdownMenuContent align={iconOnly ? "end" : "start"} side={iconOnly ? "right" : "top"} sideOffset={8}
       finalFocus={() => handingOff.current ? false : returnFocus()}
-      className="w-80 max-w-[calc(100vw-2rem)]"
+      className="w-64 max-w-[calc(100vw-2rem)]"
     >
-      <DropdownMenuItem className="gap-3 px-2 py-3" aria-label={t(($) => $.account_menu.profile)} aria-description={`${name}${user?.email ? ` · ${user.email}` : ""}`} onClick={() => handoff(() => onOpenSettings("profile"))}>
+      <DropdownMenuItem className="gap-3 px-2 py-2.5" aria-label={t(($) => $.account_menu.profile)} aria-description={`${name}${email ? ` · ${email}` : ""}`} onClick={() => handoff(() => onOpenSettings("profile"))}>
         <span aria-hidden="true"><ActorAvatar name={name} initials={initials} avatarUrl={avatarUrl} size="lg" /></span>
-        <span className="min-w-0 flex-1"><span className="block truncate text-body font-medium">{user?.name || name}</span><span className="block truncate text-caption text-muted-foreground">{user?.email}</span></span>
-        <ChevronRight aria-hidden className="size-4 text-muted-foreground" />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-body font-medium">{user?.name || name}</span>
+          <span className="block truncate text-caption text-muted-foreground">{subtitle}</span>
+        </span>
       </DropdownMenuItem>
       <DropdownMenuSeparator />
-      <DropdownMenuGroup className="flex min-h-10 items-center gap-2 px-2 py-1 max-lg:min-h-11 [@media(any-pointer:coarse)]:min-h-11">
-        <Moon aria-hidden className="size-4 shrink-0" />
+      <DropdownMenuItem className={rowClass} onClick={() => handoff(() => onOpenSettings("preferences"))}>
+        <Settings aria-hidden />
+        <span className="flex-1">{settings(($) => $.page.title)}</span>
+      </DropdownMenuItem>
+      <DropdownMenuGroup className="flex min-h-9 items-center gap-2.5 px-2 py-1 max-lg:min-h-11 [@media(any-pointer:coarse)]:min-h-11">
+        <ActiveThemeIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
         <DropdownMenuLabel id={themeLabelId} className="min-w-0 flex-1 p-0 text-body font-normal text-foreground">{settings(($) => $.preferences.theme.title)}</DropdownMenuLabel>
         <DropdownMenuRadioGroup value={theme} onValueChange={(value) => { void chooseTheme(value); }} aria-labelledby={themeLabelId} aria-busy={themePending} className="flex shrink-0 gap-0.5 rounded-md bg-muted p-0.5">
-          {(["light", "dark", "system"] as const).map((value) => <DropdownMenuRadioItem key={value} value={value} closeOnClick={false} aria-disabled={themePending} className={cn(radioClass, "min-w-max flex-none whitespace-nowrap")}>{settings(($) => $.preferences.theme[value])}</DropdownMenuRadioItem>)}
+          {THEME_OPTIONS.map(({ value, Icon }) => {
+            const optionLabel = settings(($) => $.preferences.theme[value]);
+            return (
+              <DropdownMenuRadioItem
+                key={value}
+                value={value}
+                closeOnClick={false}
+                aria-disabled={themePending}
+                aria-label={optionLabel}
+                title={optionLabel}
+                className={themeRadioClass}
+              >
+                <Icon aria-hidden className="size-3.5" />
+              </DropdownMenuRadioItem>
+            );
+          })}
         </DropdownMenuRadioGroup>
       </DropdownMenuGroup>
-      <DropdownMenuSub onOpenChange={(next, details) => {
-        if (!next && details.reason === "escape-key") sidebarSettingsTrigger.current?.focus({ preventScroll: true });
-      }}>
-        <DropdownMenuSubTrigger ref={sidebarSettingsTrigger} openOnHover={false} className={rowClass} aria-label={t(($) => $.account_menu.sidebar_settings)}>
-          <PanelLeft aria-hidden /><span className="flex-1">{t(($) => $.account_menu.sidebar_settings)}</span><span className="text-caption text-muted-foreground">{t(($) => $.navigation[preferences.mode])}</span>
-        </DropdownMenuSubTrigger>
-        <DropdownMenuSubContent className="w-64 max-w-[calc(100vw-2rem)]" finalFocus={false}>
-          <DropdownMenuGroup>
-            <DropdownMenuLabel id={modeLabelId}>{t(($) => $.navigation.mode)}</DropdownMenuLabel>
-            <DropdownMenuRadioGroup value={preferences.mode} onValueChange={(value) => { if (value === "simple" || value === "full") preferences.setMode(value); }} aria-labelledby={modeLabelId} aria-describedby={modeDescriptionId} className="mx-1 flex gap-1 rounded-md bg-muted p-1">
-              {(["simple", "full"] as const).map((mode) => <DropdownMenuRadioItem key={mode} value={mode} closeOnClick={false} disabled={!preferences.ready} className={radioClass}>{t(($) => $.navigation[mode])}</DropdownMenuRadioItem>)}
-            </DropdownMenuRadioGroup>
-            <p id={modeDescriptionId} className="px-2 py-2 text-caption text-muted-foreground">{preferences.mode === "simple" ? t(($) => $.navigation.simple_description) : t(($) => $.navigation.full_description)}</p>
-            <DropdownMenuItem disabled={!preferences.ready} className={rowClass} onClick={() => handoff(onEditNavigation)}><SlidersHorizontal aria-hidden />{t(($) => $.navigation.edit_simple)}</DropdownMenuItem>
-            {preferences.mode === "full" && <p className="px-2 py-1 text-caption text-muted-foreground">{t(($) => $.account_menu.favorites_hint)}</p>}
-          </DropdownMenuGroup>
-          {!isCompact && <><DropdownMenuSeparator /><SidebarWidthOptions onSelect={() => setOpen(false)} /></>}
-        </DropdownMenuSubContent>
-      </DropdownMenuSub>
-      <DropdownMenuItem className={rowClass} onClick={() => handoff(() => onOpenSettings("preferences"))}><Settings aria-hidden /><span className="flex-1">{settings(($) => $.page.title)}</span><ChevronRight aria-hidden className="size-4 text-muted-foreground" /></DropdownMenuItem>
-      <DropdownMenuItem className={rowClass} onClick={() => handoff(() => onOpenSettings("shortcuts"))}><Keyboard aria-hidden /><span className="flex-1">{settings(($) => $.page.tabs.shortcuts)}</span><ChevronRight aria-hidden className="size-4 text-muted-foreground" /></DropdownMenuItem>
       <DropdownMenuSeparator />
+      <DropdownMenuItem className={rowClass} onClick={() => handoff(() => onOpenSettings("shortcuts"))}>
+        <Keyboard aria-hidden />
+        <span className="flex-1">{settings(($) => $.page.tabs.shortcuts)}</span>
+      </DropdownMenuItem>
       <DropdownMenuSub onOpenChange={(next, details) => {
         if (!next && details.reason === "escape-key") helpTrigger.current?.focus({ preventScroll: true });
       }}>
-        <DropdownMenuSubTrigger ref={helpTrigger} openOnHover={false} className={rowClass}><CircleHelp aria-hidden />{t(($) => $.account_menu.help_feedback)}</DropdownMenuSubTrigger>
+        <DropdownMenuSubTrigger ref={helpTrigger} className={rowClass}><CircleHelp aria-hidden />{t(($) => $.account_menu.help_feedback)}</DropdownMenuSubTrigger>
         <DropdownMenuSubContent finalFocus={false} className="min-w-48 max-w-64 max-lg:[&_[role=menuitem]]:min-h-11 [@media(any-pointer:coarse)]:[&_[role=menuitem]]:min-h-11"><HelpMenuContent versionSlot={versionSlot} pageGuide={pageGuide} onPageIntroduction={onPageIntroduction ? () => handoff(onPageIntroduction) : undefined} onFeedback={() => handoff(onFeedback)} /></DropdownMenuSubContent>
       </DropdownMenuSub>
+      <DropdownMenuSeparator />
       <DropdownMenuItem variant="destructive" className={rowClass} onClick={logout}><LogOut aria-hidden />{t(($) => $.sidebar.log_out)}</DropdownMenuItem>
     </DropdownMenuContent>
   </DropdownMenu>;

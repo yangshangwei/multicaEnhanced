@@ -165,6 +165,8 @@
     "simple_description": "Show your favorites. Find every feature in More.",
     "full_description": "Show all available navigation groups and features.",
     "edit_simple": "Edit simple navigation",
+    "customize_sidebar": "Customize sidebar",
+    "favorites_hint": "Favorites appear in Simple mode. Editing them keeps your current mode.",
     "favorites": "Favorites",
     "pin": "Pin {{name}} to favorites",
     "unpin": "Unpin {{name}} from favorites",
@@ -194,9 +196,7 @@
   },
   "account_menu": {
     "profile": "Edit profile",
-    "sidebar_settings": "Sidebar settings",
     "help_feedback": "Help and feedback",
-    "favorites_hint": "Favorites appear in Simple mode. Editing them keeps your current mode.",
     "theme_failed": "Could not save the theme. Try again."
   },
   "dispatch_pulse": {

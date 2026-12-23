@@ -10,6 +10,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { AppLink, useNavigation, currentPath } from "../navigation";
 import { SidebarAccountMenu } from "./sidebar-account-menu";
 import { SidebarGlobalRail } from "./sidebar-global-rail";
+import { SidebarNavigationMenu } from "./sidebar-navigation-menu";
 import { WorkspaceDispatchPulse } from "./live-dispatch-pulse";
 import { SearchTrigger } from "../search/search-trigger";
 import { useCurrentPageGuide } from "../help/use-current-page-guide";
@@ -546,6 +547,7 @@ export function AppSidebar({
   const navigationOpener = useRef<HTMLElement | null>(null);
   const creationOpener = useRef<HTMLElement | null>(null);
   const accountTrigger = useRef<HTMLButtonElement>(null);
+  const navigationMenuTrigger = useRef<HTMLButtonElement>(null);
   const collaborationTrigger = useRef<HTMLButtonElement>(null);
   const moreTrigger = useRef<HTMLButtonElement>(null);
 
@@ -590,6 +592,7 @@ export function AppSidebar({
   const visibleFocusTarget = useCallback((preferred?: HTMLElement | null) => {
     const candidates = [
       preferred,
+      navigationMenuTrigger.current,
       moreTrigger.current,
       collaborationTrigger.current,
       accountTrigger.current,
@@ -735,7 +738,7 @@ export function AppSidebar({
   const accountMenu = (
     <SidebarAccountMenu
       iconOnly
-      preferences={preferences}
+      ownerKey={preferences.owner}
       triggerRef={accountTrigger}
       versionSlot={versionSlot}
       pageGuide={pageGuide}
@@ -743,9 +746,6 @@ export function AppSidebar({
       onOpenSettings={openPersonalSettings}
       onFeedback={openFeedback}
       returnFocus={personalReturnFocus}
-      onEditNavigation={() => {
-        if (accountTrigger.current) openEditor(accountTrigger.current);
-      }}
     />
   );
 
@@ -781,6 +781,11 @@ export function AppSidebar({
               <span className="min-w-0 flex-1 truncate text-body font-semibold text-sidebar-foreground">
                 {workspace ? workspace.name : t(($) => $.sidebar.workspaces_label)}
               </span>
+              <SidebarNavigationMenu
+                preferences={preferences}
+                triggerRef={navigationMenuTrigger}
+                onEditNavigation={openEditor}
+              />
               {workspaceSettingsHref && (
                 <SidebarSettingsIconLink
                   href={workspaceSettingsHref}
@@ -922,7 +927,9 @@ export function AppSidebar({
           setShowSimpleModeHint(false);
           setPanelOpen(false);
         }}
-        editorFinalFocus={() => visibleFocusTarget(accountTrigger.current)}
+        editorFinalFocus={() =>
+          visibleFocusTarget(navigationOpener.current ?? navigationMenuTrigger.current)
+        }
       />
 
       {guideRequest && (
