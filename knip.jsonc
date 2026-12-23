@@ -38,6 +38,7 @@
       "entry": [
         "eslint.config.mjs",
         "src/main/*.node-test.mjs",
+        "scripts/check-renderer-budget.mjs",
         "scripts/verify-renderer-file-access.mjs",
         "scripts/windows-business.mjs"
       ],

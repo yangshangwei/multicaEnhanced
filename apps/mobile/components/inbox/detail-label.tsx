@@ -48,6 +48,8 @@ const TYPE_LABEL: Record<InboxItemType | "project_update", string> = {
   new_comment: "New comment",
   mentioned: "Mentioned",
   review_requested: "Review requested",
+  fork_decision_required: "Branch adoption required",
+  agent_approval_required: "Approval required",
   task_completed: "Task completed",
   task_failed: "Task failed",
   agent_blocked: "Agent blocked",
@@ -157,6 +159,11 @@ export function InboxDetailLabel({
       case "quick_create_unconfirmed": {
         const detail = singleLine(details.error) || singleLine(item.body);
         return detail || TYPE_LABEL[item.type];
+      }
+      case "agent_approval_required": {
+        const summary =
+          singleLine(item.pending_approval_summary) || singleLine(item.body);
+        return summary || TYPE_LABEL[item.type];
       }
       default:
         return TYPE_LABEL[item.type] ?? item.type;
