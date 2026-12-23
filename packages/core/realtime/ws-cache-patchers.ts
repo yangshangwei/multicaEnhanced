@@ -164,12 +164,32 @@ export type NonTerminalTaskStatus =
 
 export interface NonTerminalTaskLifecyclePayload {
   task_id?: string;
+  workspace_id?: string;
   agent_id?: string;
   issue_id?: string;
   runtime_id?: string;
   chat_session_id?: string;
   status?: string;
   wait_reason?: string;
+}
+
+function invalidateIfCached(qc: QueryClient, queryKey: readonly unknown[]): void {
+  if (qc.getQueryCache().findAll({ queryKey }).length > 0) {
+    qc.invalidateQueries({ queryKey });
+  }
+}
+
+function invalidateSquadMemberStatusIfCached(qc: QueryClient, wsId: string): void {
+  const hasCached = qc.getQueryCache().findAll({
+    predicate: (q) =>
+      q.queryKey[0] === "workspaces" &&
+      q.queryKey[1] === wsId &&
+      q.queryKey[2] === "squads" &&
+      q.queryKey[4] === "members-status",
+  }).length > 0;
+  if (hasCached) {
+    invalidateSquadMemberStatusQueries(qc, wsId);
+  }
 }
 
 /**
@@ -184,6 +204,7 @@ export function applyNonTerminalTaskLifecycleToCache(
   payload: NonTerminalTaskLifecyclePayload,
 ): void {
   if (!wsId || !payload?.task_id) return;
+  if (payload.workspace_id && payload.workspace_id !== wsId) return;
   const nowIso = new Date().toISOString();
   const taskId = payload.task_id;
 
@@ -230,13 +251,25 @@ export function applyNonTerminalTaskLifecycleToCache(
     return [...old, inserted];
   });
 
+  // Refresh lightweight active-execution projections that are actually cached
+  // without invoking the 11-way refreshMap.task invalidation storm.
+  invalidateIfCached(qc, workspaceWorkingAgentsKeys.all(wsId));
+  invalidateSquadMemberStatusIfCached(qc, wsId);
+  invalidateIfCached(qc, issueKeys.commentTriggerPreviewAll());
+
   if (!payload.issue_id) return;
 
+  invalidateIfCached(qc, issueKeys.tasks(payload.issue_id));
+
   const summaryKey = issueExecutionSummaryKeys.list(wsId);
+  let summaryMatched = false;
+  let hadSummaryCache = false;
   qc.setQueryData<IssueExecutionSummary[]>(summaryKey, (old) => {
     if (!old) return old;
+    hadSummaryCache = true;
     const idx = old.findIndex((s) => s.issue_id === payload.issue_id);
     if (idx === -1) return old;
+    summaryMatched = true;
     const current = old[idx]!;
     const nextAttention =
       nextStatus === "waiting_local_directory"
@@ -255,6 +288,9 @@ export function applyNonTerminalTaskLifecycleToCache(
     };
     return next;
   });
+  if (hadSummaryCache && !summaryMatched) {
+    qc.invalidateQueries({ queryKey: summaryKey });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -711,23 +747,26 @@ export function applySkillCreatedOrUpdatedToCache(
 ): boolean {
   if (!wsId) return false;
   const skill = payload?.skill;
+  const eventWsId = skill?.workspace_id ?? (payload as { workspace_id?: string })?.workspace_id;
+  if (eventWsId && eventWsId !== wsId) return false;
   if (!skill?.id) {
     qc.invalidateQueries({ queryKey: workspaceKeys.skills(wsId) });
     return false;
   }
   const key = workspaceKeys.skills(wsId);
   const list = qc.getQueryData<SkillSummary[]>(key);
-  if (!list) return true;
-
-  const idx = list.findIndex((s) => s.id === skill.id);
-  const summary = toSkillSummary(skill as Partial<SkillSummary> & { id: string }, idx !== -1 ? list[idx] : undefined);
-  if (idx !== -1) {
-    const next = list.slice();
-    next[idx] = summary;
-    qc.setQueryData<SkillSummary[]>(key, next);
-  } else {
-    qc.setQueryData<SkillSummary[]>(key, [...list, summary]);
+  if (list) {
+    const idx = list.findIndex((s) => s.id === skill.id);
+    const summary = toSkillSummary(skill as Partial<SkillSummary> & { id: string }, idx !== -1 ? list[idx] : undefined);
+    if (idx !== -1) {
+      const next = list.slice();
+      next[idx] = summary;
+      qc.setQueryData<SkillSummary[]>(key, next);
+    } else {
+      qc.setQueryData<SkillSummary[]>(key, [...list, summary]);
+    }
   }
+  invalidateIfCached(qc, [...workspaceKeys.skills(wsId), skill.id]);
   return true;
 }
 
@@ -737,6 +776,8 @@ export function applySkillDeletedToCache(
   payload: SkillEventPayload,
 ): boolean {
   if (!wsId) return false;
+  const eventWsId = (payload as { workspace_id?: string })?.workspace_id;
+  if (eventWsId && eventWsId !== wsId) return false;
   const skillId = payload?.skill_id;
   if (!skillId) {
     qc.invalidateQueries({ queryKey: workspaceKeys.skills(wsId) });
@@ -744,12 +785,13 @@ export function applySkillDeletedToCache(
   }
   const key = workspaceKeys.skills(wsId);
   const list = qc.getQueryData<SkillSummary[]>(key);
-  if (!list) return true;
-
-  const next = list.filter((s) => s.id !== skillId);
-  if (next.length !== list.length) {
-    qc.setQueryData<SkillSummary[]>(key, next);
+  if (list) {
+    const next = list.filter((s) => s.id !== skillId);
+    if (next.length !== list.length) {
+      qc.setQueryData<SkillSummary[]>(key, next);
+    }
   }
+  qc.removeQueries({ queryKey: [...workspaceKeys.skills(wsId), skillId] });
   return true;
 }
 
@@ -931,6 +973,8 @@ export function applyLabelCreatedToCache(
 ): boolean {
   if (!wsId) return false;
   const label = payload?.label;
+  const eventWsId = label?.workspace_id ?? (payload as { workspace_id?: string })?.workspace_id;
+  if (eventWsId && eventWsId !== wsId) return false;
   if (!label?.id) {
     qc.invalidateQueries({ queryKey: labelKeys.all(wsId) });
     return false;
@@ -961,6 +1005,8 @@ export function applyLabelUpdatedToCache(
 ): boolean {
   if (!wsId) return false;
   const label = payload?.label;
+  const eventWsId = label?.workspace_id ?? (payload as { workspace_id?: string })?.workspace_id;
+  if (eventWsId && eventWsId !== wsId) return false;
   const resourceType = label?.resource_type ?? payload?.resource_type;
 
   if (label?.id) {
@@ -1008,6 +1054,8 @@ export function applyLabelDeletedToCache(
   payload: LabelEventPayload,
 ): boolean {
   if (!wsId) return false;
+  const eventWsId = (payload as { workspace_id?: string })?.workspace_id;
+  if (eventWsId && eventWsId !== wsId) return false;
   const labelId = payload?.label_id;
   if (!labelId) {
     qc.invalidateQueries({ queryKey: labelKeys.all(wsId) });
@@ -1062,6 +1110,8 @@ export function applyPropertyChangedToCache(
 ): boolean {
   if (!wsId) return false;
   const prop = payload?.property;
+  const eventWsId = prop?.workspace_id ?? (payload as { workspace_id?: string })?.workspace_id;
+  if (eventWsId && eventWsId !== wsId) return false;
 
   if (!prop?.id) {
     qc.invalidateQueries({ queryKey: propertyKeys.all(wsId) });
@@ -1267,7 +1317,12 @@ function mergeAutopilotScalarFields(
     ...(incoming.can_manage_access === undefined && cached.can_manage_access !== undefined
       ? { can_manage_access: cached.can_manage_access }
       : {}),
-    ...(incoming.subscribers === undefined && cached.subscribers !== undefined
+    ...((incoming.subscribers === undefined ||
+      (incoming.subscribers.length === 0 &&
+        incoming.pause_reason != null &&
+        cached.subscribers !== undefined &&
+        cached.subscribers.length > 0)) &&
+    cached.subscribers !== undefined
       ? { subscribers: cached.subscribers }
       : {}),
   };
@@ -1385,6 +1440,7 @@ export function applyAutopilotUpdatedToCache(
   // Shape 4: collaborator grant/revoke (`{ autopilot_id }`).
   if (payload.autopilot_id) {
     qc.invalidateQueries({ queryKey: autopilotKeys.detail(wsId, payload.autopilot_id) });
+    qc.invalidateQueries({ queryKey: autopilotKeys.list(wsId) });
     return true;
   }
 

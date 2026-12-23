@@ -20,6 +20,9 @@
 // closes, isolated per tab. This is intentionally NOT the posthog 30-min
 // session — see the dedupe discussion on MUL-3331.
 
+import type { StorageAdapter } from "../types/storage";
+import { defaultSessionStorage } from "../platform/storage";
+
 const STORAGE_KEY = "mc_exc_fp";
 // Keep the first N of each fingerprint per session, drop from N+1.
 const EXCEPTION_SAMPLE_LIMIT = 3;
@@ -39,13 +42,11 @@ type FingerprintCounts = Record<string, number>;
  */
 export function shouldDropException(
   properties: Record<string, unknown> | undefined,
+  storage: StorageAdapter = defaultSessionStorage,
 ): boolean {
   const fingerprint = buildFingerprint(properties);
   // Nothing stable to dedupe on → keep.
   if (fingerprint === null) return false;
-
-  const storage = getSessionStorage();
-  if (!storage) return false;
 
   // The entire read-decide-write sequence is guarded: a throw anywhere (parse,
   // getItem, property access) degrades to keep.
@@ -79,7 +80,7 @@ export function shouldDropException(
 
 /** Read and validate the counts blob. A corrupt or unexpected payload is
  *  treated as empty (fail open — this event is kept and re-seeds the blob). */
-function readCounts(storage: Storage): FingerprintCounts {
+function readCounts(storage: StorageAdapter): FingerprintCounts {
   const raw = storage.getItem(STORAGE_KEY);
   if (!raw) return {};
   try {
@@ -179,15 +180,4 @@ function hash(input: string): string {
     h = ((h << 5) + h) ^ input.charCodeAt(i);
   }
   return (h >>> 0).toString(36);
-}
-
-/** Resolve `sessionStorage`, returning `null` if it is absent (SSR) or throws
- *  on access (sandboxed iframe, storage disabled). */
-function getSessionStorage(): Storage | null {
-  try {
-    if (typeof sessionStorage === "undefined") return null;
-    return sessionStorage;
-  } catch {
-    return null;
-  }
 }

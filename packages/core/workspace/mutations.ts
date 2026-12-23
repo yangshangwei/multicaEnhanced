@@ -3,7 +3,7 @@ import type { Workspace } from "../types";
 import { api } from "../api";
 import { defaultStorage } from "../platform/storage";
 import { clearWorkspaceStorage } from "../platform/storage-cleanup";
-import { clearProtectedProjectContent } from "../projects/access";
+import { clearProtectedProjectContent, clearWorkspaceAccessDenial } from "../projects/access";
 import { workspaceKeys } from "./queries";
 import {
   finishWorkspaceLeavePending,
@@ -77,6 +77,7 @@ export function useLeaveWorkspace() {
     // immediately and let future external removals handle normally.
     onError: (_err, workspaceId) => {
       unmarkWorkspaceLeavePending(workspaceId);
+      clearWorkspaceAccessDenial(workspaceId);
     },
     onSettled: () => {
       qc.invalidateQueries({ queryKey: workspaceKeys.list() });

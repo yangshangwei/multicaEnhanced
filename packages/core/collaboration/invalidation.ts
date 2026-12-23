@@ -16,6 +16,15 @@ export function isCollaborationInvalidation(payload: unknown): boolean {
  * while only mounted source views refetch. Never copy an account DTO into them.
  */
 export function invalidateSourceIssueViews(client: QueryClient, workspaceId?: string, issueId?: string): void {
+  const normalizedWs = workspaceId?.toLowerCase();
+  const normalizedIssue = issueId?.toLowerCase();
+  void client.invalidateQueries({
+    predicate: (query) =>
+      query.queryKey[0] === "collaboration" &&
+      query.queryKey[3] === "personal-work-source" &&
+      (!normalizedWs || query.queryKey[4] === normalizedWs) &&
+      (!normalizedIssue || query.queryKey[5] === normalizedIssue),
+  });
   if (workspaceId) {
     void client.invalidateQueries({ queryKey: issueKeys.all(workspaceId) });
     void client.invalidateQueries({ queryKey: projectKeys.all(workspaceId) });

@@ -12,6 +12,7 @@ import {
 import { ApiError, api } from "@multica/core/api";
 import {
   chatKeys,
+  contiguousTaskMessageSinceSeq,
   isTaskMessageTaskId,
   mergeTaskMessagesBySeq,
   taskMessagesOptions,
@@ -267,12 +268,13 @@ function LiveTranscriptDialog({
     const existing = queryClient.getQueryData<TaskMessagePayload[]>(
       chatKeys.taskMessages(task.id, workspaceId),
     );
-    const lastSeq =
-      existing && existing.length > 0
-        ? existing.reduce((max, m) => (m.seq > max ? m.seq : max), 0)
-        : 0;
+    const hasTruncated =
+      existing?.some((m) => m.output_truncated === true) ?? false;
+    const sinceSeq = hasTruncated
+      ? undefined
+      : contiguousTaskMessageSinceSeq(existing);
     const reqOpts: { workspaceId?: string; since?: number } =
-      lastSeq > 0 ? { workspaceId, since: lastSeq } : { workspaceId };
+      sinceSeq !== undefined ? { workspaceId, since: sinceSeq } : { workspaceId };
     api
       .listTaskMessages(task.id, reqOpts)
       .then((msgs) => {

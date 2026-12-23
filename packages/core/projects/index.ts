@@ -42,6 +42,6 @@ export * from "./progress-draft-store";
 export { ProjectDescriptionSave } from "./description-save";
 export { projectGoalTemplateAppend, type ProjectGoalSection } from "./goal-template";
 
-export { clearProtectedProjectContent, isProjectAccessLost, useProjectAccessStore, useIsWorkspaceAccessDenied, canAccessProject, markProjectDeleted, handleProjectAccessError, protectProjectRequest, registerProjectLocalTextFlush, projectSessionGeneration } from "./access";
+export { clearProtectedProjectContent, clearWorkspaceAccessDenial, isProjectAccessLost, useProjectAccessStore, useIsWorkspaceAccessDenied, canAccessProject, markProjectDeleted, handleProjectAccessError, protectProjectRequest, registerProjectLocalTextFlush, projectSessionGeneration } from "./access";
 
 export * from "./description-draft-store";

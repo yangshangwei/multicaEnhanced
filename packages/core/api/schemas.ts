@@ -2027,6 +2027,23 @@ export const AdoptBranchResponseSchema = z.object({
   archived_task_ids: z.array(z.string()).default([]).catch([]),
 }).loose();
 
+export const TaskMessagePayloadSchema = z.object({
+  task_id: z.string(),
+  issue_id: z.string().default("").catch(""),
+  chat_session_id: z.string().optional().catch(undefined),
+  seq: z.number().int(),
+  type: z.string(),
+  tool: z.string().optional().catch(undefined),
+  content: z.string().optional().catch(undefined),
+  input: z.record(z.string(), z.unknown()).optional().catch(undefined),
+  output: z.string().optional().catch(undefined),
+  output_truncated: z.boolean().optional().catch(undefined),
+  output_byte_length: z.number().optional().catch(undefined),
+  created_at: z.string().optional().catch(undefined),
+}).loose();
+
+export const TaskMessageListSchema = z.array(TaskMessagePayloadSchema);
+
 export const TaskCheckpointSchema = z.object({
   id: z.string(),
   workspace_id: z.string().default("").catch(""),

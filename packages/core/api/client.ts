@@ -730,6 +730,8 @@ import {
   EMPTY_SHARE_LINK,
   EMPTY_SHARE_LINK_INFO,
   EMPTY_JOIN_SHARE_LINK_RESPONSE,
+  TaskMessagePayloadSchema,
+  TaskMessageListSchema,
   type IssueView,
   type IssueViewPreference,
   type CreateIssueViewRequest,
@@ -5534,9 +5536,15 @@ export class ApiClient {
       params.set("mode", "summary");
     }
     const qs = params.toString();
-    return this.fetch(
+    const raw = await this.fetch<unknown>(
       `/api/tasks/${encodeURIComponent(taskId)}/messages${qs ? `?${qs}` : ""}`,
       workspaceRequestInit(options),
+    );
+    return parseWithFallback<TaskMessagePayload[]>(
+      raw,
+      TaskMessageListSchema,
+      [],
+      { endpoint: "GET /api/tasks/:id/messages" },
     );
   }
 
@@ -5545,10 +5553,20 @@ export class ApiClient {
     seq: number,
     options?: { workspaceId?: string; signal?: AbortSignal },
   ): Promise<TaskMessagePayload> {
-    return this.fetch(
+    const raw = await this.fetch<unknown>(
       `/api/tasks/${encodeURIComponent(taskId)}/messages/${encodeURIComponent(String(seq))}`,
       workspaceRequestInit(options),
     );
+    const parsed = parseWithFallback<TaskMessagePayload | null>(
+      raw,
+      TaskMessagePayloadSchema,
+      null,
+      { endpoint: "GET /api/tasks/:id/messages/:seq" },
+    );
+    if (!parsed) {
+      throw new Error("Invalid task message response");
+    }
+    return parsed;
   }
 
   async getTaskCodeReview(

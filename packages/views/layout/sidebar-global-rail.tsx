@@ -21,6 +21,10 @@ import {
   parseAccountPath,
   paths,
 } from "@multica/core/paths";
+import {
+  clearWorkspaceAccessDenial,
+  useIsWorkspaceAccessDenied,
+} from "@multica/core/projects";
 import { useWSEvent, useWSReconnect } from "@multica/core/realtime";
 import type { Workspace } from "@multica/core/types";
 import { unmarkWorkspaceLeavePending } from "@multica/core/workspace/pending-delete";
@@ -106,9 +110,10 @@ function ActiveWorkspaceUnreadBridge({
   workspaceId: string;
   children: (unreadCounts: ReadonlyMap<string, number>) => React.ReactNode;
 }) {
+  const workspaceDenied = useIsWorkspaceAccessDenied(workspaceId);
   const { data: unreadSummary = EMPTY_INBOX_SUMMARY } = useQuery({
     ...inboxUnreadSummaryOptions(workspaceId),
-    enabled: !!workspaceId,
+    enabled: !!workspaceId && !workspaceDenied,
   });
   const unreadCounts = React.useMemo(() => {
     const counts = new Map<string, number>();
@@ -199,7 +204,10 @@ export function SidebarGlobalRail({
     onSuccess: async (member, id) => {
       const invitation = invitations.find((entry) => entry.id === id);
       const joinedWsId = member?.workspace_id || invitation?.workspace_id;
-      if (joinedWsId) unmarkWorkspaceLeavePending(joinedWsId);
+      if (joinedWsId) {
+        unmarkWorkspaceLeavePending(joinedWsId);
+        clearWorkspaceAccessDenial(joinedWsId);
+      }
       void client.invalidateQueries({ queryKey: workspaceKeys.myInvitations() });
       const loaded = await client.fetchQuery({ ...workspaceListOptions(), staleTime: 0 });
       const joined = loaded.find((entry) => entry.id === joinedWsId);

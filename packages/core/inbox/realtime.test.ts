@@ -113,4 +113,66 @@ describe("useWorkspaceInboxRealtime", () => {
       vi.useRealTimers();
     }
   });
+
+  it("Item 20: matches canonical ['workspaces', wsId, ...] keys and keeps directory caches intact on issue:updated", () => {
+    vi.useFakeTimers();
+    subscribers.clear();
+    authListeners.clear();
+    const client = new QueryClient();
+    const wsId = "ws-canonical";
+    const membersKey = ["workspaces", wsId, "members"] as const;
+    const agentsKey = ["workspaces", wsId, "agents"] as const;
+    const snapshotKey = ["workspaces", wsId, "agent-task-snapshot", "list"] as const;
+    const summaryKey = ["workspaces", wsId, "issue-execution-summaries", "list"] as const;
+    const agentTasksKey = ["workspaces", wsId, "agent-tasks", "agent-1"] as const;
+    const issueKey = ["issues", wsId, "detail", "iss-1"] as const;
+
+    client.setQueryData(membersKey, [{ id: "m-1" }]);
+    client.setQueryData(agentsKey, [{ id: "a-1" }]);
+    client.setQueryData(snapshotKey, []);
+    client.setQueryData(summaryKey, []);
+    client.setQueryData(agentTasksKey, []);
+    client.setQueryData(issueKey, { id: "iss-1" });
+
+    const view = render(
+      createElement(
+        QueryClientProvider,
+        { client },
+        createElement(RealtimeHarness, { workspaceId: wsId }),
+      ),
+    );
+
+    try {
+      // issue:updated must invalidate issues, NOT workspace members/agents directory caches.
+      act(() => {
+        emit("issue:updated", { status_changed: false });
+        vi.advanceTimersByTime(200);
+      });
+      expect(client.getQueryState(issueKey)?.isInvalidated).toBe(true);
+      expect(client.getQueryState(membersKey)?.isInvalidated).toBe(false);
+      expect(client.getQueryState(agentsKey)?.isInvalidated).toBe(false);
+
+      // member:updated / agent:status must invalidate canonical workspace directory keys.
+      act(() => {
+        emit("member:updated", { workspace_id: wsId });
+        emit("agent:status", { workspace_id: wsId });
+        vi.advanceTimersByTime(200);
+      });
+      expect(client.getQueryState(membersKey)?.isInvalidated).toBe(true);
+      expect(client.getQueryState(agentsKey)?.isInvalidated).toBe(true);
+
+      // task:running must invalidate canonical workspace task projection keys.
+      act(() => {
+        emit("task:running", { workspace_id: wsId, task_id: "t-1" });
+        vi.advanceTimersByTime(200);
+      });
+      expect(client.getQueryState(snapshotKey)?.isInvalidated).toBe(true);
+      expect(client.getQueryState(summaryKey)?.isInvalidated).toBe(true);
+      expect(client.getQueryState(agentTasksKey)?.isInvalidated).toBe(true);
+    } finally {
+      view.unmount();
+      client.clear();
+      vi.useRealTimers();
+    }
+  });
 });
