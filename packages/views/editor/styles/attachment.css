@@ -39,6 +39,12 @@
   50% { opacity: 0.3; }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .image-uploading {
+    animation: none;
+  }
+}
+
 .image-toolbar {
   position: absolute;
   top: 0.5rem;
@@ -54,7 +60,8 @@
   z-index: 1;
 }
 
-.image-figure:hover .image-toolbar {
+.image-figure:hover .image-toolbar,
+.image-figure:focus-within .image-toolbar {
   opacity: 1;
 }
 

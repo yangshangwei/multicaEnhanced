@@ -39,7 +39,7 @@ function state(client: QueryClient, scope: CollaborationScope, issueId: string |
   return current;
 }
 
-export function collaborationAccessEpoch(client: QueryClient, scope: CollaborationScope, issueId: string): number {
+export function collaborationAccessEpoch(client: QueryClient, scope: CollaborationScope, issueId: string | null): number {
   return state(client, scope, issueId).epoch;
 }
 export function collaborationIssueAccessDenied(client: QueryClient, scope: CollaborationScope, issueId: string): boolean {

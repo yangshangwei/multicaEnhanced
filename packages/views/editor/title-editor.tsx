@@ -1,7 +1,7 @@
 "use client";
 
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
-import { useEditor, EditorContent } from "@tiptap/react";
+import { useEditor, EditorContent, type Editor } from "@tiptap/react";
 import { Extension } from "@tiptap/core";
 import { Selection } from "@tiptap/pm/state";
 import { Document } from "@tiptap/extension-document";
@@ -64,6 +64,12 @@ interface TitleEditorRef {
    * Must be called while the editor element is laid out (not display: none).
    */
   focusAtCoords: (coords: { x: number; y: number }) => void;
+  /**
+   * Insert plain text at the current selection (or buffer it while Tiptap is
+   * still mounting). Used by `useLazyEditor` to flush keystrokes typed between
+   * activation and `onReady`.
+   */
+  insertText?: (text: string) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -128,14 +134,37 @@ const NON_TEXT_INPUT_TYPES = new Set(["button", "checkbox", "color", "file", "hi
  * `isFocused` is Tiptap's own focus flag; it never reads the view, which may
  * not be mounted yet.
  */
-function otherTextEntryFocused(editor: { isFocused: boolean }): boolean {
+function otherTextEntryFocused(
+  editor: { isFocused: boolean },
+  ownPreMountEl?: HTMLElement | null,
+): boolean {
   if (editor.isFocused) return false;
   const active = document.activeElement;
   if (!(active instanceof HTMLElement)) return false;
+  if (ownPreMountEl && active === ownPreMountEl) return false;
   // ProseMirror marks its root with the attribute; reading it (rather than
   // isContentEditable) also keeps the check meaningful under jsdom.
   if (active.closest('[contenteditable]:not([contenteditable="false"])') || active instanceof HTMLTextAreaElement) return true;
   return active instanceof HTMLInputElement && !NON_TEXT_INPUT_TYPES.has(active.type);
+}
+
+function buildTitleDoc(text: string) {
+  return text
+    ? {
+        type: "doc",
+        content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+      }
+    : "";
+}
+
+function focusEditorEndNow(ed: Editor) {
+  try {
+    const { state, view } = ed;
+    view.dispatch(state.tr.setSelection(Selection.atEnd(state.doc)));
+    view.focus();
+  } catch {
+    // The view is not mounted yet or already unmounted.
+  }
 }
 
 const TitleEditor = forwardRef<TitleEditorRef, TitleEditorProps>(
@@ -175,11 +204,23 @@ const TitleEditor = forwardRef<TitleEditorRef, TitleEditorProps>(
     // extension list depend on whichever render happened to create the editor.
     const shortcutSubmitEnabled = useRef(onSubmitShortcut !== undefined).current;
 
+    // With `immediatelyRender: false` Tiptap mounts after the first paint.
+    // Latch imperative `focus()` / `autoFocus` intent and any keystrokes typed
+    // into the pre-mount `<input>` so the first frame never drops focus or text.
+    const focusOnReadyRef = useRef<"imperative" | "autofocus" | null>(
+      autoFocus ? "autofocus" : null,
+    );
+    const createdRef = useRef(false);
+    const autoFocusedRef = useRef(false);
+    const preMountInputRef = useRef<HTMLInputElement | null>(null);
+    const preMountValueRef = useRef<string | null>(null);
+    const preMountFocusedRef = useRef(false);
+
+    const ariaLabel = placeholderText || t(($) => $.title_editor.title_aria_label);
+
     const editor = useEditor({
       immediatelyRender: false,
-      content: defaultValue
-        ? { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: defaultValue }] }] }
-        : "",
+      content: buildTitleDoc(defaultValue),
       extensions: [
         SingleLineDocument,
         Paragraph,
@@ -210,12 +251,40 @@ const TitleEditor = forwardRef<TitleEditorRef, TitleEditorProps>(
           class: cn("title-editor outline-none", className),
           role: "textbox",
           "aria-multiline": "false",
-          "aria-label": placeholderText || t(($) => $.title_editor.title_aria_label),
+          "aria-label": ariaLabel,
           ...(ariaLabelledBy ? { "aria-labelledby": ariaLabelledBy } : {}),
           ...(ariaDescribedBy ? { "aria-describedby": ariaDescribedBy } : {}),
           ...(ariaRequired !== undefined ? { "aria-required": String(ariaRequired) } : {}),
           ...(ariaInvalid !== undefined ? { "aria-invalid": String(ariaInvalid) } : {}),
         },
+      },
+      onCreate: ({ editor: ed }) => {
+        createdRef.current = true;
+        if (preMountValueRef.current !== null) {
+          const buffered = preMountValueRef.current;
+          preMountValueRef.current = null;
+          if (!ed.isDestroyed) {
+            ed.commands.setContent(buildTitleDoc(buffered), { emitUpdate: false });
+            onChangeRef.current?.(buffered);
+          }
+        }
+        const pendingFocus =
+          focusOnReadyRef.current ?? (preMountFocusedRef.current ? "autofocus" : null);
+        focusOnReadyRef.current = null;
+        preMountFocusedRef.current = false;
+        if (pendingFocus === "imperative") {
+          if (autoFocus) autoFocusedRef.current = true;
+          if (!ed.isDestroyed) {
+            focusEditorEndNow(ed);
+          }
+        } else if (pendingFocus === "autofocus") {
+          if (autoFocus) autoFocusedRef.current = true;
+          // Check and focus in the same task — `commands.focus` would defer
+          // `view.focus()` to the next animation frame, after the check went stale.
+          if (!ed.isDestroyed && !otherTextEntryFocused(ed, preMountInputRef.current)) {
+            focusEditorEndNow(ed);
+          }
+        }
       },
       onUpdate: ({ editor: ed }) => {
         onChangeRef.current?.(ed.getText());
@@ -235,26 +304,23 @@ const TitleEditor = forwardRef<TitleEditorRef, TitleEditorProps>(
       onReadyRef.current?.();
     }, [editor]);
 
-    // Auto-focus after mount — delay to wait for Dialog open animation. If the
-    // user already moved into another text field inside that window, leave
-    // focus there: pulling it back sends their typing into the title. The
-    // check and the focus run in one task. `commands.focus` would defer
-    // `view.focus()` to the next animation frame, after the check went stale.
+    // Honor `autoFocus` through `onCreate` while mounting, or immediately in the
+    // same task if `autoFocus` flips true after the editor has already created.
     useEffect(() => {
-      if (autoFocus && editor) {
-        const timer = setTimeout(() => {
-          if (editor.isDestroyed || otherTextEntryFocused(editor)) return;
-          try {
-            const { state, view } = editor;
-            view.dispatch(state.tr.setSelection(Selection.atEnd(state.doc)));
-            view.focus();
-          } catch {
-            // The view is not mounted (the editor unmounted inside the delay).
-          }
-        }, 50);
-        return () => clearTimeout(timer);
+      if (!autoFocus) {
+        autoFocusedRef.current = false;
+        return;
       }
-      return undefined;
+      if (autoFocusedRef.current) return;
+      if (!editor || !createdRef.current) {
+        if (focusOnReadyRef.current !== "imperative") {
+          focusOnReadyRef.current = "autofocus";
+        }
+        return;
+      }
+      autoFocusedRef.current = true;
+      if (editor.isDestroyed || otherTextEntryFocused(editor, preMountInputRef.current)) return;
+      focusEditorEndNow(editor);
     }, [autoFocus, editor]);
 
     // Track the last `defaultValue` we've reconciled against, so we can tell
@@ -269,6 +335,8 @@ const TitleEditor = forwardRef<TitleEditorRef, TitleEditorProps>(
     // value-vs-issue.title compare.
     useEffect(() => {
       if (!editor || editor.isDestroyed) return;
+      // Preserve pre-mount user typing until `onCreate` injects it into Tiptap.
+      if (preMountValueRef.current !== null) return;
       const prevDefaultValue = lastDefaultValueRef.current;
       lastDefaultValueRef.current = defaultValue;
 
@@ -282,33 +350,86 @@ const TitleEditor = forwardRef<TitleEditorRef, TitleEditorProps>(
       // roll it back.
       if (editor.isFocused && editor.getText() !== prevDefaultValue) return;
 
-      editor.commands.setContent(
-        defaultValue
-          ? {
-              type: "doc",
-              content: [
-                { type: "paragraph", content: [{ type: "text", text: defaultValue }] },
-              ],
-            }
-          : "",
-        { emitUpdate: false },
-      );
+      editor.commands.setContent(buildTitleDoc(defaultValue), {
+        emitUpdate: false,
+      });
     }, [defaultValue, editor]);
 
     useImperativeHandle(ref, () => ({
-      getText: () => editor?.getText() ?? "",
+      getText: () =>
+        preMountValueRef.current !== null
+          ? preMountValueRef.current
+          : (editor?.getText() ?? ""),
       focus: () => {
-        editor?.commands.focus("end");
+        if (editor && !editor.isDestroyed) {
+          editor.commands.focus("end");
+          return;
+        }
+        preMountInputRef.current?.focus();
+        focusOnReadyRef.current = "imperative";
       },
       focusAtCoords: (coords: { x: number; y: number }) => {
-        if (!editor) return;
+        if (!editor) {
+          preMountInputRef.current?.focus();
+          focusOnReadyRef.current = "imperative";
+          return;
+        }
         const pos = editor.view.posAtCoords({ left: coords.x, top: coords.y });
         if (pos) editor.commands.focus(pos.pos);
         else editor.commands.focus("end");
       },
+      insertText: (text: string) => {
+        if (!text) return;
+        if (!editor || editor.isDestroyed) {
+          preMountValueRef.current = (preMountValueRef.current ?? defaultValue) + text;
+          return;
+        }
+        editor.commands.insertContent(text);
+      },
     }));
 
-    if (!editor) return null;
+    if (!editor) {
+      return (
+        <input
+          ref={preMountInputRef}
+          type="text"
+          data-editor-premount="title"
+          defaultValue={defaultValue}
+          placeholder={placeholderText}
+          autoFocus={autoFocus}
+          aria-label={ariaLabel}
+          aria-labelledby={ariaLabelledBy}
+          aria-describedby={ariaDescribedBy}
+          aria-required={ariaRequired}
+          aria-invalid={ariaInvalid}
+          className={cn(
+            "title-editor w-full bg-transparent outline-none placeholder:text-muted-foreground",
+            className,
+          )}
+          onFocus={() => {
+            preMountFocusedRef.current = true;
+          }}
+          onBlur={() => {
+            preMountFocusedRef.current = false;
+          }}
+          onChange={(event) => {
+            preMountValueRef.current = event.target.value;
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+              if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+                event.preventDefault();
+                onSubmitRef.current?.();
+                event.currentTarget.blur();
+              }
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              event.currentTarget.blur();
+            }
+          }}
+        />
+      );
+    }
 
     return <EditorContent editor={editor} />;
   },

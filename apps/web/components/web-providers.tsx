@@ -4,9 +4,12 @@ import { useAuthStore } from "@multica/core/auth";
 import { PasswordForm } from "@multica/views/auth";
 import { useMemo } from "react";
 import { CoreProvider } from "@multica/core/platform";
+import { usePreloadI18nNamespaces } from "@multica/core/i18n/react";
 import { createBrowserCookieLocaleAdapter } from "@multica/core/i18n/browser";
 import type { LocaleResources, SupportedLocale } from "@multica/core/i18n";
 import { useWelcomeStore } from "@multica/core/onboarding";
+import { loadLocaleNamespace } from "@multica/views/locales/namespace-loader";
+import { useNavigation } from "@multica/views/navigation";
 import packageJson from "../package.json";
 import { AdminSessionBoundary } from "@/platform/admin-session-boundary";
 import { WebNavigationProvider } from "@/platform/navigation";
@@ -49,6 +52,80 @@ function deriveWsUrl(): string | undefined {
 // to the package.json version so local dev still reports something useful.
 const WEB_VERSION =
   process.env.NEXT_PUBLIC_APP_VERSION || packageJson.version || "dev";
+
+const ROUTE_SEGMENT_NAMESPACES: Record<string, readonly string[]> = {
+  issues: ["issues", "editor", "labels", "page-guide", "selection-actions"],
+  "my-issues": ["my-issues", "issues", "labels", "page-guide"],
+  inbox: ["inbox", "issues", "page-guide"],
+  triage: ["triage", "issues", "page-guide"],
+  projects: ["projects", "issues", "page-guide"],
+  iterations: ["projects", "issues"],
+  agents: ["agents", "runtimes", "skills", "page-guide"],
+  squads: ["squads", "agents", "page-guide"],
+  skills: ["skills", "page-guide"],
+  marketplace: ["skills", "page-guide"],
+  mcp: ["skills", "page-guide"],
+  runtimes: ["runtimes", "page-guide"],
+  autopilots: ["autopilots", "agents", "page-guide"],
+  settings: ["settings", "members", "billing", "usage"],
+  members: ["members", "issues"],
+  chat: ["chat", "editor"],
+  docs: ["docs", "editor"],
+  knowledge: ["knowledge", "editor"],
+  billing: ["billing", "usage"],
+  usage: ["usage"],
+  changelog: ["changelog"],
+};
+
+const WORKSPACE_SHELL_LAZY_NAMESPACES = ["inbox", "collaboration", "settings"] as const;
+
+function namespacesForWebPathname(pathname: string): string[] {
+  const segments = pathname.split("/").filter(Boolean);
+  const first = segments[0];
+  if (!first) return [];
+  if (first === "admin") return ["admin", "collaboration"];
+  if (first === "account") {
+    return ["collaboration", "inbox", "knowledge", "docs", "changelog"];
+  }
+  if (first === "billing") return ["billing"];
+  if (
+    first === "login" ||
+    first === "usecases" ||
+    first === "about" ||
+    first === "contact-sales" ||
+    first === "homepage" ||
+    first === "changelog" ||
+    first === "invite" ||
+    first === "invitations" ||
+    first === "onboarding" ||
+    first === "workspaces" ||
+    first === "join" ||
+    first === "auth" ||
+    first === "lark" ||
+    first === "slack" ||
+    first === "dingtalk" ||
+    first === "wecom" ||
+    first === "telegram"
+  ) {
+    return [];
+  }
+  // Workspace routes: `/:workspaceSlug/:section/...`
+  const section = segments[1];
+  const sectionNamespaces = section ? (ROUTE_SEGMENT_NAMESPACES[section] ?? []) : [];
+  return Array.from(
+    new Set([...WORKSPACE_SHELL_LAZY_NAMESPACES, ...sectionNamespaces]),
+  );
+}
+
+function WebI18nRoutePreloader() {
+  const { pathname } = useNavigation();
+  const namespaces = useMemo(
+    () => namespacesForWebPathname(pathname),
+    [pathname],
+  );
+  usePreloadI18nNamespaces(namespaces);
+  return null;
+}
 
 function AccountGate({children}: {children: React.ReactNode}) {
   const user = useAuthStore((s) => s.user);
@@ -111,9 +188,11 @@ export function WebProviders({
       deviceAuth={deviceAuth}
       locale={locale}
       resources={resources}
+      namespaceLoader={loadLocaleNamespace}
       localeAdapter={localeAdapter}
     >
       <WebNavigationProvider>
+        <WebI18nRoutePreloader />
         <AdminSessionBoundary />
         <WebScrollRestorationProvider><AccountGate><WebScopeShell>{children}</WebScopeShell></AccountGate></WebScrollRestorationProvider>
       </WebNavigationProvider>

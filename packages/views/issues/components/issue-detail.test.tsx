@@ -1412,7 +1412,7 @@ describe("IssueDetail (shared)", () => {
     expect(scrollIntoViewSpy).not.toHaveBeenCalled();
   });
 
-  it("reserves the chat launcher's corner at the end of the mobile scroll", async () => {
+  it("renders the unpinned mobile detail scroll container without legacy corner clearance", async () => {
     mockViewport.isMobile = true;
 
     const { container } = renderIssueDetail();
@@ -1421,9 +1421,7 @@ describe("IssueDetail (shared)", () => {
       expect(screen.getByText("Implement authentication")).toBeInTheDocument();
     });
 
-    // Unpinned, the composer lands in that corner once the reader reaches the
-    // bottom, so the column has to end above the launcher rather than under it.
-    expect(container.querySelector(".max-md\\:pb-chat-launcher")).not.toBeNull();
+    expect(container.querySelector(".max-w-4xl")).toHaveClass("px-3", "py-6");
   });
 
   it("hides metadata content from the sidebar and shows a button when the bag has keys", async () => {
@@ -1503,7 +1501,7 @@ describe("IssueDetail (shared)", () => {
 
   // Details is creator + immutable timestamps, so it ranks below the
   // execution log, which is what people actually open the sidebar for.
-  it("orders the Details section after the execution log", async () => {
+  it("renders Details inside Properties without duplicating Execution log when runs live in the unified Execution tab", async () => {
     mockApiObj.listTasksByIssue.mockResolvedValue([
       {
         id: "task-past",
@@ -1524,12 +1522,14 @@ describe("IssueDetail (shared)", () => {
 
     renderIssueDetail();
 
-    const executionLog = await screen.findByText("Execution log");
+    await screen.findByRole("tab", { name: "Live trace" });
+    const properties = screen.getByText("Properties", { selector: "button" });
     const details = screen.getByText("Details");
 
-    // DOCUMENT_POSITION_FOLLOWING: Details comes after the execution log.
+    // Past runs now live exclusively in the unified Execution tab (no duplicate Execution log).
+    expect(screen.queryByText("Execution log")).not.toBeInTheDocument();
     expect(
-      executionLog.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING,
+      properties.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
 
@@ -3089,36 +3089,29 @@ describe("IssueDetail (shared)", () => {
       expect(mockSidebarPanel.resize).toHaveBeenLastCalledWith(260);
     });
 
-    it("opens the execution topology dialog when the trace sidebar tab is already open", async () => {
+    it("reveals the trace sidebar in place without launching a modal when the trace sidebar tab is already open", async () => {
       mockApiObj.listTasksByIssue.mockResolvedValue([runningTask]);
       renderIssueDetail();
 
-      const traceBannerButton = (await screen.findByText("Trace")).closest("button")!;
       // Active task defaults the open right sidebar to the trace tab.
-      expect(screen.getByRole("tab", { name: "Live trace" })).toHaveAttribute("aria-selected", "true");
-
-      fireEvent.click(traceBannerButton);
-
-      expect(await screen.findByRole("dialog")).toBeInTheDocument();
-      expect(screen.getByRole("heading", { name: /TES-1 · Implement authentication/ })).toBeInTheDocument();
+      expect(await screen.findByRole("tab", { name: "Live trace" })).toHaveAttribute("aria-selected", "true");
+      // Banner hides the redundant "Trace" button while the right trace panel is already open.
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
 
-    it("switches from properties to trace on first click and opens topology on second click", async () => {
+    it("switches from properties back to the trace sidebar tab when clicking the banner", async () => {
       mockApiObj.listTasksByIssue.mockResolvedValue([runningTask]);
       renderIssueDetail();
 
-      const traceBannerButton = (await screen.findByText("Trace")).closest("button")!;
+      await screen.findByRole("tab", { name: "Live trace" });
       fireEvent.click(screen.getByRole("tab", { name: "Properties" }));
       expect(screen.getByRole("tab", { name: "Properties" })).toHaveAttribute("aria-selected", "true");
 
-      // First click switches the open sidebar back to the trace tab.
+      // With Properties active, the banner exposes its Trace trigger to jump back.
+      const traceBannerButton = (await screen.findByText("Trace")).closest("button")!;
       fireEvent.click(traceBannerButton);
       expect(screen.getByRole("tab", { name: "Live trace" })).toHaveAttribute("aria-selected", "true");
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-
-      // Second click (now that trace is already visible) opens the full topology dialog.
-      fireEvent.click(traceBannerButton);
-      expect(await screen.findByRole("dialog")).toBeInTheDocument();
     });
 
     it("expands a collapsed right sidebar onto the trace tab when clicking the banner", async () => {

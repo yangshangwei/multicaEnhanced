@@ -1,4 +1,5 @@
 import { useDesktopSettingsDirectory } from "./desktop-settings-directory";
+import { useDesktopPersonalSettingsTabs } from "./desktop-personal-settings-tabs";
 import { useTabStore } from "../stores/tab-store";
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -23,7 +24,7 @@ import {
   NavigationProgress,
 } from "@multica/views/layout";
 import { SearchCommand, SearchTrigger } from "@multica/views/search";
-import { FloatingChat } from "@multica/views/chat";
+import { FloatingChat } from "@multica/views/chat/floating-chat";
 import { SelectionActionHost } from "@multica/views/selection-actions/host";
 import { WorkspaceSlugProvider, useCurrentWorkspace } from "@multica/core/paths";
 import { workspaceListOptions } from "@multica/core/workspace";
@@ -43,7 +44,6 @@ import { TabBar } from "./tab-bar";
 import { TabContent } from "./tab-content";
 import { SidebarVersion, desktopAppVersion } from "./sidebar-version";
 import { WindowOverlay } from "./window-overlay";
-import { AppearanceSettingsTab } from "./appearance-settings-tab";
 import { UpdateNotificationNavigationBridge } from "./update-notification";
 
 const TOP_BAR_HEIGHT_CLASS = "h-12";
@@ -294,8 +294,10 @@ function DesktopInboxBridge() {
 
 export function DesktopShell({ onRetryWorkspaceList = () => {} }: { onRetryWorkspaceList?: () => void }) {
   const pageGuideSettingsTabs = useDesktopSettingsDirectory();
+  const personalExtraTabs = useDesktopPersonalSettingsTabs();
   const activeScope = useTabStore((state) => state.activeScope);
   const lastWorkspaceSlug = useTabStore((state) => state.lastWorkspaceSlug);
+  const hasWindowOverlay = useWindowOverlayStore((state) => state.overlay !== null);
   useInternalLinkHandler();
   useNativeNavigationGestures();
   useNavigationInputBindings();
@@ -341,6 +343,13 @@ export function DesktopShell({ onRetryWorkspaceList = () => {} }: { onRetryWorks
     ?? workspaces?.find((workspace) => workspace.slug === lastWorkspaceSlug)
     ?? workspaces?.[0]
     ?? null;
+  const handleWorkspaceSelect = (targetSlug: string) => {
+    const store = useTabStore.getState();
+    if (store.activeScope === "workspace" && store.activeWorkspaceSlug === targetSlug) return;
+    const overlay = useWindowOverlayStore.getState();
+    if (overlay.overlay) overlay.close();
+    store.switchWorkspace(targetSlug);
+  };
 
   return (
     <DesktopNavigationProvider>
@@ -372,24 +381,20 @@ export function DesktopShell({ onRetryWorkspaceList = () => {} }: { onRetryWorks
             hasExternalTrigger
             className="min-h-0 flex-1 bg-app-shell [--sidebar-wrapper-fill:var(--app-shell)]"
           >
-            {slug && <GlobalShortcuts />}
+            {!hasWindowOverlay && (
+              <GlobalShortcuts navigationWorkspace={navigationWorkspace} />
+            )}
             <WindowToolbar />
             <AppSidebar
               pageGuideSettingsTabs={pageGuideSettingsTabs}
               navigationWorkspace={navigationWorkspace}
-              onWorkspaceSelect={(targetSlug) => {
-                const store = useTabStore.getState();
-                if (store.activeScope === "workspace" && store.activeWorkspaceSlug === targetSlug) return;
-                const overlay = useWindowOverlayStore.getState();
-                if (overlay.overlay) overlay.close();
-                store.switchWorkspace(targetSlug);
-              }}
+              onWorkspaceSelect={handleWorkspaceSelect}
               workspaceListUnavailable={workspaceList.data === undefined && workspaceList.isLoadingError}
               onRetryWorkspaces={onRetryWorkspaceList}
               topSlot={<SidebarTopSpacer />}
-              searchSlot={slug ? <SearchTrigger /> : undefined}
+              searchSlot={<SearchTrigger />}
               versionSlot={desktopAppVersion() ? <SidebarVersion /> : undefined}
-              personalAppearanceSlot={<AppearanceSettingsTab />}
+              personalExtraTabs={personalExtraTabs}
             />
             {/* Right side: header + content container */}
             <div className="flex flex-1 min-w-0 flex-col">
@@ -409,7 +414,12 @@ export function DesktopShell({ onRetryWorkspaceList = () => {} }: { onRetryWorks
           </SidebarProvider>
         </div>
         {slug ? <ModalRegistry /> : <FeedbackModalHost />}
-        {slug && <SearchCommand />}
+        {!hasWindowOverlay && (
+          <SearchCommand
+            navigationWorkspace={navigationWorkspace}
+            onWorkspaceSelect={handleWorkspaceSelect}
+          />
+        )}
         <WindowOverlay />
       </WorkspaceSlugProvider>
     </DesktopNavigationProvider>

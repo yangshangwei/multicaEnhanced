@@ -228,7 +228,7 @@ function DocumentMoreMenu({
 }
 
 /**
- * Double-layered paper-tray card for individual knowledge notes in grid view.
+ * Single-layer card for individual knowledge notes in grid view.
  */
 export function KnowledgeGridCard({
   doc,
@@ -267,13 +267,13 @@ export function KnowledgeGridCard({
     <article
       onClick={handleOpen}
       className={cn(
-        "group relative flex h-full min-h-48 w-full cursor-pointer flex-col rounded-2xl border bg-app-shell/55 p-1.5 text-left transition-colors duration-150 dark:bg-page-canvas",
+        "group relative flex h-full min-h-48 w-full cursor-pointer flex-col overflow-hidden rounded-xl border bg-surface text-left shadow-surface transition-colors duration-150",
         isRenaming
           ? "border-brand/55 ring-3 ring-brand/10"
-          : "border-surface-border hover:border-ring/50 hover:bg-app-shell/85 dark:hover:bg-surface-hover/70",
+          : "border-surface-border hover:border-ring/50",
       )}
     >
-      <div className="flex flex-1 flex-col gap-3 rounded-xl border border-border bg-surface p-4">
+      <div className="flex flex-1 flex-col gap-3 p-4">
         <div className="flex items-start gap-3">
           <DocumentIconTile doc={doc} />
           <div className="min-w-0 flex-1 space-y-1">
@@ -315,7 +315,7 @@ export function KnowledgeGridCard({
             </div>
 
             {isRenaming ? (
-              <p className="truncate text-caption text-faint-foreground">
+              <p className="truncate text-caption text-muted-foreground">
                 {t(($) => $.card.rename_hint)}
               </p>
             ) : (
@@ -359,17 +359,12 @@ export function KnowledgeGridCard({
           </div>
         </div>
 
-        <p
-          className={cn(
-            "line-clamp-2 min-h-10 text-label",
-            summary ? "text-muted-foreground" : "text-faint-foreground",
-          )}
-        >
+        <p className="line-clamp-2 min-h-10 text-label text-muted-foreground">
           {summary || t(($) => $.list.no_summary)}
         </p>
       </div>
 
-      <div className="flex min-h-7 items-center justify-between gap-2 px-2.5 pt-2 pb-1">
+      <div className="flex items-center justify-between gap-2 border-t border-border bg-surface-hover/50 px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
           {doc.status === "draft" ? (
             doc.suggested_action === "merge" ? (
@@ -484,16 +479,7 @@ export function KnowledgeListRow({
               </Badge>
             ))}
         </div>
-        <p
-          className={cn(
-            "line-clamp-1 text-caption",
-            isRenaming
-              ? "text-faint-foreground"
-              : summary
-                ? "text-muted-foreground"
-                : "text-faint-foreground",
-          )}
-        >
+        <p className="line-clamp-1 text-caption text-muted-foreground">
           {isRenaming
             ? t(($) => $.card.rename_hint)
             : summary || t(($) => $.list.no_summary)}

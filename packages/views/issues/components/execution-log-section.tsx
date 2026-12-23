@@ -436,7 +436,7 @@ export function ActiveTaskRow({
                   aria-label={t(($) => $.execution_log.cancel_task_aria)}
                 />
               }
-              className="flex items-center justify-center rounded p-1 text-destructive transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex items-center justify-center rounded p-1 text-destructive-foreground transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {cancelling ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />

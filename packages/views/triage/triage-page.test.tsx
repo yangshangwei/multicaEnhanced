@@ -411,13 +411,13 @@ it("adopts external route changes instead of pinning the original filters", () =
   );
 });
 
-it("reserves the chat launcher corner while enabled pagination advances the queue", () => {
+it("keeps enabled pagination controls accessible and advances the queue", () => {
   state.total = 101;
   render(<TriagePage />);
 
   const next = screen.getByRole("button", { name: en.next });
   expect(next).toBeEnabled();
-  expect(next.parentElement?.parentElement).toHaveClass("pe-chat-launcher");
+  expect(next.parentElement?.parentElement).toHaveClass("px-3");
   fireEvent.click(next);
   expect(state.replace).toHaveBeenCalledWith("/acme/triage?issue=a&offset=50");
 });

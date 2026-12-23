@@ -45,6 +45,7 @@ import {
 import { ContentEditor, type ContentEditorRef } from "../editor/content-editor";
 import { RichContent } from "../rich-content";
 import { useT } from "../i18n";
+import { PageHeader } from "../layout/page-header";
 import type {
   FlattenedFolderOption,
   KnowledgeFolderTreeNode,
@@ -275,10 +276,10 @@ export function KnowledgeDocPane({
   if (isLoading && !doc) {
     return (
       <div className="flex h-full min-h-0 flex-col bg-surface">
-        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
+        <PageHeader className="border-border bg-surface">
           {leadingSlot}
           <Skeleton className="h-4 w-48" />
-        </div>
+        </PageHeader>
         <div className="mx-auto w-full max-w-[72ch] space-y-4 px-6 py-8">
           <Skeleton className="h-8 w-2/3" />
           <Skeleton className="h-4 w-1/2" />
@@ -291,12 +292,12 @@ export function KnowledgeDocPane({
   if (isError || !doc) {
     return (
       <div className="flex h-full min-h-0 flex-col bg-surface">
-        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
+        <PageHeader className="border-border bg-surface">
           {leadingSlot}
-          <span className="text-label font-medium text-muted-foreground">
+          <span className="text-body font-medium text-muted-foreground">
             {t(($) => $.page.title)}
           </span>
-        </div>
+        </PageHeader>
         <div className="flex flex-1 items-center justify-center p-6">
           <div className="max-w-sm space-y-3 rounded-xl border border-border bg-page-canvas p-5 text-center">
             <p className="text-body text-muted-foreground">
@@ -317,7 +318,7 @@ export function KnowledgeDocPane({
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface">
       {/* Single 48px Precision Header (DESIGN.md aligned) */}
-      <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-3 sm:px-4">
+      <PageHeader className="border-border bg-surface">
         <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
           {leadingSlot}
 
@@ -369,8 +370,8 @@ export function KnowledgeDocPane({
                       className={cn(
                         "inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
                         isActive
-                          ? "opacity-80 hover:opacity-100"
-                          : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+                          ? "opacity-100"
+                          : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 [@media(hover:none)]:opacity-100",
                       )}
                     >
                       <X className="size-3" aria-hidden="true" />
@@ -380,7 +381,7 @@ export function KnowledgeDocPane({
               })}
             </div>
           ) : (
-            <div className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
+            <div className="flex min-w-0 items-center gap-1.5 text-body font-medium text-foreground">
               <FileText className="size-3.5 shrink-0 text-brand" aria-hidden="true" />
               <span className="truncate">
                 {breadcrumbTrail || title || t(($) => $.list.untitled)}
@@ -544,10 +545,10 @@ export function KnowledgeDocPane({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-      </header>
+      </PageHeader>
 
       {/* Scrollable Reading / Editing Canvas */}
-      <div className="min-h-0 flex-1 overflow-y-auto pb-chat-launcher">
+      <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-[72ch] space-y-5 px-5 py-6 sm:px-8 sm:py-8">
           {/* Pending Distillation Draft Banner + Line-Level Diff Preview */}
           {isDraft && (

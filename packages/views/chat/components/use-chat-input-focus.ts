@@ -25,6 +25,7 @@ export function useChatInputFocus(
   isOpen: boolean,
   windowRef: RefObject<HTMLElement | null>,
   isVisible: boolean,
+  autoFocusOnMount = false,
 ): {
   focusRequest: number;
   requestInputFocus: () => void;
@@ -33,7 +34,12 @@ export function useChatInputFocus(
   const [focusRequest, setFocusRequest] = useState(0);
   const requestInputFocus = useCallback(() => setFocusRequest((n) => n + 1), []);
 
-  const wasOpenRef = useRef(isOpen);
+  // When ChatWindow is lazily mounted on the first user-initiated open (e.g.
+  // Cmd+J or clicking the FAB), `isOpen` is already true on mount; seeding
+  // `wasOpenRef` to `false` lets the initial layout effect run the normal
+  // closed -> open focus and opener-capture transition without stealing focus
+  // for a persisted-open window loaded at boot.
+  const wasOpenRef = useRef(autoFocusOnMount ? false : isOpen);
   const openerRef = useRef<HTMLElement | null>(null);
   const lastFocusedRef = useRef<HTMLElement | null>(null);
   const blurredFocusRef = useRef<{ target: HTMLElement } | null>(null);

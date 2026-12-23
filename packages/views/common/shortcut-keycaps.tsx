@@ -124,3 +124,67 @@ export function ShortcutKeycaps({
     </span>
   );
 }
+
+export function ShortcutSequenceKeycaps({
+  sequence,
+  separator,
+  size = "sm",
+  decorative = false,
+  className,
+  keyClassName,
+}: {
+  sequence: readonly [string, string];
+  separator?: string;
+  size?: "sm" | "md";
+  decorative?: boolean;
+  className?: string;
+  keyClassName?: string;
+}) {
+  const accessibleLabel = separator
+    ? `${sequence[0]} ${separator} ${sequence[1]}`
+    : `${sequence[0]} ${sequence[1]}`;
+
+  return (
+    <span
+      className={cn("inline-flex items-center gap-1", className)}
+      role={decorative ? undefined : "img"}
+      aria-label={decorative ? undefined : accessibleLabel}
+      aria-hidden={decorative || undefined}
+      data-slot="shortcut-sequence-keycaps"
+    >
+      <Kbd
+        aria-hidden="true"
+        title={sequence[0]}
+        data-shortcut-key={`seq-0-${sequence[0]}`}
+        className={cn(
+          "border border-border/70 bg-muted/80 shadow-[0_1px_0_0_color-mix(in_oklab,var(--border)_70%,transparent)]",
+          size === "md"
+            ? "h-7 min-w-7 rounded-md px-1.5 text-caption"
+            : "h-5 min-w-5 px-1 text-micro",
+          keyClassName,
+        )}
+      >
+        {sequence[0]}
+      </Kbd>
+      {separator ? (
+        <span aria-hidden="true" className="font-sans text-micro font-normal text-muted-foreground">
+          {separator}
+        </span>
+      ) : null}
+      <Kbd
+        aria-hidden="true"
+        title={sequence[1]}
+        data-shortcut-key={`seq-1-${sequence[1]}`}
+        className={cn(
+          "border border-border/70 bg-muted/80 shadow-[0_1px_0_0_color-mix(in_oklab,var(--border)_70%,transparent)]",
+          size === "md"
+            ? "h-7 min-w-7 rounded-md px-1.5 text-caption"
+            : "h-5 min-w-5 px-1 text-micro",
+          keyClassName,
+        )}
+      >
+        {sequence[1]}
+      </Kbd>
+    </span>
+  );
+}

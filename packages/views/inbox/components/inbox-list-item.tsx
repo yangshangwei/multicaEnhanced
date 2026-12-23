@@ -1,6 +1,9 @@
 "use client";
 
-import { useCallback, useId, useRef } from "react";
+import { useCallback, useContext, useId, useRef } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
+import { useIntentPrefetch } from "@multica/core/hooks/use-intent-prefetch";
+import { issueDetailOptions, issueTimelineOptions } from "@multica/core/issues/queries";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { StatusIcon } from "../../issues/components";
 import { statusPillClassName } from "../../issues/components/status-pill";
@@ -85,6 +88,15 @@ export function InboxListItem({
   const slug = useWorkspaceSlug();
   const issueHref = slug ? getInboxDestination(item, paths.workspace(slug)) : null;
   const intentNavigate = useIntentNavigate();
+  const queryClient = useContext(QueryClientContext);
+  const prefetchTargetIssue = useCallback(() => {
+    if (!queryClient || !item.issue_id || !item.workspace_id) return;
+    void queryClient.prefetchQuery(issueDetailOptions(item.workspace_id, item.issue_id));
+    void queryClient.prefetchQuery(issueTimelineOptions(item.issue_id, item.workspace_id));
+  }, [queryClient, item.workspace_id, item.issue_id]);
+  const prefetchHandlers = useIntentPrefetch(prefetchTargetIssue, {
+    enabled: Boolean(queryClient && item.issue_id && item.workspace_id),
+  });
   const displayTitle = getInboxDisplayTitle(item);
   const detailId = useId();
   const timeId = useId();
@@ -146,6 +158,10 @@ export function InboxListItem({
       role="listitem"
       aria-posinset={position}
       aria-setsize={totalCount}
+      onPointerEnter={prefetchHandlers.onPointerEnter}
+      onPointerLeave={prefetchHandlers.onPointerLeave}
+      onFocus={prefetchHandlers.onFocus}
+      onPointerDown={prefetchHandlers.onPointerDown}
       onClick={(e) => {
         if (e.defaultPrevented) return;
         const control = e.target instanceof Element ? e.target.closest("button, a, input, [role=button]") : null;
@@ -178,7 +194,7 @@ export function InboxListItem({
       data-inbox-attention-kind={attention?.kind ?? undefined}
       className={cn(
         "group flex w-full cursor-default select-none items-center gap-3 rounded-md px-2 py-2.5 text-left outline-none transition-colors has-[:focus-visible]:ring-1 has-[:focus-visible]:ring-ring",
-        isSelected ? "bg-accent" : "hover:bg-accent/50 data-[popup-open]:bg-accent/50",
+        isSelected ? "bg-surface-selected text-surface-selected-foreground" : "hover:bg-surface-hover data-[popup-open]:bg-surface-hover",
         isBlockingAttention && "bg-destructive/5",
         isBlockingAttention && isSelected && "bg-destructive/10",
         isBrandAttention && "bg-brand/5",
@@ -223,7 +239,7 @@ export function InboxListItem({
               <span className={cn(
                 "inline-flex shrink-0 items-center gap-1 rounded px-1.5 text-micro font-medium",
                 isBlockingAttention
-                  ? "bg-destructive/15 text-destructive"
+                  ? "bg-destructive/15 text-destructive-foreground"
                   : isBrandAttention
                     ? "bg-brand/15 text-brand"
                     : "text-muted-foreground",
@@ -253,7 +269,7 @@ export function InboxListItem({
                   pinAction.onSelect();
                 }}
                 onAuxClick={(event) => event.stopPropagation()}
-                className="hidden rounded p-0.5 text-muted-foreground outline-none hover:bg-accent hover:text-foreground aria-pressed:text-primary aria-disabled:opacity-50 focus-visible:ring-1 focus-visible:ring-ring [@media(hover:hover)]:group-hover:inline-flex [@media(hover:hover)]:group-focus-within:inline-flex"
+                className="hidden rounded p-0.5 text-muted-foreground outline-none hover:bg-surface-hover hover:text-foreground aria-pressed:text-primary aria-disabled:opacity-50 focus-visible:ring-1 focus-visible:ring-ring [@media(hover:hover)]:group-hover:inline-flex [@media(hover:hover)]:group-focus-within:inline-flex"
               >
                 {pinAction.icon}
               </button>
@@ -269,7 +285,7 @@ export function InboxListItem({
                   event.stopPropagation();
                   rowActions.onSnooze?.(item.id, event.currentTarget);
                 }}
-                className="hidden rounded p-0.5 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring [@media(hover:hover)]:group-hover:inline-flex [@media(hover:hover)]:group-focus-within:inline-flex [@media(hover:hover)]:group-data-[snooze-open]:inline-flex"
+                className="hidden rounded p-0.5 text-muted-foreground outline-none hover:bg-surface-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring [@media(hover:hover)]:group-hover:inline-flex [@media(hover:hover)]:group-focus-within:inline-flex [@media(hover:hover)]:group-data-[snooze-open]:inline-flex"
               >
                 <Clock className="h-3.5 w-3.5" />
               </button>
@@ -286,7 +302,7 @@ export function InboxListItem({
                 e.stopPropagation();
                 onAction();
               }}
-              className="hidden rounded p-0.5 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring [@media(hover:hover)]:group-hover:inline-flex [@media(hover:hover)]:group-focus-within:inline-flex"
+              className="hidden rounded p-0.5 text-muted-foreground outline-none hover:bg-surface-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring [@media(hover:hover)]:group-hover:inline-flex [@media(hover:hover)]:group-focus-within:inline-flex"
             >
               <ActionIcon className="h-3.5 w-3.5" />
             </button>

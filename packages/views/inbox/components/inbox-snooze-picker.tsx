@@ -258,7 +258,7 @@ export function InboxSnoozePicker({
                     disabled={pending}
                     data-snooze-preset={preset.key}
                     onClick={() => void submit(preset.date)}
-                    className="flex min-h-11 w-full items-center justify-between gap-3 rounded-md px-2 text-left text-body outline-none hover:bg-accent focus-visible:bg-accent focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
+                    className="flex min-h-11 w-full items-center justify-between gap-3 rounded-md px-2 text-left text-body outline-none hover:bg-surface-hover focus-visible:bg-surface-hover focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
                   >
                     <span className="shrink-0">{t(($) => $.snooze.presets[preset.key])}</span>
                     <span className="text-right text-caption tabular-nums text-muted-foreground">{formatInboxReminderTime(preset.date.toISOString(), locale)}</span>
@@ -268,7 +268,7 @@ export function InboxSnoozePicker({
                   type="button"
                   disabled={pending}
                   onClick={() => { setCustom(true); setError(""); }}
-                  className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-left text-body outline-none hover:bg-accent focus-visible:bg-accent focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
+                  className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-left text-body outline-none hover:bg-surface-hover focus-visible:bg-surface-hover focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
                 >
                   <CalendarClock className="size-4 shrink-0 text-muted-foreground" />
                   {t(($) => $.snooze.custom)}

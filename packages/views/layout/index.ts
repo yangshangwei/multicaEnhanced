@@ -1,4 +1,5 @@
 export { AppSidebar } from "./app-sidebar";
+export type { PersonalSettingsExtraTab, PersonalSettingsSection } from "./personal-settings-panel";
 export {
   CollectionPageHeader,
   CollectionPageHeaderAction,

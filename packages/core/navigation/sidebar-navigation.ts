@@ -15,7 +15,7 @@ export interface SidebarNavigationPreferences {
 
 export const DEFAULT_SIDEBAR_NAVIGATION: SidebarNavigationPreferences = {
   mode: "simple",
-  pinnedEntryIds: ["chat", "myIssues", "projects", "agents"],
+  pinnedEntryIds: ["chat", "myIssues", "issues", "projects", "agents"],
   simpleModeHintSeen: false,
 };
 

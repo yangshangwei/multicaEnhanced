@@ -62,7 +62,7 @@ export function InlineCommentComposer({
           }
         }}
         placeholder={t(($) => $.code_review.line_comment_placeholder)}
-        className="w-full resize-y rounded-md border border-border bg-background px-2.5 py-1.5 text-caption text-foreground placeholder:text-faint-foreground focus:border-brand focus:outline-none"
+        className="w-full resize-y rounded-md border border-border bg-background px-2.5 py-1.5 text-caption text-foreground placeholder:text-muted-foreground focus:border-brand focus:outline-none"
       />
       <div className="flex items-center justify-end gap-1.5">
         <Button

@@ -528,12 +528,12 @@ export function KnowledgeSidebar({
           </button>
 
           {folder.document_count > 0 && (
-            <span className="px-1 text-micro text-muted-foreground tabular-nums group-hover:hidden">
+            <span className="px-1 text-micro text-muted-foreground tabular-nums group-hover:hidden group-focus-within:hidden pointer-coarse:hidden [@media(hover:none)]:hidden">
               {folder.document_count}
             </span>
           )}
 
-          <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex group-focus-within:flex">
+          <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex group-focus-within:flex pointer-coarse:flex [@media(hover:none)]:flex">
             <Button
               type="button"
               variant="ghost"
@@ -613,6 +613,7 @@ export function KnowledgeSidebar({
           <div className="space-y-0.5 pt-0.5">
             {directDocs.map((doc) => {
               const isSelected = selectedDocId === doc.id;
+              const isDragging = draggingDocId === doc.id;
               const docTitle = doc.title || t(($) => $.list.untitled);
               return (
                 <div
@@ -631,7 +632,7 @@ export function KnowledgeSidebar({
                   }}
                   className={cn(
                     "group flex h-8 items-center gap-1 rounded-md pr-1 text-label transition-colors",
-                    draggingDocId === doc.id && "opacity-50",
+                    isDragging && "opacity-50",
                     isSelected
                       ? "bg-surface-selected font-semibold text-foreground"
                       : "text-muted-foreground hover:bg-surface-hover hover:text-foreground",
@@ -671,7 +672,7 @@ export function KnowledgeSidebar({
                           aria-label={t(($) => $.card.actions_label, {
                             name: docTitle,
                           })}
-                          className="size-6 shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 data-[popup-open]:opacity-100"
+                          className="size-6 shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 data-[popup-open]:opacity-100 pointer-coarse:opacity-100 [@media(hover:none)]:opacity-100"
                         />
                       }
                     >

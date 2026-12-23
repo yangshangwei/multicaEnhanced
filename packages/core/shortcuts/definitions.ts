@@ -28,6 +28,8 @@ export type ShortcutActionId =
   | "goUsage"
   | "goRuntimes"
   | "goSkills"
+  | "goKnowledge"
+  | "goCollaboration"
   | "goSettings";
 
 export type ShortcutCategory = "general" | "navigation";
@@ -53,6 +55,8 @@ export interface ShortcutActionDefinition {
   id: ShortcutActionId;
   category: ShortcutCategory;
   defaultShortcut: ShortcutChord | null;
+  /** Optional default 2-key navigation sequence (e.g. `["G", "I"]`), active when no single-chord override is set. */
+  defaultSequence?: readonly [string, string];
   /** Whether the global handler may run while focus is inside an editor/control. */
   allowInEditable: boolean;
 }
@@ -124,18 +128,20 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
   // away from the page while the caret sits in an input, textarea, or editor.
   { id: "goBack", category: "navigation", defaultShortcut: primary("["), allowInEditable: false },
   { id: "goForward", category: "navigation", defaultShortcut: primary("]"), allowInEditable: false },
-  { id: "goInbox", category: "navigation", defaultShortcut: null, allowInEditable: false },
-  { id: "goChat", category: "navigation", defaultShortcut: null, allowInEditable: false },
-  { id: "goMyIssues", category: "navigation", defaultShortcut: null, allowInEditable: false },
-  { id: "goIssues", category: "navigation", defaultShortcut: null, allowInEditable: false },
-  { id: "goProjects", category: "navigation", defaultShortcut: null, allowInEditable: false },
+  { id: "goInbox", category: "navigation", defaultShortcut: null, defaultSequence: ["G", "I"], allowInEditable: false },
+  { id: "goChat", category: "navigation", defaultShortcut: null, defaultSequence: ["G", "C"], allowInEditable: false },
+  { id: "goMyIssues", category: "navigation", defaultShortcut: null, defaultSequence: ["G", "M"], allowInEditable: false },
+  { id: "goIssues", category: "navigation", defaultShortcut: null, defaultSequence: ["G", "T"], allowInEditable: false },
+  { id: "goProjects", category: "navigation", defaultShortcut: null, defaultSequence: ["G", "P"], allowInEditable: false },
   { id: "goAutopilots", category: "navigation", defaultShortcut: null, allowInEditable: false },
-  { id: "goAgents", category: "navigation", defaultShortcut: null, allowInEditable: false },
+  { id: "goAgents", category: "navigation", defaultShortcut: null, defaultSequence: ["G", "A"], allowInEditable: false },
   { id: "goSquads", category: "navigation", defaultShortcut: null, allowInEditable: false },
   { id: "goUsage", category: "navigation", defaultShortcut: null, allowInEditable: false },
   { id: "goRuntimes", category: "navigation", defaultShortcut: null, allowInEditable: false },
   { id: "goSkills", category: "navigation", defaultShortcut: null, allowInEditable: false },
-  { id: "goSettings", category: "navigation", defaultShortcut: null, allowInEditable: false },
+  { id: "goKnowledge", category: "navigation", defaultShortcut: null, defaultSequence: ["G", "K"], allowInEditable: false },
+  { id: "goCollaboration", category: "navigation", defaultShortcut: null, defaultSequence: ["G", "L"], allowInEditable: false },
+  { id: "goSettings", category: "navigation", defaultShortcut: null, defaultSequence: ["G", "S"], allowInEditable: false },
 ] as const;
 
 export const SHORTCUT_ACTION_BY_ID = Object.fromEntries(

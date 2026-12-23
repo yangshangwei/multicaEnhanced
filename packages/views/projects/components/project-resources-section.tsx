@@ -626,7 +626,7 @@ function ResourceRow({
         <button
           type="button"
           onClick={onRemove}
-          className="opacity-0 group-hover:opacity-100 transition-opacity rounded-sm p-0.5 hover:bg-accent"
+          className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity rounded-sm p-0.5 hover:bg-accent"
           title={t(($) => $.resources.remove_tooltip)}
         >
           <Trash2 className="size-3 text-muted-foreground" />
@@ -788,7 +788,7 @@ function LocalDirectoryRow({
         <button
           type="button"
           onClick={() => onEditMode(resource)}
-          className="opacity-0 group-hover:opacity-100 transition-opacity rounded-sm p-0.5 hover:bg-accent"
+          className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity rounded-sm p-0.5 hover:bg-accent"
           title={t(($) => $.resources.mode_edit_tooltip)}
         >
           <GitBranch className="size-3 text-muted-foreground" />
@@ -798,7 +798,7 @@ function LocalDirectoryRow({
         <button
           type="button"
           onClick={startEdit}
-          className="opacity-0 group-hover:opacity-100 transition-opacity rounded-sm p-0.5 hover:bg-accent"
+          className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity rounded-sm p-0.5 hover:bg-accent"
           title={t(($) => $.resources.local_rename_tooltip)}
         >
           <Pencil className="size-3 text-muted-foreground" />
@@ -807,7 +807,7 @@ function LocalDirectoryRow({
       <button
         type="button"
         onClick={onRemove}
-        className="opacity-0 group-hover:opacity-100 transition-opacity rounded-sm p-0.5 hover:bg-accent"
+        className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity rounded-sm p-0.5 hover:bg-accent"
         title={t(($) => $.resources.remove_tooltip)}
       >
         <Trash2 className="size-3 text-muted-foreground" />

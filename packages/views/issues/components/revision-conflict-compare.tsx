@@ -86,8 +86,8 @@ function DiffCell({
       className={cn(
         "grid min-w-0 grid-cols-[1.25rem_minmax(0,1fr)] px-2 py-1 font-mono text-micro leading-relaxed",
         !line && "bg-muted/20",
-        changed && side === "server" && "bg-destructive/10 text-destructive",
-        changed && side === "local" && "bg-success/10 text-success",
+        changed && side === "server" && "bg-destructive/10 text-destructive-foreground",
+        changed && side === "local" && "bg-success/10 text-success-foreground",
       )}
     >
       <span className="select-none text-center opacity-70">

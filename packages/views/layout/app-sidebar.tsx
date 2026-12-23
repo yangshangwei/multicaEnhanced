@@ -10,11 +10,12 @@ import { Button } from "@multica/ui/components/ui/button";
 import { AppLink, useNavigation, currentPath } from "../navigation";
 import { SidebarAccountMenu } from "./sidebar-account-menu";
 import { SidebarGlobalRail } from "./sidebar-global-rail";
+import { WorkspaceDispatchPulse } from "./live-dispatch-pulse";
 import { SearchTrigger } from "../search/search-trigger";
 import { useCurrentPageGuide } from "../help/use-current-page-guide";
 import type { PageGuideContext } from "../help/page-guide-catalog";
 import type { SettingsGuideTab } from "../settings/components/settings-nav";
-import type { PersonalSettingsSection } from "./personal-settings-panel";
+import type { PersonalSettingsExtraTab, PersonalSettingsSection } from "./personal-settings-panel";
 import { NavigationGroup } from "./sidebar-navigation-group";
 import { SidebarPinList, SortablePinItem, type PinMoveActions } from "./sidebar-pins";
 import {
@@ -233,8 +234,8 @@ function PinMenuItem({
       render={<AppLink ref={linkRef} href={href} newTabTitle={label} />}
       aria-current={isActive ? "page" : undefined}
       className={cn(
-        "min-h-8 [@media(any-pointer:coarse)]:min-h-11",
-        isActive && "bg-accent font-medium text-accent-foreground",
+        "min-h-8 focus:bg-surface-hover focus:text-foreground [@media(any-pointer:coarse)]:min-h-11",
+        isActive && "bg-surface-selected font-medium text-surface-selected-foreground focus:bg-surface-selected focus:text-surface-selected-foreground",
       )}
       onClick={onNavigate}
     >
@@ -503,6 +504,7 @@ interface AppSidebarProps {
   searchSlot?: React.ReactNode;
   versionSlot?: React.ReactNode;
   personalAppearanceSlot?: React.ReactNode;
+  personalExtraTabs?: readonly PersonalSettingsExtraTab[];
   pageGuideSettingsTabs?: readonly SettingsGuideTab[];
   headerClassName?: string;
   headerStyle?: React.CSSProperties;
@@ -518,6 +520,7 @@ export function AppSidebar({
   searchSlot,
   versionSlot,
   personalAppearanceSlot,
+  personalExtraTabs,
   headerClassName,
   headerStyle,
   navigationWorkspace,
@@ -537,6 +540,7 @@ export function AppSidebar({
   const [personalSection, setPersonalSection] = useState<PersonalSettingsSection | null>(null);
   const personalSettingsRequest = useModalStore((state) => state.personalSettingsRequest);
   const feedbackOpen = useModalStore((state) => state.modal === "feedback");
+  const chatOpen = useChatStore((state) => state.isOpen);
   const pageGuide = useCurrentPageGuide(pageGuideSettingsTabs);
   const [guideRequest, setGuideRequest] = useState<PageGuideContext | null>(null);
   const navigationOpener = useRef<HTMLElement | null>(null);
@@ -736,7 +740,10 @@ export function AppSidebar({
       versionSlot={versionSlot}
       pageGuide={pageGuide}
       onPageIntroduction={openPageIntroduction}
-      appearanceAvailable={personalAppearanceSlot != null}
+      appearanceAvailable={
+        personalAppearanceSlot != null ||
+        Boolean(personalExtraTabs?.some((tab) => tab.value === "appearance"))
+      }
       onOpenSettings={openPersonalSettings}
       onFeedback={openFeedback}
       returnFocus={personalReturnFocus}
@@ -839,15 +846,18 @@ export function AppSidebar({
             </div>
           </SidebarContent>
 
-          {!simple && workspace && workspaceUsageHref && (
-            <SidebarFooter className="px-2 pt-1 pb-2">
-              <SidebarMenu className="gap-0.5">
-                <NavRow
-                  href={workspaceUsageHref}
-                  label={t(($) => $.nav.usage)}
-                  isActive={isNavActive(navigation.pathname, workspaceUsageHref)}
-                />
-              </SidebarMenu>
+          {workspace && (
+            <SidebarFooter className="gap-1 px-2 pt-1 pb-2">
+              <WorkspaceDispatchPulse workspace={workspace} activeWorkspace={activeWorkspace} />
+              {!simple && workspaceUsageHref && (
+                <SidebarMenu className="gap-0.5">
+                  <NavRow
+                    href={workspaceUsageHref}
+                    label={t(($) => $.nav.usage)}
+                    isActive={isNavActive(navigation.pathname, workspaceUsageHref)}
+                  />
+                </SidebarMenu>
+              )}
             </SidebarFooter>
           )}
         </>
@@ -861,7 +871,7 @@ export function AppSidebar({
         variant="inset"
         collapsible="icon"
         compactFinalFocus={
-          personalSection !== null || editorOpen || feedbackOpen || guideRequest !== null
+          personalSection !== null || editorOpen || feedbackOpen || guideRequest !== null || chatOpen
             ? false
             : undefined
         }
@@ -936,6 +946,7 @@ export function AppSidebar({
             section={personalSection}
             onClose={() => setPersonalSection(null)}
             appearanceSlot={personalAppearanceSlot}
+            extraTabs={personalExtraTabs}
             finalFocus={personalReturnFocus}
           />
         </Suspense>

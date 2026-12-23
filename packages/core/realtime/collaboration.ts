@@ -9,6 +9,10 @@ import { invalidatePersonalWorkQueries } from "../collaboration/personal-work";
 import { CollaborationChangeSchema as changeSchema, CollaborationIssueHintSchema as issueHintSchema,
   CollaborationAccessHintSchema as accessSchema, CollaborationSourceAccessHintSchema } from "../collaboration/realtime-schema";
 import type { WSEventType } from "../types/events";
+import {
+  setCollaborationSubscriptionDegraded,
+  subscribeRealtimeConnectionState,
+} from "./connection-state";
 import { useOptionalWS } from "./provider";
 
 const issueIdSchema = z.uuid().transform((id) => id.toLowerCase());
@@ -28,9 +32,17 @@ interface CollaborationRealtimeTransport {
  */
 export function bindCollaborationRealtime(client: QueryClient, scope: CollaborationScope, selectedIssueId: string | null, transport: CollaborationRealtimeTransport): () => void {
   let active = true;
+  const bindingOwner = {};
   const current = () => active && isCollaborationScopeCurrent(scope);
   const selected = selectedIssueId?.toLowerCase() ?? null;
   let subscriptionDenied = false;
+  const refreshPollingTimers = () => {
+    for (const query of client.getQueryCache().findAll({ queryKey: collaborationKeys.scope(scope) })) {
+      for (const observer of query.observers) {
+        observer.onQueryUpdate();
+      }
+    }
+  };
   const seen = new Map<string, bigint>();
   const fresh = (issueId: string, sequence?: string) => {
     if (sequence === undefined) return true;
@@ -118,24 +130,30 @@ export function bindCollaborationRealtime(client: QueryClient, scope: Collaborat
       if (selected && subscriptionDenied) transport.revalidateScope("issue", selected);
     }),
     transport.subscribe("subscribe_error", (payload) => {
+      if (!current()) return;
       const parsed = subscriptionSchema.safeParse(payload);
       if (parsed.success && parsed.data.id === selected && parsed.data.error === "forbidden") {
         subscriptionDenied = true;
         // A remounted denied subscription must not clear its refreshed parent
         // list again and trigger another mount/subscribe/refetch cycle.
         if (!collaborationIssueAccessDenied(client, scope, parsed.data.id)) recoverAccess(parsed.data.id);
+      } else if (parsed.success && parsed.data.id === selected) {
+        // Old servers and transient lookup failures retain HTTP polling recovery.
+        setCollaborationSubscriptionDegraded(bindingOwner, true);
       }
-      // Old servers and transient lookup failures retain HTTP polling recovery.
     }),
     transport.subscribe("subscribe_ack", (payload) => {
+      if (!current()) return;
       const parsed = subscriptionSchema.safeParse(payload);
       if (parsed.success && parsed.data.id === selected) {
         subscriptionDenied = false;
+        setCollaborationSubscriptionDegraded(bindingOwner, false);
         if (collaborationIssueAccessDenied(client, scope, parsed.data.id)) recoverAccess(parsed.data.id, false, true);
         else refreshIssue(parsed.data.id);
       }
     }),
     transport.onAuthenticated(() => {
+      setCollaborationSubscriptionDegraded(bindingOwner, false);
       if (binding || !current()) return;
       invalidateCollaborationSourceViews(client, scope);
       // Explicit cancellation covers a first GET with no cached data as well as
@@ -146,12 +164,17 @@ export function bindCollaborationRealtime(client: QueryClient, scope: Collaborat
         else void client.invalidateQueries({ queryKey: collaborationKeys.scope(scope) });
       });
     }),
+    subscribeRealtimeConnectionState(refreshPollingTimers),
   ];
   binding = false;
   if (selected && !collaborationIssueAccessDenied(client, scope, selected)) {
     unsubscribe.push(transport.subscribeScope("issue", selected));
   }
-  return () => { active = false; for (const dispose of unsubscribe) dispose(); };
+  return () => {
+    active = false;
+    setCollaborationSubscriptionDegraded(bindingOwner, false);
+    for (const dispose of unsubscribe) dispose();
+  };
 }
 
 export function useCollaborationRealtime(scope: CollaborationScope, issueId: string | null): void {

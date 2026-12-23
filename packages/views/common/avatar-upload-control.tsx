@@ -272,7 +272,7 @@ export function AvatarUploadControl({
       ))}
 
       {!disabled && (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100">
+        <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 group-focus-within:opacity-100">
           {busy ? (
             <Loader2 className="h-5 w-5 animate-spin text-white" />
           ) : (

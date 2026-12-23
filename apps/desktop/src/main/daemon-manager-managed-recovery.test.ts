@@ -42,7 +42,7 @@ async function managerFixture(pid: string, withSession: boolean, pendingDrain: b
       profileArgs: (name: string) => ["--profile", name],
     },
     "./managed-installation": { readManagementPrivateFile },
-    "./cli-bootstrap": {}, "./version-decision": {}, "./daemon-auth-probe": {}, "./daemon-quit": {}, "./managed-session": { prepareManagedInstallationSession: prepareSession },
+    "./cli-bootstrap": {}, "./shell-path": { ensureShellPathResolved: async () => {} }, "./version-decision": {}, "./daemon-auth-probe": {}, "./daemon-quit": {}, "./managed-session": { prepareManagedInstallationSession: prepareSession },
   };
   // Load the actual manager and expose only its private orchestration entrypoints
   // inside this isolated test VM. Production code has no test-only exports.

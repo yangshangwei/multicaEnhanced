@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_SIDEBAR_NAVIGATION, normalizeSidebarNavigation, sidebarNavigationOwner } from "./sidebar-navigation";
 
 describe("sidebar navigation preferences", () => {
-  it("defaults to simple with the four recommended workspace entries and an unseen hint", () => {
-    expect(DEFAULT_SIDEBAR_NAVIGATION).toEqual({ mode: "simple", pinnedEntryIds: ["chat", "myIssues", "projects", "agents"], simpleModeHintSeen: false });
+  it("defaults to simple with the five recommended workspace entries and an unseen hint", () => {
+    expect(DEFAULT_SIDEBAR_NAVIGATION).toEqual({ mode: "simple", pinnedEntryIds: ["chat", "myIssues", "issues", "projects", "agents"], simpleModeHintSeen: false });
     expect(normalizeSidebarNavigation(undefined)).toBe(DEFAULT_SIDEBAR_NAVIGATION);
   });
 

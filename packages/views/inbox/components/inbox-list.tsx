@@ -348,7 +348,7 @@ export function InboxList({
       type="button"
       onClick={onOpenArchived}
       aria-label={`${t(($) => $.list.archived_title)}${archivedCount === undefined ? "" : ` ${archivedCount}`}`}
-      className="flex h-10 w-full items-center gap-2 rounded-md px-2 text-left text-caption text-muted-foreground outline-none transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring [@media(pointer:coarse)]:h-11"
+      className="flex h-10 w-full items-center gap-2 rounded-md px-2 text-left text-label text-muted-foreground outline-none transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring [@media(pointer:coarse)]:h-11"
     >
       <span className="flex size-7 shrink-0 items-center justify-center">
         <Archive className="size-4" />
@@ -357,7 +357,7 @@ export function InboxList({
         {t(($) => $.list.archived_title)}
       </span>
       {archivedCount !== undefined && (
-        <span className="shrink-0 tabular-nums text-muted-foreground">
+        <span className="shrink-0 text-caption tabular-nums text-muted-foreground">
           {" "}{archivedCount}
         </span>
       )}
@@ -371,7 +371,7 @@ export function InboxList({
       data-inbox-snoozed-entry=""
       onClick={onOpenSnoozed}
       aria-label={`${t(($) => $.list.snoozed_title)}${snoozedCount === undefined ? "" : ` ${snoozedCount}`}`}
-      className="flex h-10 w-full items-center gap-2 rounded-md px-2 text-left text-caption text-muted-foreground outline-none transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring [@media(pointer:coarse)]:h-11"
+      className="flex h-10 w-full items-center gap-2 rounded-md px-2 text-left text-label text-muted-foreground outline-none transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring [@media(pointer:coarse)]:h-11"
     >
       <span className="flex size-7 shrink-0 items-center justify-center">
         <Clock className="size-4" />
@@ -380,7 +380,7 @@ export function InboxList({
         {t(($) => $.list.snoozed_title)}
       </span>
       {snoozedCount !== undefined && (
-        <span className="shrink-0 tabular-nums text-muted-foreground">{" "}{snoozedCount}</span>
+        <span className="shrink-0 text-caption tabular-nums text-muted-foreground">{" "}{snoozedCount}</span>
       )}
       <ChevronRight className="size-4 shrink-0 text-faint-foreground" />
     </button>

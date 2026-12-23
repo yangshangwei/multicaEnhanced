@@ -33,6 +33,25 @@ const twMerge = extendTailwindMerge({
           ],
         },
       ],
+      shadow: [
+        {
+          shadow: ["surface", "menu", "floating"],
+        },
+      ],
+      z: [
+        {
+          z: [
+            "sticky",
+            "header",
+            "sidebar",
+            "floating",
+            "modal",
+            "popover",
+            "tooltip",
+            "toast",
+          ],
+        },
+      ],
     },
   },
 })

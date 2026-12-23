@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IpcMain, IpcMainInvokeEvent } from "electron";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+vi.mock("./shell-path", () => ({ ensureShellPathResolved: () => Promise.resolve() }));
 import { localSourceCode, setupSourceCode } from "./source-code";
 import { gitNullDevice } from "./source-code-git";
 

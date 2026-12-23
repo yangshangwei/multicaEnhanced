@@ -279,7 +279,7 @@ export function SquadRelayTrack({
       {needsHumanAttention && (
         <div
           role="status"
-          className="mt-2 flex flex-col gap-1.5 rounded-lg border border-destructive/40 bg-destructive/10 px-2.5 py-2 text-micro text-destructive"
+          className="mt-2 flex flex-col gap-1.5 rounded-lg border border-destructive/40 bg-destructive/10 px-2.5 py-2 text-micro text-destructive-foreground"
         >
           <div className="flex items-start gap-1.5">
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />

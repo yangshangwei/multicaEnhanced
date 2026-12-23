@@ -23,7 +23,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         sidebar={<AppSidebar {...sidebar} searchSlot={<SearchTrigger />} />}
         extra={
           <>
-            <SearchCommand />
+            <SearchCommand
+              navigationWorkspace={sidebar.navigationWorkspace}
+              onWorkspaceSelect={sidebar.onWorkspaceSelect}
+            />
             <FloatingChat />
           </>
         }

@@ -1,12 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { parseDesktopAccountPath } from "../../shared/account-navigation";
 import { installDesktopAIAssistAdapter } from "./platform/desktop-ai-assist-adapter";
-import { AdminSessionBoundary } from "@multica/views/admin";
 import { QueryClient, useQueryClient } from "@tanstack/react-query";
 import { clearClientSessionData } from "@multica/core/platform";
-import { WindowOverlay } from "./components/window-overlay";
 import { CoreProvider } from "@multica/core/platform";
-import { pickLocale, type SupportedLocale } from "@multica/core/i18n";
+import { pickLocale, type LocaleResources, type SupportedLocale } from "@multica/core/i18n";
 import { useAuthStore, type AuthRecoveryState } from "@multica/core/auth";
 import { useWelcomeStore } from "@multica/core/onboarding";
 import { workspaceKeys } from "@multica/core/workspace/queries";
@@ -17,13 +15,10 @@ import { setCurrentWorkspace } from "@multica/core/platform";
 import { DesktopAppearanceProvider } from "./platform/desktop-appearance-provider";
 import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
 import { Toaster } from "@multica/ui/components/ui/sonner";
-import { DesktopLoginPage } from "./pages/login";
 import { DesktopEndpointSetupPage } from "./pages/endpoint-setup";
 import { DesktopConnectionRecoveryBoundary } from "./components/connection-recovery-boundary";
 import { useWorkspaceConnectionRecovery } from "./hooks/use-workspace-connection-recovery";
-import { DesktopShell } from "./components/desktop-layout";
 import { UpdateNotification, UpdateNotificationNavigationProvider } from "./components/update-notification";
-import { IssueWindow } from "./components/issue-window";
 import { useTabStore, getActiveGroup } from "./stores/tab-store";
 import { useWindowOverlayStore } from "./stores/window-overlay-store";
 import { accountBootstrapDestination } from "./platform/account-bootstrap";
@@ -33,18 +28,49 @@ import { useDaemonIPCBridge } from "./platform/daemon-ipc-bridge";
 import { syncDaemonOnLogin } from "./platform/daemon-login-sync";
 import { createDesktopLocaleAdapter, createDesktopLocaleReload } from "./platform/i18n-adapter";
 import { captureEvent } from "@multica/core/analytics";
-import { RESOURCES } from "@multica/views/locales";
+import { getLoadedLocaleResources, loadLocaleResources } from "@multica/views/locales/loader";
 import { DesktopClientUsageReporter } from "./platform/client-usage-reporter";
 import { DiagnosticRouteReporter } from "./platform/diagnostic-route-reporter";
 import { flushFreezeBreadcrumb } from "./freeze-flush";
 import { DesktopAuthSessionBridge } from "./platform/auth-session-bridge";
 import { DesktopInstallationMetadataBridge } from "./platform/installation-metadata-bridge";
-import { CloseBehaviorPrompt } from "./components/close-behavior-prompt";
 import {
   tearDownOnLogout,
   tearDownOnSessionExpiry,
   type SessionTeardown,
 } from "./platform/session-teardown";
+
+const CloseBehaviorPrompt = lazy(() =>
+  import("./components/close-behavior-prompt").then((m) => ({
+    default: m.CloseBehaviorPrompt,
+  })),
+);
+const AdminSessionBoundary = lazy(() =>
+  import("@multica/views/admin/session-boundary").then((m) => ({
+    default: m.AdminSessionBoundary,
+  })),
+);
+
+const WindowOverlay = lazy(() =>
+  import("./components/window-overlay").then((m) => ({ default: m.WindowOverlay })),
+);
+const DesktopLoginPage = lazy(() =>
+  import("./pages/login").then((m) => ({ default: m.DesktopLoginPage })),
+);
+const DesktopShell = lazy(() =>
+  import("./components/desktop-layout").then((m) => ({ default: m.DesktopShell })),
+);
+const IssueWindow = lazy(() =>
+  import("./components/issue-window").then((m) => ({ default: m.IssueWindow })),
+);
+
+function AppBootSplash() {
+  return (
+    <div className="flex h-screen items-center justify-center">
+      <MulticaIcon className="size-6 animate-pulse" />
+    </div>
+  );
+}
 
 // BCP-47 region tags for the <html lang> attribute, mirroring
 // apps/web/app/layout.tsx HTML_LANG. index.html ships a static lang="en";
@@ -106,12 +132,14 @@ function IssueWindowContent() {
       onRetry={retryAuthentication}
     >
       {isLoading ? (
-      <div className="flex h-screen items-center justify-center">
-        <MulticaIcon className="size-6 animate-pulse" />
-      </div>
-      ) : user?.requires_account_setup || user?.requires_password_change
-        ? <DesktopLoginPage />
-        : user ? <IssueWindow context={context} /> : <DesktopLoginPage />}
+        <AppBootSplash />
+      ) : (
+        <Suspense fallback={<AppBootSplash />}>
+          {user?.requires_account_setup || user?.requires_password_change
+            ? <DesktopLoginPage />
+            : user ? <IssueWindow context={context} /> : <DesktopLoginPage />}
+        </Suspense>
+      )}
     </DesktopConnectionRecoveryBoundary>
   );
 }
@@ -370,10 +398,12 @@ export function AppContent({ onServerEditorOpenChange }: { onServerEditorOpenCha
       onEditorOpenChange={onServerEditorOpenChange}
     >
       {isLoading || bootstrapping || !ownerReady ? (
-        <div className="flex h-screen items-center justify-center">
-          <MulticaIcon className="size-6 animate-pulse" />
-        </div>
-      ) : restricted ? <WindowOverlay /> : user ? <DesktopShell onRetryWorkspaceList={retryWorkspaceList} /> : <DesktopLoginPage />}
+        <AppBootSplash />
+      ) : (
+        <Suspense fallback={<AppBootSplash />}>
+          {restricted ? <WindowOverlay /> : user ? <DesktopShell onRetryWorkspaceList={retryWorkspaceList} /> : <DesktopLoginPage />}
+        </Suspense>
+      )}
     </DesktopConnectionRecoveryBoundary>
   );
 }
@@ -470,9 +500,55 @@ export default function App() {
     [systemLocale, localeReload],
   );
   const locale = useMemo(() => pickLocale(localeAdapter), [localeAdapter]);
+  const [loadedLocale, setLoadedLocale] = useState<{
+    locale: SupportedLocale;
+    bundle: LocaleResources;
+  } | null>(() => {
+    const cached = getLoadedLocaleResources(locale);
+    return cached ? { locale, bundle: cached } : null;
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    const cached = getLoadedLocaleResources(locale);
+    if (cached) {
+      setLoadedLocale({ locale, bundle: cached });
+      return undefined;
+    }
+
+    void loadLocaleResources(locale)
+      .then((bundle) => {
+        if (!cancelled) setLoadedLocale({ locale, bundle });
+      })
+      .catch(async () => {
+        if (cancelled) return;
+        // Preserve any already-loaded locale bundle on a failed switch; on cold
+        // boot fall back to English before settling on an empty bundle.
+        if (locale !== "en") {
+          try {
+            const fallback = await loadLocaleResources("en");
+            if (!cancelled) {
+              setLoadedLocale((prev) => prev ?? { locale: "en", bundle: fallback });
+            }
+            return;
+          } catch {
+            // Fall through to empty-bundle safeguard below.
+          }
+        }
+        if (!cancelled) {
+          setLoadedLocale((prev) => prev ?? { locale, bundle: {} });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [locale]);
+
+  const activeLocale = loadedLocale?.locale ?? locale;
   const resources = useMemo(
-    () => ({ [locale]: RESOURCES[locale] }),
-    [locale],
+    () => (loadedLocale ? { [loadedLocale.locale]: loadedLocale.bundle } : null),
+    [loadedLocale],
   );
 
   // Keep <html lang> in sync with the resolved locale (index.html hardcodes
@@ -481,8 +557,8 @@ export default function App() {
   // paint — otherwise Japanese users would see one frame of Kanji rendered
   // with the Chinese-first fallback stack before the override kicks in.
   useLayoutEffect(() => {
-    document.documentElement.lang = HTML_LANG[locale];
-  }, [locale]);
+    document.documentElement.lang = HTML_LANG[activeLocale];
+  }, [activeLocale]);
 
   // React to OS-level language changes detected by main on focus regain.
   // Only act when the user is following the system signal (no explicit
@@ -503,9 +579,10 @@ export default function App() {
   }, [localeAdapter, locale]);
 
   return (
-    <DesktopAppearanceProvider locale={locale}>
+    <DesktopAppearanceProvider locale={activeLocale}>
       <UpdateNotificationNavigationProvider>
       {runtimeConfigResult.ok ? (
+        resources ? (
         <CoreProvider
           apiBaseUrl={runtimeConfigResult.config.apiUrl}
           wsUrl={runtimeConfigResult.config.wsUrl}
@@ -517,14 +594,20 @@ export default function App() {
           }
           identity={identity}
           deviceAuth={deviceAuth}
-          locale={locale}
+          locale={activeLocale}
           resources={resources}
           localeAdapter={localeAdapter}
         >
           <DesktopAuthSessionBridge />
-          <AdminSessionBoundary />
+          <Suspense fallback={null}>
+            <AdminSessionBoundary />
+          </Suspense>
           <DesktopInstallationMetadataBridge />
-          {windowContext.kind === "main" && <CloseBehaviorPrompt />}
+          {windowContext.kind === "main" && (
+            <Suspense fallback={null}>
+              <CloseBehaviorPrompt />
+            </Suspense>
+          )}
           {windowContext.kind === "main" && <DiagnosticRouteReporter />}
           {windowContext.kind === "main" && (
             <DesktopClientUsageReporter
@@ -537,13 +620,18 @@ export default function App() {
             <AppContent onServerEditorOpenChange={localeReload.onEditorOpenChange} />
           )}
         </CoreProvider>
+        ) : (
+          <AppBootSplash />
+        )
       ) : (
-        <DesktopEndpointSetupPage
-          initialError={runtimeConfigResult.needsSetup ? undefined : runtimeConfigResult.error.message}
-        />
+        <Suspense fallback={<AppBootSplash />}>
+          <DesktopEndpointSetupPage
+            initialError={runtimeConfigResult.needsSetup ? undefined : runtimeConfigResult.error.message}
+          />
+        </Suspense>
       )}
       <Toaster />
-      {windowContext.kind === "main" && <UpdateNotification locale={locale} />}
+      {windowContext.kind === "main" && <UpdateNotification locale={activeLocale} />}
       </UpdateNotificationNavigationProvider>
     </DesktopAppearanceProvider>
   );

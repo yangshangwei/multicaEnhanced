@@ -25,7 +25,7 @@
  */
 
 import type { Options } from "rehype-sanitize";
-import { markdownSanitizeSchema } from "@multica/ui/markdown";
+import { markdownSanitizeSchema } from "@multica/ui/markdown/utils";
 import {
   CALLOUT_ELEMENT,
   COMMUNITY_LINKS_ELEMENT,

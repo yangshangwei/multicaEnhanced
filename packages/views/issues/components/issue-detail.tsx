@@ -2,9 +2,6 @@
 import { PersonalWorkSource } from "../../collaboration/personal-work-source";
 import { DistillToKnowledgeDialog } from "../../knowledge";
 
-import { IterationParticipation } from "../../iterations/iteration-participation";
-import { IterationAssignment } from "../../iterations/iteration-assignment";
-
 import { isFormalAdmission } from "@multica/core/triage";
 
 import {
@@ -23,9 +20,10 @@ import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { AppLink, useBackOrReplace } from "../../navigation";
 import {
   Archive,
+  Bookmark,
+  BookOpen,
   Calendar,
   CalendarClock,
-  CalendarDays,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -34,16 +32,8 @@ import {
   CircleCheck,
   CodeXml,
   GripVertical,
-  Milestone,
   MoreHorizontal,
   PanelRight,
-  Bookmark,
-  BookOpen,
-  Plus,
-  SlidersHorizontal,
-  Tag,
-  Unlink,
-  Users,
 } from "lucide-react";
 import { BreadcrumbHeader, type BreadcrumbSegment } from "../../layout/breadcrumb-header";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
@@ -66,33 +56,15 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
 } from "@multica/ui/components/ui/dropdown-menu";
-import { Popover, PopoverTrigger, PopoverContent } from "@multica/ui/components/ui/popover";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@multica/ui/components/ui/dialog";
-import { Checkbox } from "@multica/ui/components/ui/checkbox";
-import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from "@multica/ui/components/ui/command";
-import { AvatarGroup, AvatarGroupCount } from "@multica/ui/components/ui/avatar";
 import { ActorAvatar } from "../../common/actor-avatar";
-import { PropRow } from "../../common/prop-row";
-import { PropertyIcon } from "../../common/property-icon";
-import type { Attachment, Issue, IssueProperty, IssueStatus, IssueStatusCategory, IssuePriority, TimelineEntry, UpdateIssueRequest } from "@multica/core/types";
-import { IssueCalendarDate } from "./issue-calendar-date";
+import type { Attachment, Issue, IssueStatus, IssueStatusCategory, IssuePriority, TimelineEntry } from "@multica/core/types";
 import { issueDescriptionDraftKey } from "@multica/core/issues/stores/description-draft-store";
 import { IssueDescriptionEditor } from "./issue-description-editor";
 import { STATUS_CONFIG } from "@multica/core/issues/config";
-import { formatDateOnly, isPastDateOnly } from "@multica/core/issues/date";
-import { useUpdateIssue, withObservedIssueFieldRevision } from "@multica/core/issues/mutations";
-import { toast } from "sonner";
+import { formatDateOnly } from "@multica/core/issues/date";
 import { api, ApiError, errorCode } from "@multica/core/api";
-import { StatusIcon, PriorityIcon, StatusPicker, PriorityPicker, StagePicker, StartDatePicker, DueDatePicker, AssigneePicker, LabelPicker } from ".";
-import { maxSiblingStage } from "./pickers/stage-picker";
-import { CustomPropertyValueEditor, CustomPropertyValueDisplay } from "./pickers/custom-property-picker";
-import { Switch } from "@multica/ui/components/ui/switch";
-import { IssueActionsDropdown, useIssueActions, IssueActionsContextMenu, IssueContextMenuProvider } from "../actions";
-import { useCompletionHintGate } from "../actions/completion-hint-gate";
-import { LabelChip } from "../../labels/label-chip";
-import { IssueAgentActivityIndicator } from "./issue-agent-activity-indicator";
-import { SubIssuesAgentWorkingChip } from "./sub-issues-agent-working-chip";
-import { ProjectPicker } from "../../projects/components/project-picker";
+import { StatusIcon, PriorityIcon } from ".";
+import { IssueActionsDropdown, useIssueActions } from "../actions";
 import { LocalDirectoryHint } from "../../projects/components/local-directory-hint";
 import { CommentCard } from "./comment-card";
 import { SourceContextBadge } from "./source-context-viewer";
@@ -107,52 +79,49 @@ import { ThreadNavPanel, mentionsUser, type ThreadNavThread } from "./thread-nav
 import { collectThreadReplies, deriveThreadResolution } from "./thread-utils";
 import { IssueAgentHeaderChip } from "./issue-agent-header-chip";
 import { IssueRunAnchor } from "./execution-log-section";
+import { ExecutionTopologyDialog } from "./execution-trace";
 import {
-  ExecutionTopologyDialog,
-  ExecutionTracePanel,
-  IssueExecutionBanner,
-  useLiveExecutionTrace,
-} from "./execution-trace";
-import { QuickActionsSection } from "./quick-actions-section";
-import { PluginPanelSection } from "../../plugins";
-import { PullRequestList } from "./pull-request-list";
-import { useGitHubSettings } from "@multica/core/github";
+  IssueLiveExecutionBannerZone,
+  IssueLiveExecutionSidebarPanel,
+  IssueLiveExecutionTabLabel,
+  IssueLiveExecutionZone,
+  useIssueExecutionPresence,
+} from "./issue-live-execution-zone";
+import { IssueReactionsBar } from "./issue-reactions-bar";
+import { IssueSubIssuesSection, groupSubIssuesByStage } from "./issue-sub-issues-section";
+import { IssueSubscribersControl } from "./issue-subscribers-control";
+import { IssuePropertiesSidebar } from "./issue-properties-sidebar";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@multica/core/auth";
-import { accountPath, useWorkspacePaths, WorkspaceScopeProvider } from "@multica/core/paths";
+import { useWorkspacePaths, WorkspaceScopeProvider } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useRecentContextStore } from "@multica/core/chat";
 import { useModalStore } from "@multica/core/modals";
-import { issueListOptions, issueDetailOptions, childIssuesOptions, childIssueProgressOptions, issueAttachmentsOptions } from "@multica/core/issues/queries";
+import {
+  issueListOptions,
+  issueDetailOptions,
+  childIssuesOptions,
+  issueAttachmentsOptions,
+  flattenIssueBuckets,
+} from "@multica/core/issues/queries";
 import { useClearIssueReminder, useIssueReminder, useSetIssueReminder } from "@multica/core/issues/reminders";
 import { ReminderTimePicker } from "../../common/reminder-time-picker";
 import { formatInboxReminderTime } from "../../inbox/components/inbox-reminder-time";
 import { DetailFloatingActionBar, type InboxFloatingControls } from "./detail-floating-action-bar";
 import { IssueReminderBanner } from "./issue-reminder-banner";
-import { SourceCollaborationAccount, SourceCollaborationDetail } from "../../collaboration/source-bridge";
+import { SourceCollaborationDetail } from "../../collaboration/source-bridge";
 import { findSourceIssue } from "@multica/core/issues";
 import { projectDetailOptions } from "@multica/core/projects/queries";
 import { ProjectIcon } from "../../projects/components/project-icon";
-import { issueLabelsOptions } from "@multica/core/labels";
-import { propertyListOptions } from "@multica/core/properties";
-import { memberListOptions, agentListOptions } from "@multica/core/workspace/queries";
+import { memberListOptions } from "@multica/core/workspace/queries";
 import {
   selectExpandedResolved,
   useRecentIssuesStore,
   useResolvedExpandStore,
-  useSubIssuesCollapseStore,
-  useSubIssueDisplayStore,
-  SUB_ISSUE_ROW_PROPERTY_KEYS,
-  type SubIssueRowProperties,
-  type SubIssueRowPropertyKey,
 } from "@multica/core/issues/stores";
-import { useIssueSelectionStore } from "@multica/core/issues/stores/selection-store";
-import { BatchActionToolbar } from "./batch-action-toolbar";
 import { useIssueTimeline } from "../hooks/use-issue-timeline";
-import { useIssueReactions } from "../hooks/use-issue-reactions";
-import { useIssueSubscribers } from "../hooks/use-issue-subscribers";
-import { ReactionBar } from "@multica/ui/components/common/reaction-bar";
+import { toast } from "sonner";
 import { useLocale, useTimeAgo } from "../../i18n";
 import {
   useRestoredScrollOffset,
@@ -161,10 +130,9 @@ import {
   useViewStateWriter,
 } from "../../platform";
 import { cn } from "@multica/ui/lib/utils";
-import { PAGE_GUTTER } from "../../layout/page-header";
+import { PageHeader, PAGE_GUTTER } from "../../layout/page-header";
 
 import { ProgressRing } from "./progress-ring";
-import { matchesPinyin } from "../../editor/extensions/pinyin-match";
 import { useT } from "../../i18n";
 import { useIssueDetailScrollRestore } from "../hooks/use-issue-detail-scroll-restore";
 import { DEFAULT_SIDEBAR_WIDTH, useIssueSidebarWidth } from "../hooks/use-issue-sidebar-width";
@@ -179,6 +147,30 @@ import {
   useRightSidebarShortcut,
 } from "../../layout/animated-right-sidebar";
 
+export { groupSubIssuesByStage };
+
+const EMPTY_ISSUES: Issue[] = [];
+
+type IssueListCacheData = Parameters<typeof flattenIssueBuckets>[0];
+
+function findCachedListIssue(
+  queryClient: ReturnType<typeof useQueryClient>,
+  wsId: string,
+  issueId: string | null | undefined,
+): Issue | undefined {
+  if (!issueId) return undefined;
+  const cached = queryClient.getQueryData<IssueListCacheData | Issue[]>(
+    issueListOptions(wsId).queryKey,
+  );
+  if (!cached) return undefined;
+  const list = Array.isArray(cached)
+    ? cached
+    : cached.byStatus
+      ? flattenIssueBuckets(cached)
+      : [];
+  return list.find((item) => item.id === issueId);
+}
+
 /**
  * Memento entry recording that the comment-highlight deep link for this
  * issue already landed on the current route (value: the consumed comment
@@ -188,107 +180,6 @@ import {
  */
 export function issueHighlightMementoKey(issueId: string): string {
   return `highlight:${issueId}`;
-}
-
-// Shared by the subscribe button and the unsubscribe menu trigger so the two
-// stay one control visually — they occupy the same slot and only differ in
-// what a click does.
-const SUBSCRIPTION_ACTION_CLASS =
-  "text-caption text-muted-foreground hover:text-foreground transition-colors disabled:pointer-events-none disabled:opacity-50";
-
-function SubscriberPopoverContent({
-  members,
-  agents,
-  subscribers,
-  toggleSubscriber,
-  togglesDisabled,
-  t,
-}: {
-  members: { user_id: string; name: string }[];
-  agents: { id: string; name: string; archived_at?: string | null }[];
-  subscribers: { user_type: string; user_id: string }[];
-  toggleSubscriber: (id: string, type: "member" | "agent", subscribed: boolean) => void;
-  /**
-   * Every checkbox here is drawn from `subscribers`, which defaults to an empty
-   * list until the query resolves — so an unresolved query renders everyone as
-   * unsubscribed. Acting on that is not a harmless no-op: an explicit subscribe
-   * rewrites the target's reason to 'manual' and clears any opt-out scope
-   * (server/pkg/db/queries/subscriber.sql), which would quietly discard a
-   * delegated subscription or someone's deliberate opt-out. So these rows wait
-   * for a real answer, not just for the in-flight mutation (MUL-5714).
-   */
-  togglesDisabled: boolean;
-  t: ActivityT;
-}) {
-  const [search, setSearch] = useState("");
-  const q = search.trim().toLowerCase();
-
-  const uniqueMembers = members.filter((m, i, arr) => arr.findIndex((x) => x.user_id === m.user_id) === i);
-  const activeAgents = agents.filter((a) => !a.archived_at);
-
-  const filteredMembers = q
-    ? uniqueMembers.filter((m) => m.name.toLowerCase().includes(q) || matchesPinyin(m.name, q))
-    : uniqueMembers;
-  const filteredAgents = q
-    ? activeAgents.filter((a) => a.name.toLowerCase().includes(q) || matchesPinyin(a.name, q))
-    : activeAgents;
-
-  return (
-    <PopoverContent align="end" className="w-64 p-0">
-      <Command shouldFilter={false}>
-        <CommandInput
-          placeholder={t(($) => $.detail.change_subscribers_placeholder)}
-          value={search}
-          onValueChange={setSearch}
-        />
-        <CommandList className="max-h-64">
-          {filteredMembers.length === 0 && filteredAgents.length === 0 && (
-            <CommandEmpty>{t(($) => $.detail.no_subscribers_results)}</CommandEmpty>
-          )}
-          {filteredMembers.length > 0 && (
-            <CommandGroup heading={t(($) => $.detail.members_group)}>
-              {filteredMembers.map((m) => {
-                const sub = subscribers.find((s) => s.user_type === "member" && s.user_id === m.user_id);
-                const isSubbed = !!sub;
-                return (
-                  <CommandItem
-                    key={`member-${m.user_id}`}
-                    onSelect={() => toggleSubscriber(m.user_id, "member", isSubbed)}
-                    disabled={togglesDisabled}
-                    className="flex items-center gap-2.5"
-                  >
-                    <Checkbox checked={isSubbed} className="pointer-events-none" />
-                    <ActorAvatar actorType="member" actorId={m.user_id} size="md" />
-                    <span className="truncate flex-1">{m.name}</span>
-                  </CommandItem>
-                );
-              })}
-            </CommandGroup>
-          )}
-          {filteredAgents.length > 0 && (
-            <CommandGroup heading={t(($) => $.detail.agents_group)}>
-              {filteredAgents.map((a) => {
-                const sub = subscribers.find((s) => s.user_type === "agent" && s.user_id === a.id);
-                const isSubbed = !!sub;
-                return (
-                  <CommandItem
-                    key={`agent-${a.id}`}
-                    onSelect={() => toggleSubscriber(a.id, "agent", isSubbed)}
-                    disabled={togglesDisabled}
-                    className="flex items-center gap-2.5"
-                  >
-                    <Checkbox checked={isSubbed} className="pointer-events-none" />
-                    <ActorAvatar actorType="agent" actorId={a.id} size="md" showStatusDot />
-                    <span className="truncate flex-1">{a.name}</span>
-                  </CommandItem>
-                );
-              })}
-            </CommandGroup>
-          )}
-        </CommandList>
-      </Command>
-    </PopoverContent>
-  );
 }
 
 type ActivityT = ReturnType<typeof useT<"issues">>["t"];
@@ -395,73 +286,6 @@ function formatActivity(
 // Stable reference for threads with no replies. Inline `[]` would create a
 // new array on every render and bust React.memo on CommentCard / ResolvedThreadBar.
 const EMPTY_REPLIES: TimelineEntry[] = [];
-
-// ---------------------------------------------------------------------------
-// Sidebar progressive disclosure
-// ---------------------------------------------------------------------------
-//
-// Properties shown in the sidebar split into two groups:
-//   - core: always rendered (status / assignee / project)
-//   - optional: rendered only when the issue has a value for that field OR
-//     the user explicitly added it via "+ Add property" in this session
-//     (priority / due_date / labels)
-//
-// Parent is not in either group — it has its own standalone section below
-// the Properties block, rendered only when the issue actually has a parent.
-//
-// `OPTIONAL_PROP_KEYS` is the open set — adding a new optional field
-// means appending here, wiring its row in the JSX switch below, and
-// adding a locale key. The picker, visibility rules, and add-property
-// menu all flow from this one list.
-// `stage` is only meaningful for a sub-issue (relative to its siblings), so
-// its row and add-property entry are gated on `issue.parent_issue_id` at the
-// render site below — it stays in this list so seeding/visibility flow through
-// the same machinery as the other optional props.
-const OPTIONAL_PROP_KEYS = ["priority", "stage", "start_date", "due_date", "labels"] as const;
-type OptionalPropKey = (typeof OPTIONAL_PROP_KEYS)[number];
-
-function isOptionalPropSet(
-  issue: Issue,
-  key: OptionalPropKey,
-  attachedLabelsCount: number,
-): boolean {
-  switch (key) {
-    case "priority":
-      return issue.priority !== "none";
-    case "stage":
-      return issue.stage !== null && issue.stage !== undefined;
-    case "start_date":
-      return !!issue.start_date;
-    case "due_date":
-      return !!issue.due_date;
-    case "labels":
-      return attachedLabelsCount > 0;
-  }
-}
-
-// groupSubIssuesByStage orders a parent's children for display: staged groups
-// ascending by stage, then the unstaged group (stage === null) last. Callers
-// render a per-group stage header only when the set is actually staged.
-export function groupSubIssuesByStage(
-  children: Issue[],
-): { stage: number | null; items: Issue[] }[] {
-  const byStage = new Map<number, Issue[]>();
-  const unstaged: Issue[] = [];
-  for (const c of children) {
-    if (c.stage != null) {
-      const arr = byStage.get(c.stage);
-      if (arr) arr.push(c);
-      else byStage.set(c.stage, [c]);
-    } else {
-      unstaged.push(c);
-    }
-  }
-  const groups: { stage: number | null; items: Issue[] }[] = [...byStage.keys()]
-    .sort((a, b) => a - b)
-    .map((s) => ({ stage: s, items: byStage.get(s) as Issue[] }));
-  if (unstaged.length > 0) groups.push({ stage: null, items: unstaged });
-  return groups;
-}
 
 // Shallow array equality by element identity. Used to reuse the previous
 // render's per-thread reply slice when nothing in *this* thread changed,
@@ -700,325 +524,6 @@ function ActivityBlock({
 }
 
 // ---------------------------------------------------------------------------
-// SubIssueRow — sub-issue list item with inline status & assignee editing
-// ---------------------------------------------------------------------------
-
-function SubIssueRow({
-  child,
-  childProgress,
-  rowProps,
-  customProperties,
-}: {
-  child: Issue;
-  /** The sub-issue's OWN children progress (it can itself be a parent). */
-  childProgress?: { done: number; total: number };
-  /** User-level display preference: which built-in fields the row shows. */
-  rowProps: SubIssueRowProperties;
-  /** Workspace custom properties the user opted into showing on rows. */
-  customProperties: IssueProperty[];
-}) {
-  const { t } = useT("issues");
-  const paths = useWorkspacePaths();
-  const updateIssue = useUpdateIssue();
-  const wsId = useWorkspaceId();
-  const { entryOf } = useIssueStatuses(wsId);
-  const runCompletionHint = useCompletionHintGate(child.id);
-  const selected = useIssueSelectionStore((s) => s.selectedIds.has(child.id));
-  const toggleSelected = useIssueSelectionStore((s) => s.toggle);
-  // Category, not key: a custom status in the done/cancelled categories is
-  // finished work and has to strike through like any other. (MUL-6243)
-  const isDone = issueBehavesAsAny(child, ["done", "cancelled"]);
-  const statusName = useStatusLabel(useWorkspaceId());
-  const labels = rowProps.labels ? (child.labels ?? []) : [];
-  const customPropsWithValue = customProperties.filter(
-    (p) => child.properties?.[p.id] !== undefined,
-  );
-  const dueDateLabel = child.due_date ? <span className={cn(
-    "flex shrink-0 items-center gap-1 text-caption tabular-nums",
-    !isDone && isPastDateOnly(child.due_date) ? "text-destructive" : "text-muted-foreground",
-  )}><CalendarDays className="size-3" /><IssueCalendarDate value={child.due_date} /></span> : null;
-
-  const handleUpdate = useCallback(
-    (updates: Partial<UpdateIssueRequest>) => {
-      updates = withObservedIssueFieldRevision(child, updates);
-      const applyUpdate = () => {
-        return new Promise<void>((resolve) => {
-          updateIssue.mutate(
-            {
-              id: child.id,
-              ...updates,
-            },
-            {
-              onError: (err) =>
-                toast.error(
-                  errorCode(err) === "revision_conflict"
-                    ? t(($) => $.revision.conflict)
-                    : err instanceof Error && err.message
-                    ? err.message
-                    : t(($) => $.detail.update_failed),
-                ),
-              onSettled: () => resolve(),
-            },
-          );
-        });
-      };
-      if (updates.status && Object.keys(updates).length === 1) {
-        runCompletionHint({
-          issue: child,
-          targetStatus: updates.status,
-          targetCategory: entryOf(updates.status)?.category,
-          updates,
-          continueMutation: applyUpdate,
-        });
-        return;
-      }
-      applyUpdate();
-    },
-    [child, entryOf, runCompletionHint, updateIssue, t],
-  );
-
-  // AppLink wraps only the title/identifier area. Pickers and checkbox are
-  // siblings, so their clicks never navigate — no stopPropagation acrobatics
-  // and no risk of the native checkbox / picker triggers being blocked.
-  // Right-click anywhere on the row opens the shared issue actions menu
-  // (priority, labels, dates, delete, …) — the same menu as list rows.
-  return (
-    <IssueActionsContextMenu issue={child}>
-      <div
-        className={cn(
-          "flex items-center gap-2.5 px-3 py-2 hover:bg-accent/50 transition-colors group/row",
-          selected && "bg-accent/30",
-        )}
-      >
-        {/* Priority ⇄ checkbox slot, mirroring the main list rows: the
-            priority icon yields to the selection checkbox on hover/focus.
-            Opacity (not display) swap keeps the checkbox keyboard-tabbable. */}
-        <div className="relative flex h-4 w-4 shrink-0 items-center justify-center">
-          {rowProps.priority && (
-            <PriorityIcon
-              priority={child.priority}
-              className={cn(
-                "transition-opacity",
-                selected
-                  ? "opacity-0"
-                  : "group-hover/row:opacity-0 group-focus-within/row:opacity-0",
-              )}
-            />
-          )}
-          <input
-            type="checkbox"
-            checked={selected}
-            onChange={() => toggleSelected(child.id)}
-            aria-label={t(($) => $.detail.select_sub_issue_aria, {
-              identifier: child.identifier,
-            })}
-            className={cn(
-              "absolute inset-0 cursor-pointer accent-primary transition-opacity",
-              selected
-                ? "opacity-100"
-                : "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100",
-            )}
-          />
-        </div>
-        {child.collaboration ? <span role="img" aria-label={statusName(child.status)} className="inline-flex shrink-0"><StatusIcon status={child.status} category={issueStatusCategory(child) ?? undefined} className="h-[15px] w-[15px] shrink-0" /></span> : <StatusPicker
-          status={child.status}
-          onUpdate={handleUpdate}
-          align="start"
-          trigger={
-            <StatusIcon
-              status={child.status}
-              className="h-[15px] w-[15px] shrink-0"
-            />
-          }
-        />}
-        <AppLink
-          href={child.collaboration ? accountPath({ view: "participating", issueId: child.id }) : paths.issueDetail(child.id)}
-          aria-label={child.collaboration ? `${child.identifier} ${child.title}` : undefined}
-          className="flex min-w-0 flex-1 items-center gap-2.5"
-        >
-          <span className="text-micro text-muted-foreground tabular-nums font-medium shrink-0">
-            {child.identifier}
-          </span>
-          {!child.collaboration && <IssueAgentActivityIndicator issueId={child.id} />}
-          <span className="flex min-w-0 flex-1 items-center gap-1.5">
-            <span
-              className={cn(
-                "text-body truncate",
-                isDone
-                  ? "text-muted-foreground"
-                  : "group-hover/row:text-foreground",
-              )}
-            >
-              {child.title}
-            </span>
-            {labels.length > 0 && (
-              <span className="hidden max-w-[200px] shrink-0 items-center gap-1 overflow-hidden md:inline-flex">
-                {labels.slice(0, 2).map((label) => (
-                  <LabelChip key={label.id} label={label} />
-                ))}
-                {labels.length > 2 && (
-                  <span className="text-micro text-muted-foreground">
-                    +{labels.length - 2}
-                  </span>
-                )}
-              </span>
-            )}
-            {customPropsWithValue.length > 0 && (
-              <span className="hidden max-w-[260px] shrink-0 items-center gap-1 overflow-hidden md:inline-flex">
-                {customPropsWithValue.slice(0, 3).map((property) => (
-                  <span
-                    key={property.id}
-                    className="inline-flex max-w-[120px] items-center gap-1 rounded-full bg-muted/60 px-1.5 py-0.5 text-micro text-muted-foreground"
-                  >
-                    <PropertyIcon property={property} className="size-3 text-micro" />
-                    <CustomPropertyValueDisplay
-                      property={property}
-                      value={child.properties?.[property.id]}
-                    />
-                  </span>
-                ))}
-              </span>
-            )}
-            {rowProps.childProgress && childProgress && childProgress.total > 0 && (
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted/60 px-1.5 py-0.5">
-                <ProgressRing
-                  done={childProgress.done}
-                  total={childProgress.total}
-                  size={11}
-                />
-                <span className="text-micro text-muted-foreground tabular-nums font-medium">
-                  {childProgress.done}/{childProgress.total}
-                </span>
-              </span>
-            )}
-          </span>
-        </AppLink>
-        {rowProps.dueDate && child.due_date && (child.collaboration ? dueDateLabel : (
-          <DueDatePicker
-            dueDate={child.due_date}
-            onUpdate={handleUpdate}
-            align="end"
-            trigger={dueDateLabel}
-          />
-        ))}
-        {rowProps.assignee && (child.collaboration ? <SourceCollaborationAccount account={child.collaboration.handler} /> : (
-          <AssigneePicker
-            assigneeType={child.assignee_type}
-            assigneeId={child.assignee_id}
-            onUpdate={handleUpdate}
-            align="end"
-            trigger={
-              child.assignee_type && child.assignee_id ? (
-                <ActorAvatar
-                  actorType={child.assignee_type}
-                  actorId={child.assignee_id}
-                  size="sm"
-                  className="shrink-0"
-                />
-              ) : (
-                <span
-                  aria-hidden
-                  className="h-5 w-5 rounded-full border border-dashed border-muted-foreground/30 shrink-0"
-                />
-              )
-            }
-          />
-        ))}
-      </div>
-    </IssueActionsContextMenu>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// SubIssueDisplayPopover — per-user "which properties do rows show" control
-// ---------------------------------------------------------------------------
-
-// Reuses the main Display panel's `card_*` labels — the property names are
-// identical, so the sub-issues control needs no locale keys of its own.
-const SUB_ISSUE_ROW_PROPERTY_LABEL_KEY: Record<
-  SubIssueRowPropertyKey,
-  "card_priority" | "card_labels" | "card_child_progress" | "card_due_date" | "card_assignee"
-> = {
-  priority: "card_priority",
-  labels: "card_labels",
-  childProgress: "card_child_progress",
-  dueDate: "card_due_date",
-  assignee: "card_assignee",
-};
-
-function SubIssueDisplayPopover({
-  workspaceProperties,
-}: {
-  workspaceProperties: IssueProperty[];
-}) {
-  const { t } = useT("issues");
-  const rowProperties = useSubIssueDisplayStore((s) => s.rowProperties);
-  const rowPropertyIds = useSubIssueDisplayStore((s) => s.rowPropertyIds);
-  const toggleRowProperty = useSubIssueDisplayStore((s) => s.toggleRowProperty);
-  const toggleRowPropertyId = useSubIssueDisplayStore((s) => s.toggleRowPropertyId);
-
-  return (
-    <Popover>
-      <Tooltip>
-        <PopoverTrigger
-          render={
-            <TooltipTrigger
-              render={
-                <button
-                  type="button"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
-                  aria-label={t(($) => $.display.tooltip)}
-                >
-                  <SlidersHorizontal className="h-3.5 w-3.5" />
-                </button>
-              }
-            />
-          }
-        />
-        <TooltipContent side="bottom">{t(($) => $.display.tooltip)}</TooltipContent>
-      </Tooltip>
-      <PopoverContent align="end" className="w-56 p-0">
-        <div className="px-3 py-2.5">
-          <div className="space-y-2">
-            {SUB_ISSUE_ROW_PROPERTY_KEYS.map((key) => (
-              <label
-                key={key}
-                className="flex cursor-pointer items-center justify-between"
-              >
-                <span className="text-body">
-                  {t(($) => $.display[SUB_ISSUE_ROW_PROPERTY_LABEL_KEY[key]])}
-                </span>
-                <Switch
-                  size="sm"
-                  checked={rowProperties[key]}
-                  onCheckedChange={() => toggleRowProperty(key)}
-                />
-              </label>
-            ))}
-            {workspaceProperties.map((property) => (
-              <label
-                key={property.id}
-                className="flex cursor-pointer items-center justify-between gap-3"
-              >
-                <span className="flex min-w-0 items-center gap-1.5 truncate text-body">
-                  <PropertyIcon property={property} className="size-3.5 text-caption" />
-                  <span className="truncate">{property.name}</span>
-                </span>
-                <Switch
-                  size="sm"
-                  checked={rowPropertyIds.includes(property.id)}
-                  onCheckedChange={() => toggleRowPropertyId(property.id)}
-                />
-              </label>
-            ))}
-          </div>
-        </div>
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-// ---------------------------------------------------------------------------
 // Props
 // ---------------------------------------------------------------------------
 
@@ -1101,9 +606,7 @@ export function IssueNotFound({
 
   return (
     <div className="flex flex-1 min-h-0 flex-col">
-      {leading && (
-        <div className={cn("flex h-12 shrink-0 items-center gap-2 border-b", PAGE_GUTTER)}>{leading}</div>
-      )}
+      {leading && <PageHeader leading={leading}>{null}</PageHeader>}
       <div className="flex flex-1 min-h-0 flex-col items-center justify-center gap-3 text-body text-muted-foreground">
         <p>{t(($) => $.detail.not_found)}</p>
         {showBackLink && (
@@ -1133,7 +636,7 @@ export function IssueLoadError({
   const { t } = useT("issues");
   return (
     <div className={retained ? "shrink-0 border-b border-surface-border" : "flex min-h-0 flex-1 flex-col"}>
-      {leading && <div className={cn("flex h-12 shrink-0 items-center gap-2 border-b", PAGE_GUTTER)}>{leading}</div>}
+      {leading && <PageHeader leading={leading}>{null}</PageHeader>}
       <div role="alert" className={cn("flex flex-wrap items-center gap-3 px-4 py-3 text-body", !retained && "flex-1 justify-center content-center")}>
         <p>{accessDenied ? t(($) => $.detail.access_denied) : retained ? t(($) => $.detail.refresh_failed) : t(($) => $.detail.load_failed)}</p>
         {!accessDenied && (
@@ -1161,15 +664,15 @@ export function IssueDetailSkeleton({ leading, presentation = "default" }: { lea
       {/* The way back is real from the first frame, not once the issue lands:
           a host that gave up its own bar for `leadingAction` has nothing else
           to offer while this skeleton owns the screen. */}
-      <div className={cn("flex h-12 shrink-0 items-center gap-2 border-b", PAGE_GUTTER)}>
-        {leading ?? (
+      <PageHeader leading={leading}>
+        {!leading && (
           <>
             <Skeleton className="h-4 w-16" />
             <Skeleton className="h-4 w-4" />
             <Skeleton className="h-4 w-24" />
           </>
         )}
-      </div>
+      </PageHeader>
       <PageLoading>
       <div className="flex flex-1 min-h-0">
         {/* Same scrollbar-gutter as the loaded scroller below, so the skeleton
@@ -1259,18 +762,19 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
   const paths = useWorkspacePaths();
   const openModal = useModalStore((state) => state.open);
 
-  // Issue navigation — read from TQ list cache
+  // Issue navigation — read from TQ list cache on demand (no workspace-wide subscription)
   const wsId = useWorkspaceId();
-  const { data: members = [] } = useQuery(memberListOptions(wsId));
-  const { data: agents = [] } = useQuery(agentListOptions(wsId));
+  const queryClient = useQueryClient();
   // Workspace owners and admins moderate any comment authored by anyone
-  // (mirrors backend `comment.go:507-512`). Computed here so per-comment
-  // rendering doesn't have to re-derive it for every row.
-  const currentUserRole =
-    members.find((m) => m.user_id === user?.id)?.role ?? null;
-  const canModerateComments =
-    currentUserRole === "owner" || currentUserRole === "admin";
-  const { data: allIssues = [] } = useQuery(issueListOptions(wsId));
+  // (mirrors backend `comment.go:507-512`). Projected through `select` so
+  // unrelated member updates do not re-render OrdinaryIssueDetail.
+  const { data: canModerateComments = false } = useQuery({
+    ...memberListOptions(wsId),
+    select: (members) => {
+      const role = members.find((m) => m.user_id === user?.id)?.role ?? null;
+      return role === "owner" || role === "admin";
+    },
+  });
   const { getActorName } = useActorName();
   const resolveStatusLabel = useStatusLabel(wsId);
   // The glyph set is per CATEGORY (MUL-6243), so a status-change entry for a
@@ -1291,7 +795,6 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
   });
   const sidebarRef = usePanelRef();
   const sidebarToggleRef = useRef<HTMLButtonElement>(null);
-  const disclosureId = useId();
   const isMobile = useIsMobile();
   const desktopSidebarInitialOpen = getAnimatedRightSidebarInitialOpen(
     defaultSidebarOpen,
@@ -1312,34 +815,6 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
     }
   }, [isMobile]);
   const sidebarOpen = isMobile ? mobileSidebarOpen : desktopSidebarOpen;
-  const [propertiesOpen, setPropertiesOpen] = useState(true);
-  const [detailsOpen, setDetailsOpen] = useState(true);
-  const [parentIssueOpen, setParentIssueOpen] = useState(true);
-  const [pullRequestsOpen, setPullRequestsOpen] = useState(true);
-  const [metadataOpen, setMetadataOpen] = useState(false);
-  const githubSettings = useGitHubSettings();
-
-  // Per-issue, per-session set of optional properties currently visible in
-  // the sidebar Properties section. Seeded on issue switch with whichever
-  // fields are already set; "+ Add property" adds an entry, clearing a
-  // value does *not* remove one (avoids row-flicker on edit → clear).
-  // Resets when the user navigates to a different issue.
-  const [visibleOptionalProps, setVisibleOptionalProps] = useState<Set<OptionalPropKey>>(
-    () => new Set(),
-  );
-  // Same progressive-disclosure machinery for custom properties, keyed by
-  // property definition id instead of a static key union.
-  const [visibleCustomProps, setVisibleCustomProps] = useState<Set<string>>(() => new Set());
-  const [autoOpenCustomProp, setAutoOpenCustomProp] = useState<string | null>(null);
-  // Optional property to auto-open as soon as it's mounted (the user just
-  // picked it from "+ Add property" and we want them dropped straight into
-  // edit state). Consumed by the row that matches this key, cleared after.
-  const [autoOpenProp, setAutoOpenProp] = useState<OptionalPropKey | null>(null);
-  // Controlled state for the "+ Add property" popover. Base UI's Popover
-  // doesn't auto-dismiss on item click (it's not a Menu primitive), so the
-  // popover would stay open behind the newly auto-opened picker — two
-  // popovers stacked. We close it explicitly in `addOptionalProp`.
-  const [addPropPopoverOpen, setAddPropPopoverOpen] = useState(false);
   // Virtuoso's `customScrollParent` wants the HTMLElement, not a ref. A plain
   // `useRef.current` does not trigger a re-render when it populates, so the
   // Virtuoso prop would never receive the element. Callback ref + state fixes
@@ -1576,7 +1051,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
     // hides source context until a full page refresh.
     refetchOnMount: false,
     initialData: () => {
-      const cached = allIssues.find((i) => i.id === id);
+      const cached = findCachedListIssue(queryClient, wsId, id);
       return cached?.description != null ? cached : undefined;
     },
   });
@@ -2004,30 +1479,18 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
     threadNavPinned,
   ]);
 
-  const {
-    reactions: issueReactions,
-    toggleReaction: handleToggleIssueReaction,
-  } = useIssueReactions(id, user?.id);
-
-  const {
-    subscribers, isSubscribed, subscriptionReason, subscriptionKnown,
-    togglePending, subtreePending,
-    toggleSubscribe: handleToggleSubscribe, toggleSubscriber,
-    unsubscribeFromSubtree: handleUnsubscribeSubtree,
-  } = useIssueSubscribers(id, user?.id);
-
   // Attachments uploaded against this issue. Drives the description
   // editor's click-time fresh-sign download: NodeViews match
   // `src`/`href` against this list to resolve an attachment id before
   // calling `/api/attachments/{id}`.
   const { data: issueAttachments } = useQuery(issueAttachmentsOptions(id, wsId));
 
-  // Sub-issue queries
+  // Parent issue query — seeded on demand from TQ list cache without subscribing.
   const parentIssueId = issue?.parent_issue_id;
   const { data: parentIssue = null } = useQuery({
     ...issueDetailOptions(wsId, parentIssueId ?? ""),
     enabled: !!parentIssueId,
-    initialData: () => allIssues.find((i) => i.id === parentIssueId),
+    initialData: () => findCachedListIssue(queryClient, wsId, parentIssueId),
   });
 
   // Project segment in the breadcrumb. The issue's project_id is the source of
@@ -2053,84 +1516,12 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
     ...projectDetailOptions(wsId, issueProjectId ?? ""),
     enabled: !!issueProjectId,
   });
-  const {
-    data: childIssues = [],
-    isSuccess: childIssuesLoaded,
-    isFetching: childIssuesFetching,
-  } = useQuery({
-    ...childIssuesOptions(wsId, id),
-    enabled: !!issue,
-  });
-  // Whether this issue has sub-issues, as opposed to "we have not looked yet".
-  // childIssuesOptions sets refetchOnMount: "always", so a cached snapshot is
-  // re-fetched on every mount and isSuccess alone still describes the previous
-  // visit. The unsubscribe control below picks a different server write from
-  // this answer, so a defaulted or stale empty array must not count as "no
-  // sub-issues" (MUL-5714).
-  const childCountKnown = childIssuesLoaded && !childIssuesFetching;
   // Parent's children — used to render the "x/y" progress next to the
-  // "Sub-issue of …" breadcrumb under the title.
-  const { data: parentChildIssues = [] } = useQuery({
+  // "Sub-issue of …" breadcrumb under the title and stage max in sidebar.
+  const { data: parentChildIssues = EMPTY_ISSUES } = useQuery({
     ...childIssuesOptions(wsId, parentIssueId ?? ""),
     enabled: !!parentIssueId,
   });
-  // Workspace-wide parent→(done/total) map; lets each sub-issue row show its
-  // OWN nested progress ring without opening it. Same query the list
-  // surfaces use, so it's usually already cached.
-  const { data: subIssueProgress } = useQuery({
-    ...childIssueProgressOptions(wsId),
-    enabled: childIssues.length > 0,
-  });
-  // User-level display preference for sub-issue rows (built-in field toggles
-  // + opted-in workspace custom properties). `subIssueCustomProps` resolves
-  // the persisted ids against this workspace's live, non-archived property
-  // definitions — ids from other workspaces or archived properties drop out.
-  const subIssueRowProps = useSubIssueDisplayStore((s) => s.rowProperties);
-  const subIssueRowPropertyIds = useSubIssueDisplayStore((s) => s.rowPropertyIds);
-  // Store-backed (not useState) so the collapsed state survives leaving the
-  // issue and navigating back within the session.
-  const subIssuesCollapsed = useSubIssuesCollapseStore((s) =>
-    s.collapsedIssueIds.has(issueId),
-  );
-  const setSubIssuesCollapsedFor = useSubIssuesCollapseStore(
-    (s) => s.setCollapsed,
-  );
-  const setSubIssuesCollapsed = useCallback(
-    (update: boolean | ((prev: boolean) => boolean)) => {
-      const prev = useSubIssuesCollapseStore
-        .getState()
-        .collapsedIssueIds.has(issueId);
-      setSubIssuesCollapsedFor(
-        issueId,
-        typeof update === "function" ? update(prev) : update,
-      );
-    },
-    [issueId, setSubIssuesCollapsedFor],
-  );
-
-  // Selection store is global (workspace-scoped); clear it whenever this
-  // issue detail is mounted or switched, so leftover selections from the
-  // main list view (or another sub-issue list) don't leak into this one.
-  const clearSelection = useIssueSelectionStore((s) => s.clear);
-  const selectedIds = useIssueSelectionStore((s) => s.selectedIds);
-  const selectIds = useIssueSelectionStore((s) => s.select);
-  const deselectIds = useIssueSelectionStore((s) => s.deselect);
-  useEffect(() => {
-    clearSelection();
-    return clearSelection;
-  }, [id, clearSelection]);
-
-  const childIssueIds = useMemo(() => childIssues.map((c) => c.id), [childIssues]);
-  const childSelectedCount = childIssueIds.filter((cid) =>
-    selectedIds.has(cid),
-  ).length;
-  const allChildrenSelected =
-    childIssueIds.length > 0 && childSelectedCount === childIssueIds.length;
-  const someChildrenSelected = childSelectedCount > 0;
-  const handleToggleSelectAllChildren = useCallback(() => {
-    if (allChildrenSelected) deselectIds(childIssueIds);
-    else selectIds(childIssueIds);
-  }, [allChildrenSelected, childIssueIds, deselectIds, selectIds]);
 
   const loading = issueLoading;
 
@@ -2329,113 +1720,6 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
   const actions = useIssueActions(issue);
   const handleUpdateField = actions.updateField;
 
-  // Labels live in their own query (not on the issue body) — fetch the count
-  // here so seeding can decide whether the "Labels" optional row should be
-  // shown for an issue that already has labels attached.
-  const { data: attachedLabels = [] } = useQuery(issueLabelsOptions(wsId, id));
-  const attachedLabelsCount = attachedLabels.length;
-
-  // Custom property catalog. Includes archived definitions: an issue can
-  // still carry a value written before the archive, and that row must stay
-  // renderable (read-only) until someone clears it.
-  const { data: workspaceProperties = [] } = useQuery(propertyListOptions(wsId, true));
-
-  // Sub-issue rows only surface live definitions: the display picker offers
-  // non-archived properties, and chips render only ids that resolve here.
-  const activeWorkspaceProperties = useMemo(
-    () => workspaceProperties.filter((p) => p.archived !== true),
-    [workspaceProperties],
-  );
-  const subIssueCustomProps = useMemo(
-    () =>
-      subIssueRowPropertyIds
-        .map((pid) => activeWorkspaceProperties.find((p) => p.id === pid))
-        .filter((p): p is IssueProperty => !!p),
-    [subIssueRowPropertyIds, activeWorkspaceProperties],
-  );
-
-  // Seed the visible-optional-props set:
-  //   - on issue switch, reset to whichever fields are currently set
-  //   - on the SAME issue, additively pick up fields the user just set
-  //     (so the row stays visible after they edit + clear in one session)
-  // Removal happens only on issue switch — never on clear.
-  const seededIssueIdRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!issue) return;
-    if (seededIssueIdRef.current !== issue.id) {
-      seededIssueIdRef.current = issue.id;
-      setAutoOpenProp(null);
-      setAutoOpenCustomProp(null);
-      const seed = new Set<OptionalPropKey>();
-      for (const k of OPTIONAL_PROP_KEYS) {
-        if (isOptionalPropSet(issue, k, attachedLabelsCount)) seed.add(k);
-      }
-      setVisibleOptionalProps(seed);
-      setVisibleCustomProps(new Set(Object.keys(issue.properties ?? {})));
-      return;
-    }
-    setVisibleOptionalProps((prev) => {
-      let next = prev;
-      for (const k of OPTIONAL_PROP_KEYS) {
-        if (isOptionalPropSet(issue, k, attachedLabelsCount) && !next.has(k)) {
-          if (next === prev) next = new Set(prev);
-          next.add(k);
-        }
-      }
-      return next;
-    });
-    setVisibleCustomProps((prev) => {
-      let next = prev;
-      for (const propertyId of Object.keys(issue.properties ?? {})) {
-        if (!next.has(propertyId)) {
-          if (next === prev) next = new Set(prev);
-          next.add(propertyId);
-        }
-      }
-      return next;
-    });
-  }, [issue, attachedLabelsCount]);
-
-  const addOptionalProp = useCallback(
-    (key: OptionalPropKey) => {
-      setVisibleOptionalProps((prev) => {
-        if (prev.has(key)) return prev;
-        const next = new Set(prev);
-        next.add(key);
-        return next;
-      });
-      setAutoOpenProp(key);
-      // Dismiss the "+ Add property" popover so it doesn't sit stacked
-      // behind the picker we're about to auto-open.
-      setAddPropPopoverOpen(false);
-    },
-    [],
-  );
-
-  const addCustomProp = useCallback((propertyId: string) => {
-    setVisibleCustomProps((prev) => {
-      if (prev.has(propertyId)) return prev;
-      const next = new Set(prev);
-      next.add(propertyId);
-      return next;
-    });
-    setAutoOpenCustomProp(propertyId);
-    setAddPropPopoverOpen(false);
-  }, []);
-
-  // Clear the auto-open flag after the next render so pickers (which read
-  // `defaultOpen` once via a useState initializer) keep the open state they
-  // captured on mount, but later interactions don't re-trigger it.
-  useEffect(() => {
-    if (autoOpenProp === null) return;
-    setAutoOpenProp(null);
-  }, [autoOpenProp]);
-
-  useEffect(() => {
-    if (autoOpenCustomProp === null) return;
-    setAutoOpenCustomProp(null);
-  }, [autoOpenCustomProp]);
-
   const handleToggleSidebar = useCallback(() => {
     if (sourceOpen) {
       closeSource(true);
@@ -2457,15 +1741,14 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
   }, [beginDesktopSidebarToggle, closeSource, isMobile, sidebarRef, sourceOpen]);
 
   const [sidebarTabChoice, setSidebarTabChoice] = useState<"trace" | "properties" | null>(null);
-  const [selectedTraceTaskId, setSelectedTraceTaskId] = useState<string | null>(null);
   const [commentPrefill, setCommentPrefill] = useState<{ id: number; markdown: string } | null>(null);
   const [topologyOpen, setTopologyOpen] = useState(false);
+  const handleOpenTopology = useCallback(() => setTopologyOpen(true), []);
   const sidebarTraceContainerRef = useRef<HTMLDivElement>(null);
   const [traceHighlightPulse, setTraceHighlightPulse] = useState(false);
   const traceHighlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     setSidebarTabChoice(null);
-    setSelectedTraceTaskId(null);
     setCommentPrefill(null);
     setTopologyOpen(false);
     setTraceHighlightPulse(false);
@@ -2482,13 +1765,27 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
     };
   }, []);
 
-  const liveExecutionTrace = useLiveExecutionTrace({
-    issue: issue ?? { id, assignee_type: null, assignee_id: null },
-    workspaceId: wsId,
-    enabled: executionAllowed && !!issue,
-    selectedTaskId: selectedTraceTaskId,
-    comments: timeline,
-  });
+  // Lightweight presence projection only (`hasTasks`, `hasActiveTask`).
+  // The full `useLiveExecutionTrace` subscription (1s `nowMs` timer + WS
+  // `task:message` stream + 7 queries) lives inside `IssueLiveExecutionZone`
+  // so ticks and streaming chunks trigger 0 re-renders on OrdinaryIssueDetail.
+  // Resolve to `issue.id` so human-readable route identifiers share the exact
+  // `issueKeys.tasks(issue.id, wsId)` cache entry with `useLiveExecutionTrace`.
+  const resolvedIssueIdForTrace = issue?.id ?? id;
+  const {
+    hasTasks: hasExecutionTasks,
+    hasActiveTask: hasActiveExecutionTask,
+  } = useIssueExecutionPresence(resolvedIssueIdForTrace, wsId, executionAllowed && !!issue);
+  const resolvedAssigneeType = issue?.assignee_type ?? null;
+  const resolvedAssigneeId = issue?.assignee_id ?? null;
+  const liveExecutionIssue = useMemo(
+    () => ({
+      id: resolvedIssueIdForTrace,
+      assignee_type: resolvedAssigneeType,
+      assignee_id: resolvedAssigneeId,
+    }),
+    [resolvedIssueIdForTrace, resolvedAssigneeType, resolvedAssigneeId],
+  );
 
   const handleJumpToTraceComment = useCallback(
     (commentId: string) => {
@@ -2516,14 +1813,19 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
     [isMobile, scrollContainerEl],
   );
 
-  const showTraceTab = executionAllowed && liveExecutionTrace.hasTasks;
+  const showTraceTab = executionAllowed && hasExecutionTasks;
   const activeSidebarTab: "trace" | "properties" = showTraceTab
-    ? (sidebarTabChoice ?? (liveExecutionTrace.hasActiveTask ? "trace" : "properties"))
+    ? (sidebarTabChoice ?? (hasActiveExecutionTask ? "trace" : "properties"))
     : "properties";
   const sidebarWidth = useIssueSidebarWidth({
     layoutId, tab: sourceOpen ? "source" : activeSidebarTab, panelRef: sidebarRef,
     open: desktopSidebarOpen || sourceOpen, defaultLayout, onLayoutChanged,
   });
+  const toggleSidebarWidthRef = useRef(sidebarWidth.toggleWidth);
+  toggleSidebarWidthRef.current = sidebarWidth.toggleWidth;
+  const handleToggleSidebarWidth = useCallback(() => {
+    toggleSidebarWidthRef.current();
+  }, []);
   const widthLabel = sidebarWidth.action === "widen"
     ? t(($) => $.detail.sidebar_widen)
     : sidebarWidth.action === "restore"
@@ -2670,7 +1972,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
       className="shrink-0 gap-1 px-2 text-caption"
       aria-label={widthLabel}
       title={widthLabel}
-      onClick={sidebarWidth.toggleWidth}
+      onClick={handleToggleSidebarWidth}
     >
       {sidebarWidth.action === "widen" ? <ChevronsLeft /> : <ChevronsRight />}
       <span className="hidden @min-[340px]:inline">{widthLabel}</span>
@@ -2678,347 +1980,20 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
   );
 
   const propertiesSidebarBody = (
-    <div className="space-y-5">
-      {/* Properties */}
-      <div>
-        <div className="@container mb-2 flex items-center gap-2">
-          <button
-            type="button"
-            className={`flex w-full items-center gap-1 rounded-md px-2 py-1 text-caption font-medium transition-colors hover:bg-accent/70 ${propertiesOpen ? "" : "text-muted-foreground hover:text-foreground"}`}
-            onClick={() => setPropertiesOpen(!propertiesOpen)}
-            aria-expanded={propertiesOpen}
-            aria-controls={`${disclosureId}-properties`}
-          >
-            {t(($) => $.detail.section_properties)}
-            <ChevronRight className={`!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-transform ${propertiesOpen ? "rotate-90" : ""}`} />
-          </button>
-          {!showTraceTab && widthButton}
-        </div>
-        {propertiesOpen && <div id={`${disclosureId}-properties`} className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 pl-2">
-          {/* Core props — always rendered. */}
-          <PropRow label={t(($) => $.detail.prop_status)}>
-            {executionAllowed ? <StatusPicker status={issue.status} onUpdate={handleUpdateField} align="start" /> : <span className="text-caption text-muted-foreground">{issue.admission_status === "rejected" ? triageT(($) => $.rejected) : issue.admission_status === "duplicate" ? triageT(($) => $.duplicate) : triageT(($) => $.pending)}</span>}
-          </PropRow>
-          <PropRow label={t(($) => $.detail.prop_assignee)}>
-            {executionAllowed ? <AssigneePicker assigneeType={issue.assignee_type} assigneeId={issue.assignee_id} onUpdate={handleUpdateField} align="start" /> : <span className="text-caption text-muted-foreground">{triageT(($) => $.unassigned)}</span>}
-          </PropRow>
-          <PropRow label={t(($) => $.detail.prop_project)}>
-            <ProjectPicker
-              projectId={issue.project_id}
-              disabled={!executionAllowed}
-              onUpdate={handleUpdateField}
-            />
-          </PropRow>
-
-          {executionAllowed && <div className="col-span-2 grid min-w-0 grid-cols-subgrid gap-y-0.5"><IterationAssignment wsId={wsId} issueId={issue.id} currentIterationId={issue.current_iteration_id} rolloverCount={issue.iteration_rollover_count} /><IterationParticipation key={`${wsId}:${issue.id}`} wsId={wsId} issueId={issue.id} open={iterationHistoryOpen} onOpenChange={onIterationHistoryOpenChange} /></div>}
-
-          {/* Optional props — rendered only when set on the issue OR added
-              via "+ Add property" in this session. Row order follows the
-              order of `OPTIONAL_PROP_KEYS`. */}
-          {visibleOptionalProps.has("priority") && (
-            <PropRow label={t(($) => $.detail.prop_priority)}>
-              <PriorityPicker
-                priority={issue.priority}
-                onUpdate={handleUpdateField}
-                align="start"
-                defaultOpen={autoOpenProp === "priority"}
-              />
-            </PropRow>
-          )}
-          {issue.parent_issue_id != null && visibleOptionalProps.has("stage") && (
-            <PropRow label={t(($) => $.detail.prop_stage)}>
-              <StagePicker
-                stage={issue.stage}
-                onUpdate={handleUpdateField}
-                maxStage={maxSiblingStage(parentChildIssues)}
-                align="start"
-                defaultOpen={autoOpenProp === "stage"}
-              />
-            </PropRow>
-          )}
-          {visibleOptionalProps.has("start_date") && (
-            <PropRow label={t(($) => $.detail.prop_start_date)}>
-              <StartDatePicker
-                startDate={issue.start_date}
-                onUpdate={handleUpdateField}
-                defaultOpen={autoOpenProp === "start_date"}
-              />
-            </PropRow>
-          )}
-          {visibleOptionalProps.has("due_date") && (
-            <PropRow label={t(($) => $.detail.prop_due_date)}>
-              <DueDatePicker
-                dueDate={issue.due_date}
-                onUpdate={handleUpdateField}
-                defaultOpen={autoOpenProp === "due_date"}
-              />
-            </PropRow>
-          )}
-          {visibleOptionalProps.has("labels") && (
-            <PropRow label={t(($) => $.detail.prop_labels)}>
-              <LabelPicker
-                issueId={issue.id}
-                align="start"
-                defaultOpen={autoOpenProp === "labels"}
-              />
-            </PropRow>
-          )}
-
-          {/* Custom properties — same progressive disclosure as the
-              built-in optional props: a row renders when the issue has a
-              value OR the user added the property this session. Archived
-              definitions render read-only until their value is cleared. */}
-          {workspaceProperties
-            .filter(
-              (p) =>
-                issue.properties?.[p.id] !== undefined ||
-                (!p.archived && visibleCustomProps.has(p.id)),
-            )
-            .map((p) => (
-              <PropRow
-                key={p.id}
-                label={
-                  <>
-                    <PropertyIcon property={p} className="size-3.5 text-caption" />
-                    <span className="truncate">{p.name}</span>
-                  </>
-                }
-              >
-                <CustomPropertyValueEditor
-                  issue={issue}
-                  property={p}
-                  defaultOpen={autoOpenCustomProp === p.id}
-                />
-              </PropRow>
-            ))}
-
-          {/* "+ Add property" — opens a Popover listing optional fields
-              not yet displayed. Hidden once every optional field is on
-              screen. Sits inside the same grid as a full-row, with its
-              own padding so the visual rhythm follows the rows above. */}
-          {(OPTIONAL_PROP_KEYS.some((k) => !visibleOptionalProps.has(k) && (k !== "stage" || issue.parent_issue_id != null)) ||
-            workspaceProperties.some((p) => !p.archived && !visibleCustomProps.has(p.id) && issue.properties?.[p.id] === undefined)) && (
-            <div className="col-span-2 mt-1">
-              <Popover open={addPropPopoverOpen} onOpenChange={setAddPropPopoverOpen}>
-                <PopoverTrigger
-                  className="flex items-center gap-1.5 rounded-md px-2 py-1 -mx-2 text-caption text-muted-foreground hover:bg-accent/50 hover:text-foreground transition-colors"
-                >
-                  <Plus className="h-3 w-3 shrink-0" />
-                  <span>{t(($) => $.detail.add_property_action)}</span>
-                </PopoverTrigger>
-                {/* Item visuals mirror the inspector rows' typography
-                    (text-caption, muted icons) and each option leads with the
-                    icon the resulting picker uses, so the dropdown reads
-                    as a preview of what will show up below. */}
-                <PopoverContent align="start" className="w-44 p-1">
-                  {OPTIONAL_PROP_KEYS.filter((k) => !visibleOptionalProps.has(k) && (k !== "stage" || issue.parent_issue_id != null)).map((k) => (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => addOptionalProp(k)}
-                      className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-caption text-foreground transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
-                    >
-                      {k === "priority" && (
-                        <PriorityIcon priority="medium" inheritColor className="text-muted-foreground" />
-                      )}
-                      {k === "stage" && (
-                        <Milestone className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                      )}
-                      {k === "start_date" && (
-                        <CalendarClock className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                      )}
-                      {k === "due_date" && (
-                        <CalendarDays className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                      )}
-                      {k === "labels" && (
-                        <Tag className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                      )}
-                      <span className="truncate">
-                        {k === "priority" && t(($) => $.detail.prop_priority)}
-                        {k === "stage" && t(($) => $.detail.prop_stage)}
-                        {k === "start_date" && t(($) => $.detail.prop_start_date)}
-                        {k === "due_date" && t(($) => $.detail.prop_due_date)}
-                        {k === "labels" && t(($) => $.detail.prop_labels)}
-                      </span>
-                    </button>
-                  ))}
-                  {(() => {
-                    const addable = workspaceProperties.filter(
-                      (p) =>
-                        !p.archived &&
-                        !visibleCustomProps.has(p.id) &&
-                        issue.properties?.[p.id] === undefined,
-                    );
-                    if (addable.length === 0) return null;
-                    return (
-                      <>
-                        <div className="my-1 h-px bg-border" />
-                        {addable.map((p) => (
-                          <button
-                            key={p.id}
-                            type="button"
-                            onClick={() => addCustomProp(p.id)}
-                            className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-caption text-foreground transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
-                          >
-                            {p.icon ? (
-                              <PropertyIcon property={p} className="size-3.5 text-caption" />
-                            ) : (
-                              <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                            )}
-                            <span className="truncate">{p.name}</span>
-                          </button>
-                        ))}
-                      </>
-                    );
-                  })()}
-                </PopoverContent>
-              </Popover>
-            </div>
-          )}
-        </div>}
-        {!propertiesOpen && <div id={`${disclosureId}-properties`} hidden />}
-      </div>
-
-      {/* Quick actions — the sidebar's only "do something" block, so it sits
-          directly under Properties and above every read-only section. Renders
-          nothing when the workspace has no active action visible to this
-          member. It is NOT filtered by invoke permission: a member can see and
-          click an action they cannot run, and the refusal is explained at run
-          time rather than by a silently shorter list. */}
-      {executionAllowed && <QuickActionsSection issueId={issue.id} />}
-      {executionAllowed && <PluginPanelSection issueId={issue.id} />}
-
-      {/* Parent issue — standalone section, only when the issue has a
-          parent. Setting a parent is reachable via the issue actions menu;
-          this card surfaces an existing parent without occupying sidebar
-          space for issues that don't have one. */}
-      {parentIssue && (
-        <div>
-          <button
-            type="button"
-            className={`flex w-full items-center gap-1 rounded-md px-2 py-1 text-caption font-medium transition-colors mb-2 hover:bg-accent/70 ${parentIssueOpen ? "" : "text-muted-foreground hover:text-foreground"}`}
-            onClick={() => setParentIssueOpen(!parentIssueOpen)}
-            aria-expanded={parentIssueOpen}
-            aria-controls={`${disclosureId}-parent`}
-          >
-            {t(($) => $.detail.section_parent_issue)}
-            <ChevronRight className={`!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-transform ${parentIssueOpen ? "rotate-90" : ""}`} />
-          </button>
-          {parentIssueOpen && <div id={`${disclosureId}-parent`} className="pl-2">
-            <div className="flex items-center gap-0.5 rounded-md px-2 -mx-2 hover:bg-accent/50 transition-colors group">
-              <AppLink
-                href={paths.issueDetail(parentIssue.id)}
-                className="flex flex-1 min-w-0 items-center gap-1.5 py-1.5 text-caption"
-              >
-                <StatusIcon
-                  status={parentIssue.status}
-                  category={issueStatusCategory(parentIssue) ?? undefined}
-                  className="h-3.5 w-3.5 shrink-0"
-                />
-                <span className="text-muted-foreground shrink-0">{parentIssue.identifier}</span>
-                <span className="truncate group-hover:text-foreground">{parentIssue.title}</span>
-              </AppLink>
-              <button
-                type="button"
-                title={t(($) => $.actions.remove_parent_issue)}
-                aria-label={t(($) => $.actions.remove_parent_issue)}
-                onClick={() => actions.removeParent()}
-                className="shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
-              >
-                <Unlink className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>}
-          {!parentIssueOpen && <div id={`${disclosureId}-parent`} hidden />}
-        </div>
-      )}
-
-      {/* Pull requests — hidden when the workspace disables the PR sidebar
-          (or the GitHub master switch is off). Backend data is kept either
-          way so re-enabling restores the section instantly. */}
-      {githubSettings.prSidebar && (
-        <div>
-          <button
-            type="button"
-            className={`flex w-full items-center gap-1 rounded-md px-2 py-1 text-caption font-medium transition-colors mb-2 hover:bg-accent/70 ${pullRequestsOpen ? "" : "text-muted-foreground hover:text-foreground"}`}
-            onClick={() => setPullRequestsOpen(!pullRequestsOpen)}
-            aria-expanded={pullRequestsOpen}
-            aria-controls={`${disclosureId}-pull-requests`}
-          >
-            {t(($) => $.detail.section_pull_requests)}
-            <ChevronRight className={`!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-transform ${pullRequestsOpen ? "rotate-90" : ""}`} />
-          </button>
-          {pullRequestsOpen && <div id={`${disclosureId}-pull-requests`} className="pl-2"><PullRequestList issueId={id} /></div>}
-          {!pullRequestsOpen && <div id={`${disclosureId}-pull-requests`} hidden />}
-        </div>
-      )}
-
-      {/* Details — creator and timestamps. Execution runs & usage now live
-          exclusively in the unified right-side Execution panel (no duplicate log). */}
-      <div>
-        <button
-          type="button"
-          className={`flex w-full items-center gap-1 rounded-md px-2 py-1 text-caption font-medium transition-colors mb-2 hover:bg-accent/70 ${detailsOpen ? "" : "text-muted-foreground hover:text-foreground"}`}
-          onClick={() => setDetailsOpen(!detailsOpen)}
-          aria-expanded={detailsOpen}
-          aria-controls={`${disclosureId}-details`}
-        >
-          {t(($) => $.detail.section_details)}
-          <ChevronRight className={`!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-transform ${detailsOpen ? "rotate-90" : ""}`} />
-        </button>
-        {detailsOpen && <div id={`${disclosureId}-details`} className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 pl-2">
-          <PropRow label={t(($) => $.detail.prop_created_by)}>
-            <ActorAvatar actorType={issue.creator_type} actorId={issue.creator_id} size="sm" enableHoverCard />
-            <span className="cursor-pointer truncate">{getActorName(issue.creator_type, issue.creator_id)}</span>
-          </PropRow>
-          <PropRow label={t(($) => $.detail.prop_created)}>
-            <span className="text-muted-foreground"><IssueCalendarDate value={issue.created_at} /></span>
-          </PropRow>
-          <PropRow label={t(($) => $.detail.prop_updated)}>
-            <span className="text-muted-foreground"><IssueCalendarDate value={issue.updated_at} /></span>
-          </PropRow>
-        </div>}
-        {!detailsOpen && <div id={`${disclosureId}-details`} hidden />}
-      </div>
-
-      {/* The standalone "Token usage" section that used to sit here is gone:
-          it showed the same issue totals the execution-log header now carries,
-          minus the cost and minus any way to tell which run spent them. Its
-          every field (input / output / cache / run count) lives in the usage
-          dialog that header opens. The `/api/issues/:id/usage` endpoint it
-          read stays — the CLI's `issue usage` command still uses it. */}
-
-      {/* Metadata — agent-facing free-form KV bag. The values almost
-          never mean anything to humans, so the trigger row matches the
-          sibling section headers (Pull requests / Details / Parent issue)
-          but clicking opens a dialog with the raw JSON instead of expanding
-          inline — the payload can be large and pushing the rest of the
-          sidebar down was noisy. */}
-      {Object.keys(issue.metadata ?? {}).length > 0 && (
-        <>
-          <button
-            type="button"
-            className="flex w-full items-center gap-1 rounded-md px-2 py-1 text-caption font-medium text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground"
-            onClick={() => setMetadataOpen(true)}
-          >
-            {t(($) => $.detail.section_metadata)}
-            <span className="tabular-nums">
-              · {Object.keys(issue.metadata ?? {}).length}
-            </span>
-          </button>
-          <Dialog open={metadataOpen} onOpenChange={setMetadataOpen}>
-            <DialogContent className="sm:max-w-2xl">
-              <DialogHeader>
-                <DialogTitle>{t(($) => $.detail.section_metadata)}</DialogTitle>
-              </DialogHeader>
-              <pre className="max-h-[60vh] overflow-auto rounded-md bg-muted p-3 font-mono text-caption">
-                {JSON.stringify(issue.metadata ?? {}, null, 2)}
-              </pre>
-            </DialogContent>
-          </Dialog>
-        </>
-      )}
-    </div>
+    <IssuePropertiesSidebar
+      wsId={wsId}
+      issue={issue}
+      issueId={id}
+      executionAllowed={executionAllowed}
+      parentIssue={parentIssue}
+      parentChildIssues={parentChildIssues}
+      iterationHistoryOpen={iterationHistoryOpen}
+      onIterationHistoryOpenChange={onIterationHistoryOpenChange}
+      onUpdateField={handleUpdateField}
+      onRemoveParent={actions.removeParent}
+      widthAction={!isMobile && !showTraceTab ? sidebarWidth.action : null}
+      onToggleWidth={handleToggleSidebarWidth}
+    />
   );
 
   const sidebarContent = showTraceTab ? (
@@ -3035,20 +2010,13 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
             aria-selected={activeSidebarTab === "trace"}
             onClick={() => setSidebarTabChoice("trace")}
             className={cn(
-              "flex min-w-0 items-center justify-center gap-1.5 rounded-md px-1 py-1 text-caption font-medium transition-colors",
+              "flex min-w-0 items-center justify-center gap-1.5 rounded-md px-1 py-1 text-label font-medium transition-colors",
               activeSidebarTab === "trace"
                 ? "bg-background text-foreground shadow-2xs"
                 : "text-muted-foreground hover:text-foreground",
             )}
           >
-            {liveExecutionTrace.hasActiveTask && (
-              <span className="size-1.5 shrink-0 rounded-full bg-info animate-pulse" />
-            )}
-            <span className="truncate">
-              {liveExecutionTrace.squadRelay
-                ? t(($) => $.execution_trace.tab_squad_trace)
-                : t(($) => $.execution_trace.tab_live_trace)}
-            </span>
+            <IssueLiveExecutionTabLabel />
           </button>
           <button
             type="button"
@@ -3056,7 +2024,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
             aria-selected={activeSidebarTab === "properties"}
             onClick={() => setSidebarTabChoice("properties")}
             className={cn(
-              "flex min-w-0 items-center justify-center rounded-md px-1 py-1 text-caption font-medium transition-colors",
+              "flex min-w-0 items-center justify-center rounded-md px-1 py-1 text-label font-medium transition-colors",
               activeSidebarTab === "properties"
                 ? "bg-background text-foreground shadow-2xs"
                 : "text-muted-foreground hover:text-foreground",
@@ -3075,15 +2043,13 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
             traceHighlightPulse && "ring-2 ring-info/45 ring-offset-2 ring-offset-background",
           )}
         >
-          <ExecutionTracePanel
+          <IssueLiveExecutionSidebarPanel
             issueId={id}
             workspaceId={wsId}
             identifier={issue.identifier}
-            trace={liveExecutionTrace}
-            onSelectTask={setSelectedTraceTaskId}
             onJumpToComment={handleJumpToTraceComment}
             onPrefillComment={handlePrefillTraceComment}
-            onOpenTopology={() => setTopologyOpen(true)}
+            onOpenTopology={handleOpenTopology}
           />
         </div>
       ) : (
@@ -3404,8 +2370,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
         )}
 
         {executionAllowed && (
-          <IssueExecutionBanner
-            trace={liveExecutionTrace}
+          <IssueLiveExecutionBannerZone
             onOpenTrace={handleOpenExecutionTrace}
             tracePanelOpen={desktopSidebarOpen && showTraceTab && activeSidebarTab === "trace"}
           />
@@ -3424,13 +2389,9 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
           className={cn("relative flex-1 overflow-y-auto", presentation === "triage" ? "[scrollbar-gutter:stable]" : "[scrollbar-gutter:stable_both-edges]")}
         >
         {/* Gutters: 32px is a comfortable reading margin on a desktop column
-            but eats 16% of a 393px phone, so below `md` they drop to 12px.
-            `max-md:pb-chat-launcher` reserves the launcher's corner at the end
-            of the scroll: below `md` the composer is not pinned (see
-            `useStickyComposer`), so it lands here — right where the launcher
-            floats — once the reader scrolls to the bottom. */}
+            but eats 16% of a 393px phone, so below `md` they drop to 12px. */}
         <div className={cn(
-          "w-full max-w-4xl max-md:pb-chat-launcher",
+          "w-full max-w-4xl",
           presentation === "triage"
             ? cn(PAGE_GUTTER, "py-5 md:py-6")
             : "mx-auto px-3 py-6 md:px-8 md:py-8",
@@ -3630,12 +2591,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
             />
 
             <div className="flex items-center gap-1 mt-3">
-              <ReactionBar
-                reactions={issueReactions}
-                currentUserId={user?.id}
-                onToggle={handleToggleIssueReaction}
-                getActorName={getActorName}
-              />
+              <IssueReactionsBar issueId={id} userId={user?.id} />
               <FileUploadButton
                 size="sm"
                 multiple
@@ -3646,129 +2602,14 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
           </div>
 
           {/* Sub-issues — Linear-style */}
-          {executionAllowed && childIssues.length === 0 && (
-            <div className="mt-6">
-              <button
-                type="button"
-                className="inline-flex items-center gap-1.5 text-caption text-muted-foreground hover:text-foreground transition-colors"
-                onClick={() => actions.openCreateSubIssue()}
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>{t(($) => $.detail.add_sub_issues)}</span>
-              </button>
-            </div>
-          )}
-          {executionAllowed && childIssues.length > 0 && (() => {
-            const doneCount = childIssues.filter((c) => issueBehavesAs(c, "done")).length;
-            return (
-              // Provider hosts the shared right-click actions menu the rows
-              // delegate to (one singleton menu, not one per row).
-              <IssueContextMenuProvider>
-              <div className="mt-10 group/sub-issues">
-                {/* Header */}
-                <div className="flex items-center gap-2 mb-2">
-                  <button
-                    type="button"
-                    onClick={() => setSubIssuesCollapsed((v) => !v)}
-                    aria-expanded={!subIssuesCollapsed}
-                    aria-controls={`${disclosureId}-sub-issues`}
-                    className="flex items-center gap-1.5 text-body font-medium text-foreground hover:text-foreground/80 transition-colors"
-                  >
-                    <ChevronDown
-                      className={cn(
-                        "h-3.5 w-3.5 text-muted-foreground transition-transform",
-                        subIssuesCollapsed && "-rotate-90",
-                      )}
-                    />
-                    <span>{t(($) => $.detail.sub_issues_label)}</span>
-                  </button>
-                  <div className="inline-flex items-center gap-1.5 rounded-full bg-muted/60 px-2 py-0.5">
-                    <ProgressRing done={doneCount} total={childIssues.length} size={11} />
-                    <span className="text-micro text-muted-foreground tabular-nums font-medium">
-                      {doneCount}/{childIssues.length}
-                    </span>
-                  </div>
-                  {/* issue.id, not the route param — the endpoint takes a
-                      UUID and the route may carry a human-readable id. */}
-                  <SubIssuesAgentWorkingChip
-                    parentIssueId={issue.id}
-                    onOpenTopology={
-                      executionAllowed ? () => setTopologyOpen(true) : undefined
-                    }
-                  />
-                  <input
-                    type="checkbox"
-                    checked={allChildrenSelected}
-                    ref={(el) => {
-                      if (el) el.indeterminate = someChildrenSelected && !allChildrenSelected;
-                    }}
-                    onChange={handleToggleSelectAllChildren}
-                    aria-label={t(($) => $.detail.select_all_sub_issues_aria)}
-                    className={cn(
-                      "ml-1 cursor-pointer accent-primary transition-opacity",
-                      someChildrenSelected
-                        ? "opacity-100"
-                        : "opacity-0 group-hover/sub-issues:opacity-100 focus-visible:opacity-100",
-                    )}
-                  />
-                  <div className="ml-auto flex items-center gap-0.5">
-                    <SubIssueDisplayPopover workspaceProperties={activeWorkspaceProperties} />
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <button
-                            type="button"
-                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
-                            onClick={() => actions.openCreateSubIssue()}
-                            aria-label={t(($) => $.detail.add_sub_issue_aria)}
-                          >
-                            <Plus className="h-4 w-4" />
-                          </button>
-                        }
-                      />
-                      <TooltipContent side="bottom">{t(($) => $.detail.add_sub_issue_tooltip)}</TooltipContent>
-                    </Tooltip>
-                  </div>
-                </div>
-
-                {/* Inline batch toolbar — appears next to the rows when
-                    selections exist, instead of as a far-away fixed bar. */}
-                <BatchActionToolbar issues={childIssues} placement="inline" />
-
-                {/* List */}
-                {!subIssuesCollapsed && (() => {
-                  const groups = groupSubIssuesByStage(childIssues);
-                  const staged = childIssues.some((c) => c.stage != null);
-                  return (
-                    <div id={`${disclosureId}-sub-issues`} className="overflow-hidden rounded-lg border bg-card/30 divide-y divide-border/60">
-                      {groups.map(({ stage: groupStage, items }) => (
-                        <Fragment key={groupStage ?? "unstaged"}>
-                          {staged && (
-                            <div className="bg-muted/40 px-3 py-1 text-micro font-medium uppercase tracking-wider text-muted-foreground">
-                              {groupStage == null
-                                ? t(($) => $.stage.none)
-                                : t(($) => $.stage.value, { n: groupStage })}
-                            </div>
-                          )}
-                          {items.map((child) => (
-                            <SubIssueRow
-                              key={child.id}
-                              child={child}
-                              childProgress={subIssueProgress?.get(child.id)}
-                              rowProps={subIssueRowProps}
-                              customProperties={subIssueCustomProps}
-                            />
-                          ))}
-                        </Fragment>
-                      ))}
-                    </div>
-                  );
-                })()}
-                {subIssuesCollapsed && <div id={`${disclosureId}-sub-issues`} hidden />}
-              </div>
-              </IssueContextMenuProvider>
-            );
-          })()}
+          <IssueSubIssuesSection
+            wsId={wsId}
+            issueId={id}
+            resolvedIssueId={issue.id}
+            executionAllowed={executionAllowed}
+            onOpenCreateSubIssue={actions.openCreateSubIssue}
+            onOpenTopology={executionAllowed ? handleOpenTopology : undefined}
+          />
 
           <div className="my-8 border-t" />
 
@@ -3778,120 +2619,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
               <div className="flex items-center gap-3">
                 <h2 className="text-title-sm font-semibold">{t(($) => $.detail.activity_section)}</h2>
               </div>
-              <div className="flex items-center gap-2">
-                {/* A delegated subscription is one the user never opted into
-                    by hand — their agent created this issue for them. Saying
-                    so is what keeps it from reading as the product quietly
-                    adding them to things (MUL-5483). */}
-                {isSubscribed && subscriptionReason === "delegated" && (
-                  <Tooltip>
-                    {/* Quiet surface, not plain body text: this is metadata
-                        explaining a state, and must not read as a second
-                        action sitting next to Unsubscribe. Uses the shared
-                        caption role rather than an ad-hoc size (MUL-5451). */}
-                    <TooltipTrigger className="cursor-default rounded-full bg-muted px-2 py-0.5 text-caption text-muted-foreground">
-                      {t(($) => $.detail.delegated_subscription_badge)}
-                    </TooltipTrigger>
-                    <TooltipContent side="top" className="max-w-64">
-                      {t(($) => $.detail.delegated_subscription_hint)}
-                    </TooltipContent>
-                  </Tooltip>
-                )}
-                {/* Nothing until the subscribers query resolves: the default
-                    empty list reads as "not subscribed" for everyone, so
-                    rendering it flashes Subscribe at someone who is already
-                    subscribed, and a click landing in that window sends a
-                    subscribe instead of the unsubscribe they meant. An
-                    unresolved state is better shown as no control than as the
-                    wrong one (MUL-5714). */}
-                {subscriptionKnown &&
-                  (!isSubscribed || (childCountKnown && childIssues.length === 0) ? (
-                    /* One button, no menu, when there is nothing for the
-                       subtree option to cover. This is the root-only path
-                       (opt_out_scope='issue'), NOT the subtree one: even at
-                       zero children the two are different server writes,
-                       because a subtree tombstone also keeps FUTURE children
-                       from re-subscribing the user
-                       (server/pkg/db/queries/subscriber.sql). Declining one
-                       issue must not silently opt someone out of a tree that
-                       does not exist yet. While the child count is unknown we
-                       keep the menu below — it never picks a scope for the
-                       user. */
-                    <button
-                      type="button"
-                      onClick={handleToggleSubscribe}
-                      disabled={togglePending || !user?.id}
-                      className={SUBSCRIPTION_ACTION_CLASS}
-                    >
-                      {isSubscribed
-                        ? t(($) => $.detail.unsubscribe)
-                        : t(($) => $.detail.subscribe)}
-                    </button>
-                  ) : (
-                    <DropdownMenu>
-                      <DropdownMenuTrigger
-                        disabled={togglePending || subtreePending || !user?.id}
-                        className={SUBSCRIPTION_ACTION_CLASS}
-                      >
-                        {t(($) => $.detail.unsubscribe)}
-                      </DropdownMenuTrigger>
-                      {/* onClick, not onSelect: Base UI's Menu.Item exposes no
-                          onSelect (that is the Radix spelling), and because its
-                          props extend the full div attribute set, an onSelect
-                          typechecks and silently lands on the DOM node as the
-                          native text-selection event — the handler never runs
-                          (MUL-5710). */}
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem
-                          onClick={handleToggleSubscribe}
-                          disabled={togglePending}
-                        >
-                          {t(($) => $.detail.unsubscribe_this)}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={handleUnsubscribeSubtree}
-                          disabled={subtreePending}
-                        >
-                          {t(($) => $.detail.unsubscribe_subtree)}
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  ))}
-                <Popover>
-                  <PopoverTrigger className="cursor-pointer hover:opacity-80 transition-opacity">
-                    {subscribers.length > 0 ? (
-                      <AvatarGroup>
-                        {subscribers.slice(0, 4).map((sub) => (
-                          <ActorAvatar
-                            key={`${sub.user_type}-${sub.user_id}`}
-                            actorType={sub.user_type}
-                            actorId={sub.user_id}
-                            size="md"
-                            enableHoverCard
-                          />
-                        ))}
-                        {subscribers.length > 4 && (
-                          <AvatarGroupCount>+{subscribers.length - 4}</AvatarGroupCount>
-                        )}
-                      </AvatarGroup>
-                    ) : (
-                      <span className="flex items-center justify-center h-6 w-6 rounded-full border border-dashed border-muted-foreground/30 text-muted-foreground">
-                        <Users className="h-3 w-3" />
-                      </span>
-                    )}
-                  </PopoverTrigger>
-                  <SubscriberPopoverContent
-                    members={members}
-                    agents={agents}
-                    subscribers={subscribers}
-                    toggleSubscriber={toggleSubscriber}
-                    togglesDisabled={
-                      !subscriptionKnown || togglePending || !user?.id
-                    }
-                    t={t}
-                  />
-                </Popover>
-              </div>
+              <IssueSubscribersControl wsId={wsId} issueId={id} userId={user?.id} />
             </div>
 
             <LocalDirectoryHint projectId={issue?.project_id} />
@@ -4087,8 +2815,6 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
             identifier: issue.identifier,
             title: issue.title,
           }}
-          issueTasks={liveExecutionTrace.tasks}
-          childIssues={childIssues}
         />
       )}
     </ImageSequenceProvider>
@@ -4102,29 +2828,25 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
     </Suspense>
   );
 
-  if (isMobile) {
-    return (
-      <div className="flex flex-1 min-h-0">
-        {detailContent}
-        <Sheet open={sourceOpen} onOpenChange={(open) => setDrawerOpen(sourceKey, open)}>
-          <SheetContent side="right" showCloseButton={false} showMaximizeButton={false} finalFocus={sourceToggle}
-            className="gap-0 overflow-hidden p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-full">
-            <SheetTitle className="sr-only">{t(($) => $.detail.view_source)}</SheetTitle>
-            {sourceDrawer}
-          </SheetContent>
-        </Sheet>
-        {highlightRunId && executionAllowed && <IssueRunAnchor key={highlightRunId} issueId={id} workspaceId={wsId} runId={highlightRunId} />}
-        <Sheet open={mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
-          <SheetContent side="right" className="w-[320px] overflow-y-auto p-4 pt-16">
-            <SheetTitle className="sr-only">{t(($) => $.detail.section_properties)}</SheetTitle>
-            {sidebarContent}
-          </SheetContent>
-        </Sheet>
-      </div>
-    );
-  }
-
-  return (
+  const layoutTree = isMobile ? (
+    <div className="flex flex-1 min-h-0">
+      {detailContent}
+      <Sheet open={sourceOpen} onOpenChange={(open) => setDrawerOpen(sourceKey, open)}>
+        <SheetContent side="right" showCloseButton={false} showMaximizeButton={false} finalFocus={sourceToggle}
+          className="gap-0 overflow-hidden p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-full">
+          <SheetTitle className="sr-only">{t(($) => $.detail.view_source)}</SheetTitle>
+          {sourceDrawer}
+        </SheetContent>
+      </Sheet>
+      {highlightRunId && executionAllowed && <IssueRunAnchor key={highlightRunId} issueId={id} workspaceId={wsId} runId={highlightRunId} />}
+      <Sheet open={mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
+        <SheetContent side="right" className="w-[320px] overflow-y-auto p-4 pt-16">
+          <SheetTitle className="sr-only">{t(($) => $.detail.section_properties)}</SheetTitle>
+          {sidebarContent}
+        </SheetContent>
+      </Sheet>
+    </div>
+  ) : (
     <ResizablePanelGroup
       orientation="horizontal"
       className="flex-1 min-h-0"
@@ -4168,5 +2890,16 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
         </AnimatedRightSidebar>}
       </ResizablePanel>
     </ResizablePanelGroup>
+  );
+
+  return (
+    <IssueLiveExecutionZone
+      issue={liveExecutionIssue}
+      workspaceId={wsId}
+      enabled={executionAllowed}
+      comments={timeline}
+    >
+      {layoutTree}
+    </IssueLiveExecutionZone>
   );
 }

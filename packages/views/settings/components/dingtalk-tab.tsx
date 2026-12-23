@@ -130,7 +130,7 @@ export function DingTalkConnectionLabel({
       )}
     >
       <span
-        className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500"
+        className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-success"
         aria-hidden="true"
       />
       <span className="inline-flex min-w-0 items-center">
@@ -348,7 +348,7 @@ export function DingTalkBotGroups({
                         tabIndex={0}
                         translate="no"
                         aria-label={`${t(($) => $.dingtalk.conversation_id_label)} ${group.conversation_id}`}
-                        className="block min-w-0 truncate font-mono text-micro text-faint-foreground transition-colors group-hover:text-muted-foreground focus-visible:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="block min-w-0 truncate font-mono text-micro text-muted-foreground transition-colors group-hover:text-foreground focus-visible:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         {group.conversation_id}
                       </code>

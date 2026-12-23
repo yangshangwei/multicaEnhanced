@@ -6,7 +6,17 @@ import { clearProtectedProjectContent, markProjectDeleted, protectProjectRequest
 import { projectKeys } from "./queries";
 import { projectP1Keys } from "./p1-queries";
 it.each(["issue:updated", "issue:deleted", "triage:updated", "issue_status:updated", "member:removed", "agent:updated", "squad:deleted", "daemon:updated", "workspace:planning_timezone_updated", "project:update_corrected"])("refreshes project facts for %s", (event) => expect(projectManagementEvent(event)).toBe(true));
-it("does not refresh aggregates per streamed message or heartbeat", () => { expect(projectManagementEvent("task:message")).toBe(false); expect(projectManagementEvent("daemon:heartbeat")).toBe(false); });
+it("does not refresh aggregates per streamed message, heartbeat, or incrementally patched events", () => {
+  expect(projectManagementEvent("task:message")).toBe(false);
+  expect(projectManagementEvent("task:progress")).toBe(false);
+  expect(projectManagementEvent("daemon:heartbeat")).toBe(false);
+  expect(projectManagementEvent("agent:status")).toBe(false);
+  expect(projectManagementEvent("member:updated")).toBe(false);
+  expect(projectManagementEvent("issue_reminder:updated")).toBe(false);
+  expect(projectManagementEvent("project:created")).toBe(false);
+  expect(projectManagementEvent("project:updated")).toBe(false);
+  expect(projectManagementEvent("project:deleted")).toBe(false);
+});
 it("clears project description, overview and history before navigation", () => {
  const qc = new QueryClient(); qc.setQueryData(projectKeys.detail("w", "p"), { description: "secret" });
  qc.setQueryData(projectP1Keys.overview("w", "p"), { evidence: "secret" }); qc.setQueryData(projectKeys.detail("other", "p"), { title: "retained" });

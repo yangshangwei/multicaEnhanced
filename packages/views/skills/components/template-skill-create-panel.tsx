@@ -145,7 +145,7 @@ export function TemplateSkillCreatePanel({ workspaceId, workspaceSlug, active = 
   };
   const error = session.error;
   const showError = error ? (
-    <div role="alert" className="flex items-start gap-2 rounded-md bg-destructive/10 p-3 text-caption text-destructive">
+    <div role="alert" className="flex items-start gap-2 rounded-md bg-destructive/10 p-3 text-caption text-destructive-foreground">
       <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
       <span>{t(($) => $.create.template[error])}</span>
     </div>

@@ -10,6 +10,7 @@ import { collaborationDeliveryKey, protectCollaborationDelivery, reconcileCollab
 import { CollaborationCreationRejectionCodeSchema, type CollaborationCreationRejectionCode } from "./creation-schema";
 import type { CollaborationIssue } from "./schema";
 import { invalidateCollaborationSourceViews } from "./invalidation";
+import { collaborationPollingInterval } from "./polling";
 
 export class CollaborationCreationRejectedError extends Error {
   constructor(readonly code: CollaborationCreationRejectionCode) { super("The original creation was rejected"); this.name = "CollaborationCreationRejectedError"; }
@@ -19,7 +20,7 @@ export function collaborationCreationOptions(client: QueryClient, scope: Collabo
   const context = sourceId ? { kind: "creation" as const, sourceWorkspaceId: sourceId } : null;
   return queryOptions({
     queryKey: context ? [...collaborationDeliveryKey(scope, context), "options", parentSearch, ...(projectId ? [projectId.toLowerCase()] : [])] : [...collaborationKeys.scope(scope), "creation-options"],
-    enabled: scope.userId !== "", staleTime: 0, retry: false, refetchOnMount: "always", refetchOnWindowFocus: "always", refetchInterval: 15_000,
+    enabled: scope.userId !== "", staleTime: 0, retry: false, refetchOnMount: "always", refetchOnWindowFocus: "always", refetchInterval: collaborationPollingInterval, refetchIntervalInBackground: false,
     queryFn: async ({ signal }) => {
       const load = async () => {
         try { return await getApi().getCollaborationCreationOptions(sourceId, { signal, parentSearch, ...(projectId ? { projectId } : {}) }); }

@@ -338,7 +338,7 @@ function ContentSearchResults({
                           )}
                         >
                           {match.line !== undefined && (
-                            <span className="shrink-0 tabular-nums text-faint-foreground">L{match.line}</span>
+                            <span className="shrink-0 tabular-nums text-muted-foreground">L{match.line}</span>
                           )}
                           <HighlightedPreview
                             preview={match.preview ?? match.name}

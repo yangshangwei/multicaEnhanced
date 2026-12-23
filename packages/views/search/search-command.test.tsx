@@ -57,7 +57,8 @@ function I18nWrapper({ children }: { children: ReactNode }) {
   );
 }
 
-const renderSearch = () => render(<SearchCommand />, { wrapper: I18nWrapper });
+const renderSearch = (props?: Parameters<typeof SearchCommand>[0]) =>
+  render(<SearchCommand {...props} />, { wrapper: I18nWrapper });
 
 function ChineseI18nWrapper({ children }: { children: ReactNode }) {
   return (
@@ -97,6 +98,14 @@ const {
   mockDocsSearchIndex,
   mockDocsSearchIndexError,
   mockDocsManifest,
+  mockActiveWsId,
+  mockActiveSlug,
+  mockWorkspaces,
+  mockCachedQueries,
+  mockWorkspaceQueryCalls,
+  mockQueueWorkspaceIssueCreation,
+  mockCancelWorkspaceIssueCreation,
+  mockApiClient,
 } = vi.hoisted(() => ({
   mockPush: vi.fn(),
   mockReplace: vi.fn(),
@@ -126,7 +135,9 @@ const {
     current: [] as Array<{
       id: string;
       name: string;
+      description?: string;
       avatar_url: string | null;
+      archived_at?: string | null;
     }>,
   },
   mockSquads: {
@@ -174,6 +185,33 @@ const {
         }
       | undefined,
   },
+  mockActiveWsId: { current: "ws-test" as string | undefined },
+  mockActiveSlug: { current: "ws-test" as string | null },
+  mockWorkspaces: {
+    current: [] as Array<{
+      id: string;
+      name: string;
+      slug: string;
+      description: string | null;
+      avatar_url: string | null;
+      issue_prefix: string;
+      context: string | null;
+      settings: Record<string, unknown>;
+      repos: never[];
+      created_at: string;
+      updated_at: string;
+    }>,
+  },
+  mockCachedQueries: {
+    current: [] as Array<[readonly unknown[], unknown]>,
+  },
+  mockWorkspaceQueryCalls: { current: [] as string[] },
+  mockQueueWorkspaceIssueCreation: vi.fn(),
+  mockCancelWorkspaceIssueCreation: vi.fn(),
+  mockApiClient: {
+    getBaseUrl: () => "http://127.0.0.1:8080",
+    getSessionScope: () => "session-1",
+  },
 }));
 
 vi.mock("@multica/core/api", () => ({
@@ -182,6 +220,16 @@ vi.mock("@multica/core/api", () => ({
     searchIssues: mockSearchIssues,
     searchProjects: mockSearchProjects,
   },
+  getApi: () => mockApiClient,
+}));
+
+vi.mock("@multica/core/auth", () => ({
+  useAuthStore: Object.assign(vi.fn(), {
+    getState: () => ({
+      status: "authenticated",
+      user: { id: "user-1", name: "Alex", email: "alex@test.dev" },
+    }),
+  }),
 }));
 
 vi.mock("../common/actor-avatar", () => ({
@@ -242,36 +290,87 @@ vi.mock("@multica/core/issues/stores", () => {
 });
 
 vi.mock("@multica/core", () => ({
-  useWorkspaceId: () => "ws-test",
+  useWorkspaceId: () => mockActiveWsId.current ?? "ws-test",
+}));
+
+vi.mock("@multica/core/hooks", () => ({
+  useOptionalWorkspaceId: () => mockActiveWsId.current,
 }));
 
 vi.mock("@multica/core/paths", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/paths")>();
   return {
     ...actual,
-    // Keep every registered navigation page on the real path contract.
-    useWorkspacePaths: () => actual.paths.workspace("ws-test"),
+    useWorkspaceSlug: () => mockActiveSlug.current,
+    useCurrentWorkspace: () =>
+      mockActiveWsId.current
+        ? mockWorkspaces.current.find((w) => w.id === mockActiveWsId.current) ?? {
+            id: mockActiveWsId.current,
+            slug: mockActiveSlug.current ?? "ws-test",
+            name: "Test Workspace",
+          }
+        : null,
+    useWorkspacePaths: () =>
+      actual.paths.workspace(mockActiveSlug.current ?? "ws-test"),
+    useHelpPaths: () =>
+      mockActiveSlug.current
+        ? actual.paths.workspace(mockActiveSlug.current)
+        : {
+            docs: () => actual.paths.account({ help: "docs" }),
+            docsPage: (page: string, anchor?: string) =>
+              actual.paths.account({
+                help: "docs",
+                helpPage: page,
+                helpAnchor: anchor,
+              }),
+            changelog: (selection?: { version?: string; releaseId?: string }) =>
+              actual.paths.account({
+                help: "changelog",
+                helpVersion: selection?.version,
+                helpReleaseId: selection?.releaseId,
+              }),
+          },
   };
 });
 
 vi.mock("@multica/core/issues/queries", () => ({
-  issueDetailOptions: (_wsId: string, id: string) => ({
-    queryKey: ["issues", "ws-test", "detail", id],
+  issueKeys: {
+    all: (wsId: string) => ["issues", wsId] as const,
+  },
+  issueDetailOptions: (wsId: string, id: string) => ({
+    queryKey: ["issues", wsId, "detail", id],
   }),
   issueTimelineOptions: (id: string) => ({
     queryKey: ["issues", "timeline", id],
   }),
 }));
 
+vi.mock("@multica/core/projects/queries", () => ({
+  projectKeys: {
+    all: (wsId: string) => ["projects", wsId] as const,
+  },
+}));
+
+vi.mock("@multica/core/knowledge/queries", () => ({
+  knowledgeKeys: {
+    all: () => ["personal-knowledge"] as const,
+  },
+}));
+
 vi.mock("@multica/core/workspace/queries", () => ({
-  memberListOptions: () => ({ queryKey: ["workspaces", "ws-test", "members"] }),
-  agentListOptions: () => ({ queryKey: ["workspaces", "ws-test", "agents"] }),
-  squadListOptions: () => ({ queryKey: ["workspaces", "ws-test", "squads"] }),
+  workspaceListOptions: () => ({ queryKey: ["workspaces", "list"] }),
+  memberListOptions: (wsId: string) => ({ queryKey: ["workspaces", wsId, "members"] }),
+  agentListOptions: (wsId: string) => ({ queryKey: ["workspaces", wsId, "agents"] }),
+  squadListOptions: (wsId: string) => ({ queryKey: ["workspaces", wsId, "squads"] }),
 }));
 
 vi.mock("@multica/core/modals", () => ({
   useModalStore: Object.assign(vi.fn(), {
-    getState: () => ({ open: mockOpenModal }),
+    getState: () => ({
+      open: mockOpenModal,
+      queueWorkspaceIssueCreation: mockQueueWorkspaceIssueCreation,
+      cancelWorkspaceIssueCreation: mockCancelWorkspaceIssueCreation,
+    }),
   }),
 }));
 
@@ -284,44 +383,61 @@ function resolveIssue(key: readonly unknown[]) {
   return undefined;
 }
 
+function keyMatchesPrefix(key: readonly unknown[], prefix: readonly unknown[]) {
+  return prefix.every((part, idx) => key[idx] === part);
+}
+
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-query")>()),
   useQuery: (opts: { queryKey: readonly unknown[]; enabled?: boolean }) => {
     const key = opts.queryKey;
-    if (key[0] === "iterations" && key[2] === "capabilities") return { data: { supported: true, manual: true } };
-    if (key[0] === "triage" && key[1] === "ws-test" && key[2] === "settings") {
+    if (opts.enabled === false) return { data: undefined, isError: false };
+    if (key[0] === "workspaces" && key[1] === "list") {
+      return { data: mockWorkspaces.current };
+    }
+    if (key[0] === "iterations" && key[2] === "capabilities") {
+      mockWorkspaceQueryCalls.current.push(`iterations:${String(key[1])}`);
+      return { data: { supported: true, manual: true } };
+    }
+    if (key[0] === "triage" && key[2] === "settings") {
+      mockWorkspaceQueryCalls.current.push(`triage:${String(key[1])}`);
       return { data: triageSettingsState.current };
     }
     if (key[0] === "workspaces" && key[2] === "members") {
+      mockWorkspaceQueryCalls.current.push(`members:${String(key[1])}`);
       return { data: mockMembers.current };
     }
     if (key[0] === "workspaces" && key[2] === "agents") {
+      mockWorkspaceQueryCalls.current.push(`agents:${String(key[1])}`);
       return { data: mockAgents.current };
     }
     if (key[0] === "workspaces" && key[2] === "squads") {
+      mockWorkspaceQueryCalls.current.push(`squads:${String(key[1])}`);
       return { data: mockSquads.current };
     }
     if (key[0] === "docs" && key[1] === "searchIndex") {
-      if (opts.enabled === false) return { data: undefined, isError: false };
       return {
         data: mockDocsSearchIndex.current,
         isError: mockDocsSearchIndexError.current,
       };
     }
     if (key[0] === "docs" && key[1] === "manifest") {
-      if (opts.enabled === false) return { data: undefined };
       return { data: mockDocsManifest.current };
     }
-    if (opts.enabled === false) return { data: undefined };
     return { data: resolveIssue(key) };
   },
   useQueries: (opts: { queries: Array<{ queryKey: readonly unknown[] }> }) =>
-    opts.queries.map((q) => ({ data: resolveIssue(q.queryKey) })),
+    opts.queries.map((q) => {
+      mockWorkspaceQueryCalls.current.push(`recent:${String(q.queryKey[1])}`);
+      return { data: resolveIssue(q.queryKey) };
+    }),
   useQueryClient: () => ({
     ensureQueryData: (opts: { queryKey: readonly unknown[] }) =>
       opts.queryKey[1] === "timeline"
         ? Promise.resolve(mockTimeline.current)
         : Promise.reject(new Error(`unexpected key ${String(opts.queryKey)}`)),
+    getQueriesData: ({ queryKey }: { queryKey: readonly unknown[] }) =>
+      mockCachedQueries.current.filter(([key]) => keyMatchesPrefix(key, queryKey)),
   }),
 }));
 
@@ -380,6 +496,13 @@ describe("SearchCommand", () => {
     mockDocsSearchIndex.current = undefined;
     mockDocsSearchIndexError.current = false;
     mockDocsManifest.current = undefined;
+    mockActiveWsId.current = "ws-test";
+    mockActiveSlug.current = "ws-test";
+    mockWorkspaces.current = [];
+    mockCachedQueries.current = [];
+    mockWorkspaceQueryCalls.current = [];
+    mockQueueWorkspaceIssueCreation.mockReset();
+    mockCancelWorkspaceIssueCreation.mockReset();
 
     // cmdk calls scrollIntoView on the first selected item, which jsdom doesn't implement
     Element.prototype.scrollIntoView = vi.fn();
@@ -1573,6 +1696,197 @@ describe("SearchCommand", () => {
       await user.click(docItem);
 
       expect(mockPush).toHaveBeenCalledWith("/ws-test/docs/offline-upgrade");
+    });
+  });
+
+  describe("Wave 2A super Cmd+K & Account mode", () => {
+    const wsAlpha = {
+      id: "10000000-0000-4000-8000-000000000001",
+      name: "Alpha Studio",
+      slug: "alpha",
+      description: null,
+      avatar_url: null,
+      issue_prefix: "ALP",
+      context: null,
+      settings: {},
+      repos: [],
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    };
+    const wsBeta = {
+      id: "10000000-0000-4000-8000-000000000002",
+      name: "Beta Labs",
+      slug: "beta",
+      description: null,
+      avatar_url: null,
+      issue_prefix: "BET",
+      context: null,
+      settings: {},
+      repos: [],
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    };
+
+    it("navigates Inbox directly to /account?view=inbox without /:slug/inbox redirect", async () => {
+      mockActiveWsId.current = wsAlpha.id;
+      mockActiveSlug.current = wsAlpha.slug;
+      const user = userEvent.setup();
+      renderSearch();
+
+      await user.type(screen.getByPlaceholderText("Type a command or search..."), "Inbox");
+      await user.click(await screen.findByRole("option", { name: "Inbox" }));
+
+      expect(mockPush).toHaveBeenCalledWith(`/account?view=inbox&workspace=${wsAlpha.id}`);
+    });
+
+    it("switches workspaces via onWorkspaceSelect callback", async () => {
+      mockWorkspaces.current = [wsAlpha, wsBeta];
+      const onWorkspaceSelect = vi.fn();
+      const user = userEvent.setup();
+      renderSearch({ onWorkspaceSelect });
+
+      await user.type(screen.getByPlaceholderText("Type a command or search..."), "Beta");
+      await user.click(await screen.findByRole("option", { name: /Beta Labs/ }));
+
+      expect(onWorkspaceSelect).toHaveBeenCalledWith("beta");
+      expect(mockCancelWorkspaceIssueCreation).toHaveBeenCalled();
+      expect(useSearchStore.getState().open).toBe(false);
+    });
+
+    it("surfaces workspace agents with detail jump and direct AI Chat action", async () => {
+      mockAgents.current = [
+        { id: "agent-1", name: "Code Reviewer", description: "Reviews PRs", avatar_url: null },
+      ];
+      const user = userEvent.setup();
+      renderSearch();
+
+      await user.type(screen.getByPlaceholderText("Type a command or search..."), "Reviewer");
+      const chatButton = await screen.findByRole("button", { name: "Start AI Chat with Code Reviewer" });
+      await user.click(chatButton);
+
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/chat?agent=agent-1");
+
+      act(() => {
+        useSearchStore.setState({ open: true });
+      });
+      await user.type(screen.getByPlaceholderText("Type a command or search..."), "Reviewer");
+      await user.click(await screen.findByRole("option", { name: /Code Reviewer/ }));
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/agents/agent-1");
+    });
+
+    it("returns instant actionable matches from QueryClient cache before server search completes", async () => {
+      // Hang server requests to prove local cache hits are immediately selectable.
+      mockSearchIssues.mockImplementation(() => new Promise(() => {}));
+      mockSearchProjects.mockImplementation(() => new Promise(() => {}));
+      mockCachedQueries.current = [
+        [
+          ["issues", "ws-test", "list", {}],
+          {
+            issues: [
+              {
+                id: "cached-issue-1",
+                workspace_id: "ws-test",
+                identifier: "MUL-42",
+                title: "Cached Latency Fix",
+                status: "todo",
+              },
+            ],
+          },
+        ],
+      ];
+
+      renderSearch();
+      const input = screen.getByPlaceholderText("Type a command or search...");
+      fireEvent.change(input, { target: { value: "Latency" } });
+
+      const cachedRow = screen.getByRole("option", { name: /Cached Latency Fix/ });
+      expect(cachedRow).not.toHaveAttribute("aria-disabled", "true");
+      expect(mockSearchIssues).not.toHaveBeenCalled();
+
+      fireEvent.click(cachedRow);
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/issues/cached-issue-1");
+    });
+
+    it("opens in-place on /account with zero workspace API calls and searches Knowledge, Workspaces, and cached previews", async () => {
+      mockActiveWsId.current = undefined;
+      mockActiveSlug.current = null;
+      mockPathname.current = "/account";
+      mockSearchParams.current = "view=inbox";
+      mockWorkspaces.current = [wsAlpha, wsBeta];
+      const docId = "20000000-0000-4000-8000-000000000009";
+      mockCachedQueries.current = [
+        [
+          ["personal-knowledge", "documents", { status: "all" }],
+          [
+            {
+              id: docId,
+              title: "Architecture Runbook",
+              summary: "Deployment guide",
+              tags: ["ops"],
+              status: "active",
+            },
+          ],
+        ],
+        [
+          ["issues", wsAlpha.id, "list", {}],
+          {
+            issues: [
+              {
+                id: "preview-issue-1",
+                workspace_id: wsAlpha.id,
+                identifier: "ALP-9",
+                title: "Preview Cached Issue",
+                status: "in_progress",
+              },
+            ],
+          },
+        ],
+      ];
+
+      const user = userEvent.setup();
+      renderSearch({ navigationWorkspace: wsAlpha });
+
+      // Strictly zero workspace-scoped queries fired while on /account.
+      expect(mockWorkspaceQueryCalls.current).toEqual([]);
+
+      const input = screen.getByPlaceholderText("Type a command or search...");
+      await user.type(input, "Runbook");
+
+      const knowledgeRow = await screen.findByRole("option", { name: /Architecture Runbook/ });
+      await user.click(knowledgeRow);
+      expect(mockPush).toHaveBeenCalledWith(`/account?view=knowledge&doc=${docId}`);
+      expect(mockSearchIssues).not.toHaveBeenCalled();
+      expect(mockSearchProjects).not.toHaveBeenCalled();
+      expect(mockWorkspaceQueryCalls.current).toEqual([]);
+
+      // Reopen on /account: test cached workspace issue preview + handoff action.
+      act(() => {
+        useSearchStore.setState({ open: true });
+      });
+      const input2 = screen.getByPlaceholderText("Type a command or search...");
+      await user.type(input2, "Preview");
+
+      expect(await screen.findByRole("option", { name: /Preview Cached Issue/ })).toBeInTheDocument();
+      const handoff = await screen.findByRole("option", {
+        name: 'Search "Preview" in Alpha Studio',
+      });
+      await user.click(handoff);
+      expect(mockPush).toHaveBeenCalledWith("/alpha/issues?openSearch=true");
+
+      // Reopen on /account: test New Issue queues safe WorkspaceIssueCreationIntent.
+      act(() => {
+        useSearchStore.setState({ open: true });
+      });
+      await user.click(await screen.findByRole("option", { name: "New Issue" }));
+      expect(mockQueueWorkspaceIssueCreation).toHaveBeenCalledWith(
+        expect.objectContaining({
+          workspaceId: wsAlpha.id,
+          workspaceSlug: wsAlpha.slug,
+          originPath: "/account?view=inbox",
+          targetPath: "/alpha/issues",
+        }),
+      );
+      expect(mockPush).toHaveBeenCalledWith("/alpha/issues");
     });
   });
 });

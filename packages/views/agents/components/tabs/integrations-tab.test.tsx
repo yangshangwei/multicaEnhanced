@@ -383,8 +383,8 @@ describe("IntegrationsTab", () => {
     );
     expect(conversationId.textContent).toBe("cid-platform");
     expect(conversationId.classList).toContain("text-micro");
-    expect(conversationId.classList).toContain("text-faint-foreground");
-    expect(conversationId.classList).toContain("group-hover:text-muted-foreground");
+    expect(conversationId.classList).toContain("text-muted-foreground");
+    expect(conversationId.classList).toContain("group-hover:text-foreground");
     const activity = screen.getByTestId("dingtalk-group-activity");
     expect(activity.textContent).toBe("Last active 2h ago·18 mentions");
     expect(activity.classList).toContain("tabular-nums");

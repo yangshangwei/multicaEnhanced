@@ -7,13 +7,9 @@ import { useCommentComposerStore } from "@multica/core/issues/stores";
  * Whether the bottom comment composer is pinned to the scroll viewport.
  *
  * The stored preference (Settings → Preferences) is the user's answer for a
- * screen with room to spare. A narrow viewport is not that screen:
- *
- *  - The chat launcher owns the bottom-right corner of every workspace page
- *    (see `--chat-launcher-clearance`). A pinned composer sits under it at
- *    every scroll position, and the part it covers is the send button.
- *  - Pinned, the composer costs ~15% of a phone viewport permanently, on a
- *    surface people mostly read rather than write on.
+ * screen with room to spare. A narrow viewport is not that screen: pinned, the
+ * composer costs ~15% of a phone viewport permanently, on a surface people
+ * mostly read rather than write on.
  *
  * Below `md` the composer therefore rides the end of the timeline, which is
  * where a phone reader scrolls to comment anyway. The preference is not

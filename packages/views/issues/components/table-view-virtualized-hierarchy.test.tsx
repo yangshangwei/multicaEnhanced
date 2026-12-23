@@ -26,8 +26,8 @@
  * rather than the product.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen, waitFor } from "@testing-library/react";
-import { Profiler } from "react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Profiler, useMemo, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
@@ -37,8 +37,13 @@ import type {
   Issue,
   IssueTableQuerySpec,
   IssueTableRowsRequest,
+  UpdateIssueRequest,
 } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
+import {
+  IssueSurfaceActionsProvider,
+  type IssueSurfaceActions,
+} from "../surface/actions-context";
 import { IssueSurfaceSelectionProvider } from "../surface/selection-context";
 import type { IssueSurfaceSelection } from "../surface/selection-context";
 import { TableView } from "./table-view";
@@ -274,6 +279,72 @@ function Harness({ surfaceKey }: { surfaceKey: string }) {
   );
 }
 
+function InteractiveHarness({
+  surfaceKey,
+  onUpdateIssue,
+}: {
+  surfaceKey: string;
+  onUpdateIssue: (issueId: string, updates: Partial<UpdateIssueRequest>) => void;
+}) {
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const reactiveSelection = useMemo<IssueSurfaceSelection>(
+    () => ({
+      selectedIds,
+      toggle: (id: string) =>
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          if (next.has(id)) next.delete(id);
+          else next.add(id);
+          return next;
+        }),
+      select: (ids: string[]) =>
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          for (const id of ids) next.add(id);
+          return next;
+        }),
+      deselect: (ids: string[]) =>
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          for (const id of ids) next.delete(id);
+          return next;
+        }),
+      clear: () => setSelectedIds(new Set()),
+    }),
+    [selectedIds],
+  );
+  const actions = useMemo<IssueSurfaceActions>(
+    () => ({
+      isPending: false,
+      createIssue: noop,
+      updateIssue: onUpdateIssue,
+      moveIssue: noop,
+      batchUpdate: async () => ({ updated: 0, failed: 0 }),
+      batchDelete: async () => {},
+    }),
+    [onUpdateIssue],
+  );
+
+  return (
+    <ViewStoreProvider store={getIssueSurfaceViewStore(surfaceKey)}>
+      <IssueSurfaceActionsProvider actions={actions}>
+        <IssueSurfaceSelectionProvider selection={reactiveSelection}>
+          <TableView
+            serverQuery={serverQuery}
+            childProgressMap={EMPTY_PROGRESS}
+            search=""
+            onSearchChange={noop}
+            onLoadedIssuesChange={noop}
+            onCreateIssue={noop}
+            exportIssues={exportIssues}
+            resolveExportLookups={resolveExportLookups}
+          />
+        </IssueSurfaceSelectionProvider>
+      </IssueSurfaceActionsProvider>
+    </ViewStoreProvider>
+  );
+}
+
 describe("Table view on the production virtualized hierarchy path", () => {
   let queryClient: QueryClient;
   let restoreLayout: () => void;
@@ -353,5 +424,95 @@ describe("Table view on the production virtualized hierarchy path", () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(afterIdle).toBe(settled);
     expect(commits).toBe(settled);
+  }, 30000);
+
+  it("bounds mounted DOM rows across 550 virtualized rows and supports selection & inline editing after scrolling", async () => {
+    const TOTAL_ROWS = 550;
+    const largeIssues = Array.from({ length: TOTAL_ROWS }, (_, index) => {
+      const num = index + 1;
+      return {
+        ...makeIssue(String(num)),
+        id: `row-${num}`,
+        number: num,
+        identifier: `MUL-${num}`,
+        title: `Task ${num}`,
+        position: num,
+      };
+    });
+    const updateIssue = vi.fn();
+
+    setApiInstance({
+      listProperties: async () => ({ properties: [] }),
+      listMembers: async () => [],
+      listAgents: async () => [],
+      listSquads: async () => [],
+      getAssigneeFrequency: async () => [],
+      listIssueTableRows: async (request: IssueTableRowsRequest) => ({
+        query_fingerprint: "test-550",
+        group_key: request.group_key ?? null,
+        parent_id: request.parent_id ?? null,
+        total: TOTAL_ROWS,
+        rows: largeIssues.map((issue) => ({
+          issue,
+          direct_child_count: 0,
+        })),
+        branch_total: TOTAL_ROWS,
+        next_cursor: null,
+      }),
+    } as unknown as ApiClient);
+
+    const { container } = renderWithI18n(
+      <QueryClientProvider client={queryClient}>
+        <InteractiveHarness
+          surfaceKey={`virtualized-550-${Math.floor(Math.random() * 1e9)}`}
+          onUpdateIssue={updateIssue}
+        />
+      </QueryClientProvider>,
+    );
+
+    // Top window: first row is mounted, last row is virtualized out, total DOM rows strictly bounded.
+    await screen.findByText("MUL-1");
+    expect(screen.queryByText("MUL-550")).toBeNull();
+    const getBodyRowCount = () => container.querySelectorAll("tbody tr").length;
+    expect(getBodyRowCount()).toBeGreaterThan(0);
+    expect(getBodyRowCount()).toBeLessThan(50);
+
+    const scrollContainer = container.querySelector("table")
+      ?.parentElement as HTMLDivElement | null;
+    expect(scrollContainer).toBeTruthy();
+
+    // Scroll to the middle of 550 rows.
+    scrollContainer!.scrollTop = 275 * ROW_HEIGHT;
+    fireEvent.scroll(scrollContainer!);
+
+    await waitFor(() => expect(screen.queryByText("MUL-280")).toBeTruthy());
+    expect(screen.queryByText("MUL-1")).toBeNull();
+    expect(screen.queryByText("MUL-550")).toBeNull();
+    expect(getBodyRowCount()).toBeLessThan(50);
+
+    // Selection and inline title editing work on a scrolled-into-view row.
+    const midRow = screen.getByText("MUL-280").closest("tr")!;
+    const checkbox = within(midRow).getByRole("checkbox");
+    expect(checkbox).not.toBeChecked();
+    fireEvent.click(checkbox);
+    expect(checkbox).toBeChecked();
+
+    fireEvent.click(within(midRow).getByRole("button", { name: "Rename issue" }));
+    const renameInput = within(midRow).getByRole("textbox");
+    fireEvent.change(renameInput, { target: { value: "Updated mid row" } });
+    fireEvent.keyDown(renameInput, { key: "Enter" });
+    expect(updateIssue).toHaveBeenCalledWith(
+      "row-280",
+      expect.objectContaining({ title: "Updated mid row" }),
+    );
+
+    // Scroll to the bottom of 550 rows.
+    scrollContainer!.scrollTop = TOTAL_ROWS * ROW_HEIGHT - VIEWPORT_HEIGHT;
+    fireEvent.scroll(scrollContainer!);
+
+    await waitFor(() => expect(screen.queryByText("MUL-550")).toBeTruthy());
+    expect(screen.queryByText("MUL-1")).toBeNull();
+    expect(screen.queryByText("MUL-280")).toBeNull();
+    expect(getBodyRowCount()).toBeLessThan(50);
   }, 30000);
 });

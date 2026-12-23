@@ -62,7 +62,7 @@ function WorkspaceMarketplace({ workspaceId }: { workspaceId: string }) {
               keepMounted
               hidden={!active}
               inert={!active}
-              className={Catalog ? cn("min-h-0 min-w-0 overflow-y-auto pt-4 pb-chat-launcher", PAGE_GUTTER) : "flex min-h-0 min-w-0 flex-col overflow-hidden"}
+              className={Catalog ? cn("min-h-0 min-w-0 overflow-y-auto py-4", PAGE_GUTTER) : "flex min-h-0 min-w-0 flex-col overflow-hidden"}
             >
               {visited.has(item.value) && (Catalog ? (
                 <Catalog workspaceId={workspaceId} active={active} />

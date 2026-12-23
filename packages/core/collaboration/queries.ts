@@ -1,14 +1,25 @@
 import { useEffect, useMemo } from "react";
-import { infiniteQueryOptions, queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { infiniteQueryOptions, queryOptions, useMutation, useQuery, useQueryClient, type InfiniteData, type QueryKey } from "@tanstack/react-query";
 import { ApiError, getApi } from "../api";
 import { z } from "zod";
 import { withQueryAccessBoundary } from "../query-access";
 import { useAuthStore } from "../auth";
 import type { AccountView } from "../paths/account";
-import { CollaborationUnavailableError, collaborationKeys, collaborationScope, protectCollaborationRead, retainCollaborationScope, type CollaborationScope } from "./access";
-import type { CollaborationStatusAction } from "./schema";
+import {
+  CollaborationUnavailableError,
+  collaborationAccessEpoch,
+  collaborationIssueAccessDenied,
+  collaborationKeys,
+  collaborationScope,
+  isCollaborationScopeCurrent,
+  protectCollaborationRead,
+  retainCollaborationScope,
+  type CollaborationScope,
+} from "./access";
+import { collaborationPollingInterval } from "./polling";
+import type { CollaborationStatusAction, CollaborationWorkbench } from "./schema";
 
-const freshness = { staleTime: 0, retry: false, refetchOnMount: "always" as const, refetchOnWindowFocus: "always" as const, refetchOnReconnect: "always" as const, refetchInterval: 15_000, refetchIntervalInBackground: false };
+const freshness = { staleTime: 0, retry: false, refetchOnMount: "always" as const, refetchOnWindowFocus: "always" as const, refetchOnReconnect: "always" as const, refetchInterval: collaborationPollingInterval, refetchIntervalInBackground: false };
 
 export function useCollaborationScope(): CollaborationScope {
   const client = useQueryClient();
@@ -81,6 +92,53 @@ export function useCollaborationWorkbenchTriage(scope: CollaborationScope) {
     mutationKey: [...collaborationKeys.scope(scope), "workbench-triage"],
     retry: false,
     networkMode: "always",
+    onMutate: async (input: CollaborationWorkbenchTriageInput) => {
+      // Only pin is locally predictable on the same screen; snooze/unsnooze/archive
+      // move rows across server-owned filtered pages and remain server-awaited.
+      if (input.action !== "pin") return undefined;
+      if (!isCollaborationScopeCurrent(scope) || collaborationIssueAccessDenied(client, scope, input.issueId)) {
+        return undefined;
+      }
+      const issueEpoch = collaborationAccessEpoch(client, scope, input.issueId);
+      const scopeEpoch = collaborationAccessEpoch(client, scope, null);
+      const workbenchPrefix = [...collaborationKeys.scope(scope), "workbench"] as const;
+      await client.cancelQueries({ queryKey: workbenchPrefix }, { revert: false });
+      if (
+        !isCollaborationScopeCurrent(scope) ||
+        collaborationIssueAccessDenied(client, scope, input.issueId) ||
+        collaborationAccessEpoch(client, scope, input.issueId) !== issueEpoch ||
+        collaborationAccessEpoch(client, scope, null) !== scopeEpoch
+      ) {
+        return undefined;
+      }
+      const targetId = input.issueId.toLowerCase();
+      const nextPinnedAt = input.pinned ? new Date().toISOString() : null;
+      const prevEntries: Array<[QueryKey, InfiniteData<CollaborationWorkbench>]> = [];
+      for (const [queryKey, data] of client.getQueriesData<InfiniteData<CollaborationWorkbench>>({
+        queryKey: workbenchPrefix,
+      })) {
+        if (!data || !Array.isArray(data.pages)) continue;
+        let changed = false;
+        const nextPages = data.pages.map((page) => {
+          if (!page || !Array.isArray(page.items)) return page;
+          let pageChanged = false;
+          const nextItems = page.items.map((item) => {
+            if (item.id.toLowerCase() !== targetId) return item;
+            pageChanged = true;
+            changed = true;
+            return { ...item, pinned_at: nextPinnedAt };
+          });
+          return pageChanged ? { ...page, items: nextItems } : page;
+        });
+        if (!changed) continue;
+        prevEntries.push([queryKey, data]);
+        client.setQueryData<InfiniteData<CollaborationWorkbench>>(queryKey, {
+          ...data,
+          pages: nextPages,
+        });
+      }
+      return { issueId: input.issueId, issueEpoch, scopeEpoch, prevEntries };
+    },
     mutationFn: (input: CollaborationWorkbenchTriageInput) =>
       protectCollaborationRead(client, scope, input.issueId, () => {
         switch (input.action) {
@@ -97,6 +155,22 @@ export function useCollaborationWorkbenchTriage(scope: CollaborationScope) {
             return getApi().setCollaborationWorkbenchArchive(input.issueId, input.archived);
         }
       }),
+    onError: (_error, _input, ctx) => {
+      if (!ctx || ctx.prevEntries.length === 0) return;
+      // Never resurrect revoked or wiped private data after access denial or scope change.
+      if (
+        !isCollaborationScopeCurrent(scope) ||
+        collaborationIssueAccessDenied(client, scope, ctx.issueId) ||
+        collaborationAccessEpoch(client, scope, ctx.issueId) !== ctx.issueEpoch ||
+        collaborationAccessEpoch(client, scope, null) !== ctx.scopeEpoch
+      ) {
+        return;
+      }
+      for (const [queryKey, prevData] of ctx.prevEntries) {
+        if (client.getQueryData(queryKey) === undefined) continue;
+        client.setQueryData(queryKey, prevData);
+      }
+    },
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: collaborationKeys.workbench(scope, "current") });
       void client.invalidateQueries({ queryKey: collaborationKeys.workbench(scope, "participating") });

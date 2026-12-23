@@ -18,6 +18,7 @@ import { DocsContent, docsImageSrc, resolveDocsHref } from "./docs-content";
 
 vi.mock("../editor/mermaid-diagram", () => ({
   MERMAID_SKELETON_HEIGHT_PX: 280,
+  reservedMermaidHeightPx: () => 280,
   MermaidDiagram: ({ chart }: { chart: string }) => <div data-testid="docs-mermaid">{chart}</div>,
 }));
 
@@ -207,9 +208,14 @@ describe("DocsContent blocks", () => {
     expect(table?.parentElement?.className).toContain("overflow-x-auto");
   });
 
-  it("renders a fenced block through the shared code block", () => {
-    renderBody("```bash\nmake up\n```");
-    expect(screen.getByText(/make up/)).toBeInTheDocument();
+  it("renders a fenced block through the shared lowlight code block with copy chrome", () => {
+    const { container } = renderBody("```ts\nconst answer = 42;\n```");
+    const codeEl = container.querySelector(".rich-text-editor pre code.hljs.language-ts");
+    expect(codeEl).not.toBeNull();
+    expect(codeEl?.textContent).toBe("const answer = 42;");
+    expect(codeEl?.querySelector(".hljs-keyword")).not.toBeNull();
+    expect(screen.getByText("ts")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /copy code/i })).toBeInTheDocument();
   });
 
   it("renders Mermaid fences as diagrams while preserving their exact source", () => {

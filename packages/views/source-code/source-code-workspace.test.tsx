@@ -24,7 +24,7 @@ vi.mock("@multica/core/paths", async (importOriginal) => {
 vi.mock("@multica/core/runtimes", () => ({
   runtimeListOptions: () => ({ queryKey: ["runtimes"], queryFn: async () => [] }),
 }));
-const daemon = vi.hoisted((): LocalDaemonStatus => ({ daemonId: "device", running: true, deviceName: "Studio" }));
+const daemon = vi.hoisted((): LocalDaemonStatus => ({ daemonId: "device", running: true, deviceName: "Studio", state: "running", available: true }));
 vi.mock("../platform/use-local-daemon-status", () => ({
   useLocalDaemonStatus: () => daemon,
 }));

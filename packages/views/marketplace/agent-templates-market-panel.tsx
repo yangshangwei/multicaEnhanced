@@ -52,7 +52,7 @@ function AgentTemplatesMarketPanelContent({ workspaceId, active }: AgentTemplate
       aria-label={t(($) => $.role_templates.market_title)}
       aria-busy={active && (isPending || isRefetching)}
       data-tab-scroll-root="agent-template-market"
-      className={cn("min-h-0 min-w-0 flex-1 overflow-y-auto pt-4 pb-chat-launcher", PAGE_GUTTER)}
+      className={cn("min-h-0 min-w-0 flex-1 overflow-y-auto py-4", PAGE_GUTTER)}
     >
       <div className="w-full">
         <h2 className="sr-only">{t(($) => $.role_templates.market_title)}</h2>

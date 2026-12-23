@@ -440,7 +440,7 @@ export function CodeReviewPRDialog({
             <span>{t(($) => $.code_review.pr_loading_context)}</span>
           </div>
         ) : contextError ? (
-          <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-caption text-destructive">
+          <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-caption text-destructive-foreground">
             {extractErrorMessage(
               contextError,
               t(($) => $.code_review.pr_failed_toast),
@@ -459,7 +459,7 @@ export function CodeReviewPRDialog({
                       ? "border-border bg-card text-foreground"
                       : provider === "gitlab"
                         ? "border-warning/35 bg-warning/10 text-warning-foreground"
-                        : "border-destructive/30 bg-destructive/10 text-destructive",
+                        : "border-destructive/30 bg-destructive/10 text-destructive-foreground",
                   )}
                 >
                   {provider === "github"
@@ -740,7 +740,7 @@ export function CodeReviewPRDialog({
             {submitError && (
               <div
                 data-testid="code-review-pr-submit-error"
-                className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-caption text-destructive"
+                className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-caption text-destructive-foreground"
               >
                 <AlertTriangle className="mt-0.5 size-4 shrink-0" />
                 <span>{submitError}</span>

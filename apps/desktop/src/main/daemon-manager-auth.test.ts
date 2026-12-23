@@ -88,7 +88,7 @@ async function managerFixture() {
     },
     "./managed-installation": { readManagementPrivateFile: async () => null },
     "./managed-session": { prepareManagedInstallationSession: prepareSession },
-    "./cli-bootstrap": { managedCliPath: () => join(root, "missing-cli"), ensureManagedCli: installCli }, "./version-decision": {}, "./managed-transition": {},
+    "./cli-bootstrap": { managedCliPath: () => join(root, "missing-cli"), ensureManagedCli: installCli }, "./shell-path": { ensureShellPathResolved: async () => {} }, "./version-decision": {}, "./managed-transition": {},
   };
   // Run the real manager and IPC handlers against isolated disk/network/process
   // boundaries. Private setup hooks stay in this VM, never in production exports.

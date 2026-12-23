@@ -98,7 +98,7 @@ export function KnowledgeMentionCard({
         <KnowledgeChip
           documentId={documentId}
           fallbackLabel={fallbackLabel}
-          className="cursor-pointer transition-colors hover:bg-accent"
+          className="cursor-pointer transition-colors hover:bg-surface-hover"
         />
       </HoverCardTrigger>
       <HoverCardContent side="top" align="start" className="w-80 space-y-2 p-3">

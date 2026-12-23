@@ -33,6 +33,7 @@ export { prepareCollaborationParticipantRemoval, collaborationParticipantsOption
 export { CollaborationParticipantsSchema, parseCollaborationParticipants } from "./participant-schema";
 export type { CollaborationParticipants } from "./participant-schema";
 export { collaborationKeys, collaborationScope, collaborationAccessEpoch, isCollaborationScopeCurrent, isCollaborationDenied, clearCollaborationAccess, protectCollaborationRead, retainCollaborationScope, CollaborationUnavailableError } from "./access";
+export { COLLABORATION_FALLBACK_POLL_MS, collaborationPollingInterval } from "./polling";
 export type { CollaborationScope } from "./access";
 export { collaborationIssueAccessDenied } from "./access";
 export { useCollaborationScope, useCollaborationIssue, useCollaborationStatusOptions, collaborationIssueOptions, collaborationWorkbenchOptions, useCollaborationWorkbenchTriage, collaborationRecipientOptions, CollaborationRecipientNotFoundError } from "./queries";

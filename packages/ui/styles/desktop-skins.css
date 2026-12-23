@@ -67,11 +67,11 @@
 
 :is(html[data-desktop-skin].dark, [data-skin-preview].dark) {
   --success: #9bceb0;
-  --success-foreground: #a0d7b3;
+  --success-foreground: #b0e2c0;
   --warning: #e8bb77;
   --warning-foreground: #f2c77c;
   --info: #9dc3ec;
-  --info-foreground: #abcff6;
+  --info-foreground: #b5d6f8;
   --destructive: #ee939b;
   --destructive-foreground: #ffd1d4;
   --gantt-bar-foreground: #1b242c;
@@ -659,9 +659,13 @@ html[data-desktop-skin] ::selection {
   background: var(--surface-selected);
   color: var(--surface-selected-foreground);
 }
-/* Existing primitives often use a half-opacity halo. A solid, offset outline
-   remains visible on every preset, including Grove's filled active item. */
-html[data-desktop-skin] :is(button, a, input, textarea, [role="combobox"], [role="radio"]):focus-visible {
+/* Native controls without a shared [data-slot] primitive keep a clear offset
+   focus outline; [data-slot] primitives already draw their own focus-visible
+   ring, so skip them here to avoid stacking a second ring. Grove's filled
+   active sidebar item still keeps an offset outline because its fill equals
+   --ring. */
+html[data-desktop-skin] :is(button, a, input, textarea, [role="combobox"], [role="radio"]):not([data-slot]):focus-visible,
+html[data-desktop-skin="grove"] :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"])[data-active]:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }

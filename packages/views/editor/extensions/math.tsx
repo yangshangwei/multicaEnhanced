@@ -1,9 +1,11 @@
 "use client";
 
+import { useEffect } from "react";
 import katex from "katex";
 import { Node, mergeAttributes } from "@tiptap/core";
 import { ReactNodeViewRenderer, NodeViewWrapper } from "@tiptap/react";
 import type { NodeViewProps } from "@tiptap/react";
+import { ensureKatexStyles } from "../utils/ensure-katex-styles";
 
 function renderMath(expression: string, displayMode: boolean): string {
   return katex.renderToString(expression, {
@@ -15,6 +17,9 @@ function renderMath(expression: string, displayMode: boolean): string {
 }
 
 function InlineMathView({ node }: NodeViewProps) {
+  useEffect(() => {
+    void ensureKatexStyles().catch(() => {});
+  }, []);
   const expression = String(node.attrs.expression ?? "");
   return (
     <NodeViewWrapper
@@ -30,6 +35,9 @@ function InlineMathView({ node }: NodeViewProps) {
 }
 
 function BlockMathView({ node }: NodeViewProps) {
+  useEffect(() => {
+    void ensureKatexStyles().catch(() => {});
+  }, []);
   const expression = String(node.attrs.expression ?? "");
   return (
     <NodeViewWrapper

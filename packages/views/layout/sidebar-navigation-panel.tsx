@@ -54,10 +54,10 @@ export function SidebarNavigationPanel({ open, onOpenChange, entries, compact = 
     <Input ref={inputRef} aria-label={t(($) => $.navigation.search)} placeholder={t(($) => $.navigation.search)} value={search} onChange={(event) => setSearch(event.target.value)} className="shrink-0" />
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
       {groups.map((group) => <section key={group} aria-label={group} className="mb-3 last:mb-0">
-        <h3 className="px-2 py-1 text-caption font-medium text-muted-foreground">{group}</h3>
+        <h3 className="px-2 py-1 text-label font-medium text-muted-foreground">{group}</h3>
         <ul className="space-y-0.5">
           {visible.filter((entry) => entry.group === group).map((entry) => {
-            const className = "flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-body hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring max-lg:min-h-11 [@media(any-pointer:coarse)]:min-h-11 " + (entry.active ? "bg-accent font-medium text-foreground" : "text-muted-foreground");
+            const className = "flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-body focus-visible:outline-2 focus-visible:outline-ring max-lg:min-h-11 [@media(any-pointer:coarse)]:min-h-11 " + (entry.active ? "bg-surface-selected font-medium text-surface-selected-foreground hover:bg-surface-selected" : "text-muted-foreground hover:bg-surface-hover hover:text-foreground");
             const content = <>{entry.icon}<span className="min-w-0 flex-1 break-words">{entry.label}{entry.description && <span className="block text-caption font-normal text-muted-foreground">{entry.description}</span>}</span></>;
             const pinLabel = entry.pin?.disabledReason
               ? `${entry.label}: ${entry.pin.disabledReason}`

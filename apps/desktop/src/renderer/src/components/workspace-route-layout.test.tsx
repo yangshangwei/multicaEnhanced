@@ -1,7 +1,8 @@
-import { useEffect } from "react";
+import { Activity, useEffect } from "react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { act, render, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { TabActiveContext } from "@/platform/tab-activity-context";
 
 // vi.hoisted shared state for all the stores / hooks the layout consumes.
 const state = vi.hoisted(() => ({
@@ -113,6 +114,7 @@ vi.mock("@/stores/window-overlay-store", () => {
 });
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { setCurrentWorkspace } from "@multica/core/platform";
 import { WorkspaceRouteLayout } from "./workspace-route-layout";
 
 function renderLayout() {
@@ -346,6 +348,118 @@ describe("WorkspaceRouteLayout across a tab swap", () => {
 
     unmount();
 
+    expect(state.currentSlug).toBeNull();
+  });
+
+  it("keeps the workspace when toggling between kept-alive Activity tabs in the SAME workspace", () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    qc.setQueryData(["workspace-by-slug"], state.workspace);
+    qc.setQueryData(["workspace-list"], state.wsList);
+
+    function ActivityTabs({ active }: { active: "a" | "b" }) {
+      return (
+        <QueryClientProvider client={qc}>
+          <Activity mode={active === "a" ? "visible" : "hidden"}>
+            <TabActiveContext.Provider value={active === "a"}>
+              <MemoryRouter initialEntries={["/acme/issues"]}>
+                <Routes>
+                  <Route path=":workspaceSlug/*" element={<WorkspaceRouteLayout />}>
+                    <Route path="*" element={<ChildQuery />} />
+                  </Route>
+                </Routes>
+              </MemoryRouter>
+            </TabActiveContext.Provider>
+          </Activity>
+          <Activity mode={active === "b" ? "visible" : "hidden"}>
+            <TabActiveContext.Provider value={active === "b"}>
+              <MemoryRouter initialEntries={["/acme/projects"]}>
+                <Routes>
+                  <Route path=":workspaceSlug/*" element={<WorkspaceRouteLayout />}>
+                    <Route path="*" element={<ChildQuery />} />
+                  </Route>
+                </Routes>
+              </MemoryRouter>
+            </TabActiveContext.Provider>
+          </Activity>
+        </QueryClientProvider>
+      );
+    }
+
+    const setCurrentWorkspaceMock = vi.mocked(setCurrentWorkspace);
+    setCurrentWorkspaceMock.mockClear();
+
+    const { rerender, unmount } = render(<ActivityTabs active="a" />);
+    expect(state.currentSlug).toBe("acme");
+
+    // Switch A -> B (A hides, B becomes visible).
+    rerender(<ActivityTabs active="b" />);
+    expect(state.currentSlug).toBe("acme");
+
+    // Switch B -> A (returns to already-mounted kept-alive tab A).
+    rerender(<ActivityTabs active="a" />);
+    expect(state.currentSlug).toBe("acme");
+    expect(state.childQuerySlugs).toEqual(["acme", "acme", "acme"]);
+    // Same-workspace hot-tab swaps must NEVER momentarily clear the singleton.
+    expect(setCurrentWorkspaceMock).not.toHaveBeenCalledWith(null, null);
+
+    // Unmounting all tabs (e.g. leaving workspace / switching to account) still releases singleton.
+    unmount();
+    expect(state.currentSlug).toBeNull();
+  });
+
+  it("respects pending workspace departure guards when a kept-alive tab returns hidden -> visible", () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    qc.setQueryData(["workspace-by-slug"], state.workspace);
+    qc.setQueryData(["workspace-list"], state.wsList);
+
+    function ActivityTabs({ active }: { active: "a" | "b" }) {
+      return (
+        <QueryClientProvider client={qc}>
+          <Activity mode={active === "a" ? "visible" : "hidden"}>
+            <TabActiveContext.Provider value={active === "a"}>
+              <MemoryRouter initialEntries={["/acme/issues"]}>
+                <Routes>
+                  <Route path=":workspaceSlug/*" element={<WorkspaceRouteLayout />}>
+                    <Route path="*" element={<div data-testid="outlet-a" />} />
+                  </Route>
+                </Routes>
+              </MemoryRouter>
+            </TabActiveContext.Provider>
+          </Activity>
+          <Activity mode={active === "b" ? "visible" : "hidden"}>
+            <TabActiveContext.Provider value={active === "b"}>
+              <MemoryRouter initialEntries={["/acme/projects"]}>
+                <Routes>
+                  <Route path=":workspaceSlug/*" element={<WorkspaceRouteLayout />}>
+                    <Route path="*" element={<div data-testid="outlet-b" />} />
+                  </Route>
+                </Routes>
+              </MemoryRouter>
+            </TabActiveContext.Provider>
+          </Activity>
+        </QueryClientProvider>
+      );
+    }
+
+    const { rerender } = render(<ActivityTabs active="a" />);
+    rerender(<ActivityTabs active="b" />);
+
+    // Self-initiated delete clears singleton while cached workspace is still in Query cache.
+    state.pendingDeletes = new Set(["ws-1"]);
+    state.currentSlug = null;
+
+    // Returning hidden tab A -> visible must NOT re-claim the departing workspace.
+    rerender(<ActivityTabs active="a" />);
+    expect(state.currentSlug).toBeNull();
+
+    // Same guard for self-initiated leave.
+    state.pendingDeletes = new Set();
+    state.pendingLeaves = new Set(["ws-1"]);
+    rerender(<ActivityTabs active="b" />);
     expect(state.currentSlug).toBeNull();
   });
 });

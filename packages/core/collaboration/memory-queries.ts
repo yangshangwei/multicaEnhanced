@@ -1,6 +1,7 @@
 import { infiniteQueryOptions, queryOptions, type QueryClient } from "@tanstack/react-query";
 import { getApi } from "../api";
-import { collaborationKeys, CollaborationUnavailableError, protectCollaborationRead, type CollaborationScope } from "./access";
+import { collaborationKeys, protectCollaborationRead, type CollaborationScope } from "./access";
+import { collaborationPollingInterval } from "./polling";
 
 /**
  * Shared-context keys live under the issue prefix, so the existing
@@ -13,9 +14,9 @@ export const collaborationMemoryKeys = {
 };
 
 const freshness = { staleTime: 0, retry: false, refetchOnMount: "always" as const, refetchOnWindowFocus: "always" as const, refetchOnReconnect: "always" as const, refetchIntervalInBackground: false };
-// An older server has no shared-context route. Stop polling it; focus,
-// reconnect and realtime invalidation still retry.
-const polling = (query: { state: { error: unknown } }) => query.state.error instanceof CollaborationUnavailableError ? false : 15_000;
+// An older server has no shared-context route and a connected WS drives
+// invalidation directly; focus, reconnect and realtime invalidation still retry.
+const polling = collaborationPollingInterval;
 
 export function collaborationMemoryOptions(client: QueryClient, scope: CollaborationScope, issueId: string) {
   return queryOptions({

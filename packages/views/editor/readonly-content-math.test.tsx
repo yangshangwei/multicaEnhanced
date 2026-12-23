@@ -32,4 +32,21 @@ describe("dollar amounts in markdown", () => {
     const { container } = render(<Markdown>{"$$\nE = mc^2\n$$"}</Markdown>);
     expect(container.querySelector(".katex")).not.toBeNull();
   });
+
+  it("ReadonlyContent renders explicit $$ display math and fenced math blocks", () => {
+    const { container: displayContainer } = render(
+      <ReadonlyContent content={"$$\nE = mc^2\n$$"} />,
+    );
+    expect(displayContainer.querySelector(".katex")).not.toBeNull();
+
+    const { container: fenceContainer } = render(
+      <ReadonlyContent content={"```math\nE = mc^2\n```"} />,
+    );
+    expect(fenceContainer.querySelector(".katex")).not.toBeNull();
+  });
+
+  it("Markdown renders fenced math blocks with KaTeX", () => {
+    const { container } = render(<Markdown>{"```math\nE = mc^2\n```"}</Markdown>);
+    expect(container.querySelector(".katex")).not.toBeNull();
+  });
 });

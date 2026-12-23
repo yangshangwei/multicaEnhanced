@@ -151,7 +151,7 @@ export function CodeReviewHeader({
             return {
               label: t(($) => $.code_review.pr_state_merged),
               className:
-                "bg-purple-500/15 text-purple-700 dark:text-purple-300",
+                "border border-skill-research/25 bg-skill-research/10 text-skill-research",
             };
           case "closed":
             return {

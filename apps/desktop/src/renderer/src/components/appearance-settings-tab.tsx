@@ -1,4 +1,4 @@
-import type { SettingsIntroductionProps } from "@multica/views/settings";
+import type { SettingsIntroductionProps } from "@multica/views/settings/layout";
 import { useId, useRef, useState } from "react";
 import { Check } from "lucide-react";
 import { toast } from "sonner";
@@ -15,7 +15,7 @@ import {
   SettingsRow,
   SettingsSection,
   SettingsTab,
-} from "@multica/views/settings";
+} from "@multica/views/settings/layout";
 import { useT } from "@multica/views/i18n";
 import { useDesktopAppearance } from "../platform/desktop-appearance-provider";
 import {

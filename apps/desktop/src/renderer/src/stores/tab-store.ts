@@ -1,9 +1,19 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
-import { arrayMove } from "@dnd-kit/sortable";
 import { createPersistStorage, defaultStorage } from "@multica/core/platform";
 import { createSafeId } from "@multica/core/utils";
 import { accountPath, parseAccountPath, accountRouteKey, isReservedSlug } from "@multica/core/paths";
+
+function arrayMove<T>(items: readonly T[], from: number, to: number): T[] {
+  const next = items.slice();
+  const startIndex = from < 0 ? next.length + from : from;
+  if (startIndex < 0 || startIndex >= next.length) return next;
+  const endIndex = to < 0 ? next.length + to : to;
+  if (startIndex === endIndex) return next;
+  const [item] = next.splice(startIndex, 1);
+  next.splice(endIndex, 0, item!);
+  return next;
+}
 
 // ---------------------------------------------------------------------------
 // Types

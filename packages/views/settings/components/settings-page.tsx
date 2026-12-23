@@ -16,6 +16,7 @@ import {
   BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
   PLUGINS_V1_FLAG,
 } from "@multica/core/feature-flags";
+import { paths, useWorkspaceSlug } from "@multica/core/paths";
 import { useNavigation } from "../../navigation";
 import { AccountTab } from "./account-tab";
 import { PreferencesTab } from "./preferences-tab";
@@ -31,7 +32,6 @@ import { PropertiesTab } from "./properties-tab";
 import { QuickActionsTab } from "./quick-actions-tab";
 import { KeyboardShortcutsTab } from "./keyboard-shortcuts-tab";
 import { PluginsTab } from "./plugins-tab";
-import { McpTab } from "./mcp-tab";
 import { BillingTab } from "./billing-tab";
 import {
   SETTINGS_NAV_GROUPS,
@@ -103,15 +103,35 @@ export function SettingsPage({ extraDesktopTabs }: SettingsPageProps = {}) {
     [visibleGroups],
   );
 
+  const workspaceSlug = useWorkspaceSlug();
   const tabFromUrl = navigation.searchParams.get(TAB_QUERY_KEY);
+  const mcpRedirectHref = React.useMemo(() => {
+    if (tabFromUrl !== "mcp") return null;
+    const slugFromPath = navigation.pathname.match(/^\/([^/]+)\/settings\/?$/)?.[1] ?? null;
+    const targetSlug = workspaceSlug ?? slugFromPath;
+    return targetSlug ? paths.workspace(targetSlug).mcp() : null;
+  }, [tabFromUrl, workspaceSlug, navigation.pathname]);
+  const mcpRedirectSent = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!mcpRedirectHref) {
+      mcpRedirectSent.current = null;
+      return;
+    }
+    if (mcpRedirectSent.current === mcpRedirectHref) return;
+    mcpRedirectSent.current = mcpRedirectHref;
+    navigation.replace(mcpRedirectHref);
+  }, [mcpRedirectHref, navigation]);
+
   const activeTab = resolveSettingsTab(tabFromUrl, validTabs, billingEnabled);
   const requestedIntegration = getRequestedIntegration(navigation.searchParams);
   const activeEntry = visibleGroups.flatMap((group) => group.items)
     .find((item) => item.value === activeTab);
   const activeLabel = activeEntry?.kind === "injected"
     ? activeEntry.label
-    : t(($) => $.page.tabs[activeEntry?.tabKey ?? "profile"]);
+    : t(($) => $.page.tabs[activeEntry?.tabKey ?? "general"]);
   const introduction = <PageGuideEntry context={{ id: "settings", ...resolveSettingsGuideTab(tabFromUrl, flagState, extraDesktopTabs) }} />;
+
+  if (mcpRedirectHref) return null;
 
   // replace (not push) so settings tab switches don't pollute browser history.
   // Clear provider selection while preserving unrelated URL context.
@@ -245,7 +265,6 @@ export function SettingsPage({ extraDesktopTabs }: SettingsPageProps = {}) {
           <TabsContent aria-label={activeLabel} value="quick-actions"><QuickActionsTab introduction={introduction} /></TabsContent>
           <TabsContent aria-label={activeLabel} value="repositories"><RepositoriesTab introduction={introduction} /></TabsContent>
           <TabsContent aria-label={activeLabel} value="integrations"><IntegrationsTab introduction={introduction} /></TabsContent>
-          <TabsContent aria-label={activeLabel} value="mcp"><McpTab introduction={introduction} /></TabsContent>
           <TabsContent aria-label={activeLabel} value="plugins"><PluginsTab introduction={introduction} /></TabsContent>
           {extraDesktopTabs?.map((tab) => (
             <TabsContent aria-label={activeLabel} key={tab.value} value={tab.value}>

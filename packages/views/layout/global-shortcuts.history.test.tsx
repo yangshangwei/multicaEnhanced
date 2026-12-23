@@ -13,21 +13,9 @@ vi.mock("@multica/ui/components/ui/sidebar", () => ({
 vi.mock("@multica/core/chat", () => ({
   useChatStore: { getState: () => ({ floatingChatEnabled: false }) },
 }));
-vi.mock("@multica/core/paths", () => ({
-  useWorkspacePaths: () => ({
-    inbox: () => "/w/inbox",
-    chat: () => "/w/chat",
-    myIssues: () => "/w/my-issues",
-    issues: () => "/w/issues",
-    projects: () => "/w/projects",
-    autopilots: () => "/w/autopilots",
-    agents: () => "/w/agents",
-    squads: () => "/w/squads",
-    usage: () => "/w/usage",
-    runtimes: () => "/w/runtimes",
-    skills: () => "/w/skills",
-    settings: () => "/w/settings",
-  }),
+vi.mock("@multica/core/paths", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/paths")>()),
+  useWorkspaceSlug: () => "w",
 }));
 
 function makeAdapter(overrides: Partial<NavigationAdapter> = {}): NavigationAdapter {

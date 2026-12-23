@@ -237,4 +237,5 @@ export function matchesCollaborationCommentAttachments(receipt: CollaborationCom
   return actual.length === expected.length && actual.every((id) => expected.includes(id));
 }
 export type CollaborationNotification = z.infer<typeof CollaborationNotificationSchema>;
+export type CollaborationNotifications = z.infer<typeof CollaborationNotificationsSchema>;
 export type CollaborationNotificationBatchReceipt = z.infer<typeof CollaborationNotificationBatchReceiptSchema>;

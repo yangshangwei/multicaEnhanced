@@ -104,7 +104,7 @@ import {
 } from "@multica/ui/components/ui/dropdown-menu";
 import { useIsCompact } from "@multica/ui/hooks/use-mobile";
 import { cn } from "@multica/ui/lib/utils";
-import { PAGE_GUTTER, PageHeader } from "../../layout/page-header";
+import { PageHeader } from "../../layout/page-header";
 import { CollectionPageState } from "../../layout/collection-page";
 import { useTimeAgo } from "./inbox-list-item";
 import { InboxList } from "./inbox-list";
@@ -899,7 +899,7 @@ export function InboxPage({ destination, workspaceScope, headerSlot, renderHeade
       <div className="flex min-w-0 flex-1 items-center gap-0.5 @[280px]/inbox:gap-1" aria-label={t(($) => $.filters.tooltip)}>
         {(["all", "unread", "snoozed", "archived"] as const).map((filter: InboxFilter) => <Button
           key={filter} size="sm" variant={destination.inboxFilter === filter ? "secondary" : "ghost"}
-          className="h-7 min-w-0 flex-1 px-1.5 text-caption @[280px]/inbox:flex-initial @[280px]/inbox:px-2"
+          className="h-7 min-w-0 flex-1 px-1.5 text-label @[280px]/inbox:flex-initial @[280px]/inbox:px-2"
           aria-pressed={destination.inboxFilter === filter}
           onClick={() => push(inboxPath({ source: "workspace", workspaceId: workspaceScope?.id ?? destination.workspaceId, inboxFilter: filter }))}
         ><span className="truncate">{filter === "all" ? t(($) => $.unified.all) : filter === "unread" ? t(($) => $.unified.unread) : filter === "snoozed" ? t(($) => $.unified.snoozed) : t(($) => $.unified.archived)}</span></Button>)}
@@ -909,7 +909,7 @@ export function InboxPage({ destination, workspaceScope, headerSlot, renderHeade
   ) : (
     <PageHeader>
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <h1 className="text-body font-semibold">{t(($) => $.page.title)}</h1>
+        <h1 className="text-body font-medium">{t(($) => $.page.title)}</h1>
         <PageGuideEntry context={{ id: "inbox", variant: view }} controller={pageGuide} />
         {unreadCount > 0 && (
           <NumberFlow
@@ -932,11 +932,11 @@ export function InboxPage({ destination, workspaceScope, headerSlot, renderHeade
     <button
       type="button"
       onClick={() => setView("inbox")}
-      className="flex min-h-11 w-full shrink-0 items-center gap-1.5 border-b px-3 py-2 text-left text-caption font-medium text-muted-foreground outline-none transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+      className="flex min-h-11 w-full shrink-0 items-center gap-1.5 border-b px-3 py-2 text-left text-label font-medium text-muted-foreground outline-none transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
     >
       <ChevronLeft className="size-4 shrink-0" />
       <span className="truncate">{isSnoozedView ? t(($) => $.list.snoozed_title) : t(($) => $.list.archived_title)}</span>
-      <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">
+      <span className="ml-auto shrink-0 text-caption tabular-nums text-muted-foreground">
         {viewItems.length}
       </span>
     </button>
@@ -1052,10 +1052,9 @@ export function InboxPage({ destination, workspaceScope, headerSlot, renderHeade
   ) : undefined;
 
   const compactBackBar = compactBackAction ? (
-    <div className={cn("flex h-12 shrink-0 items-center gap-2 border-b", PAGE_GUTTER)}>
-      {compactBackAction}
+    <PageHeader leading={compactBackAction}>
       <PageGuideEntry context={{ id: "inbox", variant: view }} controller={pageGuide} />
-    </div>
+    </PageHeader>
   ) : null;
 
   const renderDetailSnoozeControls = (variant: "ghost" | "outline") => {

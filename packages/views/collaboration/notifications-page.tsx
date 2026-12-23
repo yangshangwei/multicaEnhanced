@@ -253,7 +253,7 @@ export function CollaborationNotificationsPage({ destination: input, embedded = 
         {COLLABORATION_NOTIFICATION_VIEWS.map((view) => <AppLink key={view} href={inboxPath({ source: "collaboration", inboxFilter: view })}
           aria-current={destination.inboxFilter === view ? "page" : undefined}
           className={cn(
-            "inline-flex h-7 min-w-0 items-center justify-center rounded-md px-1.5 text-caption text-muted-foreground hover:bg-accent hover:text-foreground aria-[current=page]:bg-secondary aria-[current=page]:font-medium aria-[current=page]:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring @[280px]/inbox:px-2 pointer-coarse:min-h-11",
+            "inline-flex h-7 min-w-0 items-center justify-center rounded-md px-1.5 text-label text-muted-foreground hover:bg-surface-hover hover:text-foreground aria-[current=page]:bg-surface-selected aria-[current=page]:font-medium aria-[current=page]:text-surface-selected-foreground aria-[current=page]:hover:bg-surface-selected focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring @[280px]/inbox:px-2 pointer-coarse:min-h-11",
             renderHeader && "flex-1 @[280px]/inbox:flex-initial",
           )}>
           <span className="truncate">{t(($) => $.notifications.filters[view])}</span>
@@ -310,7 +310,7 @@ export function CollaborationNotificationsPage({ destination: input, embedded = 
       <nav aria-label={t(($) => $.notifications.views)} className="flex min-w-0 flex-wrap gap-1">
         {COLLABORATION_NOTIFICATION_VIEWS.map((view) => <AppLink key={view} href={inboxPath({ source: "collaboration", inboxFilter: view })}
           aria-current={destination.inboxFilter === view ? "page" : undefined}
-          className="inline-flex min-h-8 items-center rounded-md px-3 py-2 text-body text-muted-foreground hover:bg-accent hover:text-foreground aria-[current=page]:bg-accent aria-[current=page]:font-semibold aria-[current=page]:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11">
+          className="inline-flex min-h-8 items-center rounded-md px-3 py-2 text-body text-muted-foreground hover:bg-surface-hover hover:text-foreground aria-[current=page]:bg-surface-selected aria-[current=page]:font-semibold aria-[current=page]:text-surface-selected-foreground aria-[current=page]:hover:bg-surface-selected focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11">
           {t(($) => $.notifications.filters[view])}
         </AppLink>)}
       </nav>
@@ -791,7 +791,7 @@ function NotificationRow({ scope, group, query, destination, onActionSettled, on
       data-selected={selected || undefined}
       className={cn(
         "group/notification min-w-0 cursor-pointer rounded-md px-2.5 py-2.5 transition-colors [overflow-wrap:anywhere]",
-        selected ? "bg-accent" : "hover:bg-accent/50",
+        selected ? "bg-surface-selected text-surface-selected-foreground" : "hover:bg-surface-hover",
         isBlockingAttention && "bg-destructive/5",
         isBlockingAttention && selected && "bg-destructive/10",
         isBrandAttention && "bg-brand/5",
@@ -828,7 +828,7 @@ function NotificationRow({ scope, group, query, destination, onActionSettled, on
               <span
                 className={cn(
                   "inline-flex shrink-0 items-center rounded px-1.5 text-micro font-medium",
-                  isBlockingAttention ? "bg-destructive/15 text-destructive" : "bg-brand/15 text-brand",
+                  isBlockingAttention ? "bg-destructive/15 text-destructive-foreground" : "bg-brand/15 text-brand",
                 )}
               >
                 {t(($) => $.notifications.attention.badges[attention.reason])}

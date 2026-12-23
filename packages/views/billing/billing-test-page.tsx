@@ -463,8 +463,8 @@ function TransactionRow({ row }: { row: BillingTransaction }) {
         <span
           className={`text-body tabular-nums ${
             credit >= 0
-              ? "text-green-700 dark:text-green-400"
-              : "text-red-700 dark:text-red-400"
+              ? "text-success-foreground"
+              : "text-destructive-foreground"
           }`}
         >
           {t(($) => $.transactions.credits_value, {
@@ -609,10 +609,10 @@ function TopupRow({ row }: { row: BillingTopup }) {
           <span
             className={`ml-1.5 rounded px-1.5 py-0.5 font-mono text-micro ${
               row.status === "credited"
-                ? "bg-green-500/10 text-green-700 dark:text-green-400"
+                ? "bg-success/10 text-success-foreground"
                 : row.status === "failed" || row.status === "canceled"
-                  ? "bg-red-500/10 text-red-700 dark:text-red-400"
-                  : "bg-amber-500/10 text-amber-700 dark:text-amber-400"
+                  ? "bg-destructive/10 text-destructive-foreground"
+                  : "bg-warning/10 text-warning-foreground"
             }`}
           >
             {row.status}

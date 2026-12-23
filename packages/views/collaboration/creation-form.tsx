@@ -89,7 +89,7 @@ export function CollaborationCreationEntry({ scope, sourceWorkspaceId, initialIt
         });
         return false;
       }}
-      className={`${styles.dialog} flex w-[calc(100vw-1.5rem)] max-w-[calc(100vw-1.5rem)] flex-col gap-0 overflow-hidden rounded-2xl bg-background p-0 motion-reduce:animate-none ${size === "assist" ? "h-[min(48rem,92dvh)]" : "h-[min(41rem,92dvh)]"} max-h-[92dvh] sm:max-w-[62.5rem] ${collaborationFocusWithinClass}`} closeLabel={t(($) => $.creation.close)}>
+      className={`${styles.dialog} flex w-[calc(100vw-1.5rem)] max-w-[calc(100vw-1.5rem)] flex-col gap-0 overflow-hidden rounded-2xl bg-surface-raised p-0 motion-reduce:animate-none ${size === "assist" ? "h-[min(48rem,92dvh)]" : "h-[min(41rem,92dvh)]"} max-h-[92dvh] sm:max-w-[62.5rem] ${collaborationFocusWithinClass}`} closeLabel={t(($) => $.creation.close)}>
       <header className="flex shrink-0 items-center gap-2.5 border-b px-4 py-2 sm:px-8 sm:py-4">
         <Waypoints aria-hidden className={styles.symbol} />
         <DialogTitle className="min-w-0 flex-1 text-title-sm font-semibold tracking-normal sm:text-title">{t(($) => $.creation.title)}</DialogTitle>
@@ -532,7 +532,7 @@ function CreationForm({ scope, options, draft, initialIteration, onCreated, pare
       <MonitorCheck aria-hidden className={styles.symbol} />{t(($) => $.creation.saved)}
     </p>}
     <div className="ml-auto flex min-w-0 items-center justify-end gap-2 max-sm:w-full">{onCancel && <CancelCreation onCancel={onCancel} />}
-      <Button type="submit" disabled={!canSubmit} aria-describedby={submitHint ? `${id}-submit-hint` : undefined}
+      <Button type="submit" variant="brand" disabled={!canSubmit} aria-describedby={submitHint ? `${id}-submit-hint` : undefined}
         aria-busy={create.isPending || undefined} className={styles.submit}>
         <Send aria-hidden className="size-4" />{t(($) => $.creation.submit)}
       </Button>

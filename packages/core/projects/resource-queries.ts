@@ -91,14 +91,12 @@ export function useDeleteProjectResource(wsId: string, projectId: string) {
     mutationKey: [...projectKeys.detail(wsId, projectId), "resource-write"],
     mutationFn: (resourceId: string) =>
       protectProjectRequest(qc, wsId, projectId, () => api.deleteProjectResource(projectId, resourceId)),
-    onMutate: async (resourceId) => {
+    onSuccess: async (_data, resourceId) => {
       if (!canAccessProject(wsId, projectId)) return;
       await qc.cancelQueries({
         queryKey: projectResourceKeys.list(wsId, projectId),
       });
-      const prev = qc.getQueryData<ListProjectResourcesResponse>(
-        projectResourceKeys.list(wsId, projectId),
-      );
+      if (!canAccessProject(wsId, projectId)) return;
       qc.setQueryData<ListProjectResourcesResponse>(
         projectResourceKeys.list(wsId, projectId),
         (old) =>
@@ -108,18 +106,15 @@ export function useDeleteProjectResource(wsId: string, projectId: string) {
                 resources: old.resources.filter(
                   (r: ProjectResource) => r.id !== resourceId,
                 ),
-                total: old.total - 1,
+                total: Math.max(
+                  0,
+                  old.total -
+                    (old.resources.some((r: ProjectResource) => r.id === resourceId) ? 1 : 0),
+                ),
               }
             : old,
       );
-      return { prev };
+      refreshProjectResources(qc, wsId, projectId);
     },
-    onError: (_err, _id, ctx) => {
-      if (!canAccessProject(wsId, projectId)) return;
-      if (ctx?.prev) {
-        qc.setQueryData(projectResourceKeys.list(wsId, projectId), ctx.prev);
-      }
-    },
-    onSettled: () => refreshProjectResources(qc, wsId, projectId),
   });
 }

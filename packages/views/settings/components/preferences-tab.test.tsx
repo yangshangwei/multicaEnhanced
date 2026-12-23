@@ -252,7 +252,7 @@ describe("PreferencesTab — Navigation", () => {
     await user.click(screen.getByRole("button", { name: "Reset favorites" }));
     expect(useSidebarPreferences.getState().navigationByOwner["test-owner"]).toEqual({
       mode: "simple",
-      pinnedEntryIds: ["chat", "myIssues", "projects", "agents", "collaboration"],
+      pinnedEntryIds: ["chat", "myIssues", "issues", "projects", "agents"],
       simpleModeHintSeen: false,
     });
   });

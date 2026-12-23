@@ -20,3 +20,4 @@ declare module "*.svg" {
   const src: string | StaticImageAsset;
   export default src;
 }
+declare module "katex/dist/katex.min.css";

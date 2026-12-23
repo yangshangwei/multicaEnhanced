@@ -25,7 +25,7 @@
  *             settled-but-malformed fence still renders as source.
  */
 
-import { createContext, isValidElement, memo, useContext, useMemo, useRef } from "react";
+import { createContext, isValidElement, memo, useContext, useEffect, useMemo, useRef } from "react";
 import ReactMarkdown, {
   type Components,
   type ExtraProps,
@@ -45,11 +45,12 @@ import { useWorkspaceSlug } from "@multica/core/paths";
 import { useConfigStore } from "@multica/core/config";
 import type { Attachment } from "@multica/core/types";
 import {
+  hasKatexSyntax,
   isAllowedFileCardHref,
   isIssueIdentifier,
   markdownSanitizeSchema,
   markdownUrlTransform,
-} from "@multica/ui/markdown";
+} from "@multica/ui/markdown/utils";
 import {
   resolveClickIntent,
   useAppOrigin,
@@ -82,7 +83,7 @@ import {
   isRichFenceLanguage,
   shouldUpgradeFence,
 } from "./rich-code-block";
-import "katex/dist/katex.min.css";
+import { ensureKatexStyles } from "../editor/utils/ensure-katex-styles";
 import "../editor/styles/index.css";
 import "./rich-content.css";
 
@@ -523,7 +524,14 @@ const COMPONENTS: Partial<Components> = {
 // `satisfies` rather than a cast: the plugin lists are still checked against
 // react-markdown's own option types, so a bad plugin tuple fails here instead of
 // being silenced.
-const REMARK_PLUGINS = [
+const REMARK_PLUGINS_NO_MATH = [
+  remarkBreaks,
+  [remarkGfm, { singleTilde: false }],
+  remarkCjkFriendly,
+  remarkRepairCjkStrongTrailingWhitespace,
+] satisfies NonNullable<ReactMarkdownOptions["remarkPlugins"]>;
+
+const REMARK_PLUGINS_WITH_MATH = [
   [remarkMath, { singleDollarTextMath: false }],
   remarkBreaks,
   [remarkGfm, { singleTilde: false }],
@@ -531,7 +539,12 @@ const REMARK_PLUGINS = [
   remarkRepairCjkStrongTrailingWhitespace,
 ] satisfies NonNullable<ReactMarkdownOptions["remarkPlugins"]>;
 
-const REHYPE_PLUGINS = [
+const REHYPE_PLUGINS_NO_MATH = [
+  rehypeRaw,
+  [rehypeSanitize, markdownSanitizeSchema],
+] satisfies NonNullable<ReactMarkdownOptions["rehypePlugins"]>;
+
+const REHYPE_PLUGINS_WITH_MATH = [
   rehypeRaw,
   [rehypeSanitize, markdownSanitizeSchema],
   rehypeKatex,
@@ -595,6 +608,14 @@ export const RichContent = memo(function RichContent({
   const closedFences = useMemo(() => computeClosedFenceOffsets(processed), [processed]);
   const references = useMemo(() => selectionReferencesByQuoteOffset(processed), [processed]);
 
+  const hasMath = hasKatexSyntax(processed);
+
+  useEffect(() => {
+    if (hasMath) {
+      void ensureKatexStyles().catch(() => {});
+    }
+  }, [hasMath]);
+
   const wrapperRef = useRef<HTMLDivElement>(null);
   const hover = useLinkHover(wrapperRef, resourcePolicy === "restricted");
 
@@ -609,8 +630,8 @@ export const RichContent = memo(function RichContent({
     () => (
       <ResourcePolicyContext.Provider value={resourcePolicy}><ClosedFenceContext.Provider value={closedFences}><SelectionReferenceContext.Provider value={references}>
         <ReactMarkdown
-          remarkPlugins={REMARK_PLUGINS}
-          rehypePlugins={REHYPE_PLUGINS}
+          remarkPlugins={hasMath ? REMARK_PLUGINS_WITH_MATH : REMARK_PLUGINS_NO_MATH}
+          rehypePlugins={hasMath ? REHYPE_PLUGINS_WITH_MATH : REHYPE_PLUGINS_NO_MATH}
           urlTransform={markdownUrlTransform}
           components={COMPONENTS}
         >
@@ -618,7 +639,7 @@ export const RichContent = memo(function RichContent({
         </ReactMarkdown>
       </SelectionReferenceContext.Provider></ClosedFenceContext.Provider></ResourcePolicyContext.Provider>
     ),
-    [processed, closedFences, references, resourcePolicy],
+    [processed, hasMath, closedFences, references, resourcePolicy],
   );
 
   return (

@@ -1584,11 +1584,13 @@ it("does not render a collaboration resume shortcut in full or simple navigation
 // Core normalization/owner matrices live in core/navigation/sidebar-navigation.test.ts.
 describe("simple navigation presentation", () => {
   beforeEach(() => { menuState.real = true; });
-  it("defaults new users to simple mode and shows the More hint once", async () => {
+  it("defaults new users to simple mode with workspace Issues directly exposed and shows the More hint once", async () => {
     const user = userEvent.setup();
     const owner = JSON.stringify(["http://127.0.0.1:8080", "user-1"]);
     useSidebarPreferences.setState({ navigationByOwner: {} });
     const view = renderWithI18n(<AppSidebar />);
+    expect(screen.getByRole("link", { name: "Issues" })).toHaveAttribute("href", "/acme/issues");
+    expect(screen.getByRole("link", { name: "Issues" })).toHaveAttribute("aria-current", "page");
     const more = screen.getByRole("button", { name: "More" });
 
     await user.click(more);
@@ -1645,6 +1647,7 @@ describe("simple navigation presentation", () => {
     expect(within(screen.getByRole("navigation")).getByRole("link", { name: "Skills" })).toBeVisible();
   });
   it("switches without navigation, preserves full groups, and keeps separate reminders", async () => {
+    navigation.current = { pathname: "/acme/skills", search: "" };
     notificationUnread.current = 3;
     inboxItems.current = [{id:"unread",read:false}];
     renderWithI18n(<AppSidebar />);
@@ -1654,6 +1657,7 @@ describe("simple navigation presentation", () => {
     fireEvent.click(await screen.findByRole("menuitemradio", { name: "Simple" }));
     await userEvent.keyboard("{Escape}{Escape}");
     expect(screen.getByRole("link", {name:"My Issues"})).toBeInTheDocument();
+    expect(screen.getByRole("link", {name:"Issues"})).toBeInTheDocument();
     expect(screen.queryByRole("link", {name:"Workspace issues"})).not.toBeInTheDocument();
     const inbox = screen.getByRole("link", {name:/^Inbox/});
     expect(screen.getAllByRole("link", { name: "Inbox" })).toHaveLength(1);

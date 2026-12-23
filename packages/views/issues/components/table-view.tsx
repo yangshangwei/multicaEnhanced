@@ -4,7 +4,6 @@ import { useStatusLabel } from "../utils/status-label";
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -15,7 +14,6 @@ import {
   KeyboardSensor,
   PointerSensor,
   closestCenter,
-  useDndContext,
   useSensor,
   useSensors,
   type DragEndEvent,
@@ -25,7 +23,6 @@ import {
   SortableContext,
   horizontalListSortingStrategy,
   sortableKeyboardCoordinates,
-  useSortable,
 } from "@dnd-kit/sortable";
 import {
   getCoreRowModel,
@@ -35,35 +32,23 @@ import {
   type ColumnSizingState,
   type HeaderContext,
   type OnChangeFn,
+  type Row,
   type Table as TanstackTable,
   type TableMeta,
 } from "@tanstack/react-table";
 import {
-  ArrowDown,
-  ArrowUp,
   ChevronDown,
-  ChevronRight,
   Download,
-  EyeOff,
-  GripVertical,
   Loader2,
-  Pencil,
   Plus,
-  Search,
-  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { DataTable } from "@multica/ui/components/ui/data-table";
 import { Button } from "@multica/ui/components/ui/button";
-import { Input } from "@multica/ui/components/ui/input";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuCheckboxItem,
   DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
 import {
@@ -71,7 +56,6 @@ import {
   TableRow,
 } from "@multica/ui/components/ui/table";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
-import { cn } from "@multica/ui/lib/utils";
 import { ApiError } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
@@ -83,7 +67,6 @@ import {
   issueTableRowPageOptions,
 } from "@multica/core/issues/queries";
 import {
-  TABLE_SYSTEM_COLUMNS,
   propertyIdFromViewKey,
   type SortField,
   type TableColumnKey,
@@ -102,18 +85,12 @@ import {
 import type {
   Issue,
   IssueProperty,
-  IssuePropertyValue,
   IssueTableGroupDescriptor,
   IssueTableGroupSpec,
   IssueTableQuerySpec,
   IssueTableRowsResponse,
   Project,
   UpdateIssueRequest,
-} from "@multica/core/types";
-import {
-  actorRefsFromValue,
-  formatActorRef,
-  isActorPropertyType,
 } from "@multica/core/types";
 import {
   useInfiniteQuery,
@@ -140,22 +117,45 @@ import { ProgressRing } from "./progress-ring";
 import {
   AssigneePicker,
   DueDatePicker,
-  LabelPicker,
   PriorityPicker,
   StartDatePicker,
   StatusPicker,
 } from "./pickers";
 import { CustomPropertyValueDisplay, CustomPropertyValueEditor } from "./pickers/custom-property-picker";
 import {
-  buildIssueTableCsv,
   getIssueTableSelectionRange,
   IssueTableExportIntegrityError,
   refreshFrozenTableRows,
   type IssueTableDisplayRow,
 } from "./table-view-model";
+import {
+  InlineTitle,
+  IssueCheckbox,
+  IssueTableGroupRow,
+  LazyLabelCell,
+  SelectAllCheckbox,
+  SortableColumnHeader,
+  stopRowNavigation,
+  TableColumnPicker,
+  TableIssueSearch,
+  type ColumnLabelKey,
+} from "./table-view-controls";
+import {
+  buildIssueTableExportCsv,
+  downloadIssueTableCsv,
+  getExportLookupNeeds,
+  needsPropertyCatalogForExport,
+  resolveExportColumns,
+} from "./table-view-export";
 import type { ChildProgress } from "./list-row";
 import { ListLoadMoreFooter } from "./list-load-more-footer";
-import { IssueAgentActivityIndicator } from "./issue-agent-activity-indicator";
+
+export {
+  InlineTitle,
+  IssueTableGroupRow,
+  TableColumnPicker,
+  TableIssueSearch,
+} from "./table-view-controls";
 
 // Enough placeholder rows to cover a typical viewport; the virtualizer only
 // mounts what fits, so overshooting costs nothing.
@@ -278,21 +278,6 @@ function tableGroupSpec(grouping: string): IssueTableGroupSpec {
   return { kind: "none" };
 }
 
-type ColumnLabelKey =
-  | "title"
-  | "identifier"
-  | "status"
-  | "priority"
-  | "assignee"
-  | "labels"
-  | "project"
-  | "start_date"
-  | "due_date"
-  | "created_at"
-  | "updated_at"
-  | "child_progress"
-  | "creator";
-
 const SORTABLE_COLUMNS: Partial<Record<TableSystemColumnKey, SortField>> = {
   title: "title",
   status: "status",
@@ -302,630 +287,6 @@ const SORTABLE_COLUMNS: Partial<Record<TableSystemColumnKey, SortField>> = {
   created_at: "created_at",
   updated_at: "updated_at",
 };
-
-function stopRowNavigation(event: React.SyntheticEvent) {
-  event.stopPropagation();
-}
-
-function SelectAllCheckbox({
-  issueIds,
-  label,
-}: {
-  issueIds: string[];
-  label: string;
-}) {
-  const selection = useIssueSurfaceSelection();
-  const ref = useRef<HTMLInputElement>(null);
-  const selectedCount = issueIds.filter((id) => selection.selectedIds.has(id)).length;
-  const checked = issueIds.length > 0 && selectedCount === issueIds.length;
-
-  useEffect(() => {
-    if (ref.current) {
-      ref.current.indeterminate = selectedCount > 0 && !checked;
-    }
-  }, [checked, selectedCount]);
-
-  return (
-    <input
-      ref={ref}
-      type="checkbox"
-      aria-label={label}
-      checked={checked}
-      onChange={() =>
-        checked ? selection.deselect(issueIds) : selection.select(issueIds)
-      }
-      className="size-3.5 cursor-pointer accent-primary"
-    />
-  );
-}
-
-function IssueCheckbox({
-  checked,
-  label,
-  onToggle,
-}: {
-  checked: boolean;
-  label: string;
-  onToggle: (shiftKey: boolean) => void;
-}) {
-  return (
-    <input
-      type="checkbox"
-      aria-label={label}
-      checked={checked}
-      onClick={(event) => {
-        event.stopPropagation();
-        onToggle(event.shiftKey);
-      }}
-      onAuxClick={stopRowNavigation}
-      onChange={() => undefined}
-      className="size-3.5 cursor-pointer accent-primary"
-    />
-  );
-}
-
-function SortableColumnHeader({
-  columnKey,
-  label,
-  sortField,
-  sortBy,
-  sortDirection,
-  onSort,
-  onHide,
-  ascendingLabel,
-  descendingLabel,
-  hideLabel,
-  reorderLabel,
-}: {
-  columnKey: TableColumnKey;
-  label: string;
-  sortField?: SortField;
-  sortBy: SortField;
-  sortDirection: "asc" | "desc";
-  onSort: (field: SortField, direction: "asc" | "desc") => void;
-  onHide?: () => void;
-  ascendingLabel: string;
-  descendingLabel: string;
-  hideLabel: string;
-  reorderLabel: string;
-}) {
-  const sortable = columnKey !== "title";
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
-    useSortable({ id: columnKey, disabled: !sortable });
-  const active = sortField === sortBy;
-  // Any column in flight, not only this one: the neighbours shift to open a
-  // gap, and each is clipped by its own cell just the same.
-  const isReordering = useDndContext().active != null;
-  const nodeRef = useRef<HTMLDivElement | null>(null);
-
-  // The cell clips its own content, which is what made a dragged column look
-  // like it vanished rather than travelled. The clip only earns its keep at
-  // rest, capping a label wider than its column, so it is lifted for the length
-  // of a reorder and the column in hand is raised over its neighbours.
-  //
-  // Only overflow and stacking are touched. Transforming the <th> itself would
-  // carry the header's full height along, but `transform` on a table cell is a
-  // corner of the spec browsers take liberties with — Chromium lifts the cell
-  // out of the table's box model and its geometry stops matching the row. The
-  // wrapper below is padded out to the cell's size instead.
-  useLayoutEffect(() => {
-    const cell = nodeRef.current?.closest("th");
-    if (!cell || !isReordering) return;
-    cell.style.overflow = "visible";
-    if (isDragging) cell.style.zIndex = "20";
-    return () => {
-      cell.style.removeProperty("overflow");
-      cell.style.removeProperty("z-index");
-    };
-  }, [isDragging, isReordering]);
-
-  return (
-    <div
-      ref={(node) => {
-        nodeRef.current = node;
-        setNodeRef(node);
-      }}
-      // Horizontal travel only. dnd-kit's layout animation also hands back
-      // scaleX/scaleY — old rect over new rect — to tween an item into the
-      // shape of the slot it landed in. Between two tabs of equal width that
-      // ratio is 1 and never shows; between two columns it is not, so a 174px
-      // column swapping with a 96px one gets stretched to 1.8x on the way.
-      // Reordering columns changes no column's width, so there is nothing for
-      // a shape tween to say here. The move and the settle stay animated
-      // through `transition`.
-      style={{
-        transform: transform ? `translate3d(${transform.x}px, 0, 0)` : undefined,
-        transition,
-      }}
-      // The wrapper spans the cell's own box — the negative margins undo the
-      // <th>'s padding and put it back inside — so it renders exactly as at
-      // rest while being what travels: a header-sized block rather than the
-      // line of text in it. Height is derived rather than fixed at h-8: the
-      // strip is taller than the cell's nominal height once row borders are in.
-      className={cn(
-        "group/header -mx-4 -my-2 flex h-[calc(100%+1rem)] min-w-0 items-center px-4",
-        isDragging && "opacity-60",
-      )}
-    >
-      {sortable && (
-        <button
-          type="button"
-          aria-label={reorderLabel}
-          className={cn(
-            "-ml-2 mr-0.5 rounded p-0.5 text-muted-foreground opacity-0 hover:bg-accent hover:text-muted-foreground group-hover/header:opacity-100 focus-visible:opacity-100",
-            isDragging ? "cursor-grabbing opacity-100" : "cursor-grab",
-          )}
-          {...attributes}
-          {...listeners}
-        >
-          <GripVertical className="size-3" />
-        </button>
-      )}
-      <DropdownMenu>
-        <DropdownMenuTrigger className="flex min-w-0 items-center gap-1 rounded px-1.5 py-1 hover:bg-accent">
-          <span className="truncate">{label}</span>
-          {active &&
-            (sortDirection === "asc" ? (
-              <ArrowUp className="size-3 shrink-0" />
-            ) : (
-              <ArrowDown className="size-3 shrink-0" />
-            ))}
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-40">
-          {sortField && (
-            <>
-              <DropdownMenuItem onClick={() => onSort(sortField, "asc")}>
-                <ArrowUp />
-                {ascendingLabel}
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => onSort(sortField, "desc")}>
-                <ArrowDown />
-                {descendingLabel}
-              </DropdownMenuItem>
-            </>
-          )}
-          {sortField && onHide && <DropdownMenuSeparator />}
-          {onHide && (
-            <DropdownMenuItem onClick={onHide}>
-              <EyeOff />
-              {hideLabel}
-            </DropdownMenuItem>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
-  );
-}
-
-export function TableColumnPicker({
-  properties,
-  trigger,
-}: {
-  properties: IssueProperty[];
-  trigger: React.ReactElement;
-}) {
-  const { t } = useT("issues");
-  const [search, setSearch] = useState("");
-  const tableColumns = useViewStore((state) => state.tableColumns);
-  const toggleTableColumn = useViewStore((state) => state.toggleTableColumn);
-  const selected = useMemo(
-    () => new Set(tableColumns.map((column) => column.key)),
-    [tableColumns],
-  );
-  const query = search.trim().toLocaleLowerCase();
-  const systemColumns = TABLE_SYSTEM_COLUMNS.filter((key) =>
-    t(($) => $.table.columns[key as ColumnLabelKey])
-      .toLocaleLowerCase()
-      .includes(query),
-  );
-  const visibleProperties = properties.filter((property) =>
-    property.name.toLocaleLowerCase().includes(query),
-  );
-
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger render={trigger} />
-      <DropdownMenuContent align="end" className="w-64 p-0">
-        <div className="border-b p-2">
-          <Input
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key !== "Escape") event.stopPropagation();
-            }}
-            placeholder={t(($) => $.table.columns.search_placeholder)}
-            className="h-7"
-          />
-        </div>
-        <div className="max-h-80 overflow-y-auto p-1">
-          {systemColumns.length > 0 && (
-            <DropdownMenuGroup>
-              <DropdownMenuLabel>
-                {t(($) => $.table.columns.system_section)}
-              </DropdownMenuLabel>
-              {systemColumns.map((key) => (
-                <DropdownMenuCheckboxItem
-                  key={key}
-                  disabled={key === "title"}
-                  checked={selected.has(key)}
-                  onCheckedChange={() => toggleTableColumn(key)}
-                >
-                  {t(($) => $.table.columns[key as ColumnLabelKey])}
-                </DropdownMenuCheckboxItem>
-              ))}
-            </DropdownMenuGroup>
-          )}
-          {visibleProperties.length > 0 && (
-            <>
-              {systemColumns.length > 0 && <DropdownMenuSeparator />}
-              <DropdownMenuGroup>
-                <DropdownMenuLabel>
-                  {t(($) => $.table.columns.property_section)}
-                </DropdownMenuLabel>
-                {visibleProperties.map((property) => {
-                  const key = `property:${property.id}` as const;
-                  return (
-                    <DropdownMenuCheckboxItem
-                      key={property.id}
-                      checked={selected.has(key)}
-                      onCheckedChange={() => toggleTableColumn(key)}
-                    >
-                      <span className="truncate">{property.name}</span>
-                    </DropdownMenuCheckboxItem>
-                  );
-                })}
-              </DropdownMenuGroup>
-            </>
-          )}
-          {systemColumns.length === 0 && visibleProperties.length === 0 && (
-            <p className="px-2 py-6 text-center text-caption text-muted-foreground">
-              {t(($) => $.table.columns.no_results)}
-            </p>
-          )}
-        </div>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-export function TableIssueSearch({
-  value,
-  onChange,
-  placeholder,
-  clearLabel,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  placeholder: string;
-  clearLabel: string;
-}) {
-  return (
-    <div className="relative w-56 shrink-0">
-      <Search
-        aria-hidden
-        className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
-      />
-      <Input
-        type="text"
-        role="searchbox"
-        inputMode="search"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        aria-label={placeholder}
-        placeholder={placeholder}
-        className="h-7 pl-7 pr-7 text-caption"
-      />
-      {value && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          aria-label={clearLabel}
-          onClick={() => onChange("")}
-          className="absolute right-0.5 top-0.5 text-muted-foreground"
-        >
-          <X className="size-3" />
-        </Button>
-      )}
-    </div>
-  );
-}
-
-export function InlineTitle({
-  row,
-  editing,
-  onEditingChange,
-  onUpdate,
-  onOpen,
-  onCreateSubIssue,
-  onToggleParent,
-  toggleLabel,
-  renameLabel,
-  createSubIssueLabel,
-}: {
-  row: Extract<IssueTableDisplayRow, { kind: "issue" }>;
-  /** Rename state is owned by the table (one editor at a time) so it also
-   *  survives cell remounts and drives the structure freeze. */
-  editing: boolean;
-  onEditingChange: (editing: boolean) => void;
-  onUpdate: (updates: Partial<UpdateIssueRequest>) => void;
-  /** Navigate to the issue — clicking the title is the primary way IN. */
-  onOpen: (event: React.MouseEvent) => void;
-  onCreateSubIssue: () => void;
-  onToggleParent: () => void;
-  toggleLabel: string;
-  renameLabel: string;
-  createSubIssueLabel: string;
-}) {
-  const [draft, setDraft] = useState(row.issue.title);
-  const editingRef = useRef(editing);
-  editingRef.current = editing;
-  // True between the mousedown and the click of ONE gesture when that gesture
-  // began while the rename input was up. onBlur commits and flips `editing`
-  // off synchronously, before the click that caused the blur lands — so a
-  // guard keyed only on the current `editing` value is already gone by click
-  // time, and the commit-click bubbles into row navigation (and could hit the
-  // title's own open handler): clicking away to save a rename would also open
-  // the issue (MUL-5108 review R1#2).
-  const gestureStartedWhileEditingRef = useRef(false);
-
-  useEffect(() => {
-    // Realtime/cache snapshots should refresh the passive label, but must not
-    // overwrite text the user is actively composing.
-    if (!editingRef.current) setDraft(row.issue.title);
-  }, [row.issue.title]);
-
-  const commit = () => {
-    const title = draft.trim();
-    onEditingChange(false);
-    if (title && title !== row.issue.title) onUpdate({ title });
-    else setDraft(row.issue.title);
-  };
-
-  return (
-    <div
-      className="group/title relative flex min-w-0 items-center gap-1.5"
-      style={{ paddingLeft: row.depth * 18 }}
-      // Record whether the gesture began while editing (mousedown fires before
-      // the blur that commits), then swallow that click in the capture phase —
-      // before it can reach the row (navigation) or the title's open handler.
-      // A gesture that began while NOT editing passes through untouched, so
-      // clicking dead space still opens the issue.
-      onMouseDownCapture={() => {
-        gestureStartedWhileEditingRef.current = editingRef.current;
-      }}
-      onClickCapture={(event) => {
-        if (editing || gestureStartedWhileEditingRef.current) {
-          event.stopPropagation();
-        }
-        gestureStartedWhileEditingRef.current = false;
-      }}
-      onAuxClickCapture={(event) => {
-        if (editing) event.stopPropagation();
-      }}
-    >
-      {row.hasChildren ? (
-        <button
-          type="button"
-          aria-label={toggleLabel}
-          className="rounded p-0.5 text-muted-foreground hover:bg-accent"
-          onClick={(event) => {
-            event.stopPropagation();
-            onToggleParent();
-          }}
-          onAuxClick={stopRowNavigation}
-        >
-          {row.collapsed ? (
-            <ChevronRight className="size-3.5" />
-          ) : (
-            <ChevronDown className="size-3.5" />
-          )}
-        </button>
-      ) : (
-        <span className="w-4 shrink-0" />
-      )}
-      <span className="w-16 shrink-0 text-caption text-muted-foreground">
-        {row.issue.identifier}
-      </span>
-      <IssueAgentActivityIndicator issueId={row.issue.id} />
-      {editing ? (
-        <Input
-          autoFocus
-          required
-          aria-label={renameLabel}
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          onBlur={commit}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") commit();
-            if (event.key === "Escape") {
-              setDraft(row.issue.title);
-              onEditingChange(false);
-            }
-          }}
-          className="h-7 min-w-0 flex-1 px-2"
-        />
-      ) : (
-        <>
-          <button
-            type="button"
-            className="min-w-0 flex-1 truncate text-left hover:underline"
-            onClick={(event) => {
-              event.stopPropagation();
-              onOpen(event);
-            }}
-          >
-            {row.issue.title}
-          </button>
-          {/* Lifted out of the flex flow, the way SidebarMenuAction is. Laid
-            * out inline these two reserved ~40px of the title column for
-            * buttons that are invisible until hovered — and title is the
-            * column with the least room to spare. The gradient fades the text
-            * running underneath rather than letting the icons sit on top of
-            * it; the sidebar has no need for one because its labels are short,
-            * but a title runs to the cell's edge. focus-within keeps them
-            * reachable by keyboard, where hover never fires. */}
-          {/* The fade has to be whatever the cell is painted with at the
-            * moment the actions show, and a hovered row is not the resting
-            * background — pinned cells switch to the muted mix on hover, so
-            * the gradient follows. */}
-          {/* Keyed to the title cell, not the row: these act on the title,
-            * and offering them from anywhere along a row puts them under the
-            * pointer while it is somewhere else entirely. The fade still
-            * follows the row's hover colour, since that is what the cell is
-            * painted with when they appear. */}
-          <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center gap-0.5 bg-gradient-to-l from-background from-70% to-transparent pr-1 pl-8 opacity-0 transition-opacity group-hover:from-[color-mix(in_oklab,var(--muted)_50%,var(--background))] group-hover/title:pointer-events-auto group-hover/title:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
-            <button
-              type="button"
-              aria-label={createSubIssueLabel}
-              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-              onClick={(event) => {
-                event.stopPropagation();
-                onCreateSubIssue();
-              }}
-              onAuxClick={stopRowNavigation}
-            >
-              <Plus className="size-3" />
-            </button>
-            <button
-              type="button"
-              aria-label={renameLabel}
-              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-              onClick={(event) => {
-                event.stopPropagation();
-                setDraft(row.issue.title);
-                onEditingChange(true);
-              }}
-              onAuxClick={stopRowNavigation}
-            >
-              <Pencil className="size-3" />
-            </button>
-          </span>
-        </>
-      )}
-    </div>
-  );
-}
-
-function LazyLabelCell({
-  issue,
-  open,
-  onOpenChange,
-}: {
-  issue: Issue;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const { t } = useT("issues");
-  const labels = issue.labels ?? [];
-  if (open) {
-    return (
-      <div onClick={stopRowNavigation} onAuxClick={stopRowNavigation}>
-        <LabelPicker
-          issueId={issue.id}
-          open
-          onOpenChange={(next) => {
-            if (!next) onOpenChange(false);
-          }}
-          triggerRender={<button type="button" className="flex max-w-full gap-1" />}
-        />
-      </div>
-    );
-  }
-  return (
-    <button
-      type="button"
-      className="flex max-w-full items-center gap-1 overflow-hidden rounded px-1 py-0.5 hover:bg-accent"
-      onClick={(event) => {
-        event.stopPropagation();
-        onOpenChange(true);
-      }}
-      onAuxClick={stopRowNavigation}
-    >
-      {labels.length > 0 ? (
-        <>
-          {labels.slice(0, 2).map((label) => (
-            <LabelChip key={label.id} label={label} />
-          ))}
-          {labels.length > 2 && (
-            <span className="text-caption text-muted-foreground">+{labels.length - 2}</span>
-          )}
-        </>
-      ) : (
-        <span className="text-muted-foreground">{t(($) => $.table.empty_value)}</span>
-      )}
-    </button>
-  );
-}
-
-// Extends the <tr> props so the virtualizer's measuring ref and data-index,
-// which DataTable clones onto whatever renderRow returns, reach the element
-// instead of being absorbed here. A group header is shorter than a data row,
-// so it is exactly the kind of row the measurement exists for.
-type IssueTableGroupRowProps = React.ComponentProps<"tr"> & {
-  group: Extract<IssueTableDisplayRow, { kind: "group" }>;
-  colSpan: number;
-  onToggle: () => void;
-};
-
-export function IssueTableGroupRow({
-  group,
-  colSpan,
-  onToggle,
-  ...rowProps
-}: IssueTableGroupRowProps) {
-  return (
-    <TableRow
-      {...rowProps}
-      className="bg-muted/40 hover:bg-muted/60"
-      onClick={onToggle}
-    >
-      <TableCell colSpan={colSpan} className="h-9 px-4 py-1.5">
-        <button
-          type="button"
-          className="sticky left-4 flex w-fit items-center gap-2 text-caption font-medium"
-        >
-          {group.collapsed ? (
-            <ChevronRight className="size-3.5" />
-          ) : (
-            <ChevronDown className="size-3.5" />
-          )}
-          {group.label}
-          <span className="font-normal tabular-nums text-muted-foreground">
-            {group.count}
-          </span>
-        </button>
-      </TableCell>
-    </TableRow>
-  );
-}
-
-function propertyDisplayValue(
-  property: IssueProperty,
-  value: IssuePropertyValue | undefined,
-  // Actor values are "<kind>:<uuid>" references; without a resolver they would
-  // export as raw ids, so callers that can export an actor column must pass one.
-  getActorName?: (type: string, id: string) => string,
-) {
-  if (value === undefined) return "";
-  const options = property.config.options ?? [];
-  if (property.type === "select") {
-    return options.find((option) => option.id === value)?.name ?? "";
-  }
-  if (property.type === "multi_select") {
-    const ids = Array.isArray(value) ? value : [];
-    return options
-      .filter((option) => ids.includes(option.id))
-      .map((option) => option.name)
-      .join(", ");
-  }
-  if (isActorPropertyType(property.type)) {
-    return actorRefsFromValue(value)
-      .map((ref) => (getActorName ? getActorName(ref.kind, ref.id) : formatActorRef(ref.kind, ref.id)))
-      .join(", ");
-  }
-  return String(value);
-}
 
 /**
  * Render-time context for the module-level cell/header components below,
@@ -1034,9 +395,10 @@ function IssueTableSelectCell({
   const issue = row.original.issue;
   return (
     <IssueCheckbox
+      issueId={issue.id}
       checked={selection.selectedIds.has(issue.id)}
       label={t(($) => $.table.select_issue, { identifier: issue.identifier })}
-      onToggle={(shiftKey) => meta.handleIssueSelection(issue.id, shiftKey)}
+      onToggle={meta.handleIssueSelection}
     />
   );
 }
@@ -1053,7 +415,7 @@ function IssueTableAddColumnHeader({
         <button
           type="button"
           aria-label={t(($) => $.table.columns.add)}
-          className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+          className="rounded p-1 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
         >
           <Plus className="size-3.5" />
         </button>
@@ -1090,7 +452,7 @@ function IssueTableHeaderCell({
       sortBy={meta.sortBy}
       sortDirection={meta.sortDirection}
       onSort={meta.onSort}
-      onHide={key === "title" ? undefined : () => meta.toggleTableColumn(key)}
+      onHide={key === "title" ? undefined : meta.toggleTableColumn}
       ascendingLabel={t(($) => $.table.sort_ascending)}
       descendingLabel={t(($) => $.table.sort_descending)}
       hideLabel={t(($) => $.table.columns.hide)}
@@ -1099,37 +461,60 @@ function IssueTableHeaderCell({
   );
 }
 
-function IssueTableBodyCell({
-  row,
-  column,
-  table,
-}: CellContext<IssueTableDisplayRow, unknown>) {
-  const meta = getTableViewMeta(table);
+function IssueTableIssueCell({
+  issueRow,
+  columnId,
+  cellKey,
+  meta,
+}: {
+  issueRow: Extract<IssueTableDisplayRow, { kind: "issue" }>;
+  columnId: string;
+  cellKey: string;
+  meta: TableViewMeta;
+}) {
   const { t, i18n } = useT("issues");
-  // Computed (and the unmount responder registered) before the early return so
-  // the hook order is stable across issue/group rows.
-  const cellKey =
-    row.original.kind === "issue" ? `${row.original.key}:${column.id}` : null;
-  useReleaseEditingCellOnUnmount(
-    cellKey,
-    meta.editingCellKey,
-    meta.setEditingCellKey,
-  );
-  // Placeholder rows go through the ordinary cell renderer so they inherit the
-  // real column widths, pinning and borders — the grid is already correct
-  // before any data arrives, so the rows swap in without shifting anything.
-  if (row.original.kind === "skeleton") {
-    return <Skeleton className="h-3.5 w-full" />;
-  }
-  if (row.original.kind !== "issue") return null;
-  const issueRow = row.original;
   const issue = issueRow.issue;
-  const key = column.id as TableColumnKey;
+  const key = columnId as TableColumnKey;
   const editorOpen = meta.editingCellKey === cellKey;
-  const setEditorOpen = (open: boolean) =>
-    meta.setEditingCellKey(open ? cellKey : null);
-  const onUpdate = (updates: Partial<UpdateIssueRequest>) =>
-    meta.updateIssue(issue, updates);
+  const {
+    setEditingCellKey,
+    updateIssue,
+    openIssue,
+    createSubIssue,
+    toggleTableParentCollapsed,
+    openCollaboration,
+  } = meta;
+
+  const setEditorOpen = useCallback(
+    (open: boolean) => setEditingCellKey(open ? cellKey : null),
+    [cellKey, setEditingCellKey],
+  );
+  const onUpdate = useCallback(
+    (updates: Partial<UpdateIssueRequest>) => updateIssue(issue, updates),
+    [issue, updateIssue],
+  );
+  const onTitleEditingChange = useCallback(
+    (open: boolean) => {
+      if (issue.collaboration && open) {
+        openCollaboration?.({ issueId: issue.id, action: "edit" });
+      } else {
+        setEditorOpen(open);
+      }
+    },
+    [issue.collaboration, issue.id, openCollaboration, setEditorOpen],
+  );
+  const onOpen = useCallback(
+    (event: React.MouseEvent) => openIssue(issue, event),
+    [issue, openIssue],
+  );
+  const onCreateSubIssue = useCallback(
+    () => createSubIssue(issue),
+    [createSubIssue, issue],
+  );
+  const onToggleParent = useCallback(
+    () => toggleTableParentCollapsed(issue.id),
+    [issue.id, toggleTableParentCollapsed],
+  );
 
   const propertyId = propertyIdFromViewKey(key);
   if (issue.collaboration && key !== "title") {
@@ -1143,7 +528,7 @@ function IssueTableBodyCell({
     else if (key === "start_date" || key === "due_date") content = issue[key] ?? t(($) => $.table.empty_value);
     else if (key === "project") content = (issue.project_id ? meta.projectMap.get(issue.project_id)?.title ?? issue.project_id : null) ?? t(($) => $.table.empty_value);
     else if (key === "labels") content = issue.labels?.length ? <span className="flex min-w-0 gap-1 overflow-hidden">{issue.labels.map((label) => <LabelChip key={label.id} label={label} />)}</span> : t(($) => $.table.empty_value);
-    if (content !== null) return key === "creator" ? content : <button type="button" className="flex min-w-0 max-w-full items-center rounded px-1 py-0.5 text-left hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+    if (content !== null) return key === "creator" ? content : <button type="button" className="flex min-w-0 max-w-full items-center rounded px-1 py-0.5 text-left hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-ring"
       onClick={(event) => { event.stopPropagation();
         if (meta.openCollaboration) meta.openCollaboration({ issueId: issue.id, action: key === "assignee" ? "transfer" : key === "status" ? "change_status" : "edit", status: key === "status" ? issue.status : undefined });
         else meta.openIssue(issue);
@@ -1169,11 +554,11 @@ function IssueTableBodyCell({
         <InlineTitle
           row={issueRow}
           editing={!issue.collaboration && editorOpen}
-          onEditingChange={(open) => { if (issue.collaboration && open) meta.openCollaboration?.({ issueId: issue.id, action: "edit" }); else setEditorOpen(open); }}
+          onEditingChange={onTitleEditingChange}
           onUpdate={onUpdate}
-          onOpen={(event) => meta.openIssue(issue, event)}
-          onCreateSubIssue={() => meta.createSubIssue(issue)}
-          onToggleParent={() => meta.toggleTableParentCollapsed(issue.id)}
+          onOpen={onOpen}
+          onCreateSubIssue={onCreateSubIssue}
+          onToggleParent={onToggleParent}
           toggleLabel={t(($) => $.table.toggle_sub_issues)}
           renameLabel={t(($) => $.table.rename_title)}
           createSubIssueLabel={t(($) => $.actions.create_sub_issue)}
@@ -1181,7 +566,7 @@ function IssueTableBodyCell({
       );
     case "identifier":
       return (
-        <span className="text-caption text-muted-foreground">{issue.identifier}</span>
+        <span className="text-label tabular-nums text-muted-foreground">{issue.identifier}</span>
       );
     case "status":
       return (
@@ -1239,7 +624,7 @@ function IssueTableBodyCell({
             triggerRender={
               <button
                 type="button"
-                className="flex max-w-full items-center gap-1.5 rounded px-1 py-0.5 hover:bg-accent"
+                className="flex max-w-full items-center gap-1.5 rounded px-1 py-0.5 hover:bg-surface-hover"
               />
             }
           />
@@ -1270,7 +655,7 @@ function IssueTableBodyCell({
     case "created_at":
     case "updated_at":
       return (
-        <span className="text-caption text-muted-foreground">
+        <span className="text-caption tabular-nums text-muted-foreground">
           {new Intl.DateTimeFormat(i18n.language, {
             month: "short",
             day: "numeric",
@@ -1281,7 +666,7 @@ function IssueTableBodyCell({
     case "child_progress": {
       const progress = meta.childProgressMap.get(issue.id);
       return progress ? (
-        <span className="inline-flex items-center gap-1.5 text-caption text-muted-foreground">
+        <span className="inline-flex items-center gap-1.5 text-label tabular-nums text-muted-foreground">
           <ProgressRing done={progress.done} total={progress.total} size={15} />
           {progress.done}/{progress.total}
         </span>
@@ -1304,6 +689,38 @@ function IssueTableBodyCell({
       );
   }
   return null;
+}
+
+function IssueTableBodyCell({
+  row,
+  column,
+  table,
+}: CellContext<IssueTableDisplayRow, unknown>) {
+  const meta = getTableViewMeta(table);
+  // Computed (and the unmount responder registered) before the early return so
+  // the hook order is stable across issue/group rows.
+  const cellKey =
+    row.original.kind === "issue" ? `${row.original.key}:${column.id}` : null;
+  useReleaseEditingCellOnUnmount(
+    cellKey,
+    meta.editingCellKey,
+    meta.setEditingCellKey,
+  );
+  // Placeholder rows go through the ordinary cell renderer so they inherit the
+  // real column widths, pinning and borders — the grid is already correct
+  // before any data arrives, so the rows swap in without shifting anything.
+  if (row.original.kind === "skeleton") {
+    return <Skeleton className="h-3.5 w-full" />;
+  }
+  if (row.original.kind !== "issue" || cellKey === null) return null;
+  return (
+    <IssueTableIssueCell
+      issueRow={row.original}
+      columnId={column.id}
+      cellKey={cellKey}
+      meta={meta}
+    />
+  );
 }
 
 export function TableView({
@@ -2320,9 +1737,7 @@ export function TableView({
       // user's property columns vanish from the file, and with unsettled
       // directories every actor exports as "Unknown *" (round-2 review
       // P2#4). fetchQuery throws on failure, which lands in the catch below.
-      const needsPropertyCatalog = tableColumns.some(
-        (column) => propertyIdFromViewKey(column.key) !== null,
-      );
+      const needsPropertyCatalog = needsPropertyCatalogForExport(tableColumns);
       // fetchQuery bypasses the options' `select`, so unwrap the response.
       const exportProperties = needsPropertyCatalog
         ? (await queryClient.fetchQuery(propertyListOptions(wsId))).properties
@@ -2330,27 +1745,15 @@ export function TableView({
       const exportPropertyById = new Map(
         exportProperties.map((property) => [property.id, property]),
       );
-      // Configured columns against the RESOLVED catalog — only a property
-      // definition that is genuinely gone (archived/deleted) drops out.
-      const csvColumns = tableColumns.filter((column) => {
-        const propertyId = propertyIdFromViewKey(column.key);
-        return !propertyId || exportPropertyById.has(propertyId);
-      });
-      const needsActors = csvColumns.some((column) => {
-        if (column.key === "assignee" || column.key === "creator") return true;
-        const propertyId = propertyIdFromViewKey(column.key);
-        const property = propertyId ? exportPropertyById.get(propertyId) : undefined;
-        return property ? isActorPropertyType(property.type) : false;
-      });
+      const csvColumns = resolveExportColumns(tableColumns, exportPropertyById);
+      const lookupNeeds = getExportLookupNeeds(csvColumns, exportPropertyById);
       const [rows, exportLookups, exportActorName] = await Promise.all([
         mode === "all" ? exportIssues() : Promise.resolve(selectedIssues),
         resolveExportLookups({
-          projects: csvColumns.some((column) => column.key === "project"),
-          childProgress: csvColumns.some(
-            (column) => column.key === "child_progress",
-          ),
+          projects: lookupNeeds.projects,
+          childProgress: lookupNeeds.childProgress,
         }),
-        needsActors
+        lookupNeeds.actors
           ? Promise.all([
               queryClient.fetchQuery(memberListOptions(wsId)),
               queryClient.fetchQuery(agentListOptions(wsId)),
@@ -2360,68 +1763,16 @@ export function TableView({
             )
           : Promise.resolve(getActorName),
       ]);
-      const headers = csvColumns.map((column) => {
-        const propertyId = propertyIdFromViewKey(column.key);
-        if (propertyId) return exportPropertyById.get(propertyId)?.name ?? "";
-        return columnLabel(column.key);
+      const csv = buildIssueTableExportCsv(rows, csvColumns, {
+        propertyById: exportPropertyById,
+        projectMap: exportLookups.projectMap,
+        childProgressMap: exportLookups.childProgressMap,
+        getActorName: exportActorName,
+        getStatusLabel: resolveStatusLabel,
+        getPriorityLabel: (priority) => t(($) => $.priority[priority]),
+        getColumnLabel: columnLabel,
       });
-      const csvRows = rows.map((issue) =>
-        csvColumns.map((column) => {
-          const propertyId = propertyIdFromViewKey(column.key);
-          if (propertyId) {
-            const property = exportPropertyById.get(propertyId);
-            return property
-              ? propertyDisplayValue(
-                  property,
-                  issue.properties[propertyId],
-                  exportActorName,
-                )
-              : "";
-          }
-          switch (column.key) {
-            case "title":
-              return issue.title;
-            case "identifier":
-              return issue.identifier;
-            case "status":
-              return resolveStatusLabel(issue.status);
-            case "priority":
-              return t(($) => $.priority[issue.priority]);
-            case "assignee":
-              return issue.assignee_type && issue.assignee_id
-                ? exportActorName(issue.assignee_type, issue.assignee_id)
-                : "";
-            case "labels":
-              return issue.labels?.map((label) => label.name).join(", ") ?? "";
-            case "project":
-              return issue.project_id
-                ? exportLookups.projectMap.get(issue.project_id)?.title ?? ""
-                : "";
-            case "start_date":
-            case "due_date":
-              return issue[column.key] ?? "";
-            case "created_at":
-            case "updated_at":
-              return issue[column.key];
-            case "child_progress": {
-              const progress = exportLookups.childProgressMap.get(issue.id);
-              return progress ? `${progress.done}/${progress.total}` : "";
-            }
-            case "creator":
-              return exportActorName(issue.creator_type, issue.creator_id);
-          }
-          return "";
-        }),
-      );
-      const csv = buildIssueTableCsv(headers, csvRows);
-      const blob = new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      const filenamePrefix = mode === "all" ? "issues" : "issues-selected";
-      anchor.download = `${filenamePrefix}-${new Date().toISOString().slice(0, 10)}.csv`;
-      anchor.click();
-      URL.revokeObjectURL(url);
+      downloadIssueTableCsv(csv, mode);
       toast.success(t(($) => $.table.export_success, { count: rows.length }));
     } catch (error) {
       toast.error(
@@ -2454,6 +1805,71 @@ export function TableView({
       !rootBranch.error &&
       !rootBranch.placeholder &&
       rootBranch.total === 0;
+
+  const sortableColumnIds = useMemo(
+    () => visibleColumnConfigs.map((column) => column.key),
+    [visibleColumnConfigs],
+  );
+  const visibleLeafColumnCount = table.getVisibleLeafColumns().length;
+  const handleRowClick = useCallback(
+    (row: Row<IssueTableDisplayRow>, event: React.MouseEvent) => {
+      if (row.original.kind === "issue") {
+        openIssue(row.original.issue, event);
+      }
+    },
+    [openIssue],
+  );
+  const renderTableRow = useCallback(
+    (row: Row<IssueTableDisplayRow>) => {
+      if (row.original.kind === "group") {
+        return (
+          <IssueTableGroupRow
+            group={row.original}
+            colSpan={visibleLeafColumnCount}
+            onToggle={toggleTableGroupCollapsed}
+          />
+        );
+      }
+      if (row.original.kind === "load_more") {
+        const loadMoreRow = row.original;
+        const footer = (
+          <ListLoadMoreFooter
+            hasMore={
+              loadMoreRow.state === "loading" ||
+              loadMoreRow.state === "has_more"
+            }
+            isLoading={loadMoreRow.state === "loading"}
+            total={loadMoreRow.total}
+            onLoadMore={() => loadMoreRow.onLoad?.()}
+            isError={loadMoreRow.state === "error"}
+            onRetry={loadMoreRow.onLoad}
+          />
+        );
+        return (
+          <TableRow className="hover:bg-transparent">
+            <TableCell colSpan={visibleLeafColumnCount} className="p-0">
+              {/* The same footer Board / List / Swimlane end their
+                * columns with. Hand-rolling it here had left the table
+                * as the one surface where a failed page read as muted
+                * body text rather than an error, and where reaching the
+                * end of a paginated branch said nothing at all. The row
+                * only supplies the cell it lives in. */}
+              <div className="sticky left-0 w-full">
+                {loadingTable && loadMoreRow.state === "loading" ? (
+                  <PageLoading>{footer}</PageLoading>
+                ) : (
+                  footer
+                )}
+              </div>
+            </TableCell>
+          </TableRow>
+        );
+      }
+      return null;
+    },
+    [loadingTable, toggleTableGroupCollapsed, visibleLeafColumnCount],
+  );
+
   if (renderEmpty && isConfirmedEmpty && !search.trim() && !serverQuery.search?.trim()) {
     const emptyContent = renderEmpty();
     if (emptyContent != null) return emptyContent;
@@ -2524,63 +1940,15 @@ export function TableView({
         onDragEnd={handleDragEnd}
       >
         <SortableContext
-          items={visibleColumnConfigs.map((column) => column.key)}
+          items={sortableColumnIds}
           strategy={horizontalListSortingStrategy}
         >
           <DataTable
             table={table}
             virtualizeRows
             emptyMessage={t(($) => $.table.empty)}
-            onRowClick={(row, event) => {
-              if (row.original.kind === "issue") {
-                openIssue(row.original.issue, event);
-              }
-            }}
-            renderRow={(row) => {
-              if (row.original.kind === "group") {
-                return (
-                  <IssueTableGroupRow
-                    group={row.original}
-                    colSpan={table.getVisibleLeafColumns().length}
-                    onToggle={() => toggleTableGroupCollapsed(row.original.key)}
-                  />
-                );
-              }
-              if (row.original.kind === "load_more") {
-                const loadMoreRow = row.original;
-                const footer = (
-                  <ListLoadMoreFooter
-                    hasMore={loadMoreRow.state === "loading" || loadMoreRow.state === "has_more"}
-                    isLoading={loadMoreRow.state === "loading"}
-                    total={loadMoreRow.total}
-                    onLoadMore={() => loadMoreRow.onLoad?.()}
-                    isError={loadMoreRow.state === "error"}
-                    onRetry={loadMoreRow.onLoad}
-                  />
-                );
-                return (
-                  <TableRow className="hover:bg-transparent">
-                    <TableCell
-                      colSpan={table.getVisibleLeafColumns().length}
-                      className="p-0"
-                    >
-                      {/* The same footer Board / List / Swimlane end their
-                        * columns with. Hand-rolling it here had left the table
-                        * as the one surface where a failed page read as muted
-                        * body text rather than an error, and where reaching the
-                        * end of a paginated branch said nothing at all. The row
-                        * only supplies the cell it lives in. */}
-                      <div className="sticky left-0 w-full">
-                        {loadingTable && loadMoreRow.state === "loading"
-                          ? <PageLoading>{footer}</PageLoading>
-                          : footer}
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                );
-              }
-              return null;
-            }}
+            onRowClick={handleRowClick}
+            renderRow={renderTableRow}
             className="min-h-0 flex-1"
           />
         </SortableContext>

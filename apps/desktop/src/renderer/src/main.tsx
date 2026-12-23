@@ -1,5 +1,5 @@
 import ReactDOM from "react-dom/client";
-import { registerDesktopSourceCode } from "@multica/views/platform";
+import { registerDesktopSourceCode } from "@multica/views/platform/source-code";
 import App from "./App";
 import { AppCrashBoundary } from "./components/app-crash-boundary";
 // Inter variable font covers all weights (100-900) in a single file.

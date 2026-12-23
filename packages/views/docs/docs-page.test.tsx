@@ -9,11 +9,13 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
 import enCommon from "../locales/en/common.json";
 import enDocs from "../locales/en/docs.json";
+import enEditor from "../locales/en/editor.json";
 import enUi from "../locales/en/ui.json";
 import { DocsPage } from "./docs-page";
 
 vi.mock("../editor/mermaid-diagram", () => ({
   MERMAID_SKELETON_HEIGHT_PX: 280,
+  reservedMermaidHeightPx: () => 280,
   MermaidDiagram: ({ chart }: { chart: string }) => <div data-testid="docs-mermaid">{chart}</div>,
 }));
 
@@ -21,6 +23,7 @@ const TEST_RESOURCES = {
   en: {
     common: enCommon,
     docs: enDocs,
+    editor: enEditor,
     ui: enUi,
   },
 };

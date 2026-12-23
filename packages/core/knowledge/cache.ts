@@ -1,5 +1,5 @@
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
-import type { KnowledgeDocument } from "../types/knowledge";
+import type { KnowledgeDocument, UpdateKnowledgeDocumentRequest } from "../types/knowledge";
 import { knowledgeKeys } from "./queries";
 
 export interface PersonalKnowledgeChangedPayload {
@@ -177,6 +177,73 @@ function tagsEqual(a: readonly string[], b: readonly string[]): boolean {
     if (a[i] !== b[i]) return false;
   }
   return true;
+}
+
+export interface KnowledgeDocumentOptimisticSnapshot {
+  prevDoc: KnowledgeDocument | undefined;
+  prevLists: Array<[QueryKey, KnowledgeDocument[]]>;
+}
+
+/**
+ * Applies an optimistic update to cached document detail and list queries
+ * without triggering secondary invalidations, returning a snapshot for rollback
+ * on error and pre-optimistic diffing on server confirmation.
+ */
+export function applyKnowledgeDocumentOptimisticPatch(
+  qc: QueryClient,
+  id: string,
+  input: UpdateKnowledgeDocumentRequest,
+): KnowledgeDocumentOptimisticSnapshot {
+  const detailKey = knowledgeKeys.documentDetail(id);
+  const prevDoc = qc.getQueryData<KnowledgeDocument>(detailKey);
+  const cachedLists = qc
+    .getQueriesData<KnowledgeDocument[]>({
+      queryKey: knowledgeKeys.documents(),
+    })
+    .filter((entry): entry is [QueryKey, KnowledgeDocument[]] => Array.isArray(entry[1]));
+  const prevLists: Array<[QueryKey, KnowledgeDocument[]]> = [];
+
+  const patch: Partial<KnowledgeDocument> = {};
+  if (input.title !== undefined) patch.title = input.title;
+  if (input.summary !== undefined) patch.summary = input.summary;
+  if (input.content !== undefined) patch.content = input.content;
+  if (input.kind !== undefined) patch.kind = input.kind;
+  if (input.tags !== undefined) patch.tags = input.tags;
+  if (input.folder_id !== undefined) patch.folder_id = input.folder_id;
+  if (input.status !== undefined) patch.status = input.status;
+
+  if (prevDoc !== undefined) {
+    qc.setQueryData<KnowledgeDocument>(detailKey, { ...prevDoc, ...patch });
+  }
+
+  for (const [queryKey, existingList] of cachedLists) {
+    const idx = existingList.findIndex((item) => item.id === id);
+    if (idx === -1) continue;
+    prevLists.push([queryKey, existingList]);
+
+    const filter = queryKey[2] as DocumentListFilterKey | undefined;
+    const includeContent = filter?.include_content !== false;
+    const candidate: KnowledgeDocument = {
+      ...(prevDoc ?? existingList[idx]!),
+      ...patch,
+    };
+    if (!matchesListFilter(candidate, filter)) {
+      qc.setQueryData(
+        queryKey,
+        existingList.filter((item) => item.id !== id),
+      );
+      continue;
+    }
+
+    const projected: KnowledgeDocument = includeContent
+      ? candidate
+      : { ...candidate, content: "" };
+    const next = existingList.slice();
+    next[idx] = projected;
+    qc.setQueryData(queryKey, next);
+  }
+
+  return { prevDoc, prevLists };
 }
 
 /**

@@ -1,52 +1,205 @@
-import { DesktopAccountWorkbenchRoute } from "./platform/account-workbench-route";
-import { IterationsPage } from "@multica/views/iterations";
 import { useEffect } from "react";
 import { createMemoryRouter, Outlet, useMatches, useParams } from "react-router-dom";
 import type { RouteObject } from "react-router-dom";
-import { IssueDetailPage } from "./pages/issue-detail-page";
-import { ProjectDetailPage } from "./pages/project-detail-page";
-import { AutopilotDetailPage } from "./pages/autopilot-detail-page";
-import { SkillDetailPage } from "./pages/skill-detail-page";
-import { AgentDetailPage } from "./pages/agent-detail-page";
-import { AiBuilderSessionPage } from "./pages/ai-builder-session-page";
-import { MemberDetailPage } from "./pages/member-detail-page";
-import {
-  RuntimeDetailPage,
-  RuntimeSettingsPage,
-} from "./pages/runtime-detail-page";
-import { AttachmentPreviewRoute } from "./pages/attachment-preview-page";
-import { IssuesPage } from "@multica/views/issues/components";
-import { ProjectsPage } from "@multica/views/projects/components";
-import { DashboardPage } from "@multica/views/dashboard";
-import { AutopilotsPage, TemplateCreateAutopilotRoute } from "@multica/views/autopilots/components";
-import { MyIssuesPage } from "@multica/views/my-issues";
-import { SkillsPage } from "@multica/views/skills";
-import { McpPage } from "@multica/views/mcp";
-import { MarketplacePage } from "@multica/views/marketplace";
-import { DesktopRuntimesPage } from "./components/desktop-runtimes-page";
-import { DesktopAgentsPage } from "./components/desktop-agents-page";
-import {
-  AgentApprovalsPage,
-  AiCreateAgentPage,
-  ChooseCreateMethodPage,
-  ManualCreateAgentPage,
-  TemplateCreateAgentPage,
-} from "@multica/views/agents";
-import {
-  ChooseCreateSquadMethodPage,
-  ManualCreateSquadPage,
-  SquadDetailPage as SquadDetailPageView,
-  SquadsPage,
-  TemplateCreateSquadPage,
-} from "@multica/views/squads";
-import { TriagePage } from "@multica/views/triage";
-import { LegacyInboxRoute } from "@multica/views/inbox";
-import { ChatPage } from "@multica/views/chat";
-import { DocsPage } from "@multica/views/docs";
-import { ChangelogPage } from "@multica/views/changelog";
-import { DesktopSettingsRoute } from "./components/desktop-settings-route";
 import { WorkspaceRouteLayout } from "./components/workspace-route-layout";
 import { DesktopRouteErrorPage } from "./components/route-error-page";
+import { lazyRoute } from "./platform/lazy-route";
+
+const DesktopAccountWorkbenchRoute = lazyRoute(() =>
+  import("./platform/account-workbench-route").then((m) => ({
+    default: m.DesktopAccountWorkbenchRoute,
+  })),
+);
+const IssuesPage = lazyRoute(() =>
+  import("@multica/views/issues/components").then((m) => ({
+    default: m.IssuesPage,
+  })),
+);
+const IssueDetailPage = lazyRoute(() =>
+  import("./pages/issue-detail-page").then((m) => ({
+    default: m.IssueDetailPage,
+  })),
+);
+const ProjectsPage = lazyRoute(() =>
+  import("@multica/views/projects/components").then((m) => ({
+    default: m.ProjectsPage,
+  })),
+);
+const ProjectDetailPage = lazyRoute(() =>
+  import("./pages/project-detail-page").then((m) => ({
+    default: m.ProjectDetailPage,
+  })),
+);
+const AutopilotsPage = lazyRoute(() =>
+  import("@multica/views/autopilots/components").then((m) => ({
+    default: m.AutopilotsPage,
+  })),
+);
+const TemplateCreateAutopilotRoute = lazyRoute(() =>
+  import("@multica/views/autopilots/components").then((m) => ({
+    default: m.TemplateCreateAutopilotRoute,
+  })),
+);
+const AutopilotDetailPage = lazyRoute(() =>
+  import("./pages/autopilot-detail-page").then((m) => ({
+    default: m.AutopilotDetailPage,
+  })),
+);
+const MyIssuesPage = lazyRoute(() =>
+  import("@multica/views/my-issues").then((m) => ({
+    default: m.MyIssuesPage,
+  })),
+);
+const DesktopRuntimesPage = lazyRoute(() =>
+  import("./components/desktop-runtimes-page").then((m) => ({
+    default: m.DesktopRuntimesPage,
+  })),
+);
+const RuntimeDetailPage = lazyRoute(() =>
+  import("./pages/runtime-detail-page").then((m) => ({
+    default: m.RuntimeDetailPage,
+  })),
+);
+const RuntimeSettingsPage = lazyRoute(() =>
+  import("./pages/runtime-detail-page").then((m) => ({
+    default: m.RuntimeSettingsPage,
+  })),
+);
+const SkillsPage = lazyRoute(() =>
+  import("@multica/views/skills").then((m) => ({
+    default: m.SkillsPage,
+  })),
+);
+const SkillDetailPage = lazyRoute(() =>
+  import("./pages/skill-detail-page").then((m) => ({
+    default: m.SkillDetailPage,
+  })),
+);
+const McpPage = lazyRoute(() =>
+  import("@multica/views/mcp").then((m) => ({
+    default: m.McpPage,
+  })),
+);
+const MarketplacePage = lazyRoute(() =>
+  import("@multica/views/marketplace").then((m) => ({
+    default: m.MarketplacePage,
+  })),
+);
+const DesktopAgentsPage = lazyRoute(() =>
+  import("./components/desktop-agents-page").then((m) => ({
+    default: m.DesktopAgentsPage,
+  })),
+);
+const ChooseCreateMethodPage = lazyRoute(() =>
+  import("@multica/views/agents").then((m) => ({
+    default: m.ChooseCreateMethodPage,
+  })),
+);
+const ManualCreateAgentPage = lazyRoute(() =>
+  import("@multica/views/agents").then((m) => ({
+    default: m.ManualCreateAgentPage,
+  })),
+);
+const TemplateCreateAgentPage = lazyRoute(() =>
+  import("@multica/views/agents").then((m) => ({
+    default: m.TemplateCreateAgentPage,
+  })),
+);
+const AgentApprovalsPage = lazyRoute(() =>
+  import("@multica/views/agents").then((m) => ({
+    default: m.AgentApprovalsPage,
+  })),
+);
+const AiCreateAgentPage = lazyRoute(() =>
+  import("@multica/views/agents").then((m) => ({
+    default: m.AiCreateAgentPage,
+  })),
+);
+const AiBuilderSessionPage = lazyRoute(() =>
+  import("./pages/ai-builder-session-page").then((m) => ({
+    default: m.AiBuilderSessionPage,
+  })),
+);
+const AgentDetailPage = lazyRoute(() =>
+  import("./pages/agent-detail-page").then((m) => ({
+    default: m.AgentDetailPage,
+  })),
+);
+const MemberDetailPage = lazyRoute(() =>
+  import("./pages/member-detail-page").then((m) => ({
+    default: m.MemberDetailPage,
+  })),
+);
+const SquadsPage = lazyRoute(() =>
+  import("@multica/views/squads").then((m) => ({
+    default: m.SquadsPage,
+  })),
+);
+const ChooseCreateSquadMethodPage = lazyRoute(() =>
+  import("@multica/views/squads").then((m) => ({
+    default: m.ChooseCreateSquadMethodPage,
+  })),
+);
+const ManualCreateSquadPage = lazyRoute(() =>
+  import("@multica/views/squads").then((m) => ({
+    default: m.ManualCreateSquadPage,
+  })),
+);
+const TemplateCreateSquadPage = lazyRoute(() =>
+  import("@multica/views/squads").then((m) => ({
+    default: m.TemplateCreateSquadPage,
+  })),
+);
+const SquadDetailPageView = lazyRoute(() =>
+  import("@multica/views/squads").then((m) => ({
+    default: m.SquadDetailPage,
+  })),
+);
+const IterationsPage = lazyRoute(() =>
+  import("@multica/views/iterations").then((m) => ({
+    default: m.IterationsPage,
+  })),
+);
+const TriagePage = lazyRoute(() =>
+  import("@multica/views/triage").then((m) => ({
+    default: m.TriagePage,
+  })),
+);
+const LegacyInboxRoute = lazyRoute(() =>
+  import("@multica/views/inbox").then((m) => ({
+    default: m.LegacyInboxRoute,
+  })),
+);
+const ChatPage = lazyRoute(() =>
+  import("@multica/views/chat/page").then((m) => ({
+    default: m.ChatPage,
+  })),
+);
+const AttachmentPreviewRoute = lazyRoute(() =>
+  import("./pages/attachment-preview-page").then((m) => ({
+    default: m.AttachmentPreviewRoute,
+  })),
+);
+const DashboardPage = lazyRoute(() =>
+  import("@multica/views/dashboard").then((m) => ({
+    default: m.DashboardPage,
+  })),
+);
+const DocsPage = lazyRoute(() =>
+  import("@multica/views/docs").then((m) => ({
+    default: m.DocsPage,
+  })),
+);
+const ChangelogPage = lazyRoute(() =>
+  import("@multica/views/changelog").then((m) => ({
+    default: m.ChangelogPage,
+  })),
+);
+const DesktopSettingsRoute = lazyRoute(() =>
+  import("./components/desktop-settings-route").then((m) => ({
+    default: m.DesktopSettingsRoute,
+  })),
+);
 
 /**
  * Wraps `DocsPage` so it can read the slug out of the splat param.
@@ -302,12 +455,12 @@ export const appRoutes: RouteObject[] = [
 ];
 
 /**
- * Create THE app router (MUL-4741 single-router session architecture).
- * There is exactly one instance, owned by the tab Coordinator; it projects
- * the active tab session's URL and is never navigated by anything else.
+ * Create an app router for a tab session. Owned exclusively by the tab
+ * Coordinator (`tab-coordinator.ts`), which reconciles each router to its
+ * tab session's URL and never lets routes self-navigate.
  */
-export function createAppRouter() {
+export function createAppRouter(initialUrl = "/") {
   return createMemoryRouter(appRoutes, {
-    initialEntries: ["/"],
+    initialEntries: [initialUrl],
   });
 }

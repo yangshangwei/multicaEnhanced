@@ -244,14 +244,14 @@ function ThreadRow({
           >
             {highlightMatches(title, query)}
           </span>
-          <span className="shrink-0 text-micro tabular-nums text-faint-foreground">
+          <span className="shrink-0 text-micro tabular-nums text-muted-foreground">
             {formatStamp(prepared.thread.entry.created_at, prepared.group)}
           </span>
         </span>
         <span className="mt-1 flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
           <span className="shrink-0">{authorName}</span>
           {thread.replyCount > 0 && (
-            <span className="flex shrink-0 items-center gap-0.5 tabular-nums text-faint-foreground">
+            <span className="flex shrink-0 items-center gap-0.5 tabular-nums text-muted-foreground">
               <MessageSquare className="h-3 w-3" />
               {thread.replyCount}
             </span>
@@ -263,7 +263,7 @@ function ThreadRow({
             </span>
           )}
           {excerpt && (
-            <span className="min-w-0 truncate text-faint-foreground">
+            <span className="min-w-0 truncate text-muted-foreground">
               {highlightMatches(excerpt, query)}
             </span>
           )}
@@ -601,10 +601,10 @@ export function ThreadNavPanel({
             }}
             placeholder={t(($) => $.detail.thread_nav.search_placeholder)}
             aria-label={t(($) => $.detail.thread_nav.search_placeholder)}
-            className="min-w-0 flex-1 bg-transparent text-body text-foreground outline-none placeholder:text-faint-foreground"
+            className="min-w-0 flex-1 bg-transparent text-body text-foreground outline-none placeholder:text-muted-foreground"
           />
           {query.trim() !== "" && (
-            <span className="shrink-0 text-caption tabular-nums text-faint-foreground">
+            <span className="shrink-0 text-caption tabular-nums text-muted-foreground">
               {t(($) => $.detail.thread_nav.match_count, { count: rows.length })}
             </span>
           )}
@@ -630,7 +630,7 @@ export function ThreadNavPanel({
               )}
             >
               {pill.label}
-              <span className="tabular-nums text-faint-foreground">{pill.count}</span>
+              <span className="tabular-nums text-muted-foreground">{pill.count}</span>
             </button>
           ))}
         </div>
@@ -659,7 +659,7 @@ export function ThreadNavPanel({
                       under it, so it sits closer to its own first row than to
                       the previous group's last one. */}
                   {showHeader && (
-                    <p className="px-2 pb-1 pt-3 text-micro font-medium text-faint-foreground">
+                    <p className="px-2 pb-1 pt-3 text-micro font-medium text-muted-foreground">
                       {t(($) => $.detail.thread_nav.group[row.group])}
                     </p>
                   )}

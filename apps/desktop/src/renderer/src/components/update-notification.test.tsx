@@ -105,10 +105,10 @@ describe("UpdateNotification", () => {
     expect(unsubscribe).toHaveBeenCalledOnce();
   });
 
-  it("clears the bottom-right chat launcher with raised floating surface styling", () => {
+  it("anchors at the bottom-right corner with raised floating surface styling", () => {
     render(tree());
     act(() => updateDownloaded({ version: "0.4.27" }));
     const banner = screen.getByRole("status", { name: "Update ready" });
-    expect(banner).toHaveClass("above-chat-launcher", "bg-surface-raised");
+    expect(banner).toHaveClass("bottom-4", "right-4", "bg-surface-raised");
   });
 });

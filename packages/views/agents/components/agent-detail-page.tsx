@@ -387,7 +387,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
       )}
 
       {!isArchived && !runtimeBound && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-6 py-2 text-caption text-amber-900 dark:text-amber-100">
+        <div className="flex shrink-0 items-center gap-2 border-b border-warning/30 bg-warning/10 px-6 py-2 text-caption text-warning-foreground">
           <Server className="h-3.5 w-3.5 shrink-0" />
           <span className="flex-1">
             {t(($) => $.detail.runtime_required_banner)}
@@ -396,7 +396,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
             <Button
               variant="outline"
               size="sm"
-              className="h-6 border-amber-500/40 bg-background/70 text-caption"
+              className="h-6 border-warning/40 bg-background/70 text-caption"
               onClick={() => setTabNavIntent("general")}
             >
               {t(($) => $.detail.bind_runtime)}
@@ -430,7 +430,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
           <DialogContent className="max-w-sm" showCloseButton={false}>
             <div className="flex items-center gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-destructive/10">
-                <AlertCircle className="h-5 w-5 text-destructive" />
+                <AlertCircle className="h-5 w-5 text-destructive-foreground" />
               </div>
               <DialogHeader className="flex-1 gap-1 pr-14">
                 <DialogTitle className="text-body font-semibold">

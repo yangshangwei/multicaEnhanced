@@ -5,7 +5,7 @@ import { SettingsRefreshIndicator } from "./settings-query-feedback";
 
 import type { SettingsIntroductionProps } from "./settings-layout";
 import { useQuery } from "@tanstack/react-query";
-import { useWorkspaceId } from "@multica/core/hooks";
+import { useOptionalWorkspaceId } from "@multica/core/hooks";
 import { notificationPreferenceOptions } from "@multica/core/notification-preferences/queries";
 import { useUpdateNotificationPreferences } from "@multica/core/notification-preferences/mutations";
 import type { NotificationGroupKey, NotificationPreferences } from "@multica/core/types";
@@ -34,8 +34,37 @@ const INBOX_GROUP_KEYS = [
 type InboxGroupKey = (typeof INBOX_GROUP_KEYS)[number];
 
 export function NotificationsTab({ introduction }: SettingsIntroductionProps = {}) {
+  const wsId = useOptionalWorkspaceId();
+  if (!wsId) {
+    return <AccountScopeNotificationsFallback introduction={introduction} />;
+  }
+  return <WorkspaceNotificationsTab wsId={wsId} introduction={introduction} />;
+}
+
+function AccountScopeNotificationsFallback({ introduction }: SettingsIntroductionProps) {
   const { t } = useT("settings");
-  const wsId = useWorkspaceId();
+  return (
+    <SettingsTab introduction={introduction} title={t(($) => $.page.tabs.notifications)}>
+      <SettingsSection
+        title={t(($) => $.notifications.title)}
+        description={t(($) => $.notifications.description)}
+      >
+        <SettingsCard>
+          <p className="px-4 py-3 text-body text-muted-foreground">
+            {t(($) => $.notifications.workspace_required)}
+          </p>
+        </SettingsCard>
+      </SettingsSection>
+      <BrowserNotificationSetting />
+    </SettingsTab>
+  );
+}
+
+function WorkspaceNotificationsTab({
+  wsId,
+  introduction,
+}: SettingsIntroductionProps & { wsId: string }) {
+  const { t } = useT("settings");
   const query = useQuery(notificationPreferenceOptions(wsId));
   const { data } = query;
   const mutation = useUpdateNotificationPreferences();

@@ -12,6 +12,21 @@ export interface LazyEditorHandle {
   focusAtCoords?: (coords: { x: number; y: number }) => void;
   focusAtAnchor?: (anchor: TextAnchor) => void;
   uploadFile?: (file: File) => void;
+  insertText?: (text: string) => void;
+}
+
+function isInteractiveOtherTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLButtonElement ||
+    target instanceof HTMLAnchorElement ||
+    target instanceof HTMLSelectElement
+  ) {
+    return true;
+  }
+  return Boolean(target.closest('[contenteditable]:not([contenteditable="false"])'));
 }
 
 /**
@@ -84,6 +99,7 @@ export function useLazyEditor({
   const focusTargetRef = useRef<LazyFocusTarget | null>(null);
   const focusPendingRef = useRef(false);
   const pendingFilesRef = useRef<File[]>([]);
+  const pendingInputRef = useRef("");
 
   // Render-phase reset on subject change — see the `resetKey` option doc.
   const [prevResetKey, setPrevResetKey] = useState(resetKey);
@@ -94,6 +110,7 @@ export function useLazyEditor({
     focusTargetRef.current = null;
     focusPendingRef.current = false;
     pendingFilesRef.current = [];
+    pendingInputRef.current = "";
   }
 
   const focusAtTarget = useCallback(
@@ -126,9 +143,39 @@ export function useLazyEditor({
 
   const onReady = useCallback(() => setReady(true), []);
 
+  // Capture printable keystrokes typed after explicit activation while Tiptap
+  // is still assembling hidden in the background so the first characters are
+  // neither dropped nor hijacked by global single-key shortcuts.
+  useEffect(() => {
+    if (!active || ready) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!focusPendingRef.current) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (isInteractiveOtherTarget(event.target)) return;
+
+      if (event.key === "Backspace") {
+        if (pendingInputRef.current.length > 0) {
+          pendingInputRef.current = pendingInputRef.current.slice(0, -1);
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        return;
+      }
+
+      if (event.key.length === 1) {
+        pendingInputRef.current += event.key;
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
+  }, [active, ready]);
+
   // Post-swap work — runs after the commit that revealed the ready editor,
-  // so focus targets can resolve against a laid-out, live doc and uploads
-  // insert into it.
+  // so focus targets can resolve against a laid-out, live doc and queued
+  // keystrokes/uploads insert into it.
   useEffect(() => {
     if (!ready) return;
     if (focusPendingRef.current) {
@@ -137,10 +184,30 @@ export function useLazyEditor({
       focusTargetRef.current = null;
       focusAtTarget(target);
     }
+    const pendingInput = pendingInputRef.current;
+    pendingInputRef.current = "";
+    if (pendingInput) {
+      editorRef.current?.insertText?.(pendingInput);
+    }
     const pending = pendingFilesRef.current;
     pendingFilesRef.current = [];
     for (const file of pending) editorRef.current?.uploadFile?.(file);
   }, [ready, editorRef, focusAtTarget]);
+
+  /** Buffer text typed before ready, or insert immediately once live. */
+  const bufferInput = useCallback(
+    (text: string) => {
+      if (!text) return;
+      if (ready) {
+        editorRef.current?.insertText?.(text);
+        return;
+      }
+      pendingInputRef.current += text;
+      focusPendingRef.current = true;
+      setActive(true);
+    },
+    [ready, editorRef],
+  );
 
   /** Upload now when the editor is live; otherwise queue and summon it. */
   const uploadOrQueue = useCallback(
@@ -155,5 +222,5 @@ export function useLazyEditor({
     [ready, editorRef],
   );
 
-  return { active, ready, activate, onReady, uploadOrQueue };
+  return { active, ready, activate, onReady, uploadOrQueue, bufferInput };
 }

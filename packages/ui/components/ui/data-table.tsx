@@ -452,7 +452,7 @@ export function DataTable<TData>({
                       // muted with background to preserve the same visual tone
                       // as muted/30 without introducing alpha.
                       className={cn(
-                        "relative h-8 overflow-hidden border-r px-4 py-2 text-caption uppercase tracking-wider text-muted-foreground last:border-r-0",
+                        "relative h-8 overflow-hidden border-r px-4 py-2 text-label uppercase tracking-wider text-muted-foreground last:border-r-0",
                         isPinned &&
                           "bg-[color-mix(in_oklab,var(--muted)_30%,var(--background))]",
                       )}
@@ -662,7 +662,7 @@ function DataTableBody<TData>({
               className={cn(
                 "overflow-hidden border-r px-4 py-2 last:border-r-0",
                 isPinned &&
-                  "bg-background group-hover:bg-[color-mix(in_oklab,var(--muted)_50%,var(--background))]",
+                  "bg-background group-hover:bg-surface-hover group-data-[state=selected]:bg-surface-selected group-data-[state=selected]:group-hover:bg-surface-selected",
               )}
               style={getCellStyle(cell.column, {
                 hasExplicitSize: columnHasExplicitSize,

@@ -9,6 +9,7 @@ import { CollaborationUploadDraftSchema, CollaborationDeliveryRequestSchema, Col
   type CollaborationDeliveryScope, type CollaborationUploadDraft } from "./delivery-draft";
 import { collaborationDeliveryKey, protectCollaborationDelivery } from "./delivery-access";
 import { COLLABORATION_ATTACHMENT_MAX_BYTES, type CollaborationAttachment } from "./attachment-schema";
+import { collaborationPollingInterval } from "./polling";
 
 export class CollaborationAttachmentError extends Error {
   constructor(readonly code: string) { super("Collaboration attachment is unavailable"); this.name = "CollaborationAttachmentError"; }
@@ -26,7 +27,7 @@ function matchesDraft(file: CollaborationAttachment, scope: CollaborationDeliver
     (scope.context.kind === "creation" ? file.issue_id === null && file.intended_issue_id === null
       : file.intended_issue_id === scope.context.issueId && (file.issue_id === null || file.issue_id === scope.context.issueId));
 }
-const freshness = { staleTime: 0, retry: false, refetchOnMount: "always" as const, refetchOnWindowFocus: "always" as const, refetchInterval: 15_000 };
+const freshness = { staleTime: 0, retry: false, refetchOnMount: "always" as const, refetchOnWindowFocus: "always" as const, refetchInterval: collaborationPollingInterval, refetchIntervalInBackground: false };
 export function collaborationAttachmentsOptions(client: QueryClient, scope: CollaborationScope, issueId: string) {
   return queryOptions({ queryKey: [...collaborationKeys.issue(scope, issueId), "attachments"], ...freshness,
     queryFn: ({ signal }) => protectCollaborationRead(client, scope, issueId, () => getApi().getCollaborationAttachments(issueId, { signal })) });

@@ -92,7 +92,7 @@ export function McpRemoveButton({
             type="button"
             variant="ghost"
             size="icon-sm"
-            className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+            className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive-foreground"
             onClick={onClick}
             disabled={disabled}
             aria-label={ariaLabel}

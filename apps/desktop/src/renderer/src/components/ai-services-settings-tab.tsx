@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { Activity, ArrowDown, ArrowRight, ArrowUp, CheckCircle2, Plus, RefreshCw, RotateCcw, ShieldAlert, Trash2, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { api, type AIAssistServerPolicyResponse } from "@multica/core/api";
-import { useWorkspaceId } from "@multica/core/hooks";
+import { useOptionalWorkspaceId } from "@multica/core/hooks";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { Label } from "@multica/ui/components/ui/label";
@@ -85,11 +85,11 @@ function providerToForm(provider: AIAssistProviderPublic): ProviderFormState {
 }
 
 export function AIServicesSettingsTab(props: SettingsIntroductionProps) {
-  const wsId = useWorkspaceId();
-  return <AIServicesSettingsContent key={wsId} wsId={wsId} {...props} />;
+  const wsId = useOptionalWorkspaceId();
+  return <AIServicesSettingsContent key={wsId ?? "account"} wsId={wsId} {...props} />;
 }
 
-function AIServicesSettingsContent({ wsId, introduction }: SettingsIntroductionProps & { wsId: string }) {
+function AIServicesSettingsContent({ wsId, introduction }: SettingsIntroductionProps & { wsId: string | undefined }) {
   const { t } = useT("settings");
   const id = useId();
   const [attempt, setAttempt] = useState(0);
@@ -342,14 +342,14 @@ function AIServicesSettingsContent({ wsId, introduction }: SettingsIntroductionP
     }
   };
 
-  if (!snapshot || !serverPolicy) return (
+  if (!snapshot || (wsId && !serverPolicy)) return (
     <SettingsTab introduction={introduction}
       title={t(($) => $.desktop.ai_services.title)}
       description={t(($) => $.desktop.ai_services.description)}
     >
       <DesktopSettingsReadFeedback
         label={t(($) => $.desktop.tabs.ai_services)}
-        failed={readFailed || !window.desktopAPI?.aiAssist || !wsId}
+        failed={readFailed || !window.desktopAPI?.aiAssist}
         retry={retryRead}
       />
     </SettingsTab>
@@ -379,35 +379,37 @@ function AIServicesSettingsContent({ wsId, introduction }: SettingsIntroductionP
       title={t(($) => $.desktop.ai_services.title)}
       description={t(($) => $.desktop.ai_services.description)}
     >
-      <SettingsCard className="p-4">
-        <div className="flex items-start gap-2.5">
-          <ShieldAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-primary" />
-          <div className="min-w-0 space-y-1 text-caption">
-            <p className="font-medium text-foreground">{t(($) => $.desktop.ai_services.policy_title)}</p>
-            <p className="text-muted-foreground">
-              {serverPolicy.server_enabled === true
-                ? t(($) => $.desktop.ai_services.policy_server_enabled)
-                : t(($) => $.desktop.ai_services.policy_server_disabled)}
-            </p>
-            <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
-              <span>
-                {policy.allow_local_models
-                  ? t(($) => $.desktop.ai_services.policy_local_allowed)
-                  : t(($) => $.desktop.ai_services.policy_local_blocked)}
-              </span>
-              <span>
-                {policy.allow_external_models
-                  ? policy.allowed_external_hosts.length > 0
-                    ? t(($) => $.desktop.ai_services.policy_external_whitelist, {
-                        hosts: policy.allowed_external_hosts.join(", "),
-                      })
-                    : t(($) => $.desktop.ai_services.policy_external_allowed)
-                  : t(($) => $.desktop.ai_services.policy_external_blocked)}
-              </span>
+      {serverPolicy && (
+        <SettingsCard className="p-4">
+          <div className="flex items-start gap-2.5">
+            <ShieldAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-primary" />
+            <div className="min-w-0 space-y-1 text-caption">
+              <p className="font-medium text-foreground">{t(($) => $.desktop.ai_services.policy_title)}</p>
+              <p className="text-muted-foreground">
+                {serverPolicy.server_enabled === true
+                  ? t(($) => $.desktop.ai_services.policy_server_enabled)
+                  : t(($) => $.desktop.ai_services.policy_server_disabled)}
+              </p>
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
+                <span>
+                  {policy.allow_local_models
+                    ? t(($) => $.desktop.ai_services.policy_local_allowed)
+                    : t(($) => $.desktop.ai_services.policy_local_blocked)}
+                </span>
+                <span>
+                  {policy.allow_external_models
+                    ? policy.allowed_external_hosts.length > 0
+                      ? t(($) => $.desktop.ai_services.policy_external_whitelist, {
+                          hosts: policy.allowed_external_hosts.join(", "),
+                        })
+                      : t(($) => $.desktop.ai_services.policy_external_allowed)
+                    : t(($) => $.desktop.ai_services.policy_external_blocked)}
+                </span>
+              </div>
             </div>
           </div>
-        </div>
-      </SettingsCard>
+        </SettingsCard>
+      )}
 
       <SettingsSection
         title={t(($) => $.desktop.ai_services.source_mode_heading)}
@@ -481,11 +483,11 @@ function AIServicesSettingsContent({ wsId, introduction }: SettingsIntroductionP
                             {provider.model}
                           </span>
                           {!check.allowed ? (
-                            <span className="rounded bg-destructive/10 px-1.5 py-0.5 text-micro text-destructive">
+                            <span className="rounded bg-destructive/10 px-1.5 py-0.5 text-micro text-destructive-foreground">
                               {t(($) => $.desktop.ai_services.status_blocked)}
                             </span>
                           ) : provider.enabled ? (
-                            <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-micro text-emerald-700 dark:text-emerald-400">
+                            <span className="rounded bg-success/10 px-1.5 py-0.5 text-micro text-success-foreground">
                               {t(($) => $.desktop.ai_services.status_authorized)}
                             </span>
                           ) : (
@@ -512,7 +514,7 @@ function AIServicesSettingsContent({ wsId, introduction }: SettingsIntroductionP
                           <p
                             className={cn(
                               "flex items-center gap-1.5 text-caption tabular-nums",
-                              testResult.ok ? "text-emerald-700 dark:text-emerald-400" : "text-destructive",
+                              testResult.ok ? "text-success-foreground" : "text-destructive-foreground",
                             )}
                           >
                             {testResult.ok ? <CheckCircle2 className="size-3.5" /> : <XCircle className="size-3.5" />}
@@ -745,7 +747,7 @@ function AIServicesSettingsContent({ wsId, introduction }: SettingsIntroductionP
                 <p
                   className={cn(
                     "flex items-center gap-1.5 text-caption tabular-nums",
-                    formTestResult.ok ? "text-emerald-700 dark:text-emerald-400" : "text-destructive",
+                    formTestResult.ok ? "text-success-foreground" : "text-destructive-foreground",
                   )}
                 >
                   {formTestResult.ok ? <CheckCircle2 className="size-3.5" /> : <XCircle className="size-3.5" />}
@@ -894,7 +896,7 @@ function AIServicesSettingsContent({ wsId, introduction }: SettingsIntroductionP
         const renderCircuitBadge = (entry?: AIAssistProviderHealth) => {
           if (!entry || entry.state === "closed") {
             return (
-              <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-micro font-medium text-emerald-700 dark:text-emerald-400">
+              <span className="rounded-full bg-success/10 px-2 py-0.5 text-micro font-medium text-success-foreground">
                 {t(($) => $.desktop.ai_services.health_state_closed)}
               </span>
             );
@@ -902,13 +904,13 @@ function AIServicesSettingsContent({ wsId, introduction }: SettingsIntroductionP
           if (entry.state === "open") {
             const remaining = Math.max(0, Math.ceil(((entry.openUntil ?? nowMs) - nowMs) / 1000));
             return (
-              <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-micro font-medium tabular-nums text-destructive">
+              <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-micro font-medium tabular-nums text-destructive-foreground">
                 {t(($) => $.desktop.ai_services.health_state_open, { seconds: remaining })}
               </span>
             );
           }
           return (
-            <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-micro font-medium text-amber-700 dark:text-amber-400">
+            <span className="rounded-full bg-warning/10 px-2 py-0.5 text-micro font-medium text-warning-foreground">
               {t(($) => $.desktop.ai_services.health_state_half_open)}
             </span>
           );

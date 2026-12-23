@@ -10,7 +10,23 @@ import { workspaceKeys } from "@multica/core/workspace/queries";
 import { projectKeys } from "@multica/core/projects/queries";
 import { renderWithI18n } from "../../test/i18n";
 import { ChatWindow } from "./chat-window";
-import { ChatFab } from "./chat-fab";
+
+function TestChatLauncher() {
+  const isOpen = useChatStore((s) => s.isOpen);
+  const toggle = useChatStore((s) => s.toggle);
+  return (
+    <button
+      type="button"
+      data-chat-launcher=""
+      aria-haspopup="dialog"
+      aria-controls="floating-chat-window"
+      aria-expanded={isOpen}
+      onClick={toggle}
+    >
+      Ask Multica
+    </button>
+  );
+}
 
 const requests = vi.hoisted(() => ({ sessions: vi.fn(), messages: vi.fn() }));
 vi.mock("@multica/core/api", async (importOriginal) => ({
@@ -100,7 +116,7 @@ function renderChat(withProject = false, cold = false) {
     <QueryClientProvider client={client}>
       <button type="button">Page action</button>
       <ChatWindow />
-      <ChatFab />
+      <TestChatLauncher />
     </QueryClientProvider>,
   );
   return { ...view, client };
@@ -120,6 +136,17 @@ describe("ChatWindow visibility and focus", () => {
     expect(screen.queryByRole("textbox", { name: "Chat message" })).not.toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: "AI Chat" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Ask Multica" })).toBeEnabled();
+  });
+
+  it("renders as a right-edge full-height slide-over drawer with a left-edge resize handle only", async () => {
+    const user = userEvent.setup();
+    renderChat();
+    await user.click(screen.getByRole("button", { name: "Ask Multica" }));
+    const dialog = screen.getByRole("dialog", { name: "AI Chat" });
+    expect(dialog).toHaveAttribute("id", "floating-chat-window");
+    expect(dialog).toHaveClass("right-0", "top-0", "bottom-0", "border-l");
+    expect(dialog.querySelectorAll("[data-chat-resize-handle]")).toHaveLength(1);
+    expect(dialog.querySelector('[data-chat-resize-handle="left"]')).not.toBeNull();
   });
 
   it("opens on the composer and restores the launcher without losing a draft", async () => {

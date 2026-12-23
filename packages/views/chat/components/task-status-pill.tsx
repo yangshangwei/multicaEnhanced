@@ -225,7 +225,7 @@ export function TaskStatusPill({
     <div
       className={cn(
         "flex items-center gap-1.5 px-1 text-caption",
-        stage.warning ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground",
+        stage.warning ? "text-warning-foreground" : "text-muted-foreground",
       )}
       aria-live="polite"
     >

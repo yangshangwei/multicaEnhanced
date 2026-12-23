@@ -3,6 +3,7 @@ import { api } from "../api";
 import { autopilotKeys } from "./queries";
 import { useWorkspaceId } from "../hooks";
 import type {
+  AutopilotTrigger,
   CreateAutopilotRequest,
   UpdateAutopilotRequest,
   ListAutopilotsResponse,
@@ -65,8 +66,11 @@ export function useUpdateAutopilot() {
   return useMutation({
     mutationFn: ({ id, ...data }: { id: string } & UpdateAutopilotRequest) =>
       api.updateAutopilot(id, data),
-    onMutate: ({ id, ...data }) => {
-      qc.cancelQueries({ queryKey: autopilotKeys.list(wsId) });
+    onMutate: async ({ id, ...data }) => {
+      await Promise.all([
+        qc.cancelQueries({ queryKey: autopilotKeys.list(wsId) }),
+        qc.cancelQueries({ queryKey: autopilotKeys.detail(wsId, id) }),
+      ]);
       const prevList = qc.getQueryData<ListAutopilotsResponse>(autopilotKeys.list(wsId));
       const prevDetail = qc.getQueryData<GetAutopilotResponse>(autopilotKeys.detail(wsId, id));
       // Request shape (AutopilotSubscriberInput) lacks `created_at`, so it's
@@ -104,19 +108,18 @@ export function useDeleteAutopilot() {
   const wsId = useWorkspaceId();
   return useMutation({
     mutationFn: (id: string) => api.deleteAutopilot(id),
-    onMutate: async (id) => {
+    onSuccess: async (_data, id) => {
       await qc.cancelQueries({ queryKey: autopilotKeys.list(wsId) });
-      const prevList = qc.getQueryData<ListAutopilotsResponse>(autopilotKeys.list(wsId));
       qc.setQueryData<ListAutopilotsResponse>(autopilotKeys.list(wsId), (old) =>
-        old ? { ...old, autopilots: old.autopilots.filter((a) => a.id !== id), total: old.total - 1 } : old,
+        old
+          ? {
+              ...old,
+              autopilots: old.autopilots.filter((a) => a.id !== id),
+              total: Math.max(0, old.total - (old.autopilots.some((a) => a.id === id) ? 1 : 0)),
+            }
+          : old,
       );
       qc.removeQueries({ queryKey: autopilotKeys.detail(wsId, id) });
-      return { prevList };
-    },
-    onError: (_err, _id, ctx) => {
-      if (ctx?.prevList) qc.setQueryData(autopilotKeys.list(wsId), ctx.prevList);
-    },
-    onSettled: () => {
       qc.invalidateQueries({ queryKey: autopilotKeys.list(wsId) });
     },
   });
@@ -176,8 +179,36 @@ export function useUpdateAutopilotTrigger() {
   return useMutation({
     mutationFn: ({ autopilotId, triggerId, ...data }: { autopilotId: string; triggerId: string } & UpdateAutopilotTriggerRequest) =>
       api.updateAutopilotTrigger(autopilotId, triggerId, data),
+    onMutate: async ({ autopilotId, triggerId, ...data }) => {
+      const detailKey = autopilotKeys.detail(wsId, autopilotId);
+      await qc.cancelQueries({ queryKey: detailKey });
+      const prevDetail = qc.getQueryData<GetAutopilotResponse>(detailKey);
+      const patch: Partial<AutopilotTrigger> = {};
+      if (data.enabled !== undefined) patch.enabled = data.enabled;
+      if (data.cron_expression !== undefined) patch.cron_expression = data.cron_expression;
+      if (data.timezone !== undefined) patch.timezone = data.timezone;
+      if (data.label !== undefined) patch.label = data.label;
+      if (data.event_filters !== undefined) patch.event_filters = data.event_filters;
+      qc.setQueryData<GetAutopilotResponse>(detailKey, (old) =>
+        old
+          ? {
+              ...old,
+              triggers: old.triggers.map((t) =>
+                t.id === triggerId ? { ...t, ...patch } : t,
+              ),
+            }
+          : old,
+      );
+      return { prevDetail, autopilotId };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prevDetail) {
+        qc.setQueryData(autopilotKeys.detail(wsId, ctx.autopilotId), ctx.prevDetail);
+      }
+    },
     onSettled: (_data, _err, vars) => {
       qc.invalidateQueries({ queryKey: autopilotKeys.detail(wsId, vars.autopilotId) });
+      qc.invalidateQueries({ queryKey: autopilotKeys.list(wsId) });
     },
   });
 }

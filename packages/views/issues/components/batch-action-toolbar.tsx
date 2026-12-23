@@ -200,9 +200,9 @@ export function BatchActionToolbar({
           <div
             key="issue-batch-toolbar"
             className={cn(
-              "z-50",
+              "z-floating",
               placement === "fixed-bottom"
-                ? "fixed bottom-6 left-1/2 -translate-x-1/2 max-md:above-chat-launcher"
+                ? "fixed bottom-6 left-1/2 -translate-x-1/2"
                 : "mb-2 w-fit",
             )}
           >

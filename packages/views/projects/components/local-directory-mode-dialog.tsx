@@ -100,7 +100,7 @@ export function LocalDirectoryModeDialog({
         />
 
         {errorMessage && (
-          <div className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-caption text-destructive">
+          <div className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-caption text-destructive-foreground">
             <TriangleAlert className="size-3.5 mt-0.5 shrink-0" />
             <span>{errorMessage}</span>
           </div>

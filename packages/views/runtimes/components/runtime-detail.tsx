@@ -519,7 +519,7 @@ function DiagnosticsCard({
             <Button
               variant="ghost"
               size="sm"
-              className="h-8 w-full justify-start gap-2 text-destructive hover:bg-destructive/10 hover:text-destructive"
+              className="h-8 w-full justify-start gap-2 text-destructive-foreground hover:bg-destructive/10 hover:text-destructive-foreground"
               onClick={onDelete}
             >
               <Trash2 className="h-3.5 w-3.5" />

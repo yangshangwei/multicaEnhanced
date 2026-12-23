@@ -359,4 +359,27 @@ describe("keyboard shortcut definitions", () => {
     );
     expect(parseLegacyShortcut("Bogus+K")).toBeNull();
   });
+
+  it("ships unique two-letter default navigation sequences including Knowledge and Collaboration", () => {
+    const seen = new Map<string, string>();
+    for (const action of SHORTCUT_ACTIONS) {
+      if (!action.defaultSequence) continue;
+      const [first, second] = action.defaultSequence;
+      expect(first).toMatch(/^[A-Z]$/);
+      expect(second).toMatch(/^[A-Z]$/);
+      const key = `${first}+${second}`;
+      expect(seen.get(key), `${action.id} duplicates ${seen.get(key)}`).toBeUndefined();
+      seen.set(key, action.id);
+    }
+
+    expect(SHORTCUT_ACTION_BY_ID.goInbox.defaultSequence).toEqual(["G", "I"]);
+    expect(SHORTCUT_ACTION_BY_ID.goMyIssues.defaultSequence).toEqual(["G", "M"]);
+    expect(SHORTCUT_ACTION_BY_ID.goIssues.defaultSequence).toEqual(["G", "T"]);
+    expect(SHORTCUT_ACTION_BY_ID.goProjects.defaultSequence).toEqual(["G", "P"]);
+    expect(SHORTCUT_ACTION_BY_ID.goAgents.defaultSequence).toEqual(["G", "A"]);
+    expect(SHORTCUT_ACTION_BY_ID.goKnowledge.defaultSequence).toEqual(["G", "K"]);
+    expect(SHORTCUT_ACTION_BY_ID.goChat.defaultSequence).toEqual(["G", "C"]);
+    expect(SHORTCUT_ACTION_BY_ID.goSettings.defaultSequence).toEqual(["G", "S"]);
+    expect(SHORTCUT_ACTION_BY_ID.goCollaboration.defaultSequence).toEqual(["G", "L"]);
+  });
 });

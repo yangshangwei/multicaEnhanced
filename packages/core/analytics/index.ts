@@ -12,7 +12,7 @@
 // keeps self-hosted Docker images from leaking our project key — their
 // backend returns an empty key and this module stays inert.
 
-import posthog from "posthog-js";
+import type { PostHog } from "posthog-js";
 import { redactExceptionProperties } from "./redact-exception";
 import { shouldDropException } from "./exception-dedupe";
 import { isBenignException } from "./benign-exceptions";
@@ -34,6 +34,9 @@ const UTM_KEYS = [
 ] as const;
 
 let initialized = false;
+let initializing = false;
+let pendingReset = false;
+let posthogClient: PostHog | null = null;
 // auth-initializer fetches /api/config and /api/me in parallel — on a
 // slow-config path, identify() can fire before initAnalytics(). Buffer the
 // most recent pending identify (only one matters, since it's per-session)
@@ -108,96 +111,111 @@ export function detectClientType(): ClientType {
 export function initAnalytics(config: AnalyticsConfig | null | undefined): boolean {
   if (typeof window === "undefined") return false;
   if (!config?.key) return false;
-  if (initialized) return true;
+  if (initialized || initializing) return true;
 
-  posthog.init(config.key, {
-    api_host: config.host || "https://us.i.posthog.com",
-    // person_profiles=identified_only keeps anonymous drive-by traffic off
-    // the billed events until they actually identify, which aligns with how
-    // our funnel is set up: signup is the first real funnel step.
-    person_profiles: "identified_only",
-    // Turn off every on-by-default auto-capture surface. Our funnel is
-    // narrow and explicit (the events in server/internal/analytics/events.go + a manual
-    // $pageview). Autocapture floods the Activity view with anonymous
-    // "clicked button" / "clicked link" noise, burns the billed event
-    // budget, and risks capturing user-typed content in input values.
-    // Turn things back on deliberately if we ever want them.
-    capture_pageview: false,
-    autocapture: false,
-    capture_heatmaps: false,
-    capture_dead_clicks: false,
-    // Exception autocapture IS on: posthog-js attaches window.onerror +
-    // unhandledrejection handlers and sends `$exception` events with the
-    // error's stack. Unlike the click/heatmap autocapture above, this is
-    // explicit failure signal (not behavioral noise) and is the one PostHog
-    // surface that natively handles thrown JS errors — see the failure-tier
-    // split in packages/core/diagnostics. (Production builds are minified;
-    // upload source maps to PostHog to de-minify the stacks.)
-    //
-    // Error messages can interpolate user input (a validation error with the
-    // typed value, a URL with a token), so `before_send` scrubs the message
-    // and `$exception_list[].value` before the event leaves the client. Stack
-    // frames (code locations) are kept. See redact-exception.ts.
-    //
-    // After scrubbing, a session-level fuse drops repeats of the same error so
-    // a render loop or a polling fetch that keeps throwing can't emit 100+
-    // identical `$exception` events per session (MUL-3331). The fingerprint is
-    // built only from the already-redacted fields, so no PII reaches storage.
-    // Order matters: redact first, then fingerprint the redacted shape.
-    capture_exceptions: true,
-    before_send: (event) => {
-      if (event && event.event === "$exception") {
-        // Drop known-benign browser noise (e.g. ResizeObserver loop) entirely
-        // — checked on the raw message before redaction. These dominate the
-        // stream and carry no signal, so they skip both redaction and the
-        // dedupe fuse. See benign-exceptions.ts.
-        if (isBenignException(event.properties)) return null;
-        redactExceptionProperties(event.properties);
-        if (shouldDropException(event.properties)) return null;
+  initializing = true;
+  void import("posthog-js")
+    .then(({ default: posthog }) => {
+      posthogClient = posthog;
+      posthog.init(config.key, {
+        api_host: config.host || "https://us.i.posthog.com",
+        // person_profiles=identified_only keeps anonymous drive-by traffic off
+        // the billed events until they actually identify, which aligns with how
+        // our funnel is set up: signup is the first real funnel step.
+        person_profiles: "identified_only",
+        // Turn off every on-by-default auto-capture surface. Our funnel is
+        // narrow and explicit (the events in server/internal/analytics/events.go + a manual
+        // $pageview). Autocapture floods the Activity view with anonymous
+        // "clicked button" / "clicked link" noise, burns the billed event
+        // budget, and risks capturing user-typed content in input values.
+        // Turn things back on deliberately if we ever want them.
+        capture_pageview: false,
+        autocapture: false,
+        capture_heatmaps: false,
+        capture_dead_clicks: false,
+        // Exception autocapture IS on: posthog-js attaches window.onerror +
+        // unhandledrejection handlers and sends `$exception` events with the
+        // error's stack. Unlike the click/heatmap autocapture above, this is
+        // explicit failure signal (not behavioral noise) and is the one PostHog
+        // surface that natively handles thrown JS errors — see the failure-tier
+        // split in packages/core/diagnostics. (Production builds are minified;
+        // upload source maps to PostHog to de-minify the stacks.)
+        //
+        // Error messages can interpolate user input (a validation error with the
+        // typed value, a URL with a token), so `before_send` scrubs the message
+        // and `$exception_list[].value` before the event leaves the client. Stack
+        // frames (code locations) are kept. See redact-exception.ts.
+        //
+        // After scrubbing, a session-level fuse drops repeats of the same error so
+        // a render loop or a polling fetch that keeps throwing can't emit 100+
+        // identical `$exception` events per session (MUL-3331). The fingerprint is
+        // built only from the already-redacted fields, so no PII reaches storage.
+        // Order matters: redact first, then fingerprint the redacted shape.
+        capture_exceptions: true,
+        before_send: (event) => {
+          if (event && event.event === "$exception") {
+            // Drop known-benign browser noise (e.g. ResizeObserver loop) entirely
+            // — checked on the raw message before redaction. These dominate the
+            // stream and carry no signal, so they skip both redaction and the
+            // dedupe fuse. See benign-exceptions.ts.
+            if (isBenignException(event.properties)) return null;
+            redactExceptionProperties(event.properties);
+            if (shouldDropException(event.properties)) return null;
+          }
+          return event;
+        },
+        disable_session_recording: true,
+        disable_surveys: true,
+      });
+      analyticsEnvironment = normalizeEnvironment(config.environment);
+      // Register super-properties — attached to every event emitted from this
+      // client. `client_type` is the canonical split between desktop and web
+      // (PostHog's own `$lib` reports "web" for both because Electron renderers
+      // are Chromium). `app_version` is optional so self-hosted or local dev
+      // builds without a version don't pollute the property.
+      // We cache the set so resetAnalytics() can re-apply it after
+      // posthog.reset() — reset() clears persisted super-properties otherwise.
+      superProperties = {
+        client_type: detectClientType(),
+        event_schema_version: EVENT_SCHEMA_VERSION,
+        environment: analyticsEnvironment,
+        is_demo: false,
+      };
+      if (config.appVersion) superProperties.app_version = config.appVersion;
+      if (pendingReset) {
+        posthog.reset();
+        pendingReset = false;
       }
-      return event;
-    },
-    disable_session_recording: true,
-    disable_surveys: true,
-  });
-  analyticsEnvironment = normalizeEnvironment(config.environment);
-  // Register super-properties — attached to every event emitted from this
-  // client. `client_type` is the canonical split between desktop and web
-  // (PostHog's own `$lib` reports "web" for both because Electron renderers
-  // are Chromium). `app_version` is optional so self-hosted or local dev
-  // builds without a version don't pollute the property.
-  // We cache the set so resetAnalytics() can re-apply it after
-  // posthog.reset() — reset() clears persisted super-properties otherwise.
-  superProperties = {
-    client_type: detectClientType(),
-    event_schema_version: EVENT_SCHEMA_VERSION,
-    environment: analyticsEnvironment,
-    is_demo: false,
-  };
-  if (config.appVersion) superProperties.app_version = config.appVersion;
-  posthog.register(superProperties);
-  initialized = true;
+      posthog.register(superProperties);
+      initialized = true;
+      initializing = false;
 
-  // Flush any identify() that arrived before init resolved.
-  if (pendingIdentify) {
-    currentUserId = pendingIdentify.userId;
-    posthog.identify(pendingIdentify.userId, pendingIdentify.props);
-    pendingIdentify = null;
-  }
-  // Replay buffered events / person-property updates in their original
-  // order — funnel correctness depends on sequence (e.g. a user submits
-  // the questionnaire and then finishes onboarding within the same
-  // config-race window).
-  while (pendingOps.length > 0) {
-    const op = pendingOps.shift()!;
-    if (op.kind === "event") {
-      captureNow(op.name, op.props, op.options);
-    } else if (op.kind === "exception") {
-      posthog.captureException(op.error, withClientEventProperties(op.props));
-    } else {
-      capturePersonSet(op.props);
-    }
-  }
+      // Flush any identify() that arrived before init resolved.
+      if (pendingIdentify) {
+        currentUserId = pendingIdentify.userId;
+        posthog.identify(pendingIdentify.userId, pendingIdentify.props);
+        pendingIdentify = null;
+      }
+      // Replay buffered events / person-property updates in their original
+      // order — funnel correctness depends on sequence (e.g. a user submits
+      // the questionnaire and then finishes onboarding within the same
+      // config-race window).
+      while (pendingOps.length > 0) {
+        const op = pendingOps.shift()!;
+        if (op.kind === "event") {
+          captureNow(op.name, op.props, op.options);
+        } else if (op.kind === "exception") {
+          posthog.captureException(op.error, withClientEventProperties(op.props));
+        } else {
+          capturePersonSet(op.props);
+        }
+      }
+    })
+    .catch(() => {
+      posthogClient = null;
+      initializing = false;
+    });
+
   return true;
 }
 
@@ -212,11 +230,11 @@ export function initAnalytics(config: AnalyticsConfig | null | undefined): boole
  */
 export function identify(userId: string, userProperties?: Record<string, unknown>): void {
   currentUserId = userId;
-  if (!initialized) {
+  if (!initialized || !posthogClient) {
     pendingIdentify = { userId, props: userProperties };
     return;
   }
-  posthog.identify(userId, userProperties);
+  posthogClient.identify(userId, userProperties);
 }
 
 /**
@@ -227,13 +245,16 @@ export function resetAnalytics(): void {
   currentUserId = null;
   pendingIdentify = null;
   pendingOps.length = 0;
-  if (!initialized) return;
-  posthog.reset();
+  if (!initialized || !posthogClient) {
+    pendingReset = true;
+    return;
+  }
+  posthogClient.reset();
   // reset() wipes persisted super-properties too, so re-register the ones
   // set at init time. Otherwise every event after logout / account-switch
   // would be missing client_type + app_version until a full reload.
   if (Object.keys(superProperties).length > 0) {
-    posthog.register(superProperties);
+    posthogClient.register(superProperties);
   }
 }
 
@@ -288,7 +309,8 @@ function captureNow(
   props?: Record<string, unknown>,
   options?: CaptureEventOptions,
 ): void {
-  posthog.capture(
+  if (!posthogClient) return;
+  posthogClient.capture(
     name,
     withClientEventProperties(props),
     options?.sendInstantly ? { send_instantly: true } : undefined,
@@ -314,11 +336,11 @@ export function captureException(
   error: unknown,
   props?: Record<string, unknown>,
 ): void {
-  if (!initialized) {
+  if (!initialized || !posthogClient) {
     pendingOps.push({ kind: "exception", error, props });
     return;
   }
-  posthog.captureException(error, withClientEventProperties(props));
+  posthogClient.captureException(error, withClientEventProperties(props));
 }
 
 /**
@@ -330,7 +352,7 @@ export function captureException(
  * attribution fields that must never be overwritten.
  */
 export function setPersonProperties(props: Record<string, unknown>): void {
-  if (!initialized) {
+  if (!initialized || !posthogClient) {
     pendingOps.push({ kind: "set", props });
     return;
   }
@@ -343,7 +365,7 @@ export function setPersonProperties(props: Record<string, unknown>): void {
 // older posthog-js builds expose the same protocol under `posthog.people.set`,
 // and the capture form works uniformly.
 function capturePersonSet(props: Record<string, unknown>): void {
-  posthog.capture("$set", { $set: props });
+  posthogClient?.capture("$set", { $set: props });
 }
 
 function withClientEventProperties(

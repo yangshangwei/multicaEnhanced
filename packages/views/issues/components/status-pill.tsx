@@ -6,10 +6,10 @@ import { StatusIcon } from "./status-icon";
 const STATUS_PILL_CLASSES: Record<IssueStatusCategory, string> = {
   backlog: "bg-muted text-muted-foreground",
   todo: "bg-muted text-muted-foreground",
-  in_progress: "bg-warning/10 text-warning",
-  in_review: "bg-success/10 text-success",
-  done: "bg-info/10 text-info",
-  blocked: "bg-destructive/10 text-destructive",
+  in_progress: "bg-warning/10 text-warning-foreground",
+  in_review: "bg-success/10 text-success-foreground",
+  done: "bg-info/10 text-info-foreground",
+  blocked: "bg-destructive/10 text-destructive-foreground",
   cancelled: "bg-muted text-muted-foreground",
 };
 

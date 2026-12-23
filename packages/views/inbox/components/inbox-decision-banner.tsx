@@ -173,7 +173,7 @@ export function InboxDecisionBanner({
               />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-caption font-semibold text-foreground">
+                  <span className="text-label font-semibold text-foreground">
                     {t(($) => $.decision_banner.approval_title)}
                   </span>
                   {item.pending_approval_risk_class && (
@@ -247,7 +247,7 @@ export function InboxDecisionBanner({
                   <Button
                     type="button"
                     size="sm"
-                    variant="destructive"
+                    variant="default"
                     disabled={decideApproval.isPending}
                     onClick={() => void handleApprovalDecision("approve")}
                   >
@@ -271,7 +271,7 @@ export function InboxDecisionBanner({
                 className="size-4 shrink-0 text-brand"
               />
               <div className="min-w-0 flex-1">
-                <span className="text-caption font-semibold text-foreground">
+                <span className="text-label font-semibold text-foreground">
                   {t(($) => $.decision_banner.fork_title)}
                 </span>
                 <p className="truncate text-caption text-muted-foreground">
@@ -305,7 +305,7 @@ export function InboxDecisionBanner({
               />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-caption font-semibold text-foreground">
+                  <span className="text-label font-semibold text-foreground">
                     {t(($) => $.decision_banner.code_review_title)}
                   </span>
                   {(item.pending_code_review_files ?? 0) > 0 && (
@@ -476,7 +476,7 @@ export function InboxApprovalDetail({
 
       {approval?.plan?.trim() && (
         <div className="mt-3 rounded-md border bg-background/80 p-3">
-          <p className="text-caption font-medium text-muted-foreground">
+          <p className="text-label font-medium text-muted-foreground">
             {t(($) => $.decision_banner.plan_label)}
           </p>
           <p className="mt-1 whitespace-pre-wrap text-caption text-foreground">
@@ -535,7 +535,7 @@ export function InboxApprovalDetail({
             <Button
               type="button"
               size="sm"
-              variant="destructive"
+              variant="default"
               disabled={decideApproval.isPending}
               onClick={() => void handleDecision("approve")}
             >

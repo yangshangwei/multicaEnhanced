@@ -13,15 +13,25 @@ import { useWorkspaceList } from "@multica/core/workspace";
 import { Button } from "@multica/ui/components/ui/button";
 import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
 import { ModalRegistry } from "@multica/views/modals/registry";
-import { WorkspacePresencePrefetch } from "@multica/views/layout";
+import { WorkspacePresencePrefetch } from "@multica/views/layout/workspace-presence-prefetch";
 import { DragStrip } from "@multica/views/platform";
 import { useT } from "@multica/views/i18n";
 import type { IssueWindowContext } from "../../../shared/issue-window";
 import { DesktopConnectionRecoveryBoundary } from "./connection-recovery-boundary";
 import { useWorkspaceConnectionRecovery } from "../hooks/use-workspace-connection-recovery";
-import { IssueDetailPage } from "../pages/issue-detail-page";
 import { IssueWindowNavigationProvider } from "../platform/issue-window-navigation";
-import { DesktopAccountWorkbenchRoute } from "../platform/account-workbench-route";
+import { lazyRoute } from "../platform/lazy-route";
+
+const IssueDetailPage = lazyRoute(() =>
+  import("../pages/issue-detail-page").then((m) => ({
+    default: m.IssueDetailPage,
+  })),
+);
+const DesktopAccountWorkbenchRoute = lazyRoute(() =>
+  import("../platform/account-workbench-route").then((m) => ({
+    default: m.DesktopAccountWorkbenchRoute,
+  })),
+);
 
 export function IssueWindow({ context }: { context: IssueWindowContext }) {
   const router = useMemo(
@@ -135,7 +145,7 @@ function IssueWindowRouteError() {
         role="alert"
         className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-8 text-center"
       >
-        <div className="rounded-full bg-destructive/10 p-3 text-destructive">
+        <div className="rounded-full bg-destructive/10 p-3 text-destructive-foreground">
           <AlertTriangle className="size-6" aria-hidden="true" />
         </div>
         <div className="space-y-1">

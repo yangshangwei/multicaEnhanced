@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { useAuthStore } from "@multica/core/auth";
 import { Button } from "@multica/ui/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@multica/ui/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
+import { PageLoading } from "../common/page-loading";
 import { useT } from "../i18n";
 import { currentPath, useNavigation } from "../navigation";
 import { AccountTab, type ProfileLeaveGuard } from "../settings/components/account-tab";
@@ -13,13 +14,29 @@ import { PersonalPreferences } from "../settings/components/personal-preferences
 import { SettingsTab } from "../settings/components/settings-layout";
 import { isPersonalSettingsOwnerCurrent, usePersonalSettingsOwner, type PersonalSettingsOwner } from "../settings/components/personal-settings-owner";
 
-export type PersonalSettingsSection = "profile" | "preferences" | "shortcuts";
-type PanelSection = PersonalSettingsSection | "appearance";
+import type { PersonalSettingsSection } from "@multica/core/modals";
+export type { PersonalSettingsSection };
+
+const NotificationsTab = lazy(() =>
+  import("../settings/components/notifications-tab").then((m) => ({ default: m.NotificationsTab })),
+);
+const TokensTab = lazy(() =>
+  import("../settings/components/tokens-tab").then((m) => ({ default: m.TokensTab })),
+);
+
+export interface PersonalSettingsExtraTab {
+  value: string;
+  label: string;
+  content: (introduction: ReactNode) => ReactNode;
+}
+
+type PanelSection = PersonalSettingsSection | (string & {});
 
 interface PersonalSettingsPanelProps {
   section: PersonalSettingsSection | null;
   onClose: () => void;
   appearanceSlot?: ReactNode;
+  extraTabs?: readonly PersonalSettingsExtraTab[];
   finalFocus?: ComponentProps<typeof SheetContent>["finalFocus"];
 }
 
@@ -45,7 +62,7 @@ export function PersonalSettingsPanel(props: PersonalSettingsPanelProps) {
   />;
 }
 
-function OwnedPersonalSettingsPanel({ section, onClose, appearanceSlot, finalFocus, owner }: PersonalSettingsPanelProps & { owner: PersonalSettingsOwner }) {
+function OwnedPersonalSettingsPanel({ section, onClose, appearanceSlot, extraTabs, finalFocus, owner }: PersonalSettingsPanelProps & { owner: PersonalSettingsOwner }) {
   const { t } = useT("settings");
   const [active, setActive] = useState<PanelSection>(section ?? "profile");
   const [saving, setSaving] = useState(false);
@@ -142,9 +159,31 @@ function OwnedPersonalSettingsPanel({ section, onClose, appearanceSlot, finalFoc
     control?.focus({ preventScroll: true });
   };
 
+  const resolvedExtraTabs = useMemo<readonly PersonalSettingsExtraTab[]>(() => {
+    const base = extraTabs ? [...extraTabs] : [];
+    if (appearanceSlot && !base.some((tab) => tab.value === "appearance")) {
+      base.unshift({
+        value: "appearance",
+        label: t(($) => $.desktop.tabs.appearance),
+        content: () => appearanceSlot,
+      });
+    }
+    return base;
+  }, [extraTabs, appearanceSlot, t]);
+
+  const sections: { value: PanelSection; label: string }[] = [
+    { value: "profile", label: t(($) => $.page.tabs.profile) },
+    { value: "preferences", label: t(($) => $.page.tabs.preferences) },
+    { value: "notifications", label: t(($) => $.page.tabs.notifications) },
+    { value: "shortcuts", label: t(($) => $.page.tabs.shortcuts) },
+    { value: "tokens", label: t(($) => $.page.tabs.tokens) },
+    ...resolvedExtraTabs.map((tab) => ({ value: tab.value, label: tab.label })),
+  ];
+  const resolvedActive = sections.some((item) => item.value === active) ? active : "profile";
+
   const requestLeave = useCallback(async (target: PanelSection | null) => {
     if (savingRef.current || !isPersonalSettingsOwnerCurrent(owner)) return;
-    if (active !== "profile" || !guard.current) { finish(target); return; }
+    if (resolvedActive !== "profile" || !guard.current) { finish(target); return; }
     savingRef.current = true;
     targetRef.current = target;
     const attempt = ++transaction.current;
@@ -162,7 +201,7 @@ function OwnedPersonalSettingsPanel({ section, onClose, appearanceSlot, finalFoc
     setSlow(false);
     if (saved) finish(target);
     else setFailed(true);
-  }, [active, finish, owner, stopTimer]);
+  }, [finish, owner, resolvedActive, stopTimer]);
 
   const closeUnconfirmed = () => {
     guard.current?.cancelUnissued();
@@ -176,13 +215,6 @@ function OwnedPersonalSettingsPanel({ section, onClose, appearanceSlot, finalFoc
     onClose();
   };
 
-  const sections: { value: PanelSection; label: string }[] = [
-    { value: "profile", label: t(($) => $.page.tabs.profile) },
-    { value: "preferences", label: t(($) => $.page.tabs.preferences) },
-    { value: "shortcuts", label: t(($) => $.page.tabs.shortcuts) },
-    ...(appearanceSlot ? [{ value: "appearance" as const, label: t(($) => $.desktop.tabs.appearance) }] : []),
-  ];
-
   return <Sheet open={open} onOpenChange={(next) => { if (!next) void requestLeave(null); }}>
     <SheetContent className="w-full! max-w-2xl! gap-0 overflow-hidden" finalFocus={finalFocus} showCloseButton={false} showMaximizeButton={false}>
       <SheetHeader>
@@ -191,7 +223,7 @@ function OwnedPersonalSettingsPanel({ section, onClose, appearanceSlot, finalFoc
           <Button ref={closeTrigger} variant="ghost" size="sm" className="max-lg:min-h-11 [@media(any-pointer:coarse)]:min-h-11" aria-disabled={saving} onClick={() => void requestLeave(null)}>{t(($) => $.personal_panel.close)}</Button>
         </div>
       </SheetHeader>
-      <Tabs className="min-h-0 flex-1 gap-0" value={active} onValueChange={(value) => { if (sections.some((item) => item.value === value)) void requestLeave(value as PanelSection); }}>
+      <Tabs className="min-h-0 flex-1 gap-0" value={resolvedActive} onValueChange={(value) => { if (sections.some((item) => item.value === value)) void requestLeave(value as PanelSection); }}>
         <div className="shrink-0 overflow-x-auto px-4 pb-3">
           <TabsList aria-label={t(($) => $.personal_panel.sections)} className="h-auto min-h-9 w-max min-w-full justify-start max-lg:min-h-11 [@media(any-pointer:coarse)]:min-h-11">
             {sections.map((item) => <TabsTrigger key={item.value} value={item.value} ref={(element) => {
@@ -238,8 +270,30 @@ function OwnedPersonalSettingsPanel({ section, onClose, appearanceSlot, finalFoc
               </div> : <AccountTab onLeaveGuardChange={registerGuard} onPendingSave={trackPending} />}
             </TabsContent>
             <TabsContent value="preferences" aria-label={t(($) => $.page.tabs.preferences)}><SettingsTab title={t(($) => $.page.tabs.preferences)}><PersonalPreferences /></SettingsTab></TabsContent>
+            <TabsContent value="notifications" aria-label={t(($) => $.page.tabs.notifications)}>
+              {resolvedActive === "notifications" && (
+                <Suspense fallback={<PageLoading />}>
+                  <NotificationsTab />
+                </Suspense>
+              )}
+            </TabsContent>
             <TabsContent value="shortcuts" aria-label={t(($) => $.page.tabs.shortcuts)}><KeyboardShortcutsTab /></TabsContent>
-            {appearanceSlot && <TabsContent value="appearance" aria-label={t(($) => $.desktop.tabs.appearance)}>{appearanceSlot}</TabsContent>}
+            <TabsContent value="tokens" aria-label={t(($) => $.page.tabs.tokens)}>
+              {resolvedActive === "tokens" && (
+                <Suspense fallback={<PageLoading />}>
+                  <TokensTab />
+                </Suspense>
+              )}
+            </TabsContent>
+            {resolvedExtraTabs.map((tab) => (
+              <TabsContent key={tab.value} value={tab.value} aria-label={tab.label}>
+                {resolvedActive === tab.value && (
+                  <Suspense fallback={<PageLoading />}>
+                    {tab.content(undefined)}
+                  </Suspense>
+                )}
+              </TabsContent>
+            ))}
           </>}
         </div>
       </Tabs>

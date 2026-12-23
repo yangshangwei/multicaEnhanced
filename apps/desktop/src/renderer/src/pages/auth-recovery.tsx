@@ -4,7 +4,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { useLocale, useT } from "@multica/views/i18n";
-import { DragStrip } from "@multica/views/platform";
+import { DragStrip } from "@multica/views/platform/drag-strip";
 import { ChevronDown, Loader2 } from "lucide-react";
 
 function displayEndpoint(value: string): string {

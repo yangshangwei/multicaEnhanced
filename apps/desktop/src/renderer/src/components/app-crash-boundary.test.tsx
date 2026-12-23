@@ -6,7 +6,7 @@ vi.mock("@multica/core/analytics", () => ({ captureException }));
 
 // Marker stand-in so the structural assertion below tests the contract ("the
 // drag strip is the first flex child") rather than DragStrip's own markup.
-vi.mock("@multica/views/platform", () => ({
+vi.mock("@multica/views/platform/drag-strip", () => ({
   DragStrip: () => <div data-testid="drag-strip" />,
 }));
 

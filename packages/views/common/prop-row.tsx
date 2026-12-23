@@ -40,7 +40,7 @@ export function PropRow({
   return (
     <div
       className={`-mx-2 col-span-2 grid min-h-8 grid-cols-subgrid items-center rounded-md px-2 ${
-        interactive ? "transition-colors hover:bg-accent/50" : ""
+        interactive ? "transition-colors hover:bg-surface-hover" : ""
       }`}
     >
       <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">

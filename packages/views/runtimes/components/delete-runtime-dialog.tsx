@@ -375,7 +375,7 @@ function CascadeBody({
             half before they scan the agent table. */}
         <div
           role="alert"
-          className="mt-3 flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-caption text-destructive"
+          className="mt-3 flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-caption text-destructive-foreground"
         >
           <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
           <span>{t(($) => $.detail.delete_dialog.cascade.warning)}</span>

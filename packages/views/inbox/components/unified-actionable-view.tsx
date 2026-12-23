@@ -45,6 +45,7 @@ import { cn } from "@multica/ui/lib/utils";
 import { CollaborationDetail } from "../../collaboration/collaboration-detail";
 import { useT } from "../../i18n";
 import { IssueDetail } from "../../issues/components";
+import { PageHeader } from "../../layout/page-header";
 import { ModalRegistry } from "../../modals/registry";
 import { useNavigation } from "../../navigation";
 import { SelectionActionHost } from "../../selection-actions/selection-action-host";
@@ -678,7 +679,7 @@ export function UnifiedActionableView({
               aria-label={t(($) => $.actionable.filters.workspace_label)}
               value={effectiveWorkspaceFilter}
               onChange={(event) => setWorkspaceFilter(event.target.value)}
-              className="h-7 w-full min-w-0 truncate rounded-md border border-border bg-muted/40 px-2 text-caption font-medium text-foreground transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              className="h-7 w-full min-w-0 truncate rounded-md border border-border bg-muted/40 px-2 text-label font-medium text-foreground transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
             >
               <option value="all">{t(($) => $.actionable.filters.all_workspaces)}</option>
               {workspaceOptions.map((ws) => (
@@ -707,15 +708,15 @@ export function UnifiedActionableView({
                       setCategoryFilter((current) => (current === cat && cat !== "all" ? "all" : cat))
                     }
                     className={cn(
-                      "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-micro font-medium transition-colors",
+                      "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-caption font-medium transition-colors",
                       "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
                       active
-                        ? "bg-accent text-accent-foreground"
+                        ? "bg-surface-selected text-surface-selected-foreground"
                         : "bg-muted/60 text-muted-foreground hover:bg-surface-hover hover:text-foreground",
                     )}
                   >
                     <span>{getCategoryFilterLabel(cat)}</span>
-                    <span className="tabular-nums opacity-75">{count}</span>
+                    <span className="text-micro tabular-nums opacity-75">{count}</span>
                   </button>
                 );
               })}
@@ -785,9 +786,9 @@ export function UnifiedActionableView({
           <div className="space-y-3" role="list">
             {sections.map((section) => (
               <div key={section.id} className="space-y-1">
-                <div className="flex items-center justify-between px-2 py-1 text-micro font-medium uppercase tracking-wider text-muted-foreground">
+                <div className="flex items-center justify-between px-2 py-1 text-label font-medium text-muted-foreground">
                   <span>{section.label}</span>
-                  <span className="tabular-nums">{section.entries.length}</span>
+                  <span className="text-caption tabular-nums">{section.entries.length}</span>
                 </div>
                 {section.entries.map((entry) => {
                   const key = actionableItemKey(entry);
@@ -823,7 +824,7 @@ export function UnifiedActionableView({
                       className={cn(
                         "group relative flex w-full items-stretch rounded-md transition-colors",
                         "hover:bg-surface-hover",
-                        "data-active:bg-accent data-active:text-accent-foreground data-active:hover:bg-accent",
+                        "data-active:bg-surface-selected data-active:text-surface-selected-foreground data-active:hover:bg-surface-selected",
                       )}
                     >
                       <button
@@ -850,7 +851,7 @@ export function UnifiedActionableView({
                               className={cn(
                                 "shrink-0 rounded px-1.5 py-0.5 text-micro font-medium",
                                 isBlocking
-                                  ? "bg-destructive/12 text-destructive"
+                                  ? "bg-destructive/12 text-destructive-foreground"
                                   : isDecision
                                     ? "bg-brand/12 text-brand"
                                     : "bg-muted text-muted-foreground",
@@ -859,7 +860,13 @@ export function UnifiedActionableView({
                               {reasonLabel}
                             </span>
                           </div>
-                          <div className="flex shrink-0 items-center gap-1 text-micro text-muted-foreground group-hover:opacity-0 group-focus-within:opacity-0">
+                          <div
+                            className={cn(
+                              "flex shrink-0 items-center gap-1 text-micro text-muted-foreground",
+                              (allowArchive || allowSnooze) &&
+                                "[@media(hover:hover)]:group-hover:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-0",
+                            )}
+                          >
                             {entry.pinned_at && <Pin aria-hidden className="size-3" />}
                             <span className="tabular-nums">{timeAgo(entry.attention_at)}</span>
                           </div>
@@ -874,7 +881,7 @@ export function UnifiedActionableView({
                         </p>
                       </button>
                       {(allowArchive || allowSnooze) && (
-                        <div className="pointer-events-none absolute right-1.5 top-1.5 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
+                        <div className="pointer-events-none absolute right-1.5 top-1.5 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:shrink-0 [@media(hover:none)]:self-center [@media(hover:none)]:pr-1.5 [@media(hover:none)]:opacity-100">
                           {allowSnooze && (
                             <Button
                               type="button"
@@ -884,7 +891,7 @@ export function UnifiedActionableView({
                               aria-label={t(($) => $.snooze.action)}
                               title={t(($) => $.snooze.action)}
                               disabled={snoozeInboxItem.isPending || collabPreference.isPending}
-                              className="size-6 bg-background/85 text-muted-foreground hover:text-foreground"
+                              className="size-6 bg-background/85 text-muted-foreground hover:text-foreground [@media(hover:none)]:size-8 [@media(hover:none)]:bg-transparent"
                               onClick={(event) => {
                                 event.stopPropagation();
                                 openSnoozeForEntry(entry, event.currentTarget);
@@ -901,7 +908,7 @@ export function UnifiedActionableView({
                               aria-label={t(($) => $.context_menu.archive)}
                               title={t(($) => $.context_menu.archive)}
                               disabled={isArchiving}
-                              className="size-6 bg-background/85 text-muted-foreground hover:text-foreground"
+                              className="size-6 bg-background/85 text-muted-foreground hover:text-foreground [@media(hover:none)]:size-8 [@media(hover:none)]:bg-transparent"
                               onClick={(event) => {
                                 event.stopPropagation();
                                 void handleArchive(entry);
@@ -926,20 +933,22 @@ export function UnifiedActionableView({
   const detailPane = (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
       {isCompact && selected && (
-        <div className="flex shrink-0 items-center border-b px-3 py-2">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="gap-1.5 text-muted-foreground"
-            onClick={() => {
-              setCompactShowDetail(false);
-              navigation.replace(inboxPath({ source: "actionable" }));
-            }}
-          >
-            <ArrowLeft aria-hidden className="size-4" />
-            {t(($) => $.page.back)}
-          </Button>
-        </div>
+        <PageHeader
+          leading={
+            <Button
+              variant="ghost"
+              size="sm"
+              className="-ml-2 gap-1.5 text-muted-foreground"
+              onClick={() => {
+                setCompactShowDetail(false);
+                navigation.replace(inboxPath({ source: "actionable" }));
+              }}
+            >
+              <ArrowLeft aria-hidden className="size-4" />
+              {t(($) => $.page.back)}
+            </Button>
+          }
+        />
       )}
       {!selected ? (
         <div className="flex flex-1 items-center justify-center px-6 text-center text-body text-muted-foreground">

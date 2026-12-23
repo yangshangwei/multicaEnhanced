@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   preprocessIssueIdentifiers,
   isIssueIdentifier,
-} from "@multica/ui/markdown";
+} from "@multica/ui/markdown/utils";
 
 /**
  * Pure detector for the Linear-style issue-identifier autolink. Lives in

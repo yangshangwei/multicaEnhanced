@@ -58,6 +58,9 @@ vi.mock("@multica/views/collaboration", () => ({
     <div data-testid="account-detail">{destination.issueId}</div>
   ),
 }));
+vi.mock("@multica/views/docs", () => ({ DocsPage: () => null }));
+vi.mock("@multica/views/changelog", () => ({ ChangelogPage: () => null }));
+vi.mock("@multica/views/inbox", () => ({ InvalidInboxDestination: () => null }));
 
 vi.mock("@multica/views/i18n", () => ({
   useT: (ns?: keyof typeof RESOURCES.en) => ({
@@ -74,7 +77,7 @@ vi.mock("@multica/views/modals/registry", () => ({
   ModalRegistry: () => null,
 }));
 
-vi.mock("@multica/views/layout", () => ({
+vi.mock("@multica/views/layout/workspace-presence-prefetch", () => ({
   WorkspacePresencePrefetch: () => null,
 }));
 

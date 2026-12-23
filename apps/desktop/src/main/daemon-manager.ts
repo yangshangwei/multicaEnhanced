@@ -28,6 +28,7 @@ import type {
 import { daemonDiagnostic, DaemonDiagnosticError } from "./daemon-diagnostics";
 import { daemonStatusAlive } from "../shared/daemon-types";
 import { ensureManagedCli, managedCliPath } from "./cli-bootstrap";
+import { ensureShellPathResolved } from "./shell-path";
 import { decideVersionAction } from "./version-decision";
 import {
   deriveProfileName,
@@ -678,6 +679,7 @@ async function probeCliBinary(
   source: "bundled" | "managed" | "path",
 ): Promise<string | null> {
   try {
+    await ensureShellPathResolved();
     const stdout = await new Promise<string>((resolve, reject) => {
       execFile(
         bin,
@@ -767,6 +769,7 @@ async function resolveCliBinary(): Promise<string | null> {
       console.warn("[daemon] CLI auto-install failed, falling back to PATH:", err);
     }
 
+    await ensureShellPathResolved();
     const onPath = findCliOnPath();
     if (onPath) {
       const version = await probeCliBinary(onPath, "path");
@@ -1167,6 +1170,7 @@ async function probeLocalRuntimes(): Promise<LocalRuntimeProbe> {
   if (!bin) return { probeResult: "error" };
   const active = await ensureActiveProfile();
   if (!active) return { probeResult: "error" };
+  await ensureShellPathResolved();
   return new Promise((resolve) => {
     execFile(
       bin,
@@ -1223,9 +1227,9 @@ async function probeLocalRuntimes(): Promise<LocalRuntimeProbe> {
 
 // Env passed to every CLI child so the daemon process knows it was spawned
 // by the Desktop app. The server uses this to mark runtimes as managed and
-// hide CLI self-update UI. Computed lazily so it picks up the PATH fix
-// applied by fix-path in main/index.ts — as a top-level const it would
-// snapshot process.env at import time, before that block runs.
+// hide CLI self-update UI. Computed lazily so it picks up the PATH enrichment
+// applied by `ensureShellPathResolved()` in shell-path.ts — as a top-level
+// const it would snapshot process.env before resolution completes.
 function desktopSpawnEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, MULTICA_LAUNCHED_BY: "desktop" };
   // Desktop pins the selected server in its own profile. A shell or Makefile
@@ -1333,6 +1337,8 @@ async function startDaemon(
 
   const args = ["daemon", "start", ...profileArgs(active.name), ...(handoff ? ["--managed-handoff-stdin"] : [])];
 
+  await ensureShellPathResolved();
+
   return new Promise((resolve) => {
     // A delayed proof/start from an earlier login must not start a process
     // after a newer credential or server selection superseded it.
@@ -1422,6 +1428,8 @@ async function stopDaemon(assertCurrent?: () => void): Promise<DaemonLifecycleRe
   sendStatus({ state: "stopping" });
 
   const args = ["daemon", "stop", ...profileArgs(active.name)];
+
+  await ensureShellPathResolved();
 
   return new Promise((resolve) => {
     execFile(bin, args, { timeout: 15_000, env: desktopSpawnEnv() }, (err) => {

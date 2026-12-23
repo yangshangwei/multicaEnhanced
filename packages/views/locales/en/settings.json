@@ -158,6 +158,7 @@
     "recording": "Press keys",
     "record_hint": "Esc cancels · Delete clears",
     "unassigned": "Unassigned",
+    "sequence_then": "then",
     "no_results": "No matching shortcut actions.",
     "conflict_error": "Already used by {{action}}.",
     "reserved_error": "Reserved by the browser or desktop window.",
@@ -256,6 +257,14 @@
       "goSkills": {
         "label": "Go to Skills",
         "description": "Open the skill library."
+      },
+      "goKnowledge": {
+        "label": "Go to Knowledge",
+        "description": "Open your personal knowledge base."
+      },
+      "goCollaboration": {
+        "label": "Go to Collaboration",
+        "description": "Open cross-workspace collaboration."
       },
       "goSettings": {
         "label": "Go to Settings",
@@ -796,7 +805,8 @@
     "load_failed": "Could not load notification settings. Retry to view or change them.",
     "refresh_failed": "Could not refresh notification settings. Showing your last loaded settings.",
     "retry": "Retry",
-    "retrying": "Retrying..."
+    "retrying": "Retrying...",
+    "workspace_required": "Inbox notification preferences are configured per workspace. Open or create a workspace to manage event notifications."
   },
   "tokens": {
     "title": "API Tokens",

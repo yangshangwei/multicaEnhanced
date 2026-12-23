@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { Outlet, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { WorkspaceSlugProvider } from "@multica/core/paths";
@@ -15,6 +15,7 @@ import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceSeen } from "@multica/views/workspace/use-workspace-seen";
 import { WelcomeAfterOnboarding } from "@multica/views/workspace/welcome-after-onboarding";
 import { WorkspacePresencePrefetch } from "@multica/views/layout";
+import { useIsTabActive } from "@/platform/tab-activity-context";
 import { useTabStore } from "@/stores/tab-store";
 import { useWindowOverlayStore } from "@/stores/window-overlay-store";
 
@@ -24,10 +25,10 @@ import { useWindowOverlayStore } from "@/stores/window-overlay-store";
  * guards) and read by the unmount cleanup, which must not release a singleton
  * a successor has already taken over (MUL-6303 / #7086).
  *
- * Module scope rather than context: the two instances that have to agree here
- * never share a React tree. Desktop mounts exactly one tab at a time and keys
- * the host on the active tab id (tab-content.tsx), so switching or opening a
- * tab tears the whole router subtree down and builds a new one beside it.
+ * Module scope rather than context: the instances that have to agree here
+ * live in separate tab routers (`tab-content.tsx`). Within the active workspace
+ * up to `MAX_HOT_TABS` tabs stay mounted under React 19 `<Activity>`, while
+ * evicted or cross-workspace tabs unmount and remount fresh subtrees.
  */
 let singletonOwner: symbol | null = null;
 
@@ -50,6 +51,7 @@ let singletonOwner: symbol | null = null;
  */
 export function WorkspaceRouteLayout() {
   const { workspaceSlug } = useParams<{ workspaceSlug: string }>();
+  const isTabActive = useIsTabActive();
   // Identity for this mounted instance. A Symbol so two layouts can never
   // compare equal — including the incoming and outgoing layout of a
   // same-workspace tab swap, which carry the same slug and workspace id and
@@ -107,6 +109,7 @@ export function WorkspaceRouteLayout() {
   // incoming tree before it runs the outgoing tree's effect cleanups, so by
   // the time the old layout tries to release, the new one already owns.
   if (
+    isTabActive &&
     workspace &&
     workspaceSlug &&
     useTabStore.getState().activeScope !== "account" &&
@@ -116,6 +119,24 @@ export function WorkspaceRouteLayout() {
     singletonOwner = instanceId;
     setCurrentWorkspace(workspaceSlug, workspace.id);
   }
+
+  // Re-claim ownership on `<Activity mode="hidden" -> "visible">` transitions
+  // before passive cleanups of the outgoing tab run, preventing a same-workspace
+  // kept-alive tab swap from clearing `setCurrentWorkspace(null, null)`.
+  useLayoutEffect(() => {
+    if (
+      !isTabActive ||
+      !workspace ||
+      !workspaceSlug ||
+      useTabStore.getState().activeScope === "account" ||
+      isWorkspaceDeletePending(workspace.id) ||
+      isWorkspaceLeavePending(workspace.id)
+    ) {
+      return;
+    }
+    singletonOwner = instanceId;
+    setCurrentWorkspace(workspaceSlug, workspace.id);
+  }, [isTabActive, workspace, workspaceSlug, instanceId]);
 
   const hasBeenSeen = useWorkspaceSeen(workspaceSlug, !!workspace);
 

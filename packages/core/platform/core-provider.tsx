@@ -131,6 +131,7 @@ export function CoreProvider({
   deviceAuth,
   locale,
   resources,
+  namespaceLoader,
   localeAdapter,
 }: CoreProviderProps) {
   // Initialize singletons on first render only. Dependencies are read-once:
@@ -198,7 +199,11 @@ export function CoreProvider({
   );
 
   return (
-    <I18nProvider locale={locale} resources={resources}>
+    <I18nProvider
+      locale={locale}
+      resources={resources}
+      namespaceLoader={namespaceLoader}
+    >
       {withAdapter}
     </I18nProvider>
   );

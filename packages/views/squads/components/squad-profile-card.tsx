@@ -86,7 +86,7 @@ export function SquadProfileCard({ squadId }: SquadProfileCardProps) {
         {!isArchived && (
           <AppLink
             href={p.squadDetail(squad.id)}
-            className="mr-1 mt-0.5 shrink-0 text-caption font-normal text-brand opacity-0 transition-opacity group-hover:opacity-100"
+            className="mr-1 mt-0.5 shrink-0 text-caption font-normal text-brand opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
           >
             {t(($) => $.profile_card.detail_link)}
           </AppLink>
@@ -170,7 +170,7 @@ function MembersList({
               />
               <span className="min-w-0 flex-1 truncate font-medium">{name}</span>
               {isLeader && (
-                <span className="max-w-[4rem] shrink-0 truncate rounded-md bg-amber-100 px-1 py-0.5 text-micro font-medium text-amber-700 dark:bg-amber-900/30 dark:text-amber-400">
+                <span className="max-w-[4rem] shrink-0 truncate rounded-md bg-warning/10 px-1 py-0.5 text-micro font-medium text-warning-foreground">
                   {t(($) => $.members_tab.leader_chip)}
                 </span>
               )}

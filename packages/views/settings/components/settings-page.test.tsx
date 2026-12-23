@@ -33,7 +33,6 @@ vi.mock("./quick-actions-tab", stub("QuickActionsTab"));
 vi.mock("./keyboard-shortcuts-tab", stub("KeyboardShortcutsTab"));
 vi.mock("./plugins-tab", stub("PluginsTab"));
 vi.mock("./billing-tab", stub("BillingTab"));
-vi.mock("./mcp-tab", stub("McpTab"));
 vi.mock("../../iterations/iteration-settings-tab", stub("IterationSettingsTab"));
 
 const replace = vi.fn();
@@ -166,20 +165,44 @@ describe("SettingsPage nav groups", () => {
     const user = userEvent.setup();
     renderWithI18n(<SettingsPage />);
 
-    act(() => screen.getByRole("tab", { name: "API Tokens" }).focus());
-    await user.keyboard("{ArrowDown}");
-    expect(screen.getByRole("tab", { name: "General" })).toHaveFocus();
-    expect(replace).not.toHaveBeenCalled();
-    await user.keyboard("{Enter}");
-    expect(replace).toHaveBeenCalledWith("/acme/settings?tab=workspace");
+    act(() => screen.getByRole("tab", { name: "General" }).focus());
     await user.keyboard("{ArrowUp}");
     expect(screen.getByRole("tab", { name: "API Tokens" })).toHaveFocus();
+    expect(replace).not.toHaveBeenCalled();
+    await user.keyboard("{Enter}");
+    expect(replace).toHaveBeenCalledWith("/acme/settings?tab=tokens");
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("tab", { name: "General" })).toHaveFocus();
   });
 
-  it("no longer offers the collapsed Issue/Chat/GitHub/Labs tabs", () => {
+  it("defaults to Workspace General when no ?tab= query parameter is present", () => {
     renderWithI18n(<SettingsPage />);
 
-    for (const name of ["Issue", "Chat", "GitHub", "Labs"]) {
+    expect(screen.getByText("WorkspaceTab")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "General" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("tab", { name: "MCP" })).not.toBeInTheDocument();
+  });
+
+  it("still honors explicit ?tab=profile deep links", () => {
+    navigationState.search = "tab=profile";
+    renderWithI18n(<SettingsPage />);
+
+    expect(screen.getByText("AccountTab")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Profile" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("redirects legacy ?tab=mcp URLs to the canonical /:slug/mcp page", () => {
+    navigationState.search = "tab=mcp";
+    renderWithI18n(<SettingsPage />);
+
+    expect(replace).toHaveBeenCalledExactlyOnceWith("/acme/mcp");
+    expect(screen.queryByText("WorkspaceTab")).not.toBeInTheDocument();
+  });
+
+  it("no longer offers the collapsed Issue/Chat/GitHub/Labs/MCP tabs", () => {
+    renderWithI18n(<SettingsPage />);
+
+    for (const name of ["Issue", "Chat", "GitHub", "Labs", "MCP"]) {
       expect(screen.queryByRole("tab", { name })).not.toBeInTheDocument();
     }
   });
@@ -199,13 +222,13 @@ describe("SettingsPage nav groups", () => {
   });
 
   it.each(["labs", "chat", "issue"])(
-    "falls back to the default tab for ?tab=%s",
+    "falls back to Workspace General for ?tab=%s",
     (legacy) => {
       navigationState.search = `tab=${legacy}`;
 
       renderWithI18n(<SettingsPage />);
 
-      expect(screen.getByText("AccountTab")).toBeInTheDocument();
+      expect(screen.getByText("WorkspaceTab")).toBeInTheDocument();
     },
   );
 });
@@ -274,14 +297,14 @@ describe("SettingsPage compact directory", () => {
     expect(navigation).toHaveAttribute("aria-orientation", "vertical");
     expect(within(navigation).getByRole("tab", { name: "Preferences" })).toHaveFocus();
     const connections = within(navigation).getByRole("group", { name: "Connections" });
-    await user.click(within(connections).getByRole("tab", { name: "MCP" }));
-    expect(replace).toHaveBeenCalledWith("/acme/settings?tab=mcp&from=shortcut");
-    navigationState.search = "tab=mcp&from=shortcut";
+    await user.click(within(connections).getByRole("tab", { name: "Repositories" }));
+    expect(replace).toHaveBeenCalledWith("/acme/settings?tab=repositories&from=shortcut");
+    navigationState.search = "tab=repositories&from=shortcut";
     view.rerender(<SettingsPage />);
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(screen.getByRole("button", { name: "Settings directory: MCP" })).toHaveFocus();
-    expect(screen.getByRole("tabpanel", { name: "MCP" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Settings directory: Repositories" })).toHaveFocus();
+    expect(screen.getByRole("tabpanel", { name: "Repositories" })).toBeInTheDocument();
   });
 
   it("dismisses on Escape or the current tab and restores focus to the directory button", async () => {
@@ -336,7 +359,7 @@ describe("SettingsPage Plugin feature flag", () => {
 
     expect(screen.queryByRole("tab", { name: "Plugins" })).not.toBeInTheDocument();
     expect(screen.queryByText("PluginsTab")).not.toBeInTheDocument();
-    expect(screen.getByText("AccountTab")).toBeInTheDocument();
+    expect(screen.getByText("WorkspaceTab")).toBeInTheDocument();
   });
 
   it("shows and mounts Plugins when explicitly enabled", () => {

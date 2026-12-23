@@ -28,10 +28,6 @@ for (const locale of ["en", "zh-Hans"] as const) {
       }, { token: api.getToken(), locale });
       const enter = async () => {
         await page.goto("/workspaces/new", { waitUntil: "domcontentloaded" });
-        await page.getByRole("button", { name: onboarding.welcome.continue_on_web, exact: true }).click();
-        await page.getByRole("radio", { name: onboarding.questions.role.engineer, exact: true }).click();
-        await page.getByRole("checkbox", { name: onboarding.questions.use_case.ship_code, exact: true }).check();
-        await page.getByRole("button", { name: onboarding.common.continue, exact: true }).click();
         await expect(page.locator("#ws-name")).toBeVisible();
       };
       await enter();

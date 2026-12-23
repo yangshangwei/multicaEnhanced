@@ -2044,7 +2044,7 @@ export function IssueDisplayControls({
                   separates sections — no dividers (see UI rules). */}
               {viewMode === "board" && (
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-caption font-medium text-muted-foreground">
+                  <span className="text-label font-medium text-muted-foreground">
                     {t(($) => $.display.grouping_section)}
                   </span>
                   <Select
@@ -2085,7 +2085,7 @@ export function IssueDisplayControls({
               )}
               {viewMode === "swimlane" && (
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-caption font-medium text-muted-foreground">
+                  <span className="text-label font-medium text-muted-foreground">
                     {t(($) => $.display.grouping_section)}
                   </span>
                   <Select
@@ -2116,10 +2116,10 @@ export function IssueDisplayControls({
               {viewMode === "table" && (
                 <label className="flex cursor-pointer items-center justify-between gap-3">
                   <span className="min-w-0">
-                    <span className="block text-caption font-medium text-muted-foreground">
+                    <span className="block text-label font-medium text-muted-foreground">
                       {t(($) => $.table.hierarchy)}
                     </span>
-                    <span className="block text-caption text-faint-foreground">
+                    <span className="block text-caption text-muted-foreground">
                       {t(($) => $.table.hierarchy_description)}
                     </span>
                   </span>
@@ -2131,7 +2131,7 @@ export function IssueDisplayControls({
                 </label>
               )}
               <div className="flex items-center justify-between gap-3">
-                <span className="text-caption font-medium text-muted-foreground">
+                <span className="text-label font-medium text-muted-foreground">
                   {t(($) => $.display.ordering_section)}
                 </span>
                 <div className="flex items-center gap-1.5">
@@ -2188,7 +2188,7 @@ export function IssueDisplayControls({
                 </div>
               </div>
               <label className="flex cursor-pointer items-center justify-between gap-3">
-                <span className="text-caption font-medium text-muted-foreground">
+                <span className="text-label font-medium text-muted-foreground">
                   {t(($) => $.display.show_sub_issues)}
                 </span>
                 <Switch
@@ -2199,7 +2199,7 @@ export function IssueDisplayControls({
               </label>
               {viewMode !== "table" && (
                 <div>
-                  <span className="text-caption font-medium text-muted-foreground">
+                  <span className="text-label font-medium text-muted-foreground">
                     {t(($) => $.display.card_properties_section)}
                   </span>
                   {/* Chip toggles (pressed = shown on cards). Unpressed chips
@@ -2212,7 +2212,7 @@ export function IssueDisplayControls({
                         variant="outline"
                         pressed={cardProperties[opt.key]}
                         onPressedChange={() => act.toggleCardProperty(opt.key)}
-                        className="h-6 rounded-md px-2 text-caption text-muted-foreground hover:bg-muted/60 aria-pressed:border-transparent aria-pressed:bg-accent aria-pressed:text-accent-foreground aria-pressed:hover:bg-accent/80"
+                        className="h-6 rounded-md px-2 text-label text-muted-foreground hover:bg-surface-hover aria-pressed:border-transparent aria-pressed:bg-surface-selected aria-pressed:text-surface-selected-foreground aria-pressed:hover:bg-surface-selected"
                       >
                         {t(($) => $.display[CARD_PROPERTY_LABEL_KEY[opt.key]])}
                       </Toggle>
@@ -2224,7 +2224,7 @@ export function IssueDisplayControls({
                         variant="outline"
                         pressed={cardPropertyIds.includes(property.id)}
                         onPressedChange={() => act.toggleCardPropertyId(property.id)}
-                        className="h-6 max-w-40 rounded-md px-2 text-caption text-muted-foreground hover:bg-muted/60 aria-pressed:border-transparent aria-pressed:bg-accent aria-pressed:text-accent-foreground aria-pressed:hover:bg-accent/80"
+                        className="h-6 max-w-40 rounded-md px-2 text-label text-muted-foreground hover:bg-surface-hover aria-pressed:border-transparent aria-pressed:bg-surface-selected aria-pressed:text-surface-selected-foreground aria-pressed:hover:bg-surface-selected"
                       >
                         <span className="truncate">{property.name}</span>
                       </Toggle>

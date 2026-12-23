@@ -28,6 +28,14 @@ export {
   type ShortcutRuntime,
 } from "./platform";
 export {
+  DEFAULT_SEQUENCE_TIMEOUT_MS,
+  createSequenceTracker,
+  type SequenceBinding,
+  type SequenceKeyInput,
+  type SequenceStepResult,
+  type SequenceTracker,
+} from "./sequence";
+export {
   useShortcutStore,
   useShortcut,
   resolveShortcut,

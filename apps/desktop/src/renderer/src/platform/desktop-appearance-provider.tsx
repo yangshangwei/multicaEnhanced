@@ -2,8 +2,6 @@ import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRe
 import { ThemeProvider, type ThemeAdapter } from "@multica/ui/components/common/theme-provider";
 import { toast } from "sonner";
 import type { SupportedLocale } from "@multica/core/i18n";
-import enSettings from "@multica/views/locales/en/settings.json";
-import zhSettings from "@multica/views/locales/zh-Hans/settings.json";
 import { isColorMode, type AppearanceSnapshot, type DesktopSkin } from "../../../shared/appearance";
 
 interface DesktopAppearanceContextValue {
@@ -28,10 +26,20 @@ export function applyDesktopAppearance(snapshot: AppearanceSnapshot) {
   window.setTimeout(() => suppression.remove(), 0);
 }
 
-const messages = { en: enSettings.desktop.appearance, "zh-Hans": zhSettings.desktop.appearance };
+async function loadAppearanceSaveFailedMessage(locale: SupportedLocale): Promise<string> {
+  try {
+    const mod = locale === "zh-Hans"
+      ? await import("@multica/views/locales/zh-Hans/settings.json")
+      : await import("@multica/views/locales/en/settings.json");
+    return mod.default.desktop.appearance.mode_save_failed;
+  } catch {
+    return locale === "zh-Hans"
+      ? "外观设置保存失败，请重试。"
+      : "Appearance could not be saved. Please try again.";
+  }
+}
 
 export function DesktopAppearanceProvider({ children, locale }: { children: ReactNode; locale: SupportedLocale }) {
-  const saveFailureMessage = messages[locale].mode_save_failed;
   const api = window.desktopAPI.appearance;
   const [snapshot, setSnapshot] = useState(() => api.get());
   const current = useRef(snapshot);
@@ -60,10 +68,10 @@ export function DesktopAppearanceProvider({ children, locale }: { children: Reac
     } catch {
       // The provider also covers commands and shared PreferencesTab outside the
       // appearance tab, so failed native writes need a central visible signal.
-      toast.error(saveFailureMessage);
+      toast.error(await loadAppearanceSaveFailedMessage(locale));
       return false;
     }
-  }, [accept, api, saveFailureMessage]);
+  }, [accept, api, locale]);
   const adapter = useMemo<ThemeAdapter>(() => ({
     theme: snapshot.colorMode,
     resolvedTheme: snapshot.resolvedTheme,

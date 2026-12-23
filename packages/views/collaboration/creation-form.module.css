@@ -1,8 +1,5 @@
-.dialog {
-  --background: var(--surface-raised);
-  --primary: var(--brand);
-  --primary-foreground: var(--brand-foreground);
-  --ring: var(--brand);
+.dialog,
+.panel {
   --creation-copy: var(--foreground);
   --creation-project: var(--skill-research);
   --creation-properties: var(--page-canvas);
@@ -20,11 +17,15 @@
   --fiber-start: color-mix(in oklch, var(--brand) 78%, transparent);
   --fiber-mid: color-mix(in oklch, var(--brand) 48%, transparent);
   --fiber-end: color-mix(in oklch, var(--faint-foreground) 45%, transparent);
-  color: var(--foreground);
-  background: var(--background);
 }
 
-:global(.dark) .dialog {
+.dialog {
+  color: var(--foreground);
+  background: var(--surface-raised);
+}
+
+:global(.dark) .dialog,
+:global(.dark) .panel {
   --creation-grid: color-mix(in oklch, var(--surface-border) 72%, transparent);
   --creation-route: linear-gradient(
     90deg,
@@ -36,7 +37,7 @@
   --creation-workspace-border: color-mix(in oklch, var(--brand) 28%, transparent);
 }
 
-.symbol { color: var(--primary); width: 1.2em; height: 1.2em; }
+.symbol { color: var(--brand); width: 1.2em; height: 1.2em; }
 .dialog[data-maximized="false"]:not(:has(form)) {
   height: auto;
   max-width: min(36rem, calc(100vw - 1.5rem));
@@ -161,7 +162,7 @@
 }
 .row :is(input, select):focus-visible, .advanced:focus-visible { outline: 2px solid var(--ring); }
 .row input[type="date"] { padding-right: 0; }
-.row select option { background: var(--background); color: var(--foreground); }
+.row select option { background: var(--surface-raised); color: var(--foreground); }
 .advanced {
   display: flex;
   width: 100%;
@@ -174,7 +175,7 @@
   border-radius: 0.5rem;
 }
 .advanced[aria-expanded="true"] > svg:last-child { transform: rotate(90deg); }
-.advanced:hover, .row :is(input, select):hover { background-color: var(--accent); }
+.advanced:hover, .row :is(input, select):hover { background-color: var(--surface-hover); }
 .footer {
   grid-area: 3 / 1 / 4 / -1;
   display: flex;
@@ -184,11 +185,9 @@
   gap: 0.5rem;
   padding: 1rem var(--gutter);
   border-top: 1px solid var(--border);
-  background: var(--background);
+  background: var(--surface-raised);
 }
 .footer .submit {
-  background: var(--creation-submit);
-  color: var(--primary-foreground);
   min-height: 2.5rem;
   height: auto;
   padding: 0.5rem 1.25rem;

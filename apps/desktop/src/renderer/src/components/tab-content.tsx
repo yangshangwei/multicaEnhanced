@@ -1,90 +1,166 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { RouterProvider } from "react-router-dom";
+import {
+  Activity,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { RouterProvider, type DataRouter } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { ScrollRestorationProvider } from "@multica/views/platform";
 import { useActiveGroup, useTabStore } from "@/stores/tab-store";
+import { TabActiveContext } from "@/platform/tab-activity-context";
 import {
   createScrollRestorationAdapter,
-  getAppRouter,
+  getAccountRouter,
+  getHotTabEntries,
   initTabCoordinator,
-  registerActiveHostElement,
   registerCoordinatorQueryClient,
+  registerTabHostElement,
+  subscribeHotTabEntries,
 } from "@/platform/tab-coordinator";
 
 /**
- * Renders the active tab session through THE single app router
- * (MUL-4741 single-router session architecture).
+ * Renders the active tab session(s):
  *
- * Exactly one tab is mounted at a time. Switching tabs remounts this host
- * (the key includes the tab id), and reload() remounts it without switching
- * (the key includes mountGeneration). Inactive tabs are pure state — their
- * restorable view state lives in the session memento, captured by the
- * Coordinator on deactivation and restored here on mount:
- *
- *   - restore is PULL-based: views ask for their saved offset while they
- *     mount (ScrollRestorationProvider) — virtualized lists feed it into
- *     their initial render, plain containers assign it at ref-attach. The
- *     first painted frame is already at the restored position; cold
- *     restores show the correct shell + skeletons and settle when data
- *     lands, never a flash of another workspace's data.
+ * - In **workspace scope**, renders the active workspace's controlled LRU hot
+ *   tab pool (up to `MAX_HOT_TABS`) wrapped in React 19 `<Activity>`. Switching
+ *   between warm tabs preserves DOM nodes and component state while `<Activity
+ *   mode="hidden">` automatically tears down inactive effects (keyboard
+ *   listeners, `document.title` sync, `setCurrentWorkspace` writes, observers).
+ *   Evicted or restarted tabs fall back seamlessly to pull-based `TabMemento`
+ *   restoration.
+ * - In **account scope**, renders the single dedicated account tab host while
+ *   the workspace hot pool is synchronously emptied so no workspace subtree can
+ *   survive in account scope.
  */
 export function TabContent() {
+  const activeScope = useTabStore((s) => s.activeScope);
   const group = useActiveGroup();
   const generation = useTabStore((s) => s.mountGeneration);
   const qc = useQueryClient();
 
-  // Wire the Coordinator before the first host mount so the router already
-  // projects the active session's URL when RouterProvider first renders.
-  // useState's initializer is the earliest once-per-tree hook slot; the call
-  // is idempotent.
+  // Wire the Coordinator before the first host mount so the active router
+  // already projects the active session's URL on the very first render.
   useState(() => {
     initTabCoordinator();
     return true;
   });
 
+  const hotEntries = useSyncExternalStore(
+    subscribeHotTabEntries,
+    getHotTabEntries,
+  );
+
   useEffect(() => {
     registerCoordinatorQueryClient(qc);
   }, [qc]);
 
-  // Sync document.title when switching tabs within the active workspace.
-  useEffect(() => {
-    if (!group) return;
-    const tab = group.tabs.find((t) => t.id === group.activeTabId);
-    if (tab) document.title = tab.title;
-  }, [group?.activeTabId, group?.tabs]);
+  const activeTabTitle = group?.tabs.find(
+    (t) => t.id === group.activeTabId,
+  )?.title;
+
+  // Seed document.title from the active tab before passive effects run so
+  // route-driven TitleSync / useDocumentTitle effects always win on mount and
+  // on `<Activity mode="hidden" -> "visible">` reveal, while empty seed titles
+  // never clobber a route's resolved title.
+  useLayoutEffect(() => {
+    if (activeTabTitle) document.title = activeTabTitle;
+  }, [group?.activeTabId, activeTabTitle]);
 
   if (!group) return null;
 
+  if (activeScope === "workspace") {
+    return (
+      <>
+        {hotEntries.map((entry) => {
+          const isActive = entry.tabId === group.activeTabId;
+          return (
+            <Activity
+              key={`${entry.tabId}:${entry.generation}`}
+              mode={isActive ? "visible" : "hidden"}
+            >
+              <TabHost
+                tabId={entry.tabId}
+                router={entry.router}
+                isActive={isActive}
+              />
+            </Activity>
+          );
+        })}
+      </>
+    );
+  }
+
   return (
-    <ActiveTabHost
+    <TabHost
       key={`${group.activeTabId}:${generation}`}
       tabId={group.activeTabId}
+      router={getAccountRouter()}
+      isActive
     />
   );
 }
 
-function ActiveTabHost({ tabId }: { tabId: string }) {
+function TabHost({
+  tabId,
+  router,
+  isActive,
+}: {
+  tabId: string;
+  router: DataRouter;
+  isActive: boolean;
+}) {
   const hostRef = useRef<HTMLDivElement>(null);
-  const router = getAppRouter();
+  const wasHiddenRef = useRef(false);
   const scrollAdapter = useMemo(
     () => createScrollRestorationAdapter(tabId),
     [tabId],
   );
 
-  // The Coordinator captures the outgoing memento from this element while
-  // the store notification is still synchronous (pre-unmount).
+  // Register the host DOM root while visible (Activity cleans this up on hide,
+  // ensuring display:none containers are never scanned during later evictions).
+  // When returning from `<Activity mode="hidden">`, Chromium resets scrollTop
+  // on display:none containers; restore any reset `[data-tab-scroll-root]`
+  // offsets synchronously before paint from the tab's saved memento.
   useLayoutEffect(() => {
-    registerActiveHostElement(hostRef.current);
-    return () => registerActiveHostElement(null);
-  }, []);
+    const el = hostRef.current;
+    registerTabHostElement(tabId, el);
+    if (wasHiddenRef.current && el) {
+      wasHiddenRef.current = false;
+      const scrollRoots = el.querySelectorAll<HTMLElement>(
+        "[data-tab-scroll-root]",
+      );
+      scrollRoots.forEach((root) => {
+        const key = root.getAttribute("data-tab-scroll-root") || "main";
+        const saved = scrollAdapter.get(key);
+        if (saved && saved.top > 0 && root.scrollTop === 0) {
+          root.scrollTop = saved.top;
+        }
+      });
+    }
+    return () => {
+      wasHiddenRef.current = true;
+      registerTabHostElement(tabId, null);
+    };
+  }, [tabId, scrollAdapter]);
 
-  // `display: contents` keeps the wrapper transparent to the surrounding
-  // flex layout.
+  // Real flex container (not `display: contents`) so React `<Activity
+  // mode="hidden">` can reliably apply `display: none !important` directly to
+  // this wrapper without breaking layout or visibility isolation.
   return (
-    <div ref={hostRef} style={{ display: "contents" }}>
-      <ScrollRestorationProvider adapter={scrollAdapter}>
-        <RouterProvider router={router} />
-      </ScrollRestorationProvider>
+    <div
+      ref={hostRef}
+      data-tab-host={tabId}
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+    >
+      <TabActiveContext.Provider value={isActive}>
+        <ScrollRestorationProvider adapter={scrollAdapter}>
+          <RouterProvider router={router} />
+        </ScrollRestorationProvider>
+      </TabActiveContext.Provider>
     </div>
   );
 }

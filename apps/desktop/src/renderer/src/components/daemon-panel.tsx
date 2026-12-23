@@ -880,7 +880,7 @@ function TaskTimingsView({
                       className={cn(
                         "inline-block rounded border px-1 py-px text-micro",
                         row.status === "completed"
-                          ? "border-emerald-500/30 text-emerald-600 dark:text-emerald-400"
+                          ? "border-success/30 text-success-foreground"
                           : row.status === "cancelled"
                             ? "border-border text-muted-foreground"
                             : "border-destructive/40 text-destructive",
@@ -910,12 +910,12 @@ function TaskTimingsView({
                   <td className="whitespace-nowrap px-3 py-1.5">
                     <div className="flex items-center gap-1">
                       {row.warm_hit && (
-                        <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1 py-px text-micro text-emerald-600 dark:text-emerald-400">
+                        <span className="rounded border border-success/30 bg-success/10 px-1 py-px text-micro text-success-foreground">
                           {t(($) => $.daemon_logs.timings.badge_warm)}
                         </span>
                       )}
                       {row.fast_reuse_hit && (
-                        <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1 py-px text-micro text-sky-600 dark:text-sky-400">
+                        <span className="rounded border border-info/30 bg-info/10 px-1 py-px text-micro text-info-foreground">
                           {t(($) => $.daemon_logs.timings.badge_fast)}
                         </span>
                       )}

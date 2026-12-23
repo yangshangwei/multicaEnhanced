@@ -85,7 +85,7 @@ function AttachmentCardChrome({
       {!uploading && canDelete && onDelete && (
         <button
           type="button"
-          className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+          className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive-foreground"
           title={t(($) => $.attachment.remove)}
           aria-label={t(($) => $.attachment.remove)}
           onMouseDown={(e) => {

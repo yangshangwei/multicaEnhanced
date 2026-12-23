@@ -202,6 +202,22 @@ describe("useChatInputFocus", () => {
     expect(document.body).toHaveFocus();
   });
 
+  it("focuses and captures opener when lazily mounted open with autoFocusOnMount", () => {
+    const { origin, composer, windowRef } = focusElements();
+    origin.focus();
+    const { result, rerender } = renderHook(
+      ({ open, visible }) => useChatInputFocus(open, windowRef, visible, true),
+      { initialProps: { open: true, visible: false } },
+    );
+    expect(result.current.focusRequest).toBe(0);
+    rerender({ open: true, visible: true });
+    expect(result.current.focusRequest).toBe(1);
+
+    composer.focus();
+    rerender({ open: false, visible: false });
+    expect(origin).toHaveFocus();
+  });
+
   it("falls back to the remounted launcher when the opener no longer exists", () => {
     const { origin, composer, launcher, windowRef } = focusElements();
     const { rerender } = renderHook(({ open }) => useChatInputFocus(open, windowRef, open), { initialProps: { open: false } });

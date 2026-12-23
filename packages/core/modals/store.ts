@@ -36,7 +36,13 @@ export interface WorkspaceIssueCreationContext {
   workspaceSlug?: string | null;
 }
 
-export type PersonalSettingsSection = "profile" | "preferences" | "shortcuts";
+export type PersonalSettingsSection =
+  | "profile"
+  | "preferences"
+  | "notifications"
+  | "shortcuts"
+  | "tokens"
+  | "daemon";
 
 export interface PersonalSettingsOpenRequest {
   section: PersonalSettingsSection;

@@ -77,6 +77,19 @@
     --radius-2xl: calc(var(--radius) * 1.8);
     --radius-3xl: calc(var(--radius) * 2.2);
     --radius-4xl: calc(var(--radius) * 2.6);
+    --shadow-surface: var(--surface-shadow);
+    --shadow-menu: var(--menu-shadow);
+    --shadow-floating: var(--floating-shadow);
+    /* Tailwind v4 maps `z-*` utilities from `--z-index-*`; alias the runtime
+       `--z-*` scale so both `z-popover` and `var(--z-popover)` work. */
+    --z-index-sticky: var(--z-sticky);
+    --z-index-header: var(--z-header);
+    --z-index-sidebar: var(--z-sidebar);
+    --z-index-floating: var(--z-floating);
+    --z-index-modal: var(--z-modal);
+    --z-index-popover: var(--z-popover);
+    --z-index-tooltip: var(--z-tooltip);
+    --z-index-toast: var(--z-toast);
 }
 
 /* Type scale — the only font sizes product UI may use.
@@ -136,8 +149,27 @@
     --text-display--line-height: 40px;
 }
 
+/* 8-tier stacking scale — emitted statically so runtime `var(--z-*)` stays
+   available alongside Tailwind `z-sticky` … `z-toast` utilities. */
+@theme static {
+    --z-sticky: 10;
+    --z-header: 20;
+    --z-sidebar: 30;
+    --z-floating: 40;
+    --z-modal: 50;
+    --z-popover: 60;
+    --z-tooltip: 70;
+    --z-toast: 80;
+}
+
 :root {
     color-scheme: light;
+    /* Motion tokens aligned with packages/ui/lib/motion.ts */
+    --duration-micro: 100ms;
+    --duration-fast: 150ms;
+    --duration-standard: 200ms;
+    --duration-panel: 220ms;
+    --ease-out-ui: cubic-bezier(0.23, 1, 0.32, 1);
     /* Surface system: the app shell is the quiet outer frame; the page canvas
        is where lists, boards, and conversations live; surfaces are reserved
        for bounded content groups; raised surfaces are ephemeral overlays. */
@@ -153,17 +185,6 @@
     --surface-shadow: 0 1px 2px rgb(15 23 42 / 0.04), 0 1px 1px rgb(15 23 42 / 0.03);
     --floating-shadow: 0 16px 40px rgb(15 23 42 / 0.14), 0 3px 10px rgb(15 23 42 / 0.08);
 
-    /* The chat launcher is an overlay pinned to the dashboard's bottom-right
-       corner on every workspace page, so that corner is not available to page
-       content. Its geometry lives here rather than in the button so that the
-       clearance is derived from it: anything reaching that corner — a footer's
-       action buttons, a floating toolbar — reserves --chat-launcher-clearance
-       and stays correct if the launcher ever moves or changes size. */
-    --chat-launcher-size: 2.5rem;
-    --chat-launcher-inset: 0.5rem;
-    --chat-launcher-clearance: calc(
-      var(--chat-launcher-size) + var(--chat-launcher-inset) * 2
-    );
     /* Menus (dropdown/context/select/popover) hover just above their trigger,
        so they carry a lighter shadow than window-level overlays (dialogs,
        sheets), which keep --floating-shadow. */

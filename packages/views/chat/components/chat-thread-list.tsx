@@ -260,13 +260,13 @@ export function ChatThreadList({
       );
     } else if (isRunning) {
       previewNode = (
-        <span className="flex min-w-0 items-center gap-1.5 text-emerald-500">
+        <span className="flex min-w-0 items-center gap-1.5 text-success-foreground">
           <Loader2 className="size-3 shrink-0 animate-spin" />
           <span className="truncate">{t(($) => $.list.typing)}</span>
         </span>
       );
     } else if (last?.failure_reason) {
-      previewNode = <span className="block truncate text-destructive">{t(($) => $.list.failed)}</span>;
+      previewNode = <span className="block truncate text-destructive-foreground">{t(($) => $.list.failed)}</span>;
     } else if (last?.message_kind === "no_response") {
       // A no_response turn stores a non-empty English fallback as its content,
       // so the preview is never blank even on older clients; new clients show a
@@ -671,7 +671,7 @@ function RowAction({
       className={cn(
         "inline-flex size-7 items-center justify-center rounded text-muted-foreground transition-colors focus-visible:outline-none",
         danger
-          ? "hover:bg-destructive/10 hover:text-destructive focus-visible:bg-destructive/10 focus-visible:text-destructive"
+          ? "hover:bg-destructive/10 hover:text-destructive-foreground focus-visible:bg-destructive/10 focus-visible:text-destructive-foreground"
           : "hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground",
       )}
     >
@@ -727,7 +727,7 @@ function ConfirmRow({
             onConfirm();
           }}
           disabled={pending}
-          className="inline-flex h-6 items-center rounded px-2 text-micro font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-50"
+          className="inline-flex h-6 items-center rounded px-2 text-micro font-medium text-destructive-foreground transition-colors hover:bg-destructive/10 disabled:opacity-50"
         >
           {confirmText}
         </button>

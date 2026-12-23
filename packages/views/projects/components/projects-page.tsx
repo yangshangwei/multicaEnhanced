@@ -205,7 +205,7 @@ function ProgressRing({ project }: { project: Project }) {
         <svg className="h-3.5 w-3.5 -rotate-90" viewBox="0 0 16 16">
           <circle className="text-muted" strokeWidth="2" stroke="currentColor" fill="none" r="6" cx="8" cy="8" />
           <circle
-            className="text-emerald-500"
+            className="text-success"
             strokeWidth="2"
             stroke="currentColor"
             fill="none"
@@ -611,7 +611,7 @@ function ProjectCard({
               <svg className="h-4 w-4 -rotate-90" viewBox="0 0 16 16">
                 <circle className="text-muted" strokeWidth="2" stroke="currentColor" fill="none" r="6" cx="8" cy="8" />
                 <circle
-                  className="text-emerald-500"
+                  className="text-success"
                   strokeWidth="2"
                   stroke="currentColor"
                   fill="none"
@@ -731,7 +731,7 @@ function ProjectBatchToolbar({
 
   return (
     <>
-      <div className="absolute bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-1 rounded-lg border bg-background px-2 py-1.5 shadow-lg max-md:above-chat-launcher">
+      <div className="absolute bottom-6 left-1/2 z-floating flex -translate-x-1/2 items-center gap-1 rounded-lg border bg-background px-2 py-1.5 shadow-lg">
         <div className="mr-1 flex items-center gap-1.5 border-r pl-1 pr-2">
           <span className="text-body font-medium">
             {t(($) => $.page.selected, { count: rows.length })}

@@ -337,7 +337,11 @@ test("native desktop MCP preserves collection, settings and agent discovery flow
 
     await page.getByRole("navigation", { name: "Application navigation", exact: true })
       .getByRole("link", { name: "Settings", exact: true }).click();
-    await page.getByRole("tab", { name: "MCP", exact: true }).click();
+    await expect(page.getByRole("tab", { name: "General", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tab", { name: "MCP", exact: true })).toHaveCount(0);
+    await page.evaluate((target) => {
+      window.dispatchEvent(new CustomEvent("multica:navigate", { detail: { path: target } }));
+    }, `/${workspace.slug}/settings?tab=mcp`);
     await expect(page.getByRole("heading", { name: "MCP", exact: true })).toHaveCount(1);
     await expect(page.getByText("native-browser", { exact: true })).toBeVisible();
     await expect(page.getByTestId("mcp-market")).toHaveCount(0);

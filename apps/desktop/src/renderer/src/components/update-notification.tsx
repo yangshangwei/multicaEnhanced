@@ -61,7 +61,7 @@ export function UpdateNotification({ locale }: { locale: SupportedLocale }) {
   if (dismissed) return null;
 
   return (
-    <div role="status" aria-label={copy.ready} className="fixed above-chat-launcher right-4 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-surface-border bg-surface-raised p-4 shadow-[var(--floating-shadow)] motion-safe:animate-in motion-safe:slide-in-from-bottom-2 motion-safe:fade-in duration-300">
+    <div role="status" aria-label={copy.ready} className="fixed bottom-4 right-4 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-surface-border bg-surface-raised p-4 shadow-[var(--floating-shadow)] motion-safe:animate-in motion-safe:slide-in-from-bottom-2 motion-safe:fade-in duration-300">
       <button
         type="button"
         aria-label={copy.dismiss}

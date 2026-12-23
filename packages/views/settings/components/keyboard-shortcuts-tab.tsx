@@ -34,7 +34,7 @@ import {
 } from "@multica/core/shortcuts";
 import { isImeComposing } from "@multica/core/utils";
 import { useT } from "../../i18n";
-import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
+import { ShortcutKeycaps, ShortcutSequenceKeycaps } from "../../common/shortcut-keycaps";
 import {
   SettingsCard,
   SettingsRow,
@@ -296,7 +296,11 @@ function ShortcutRow({
       <div className="flex flex-col items-stretch gap-1.5 sm:items-end">
         <span id={bindingDescriptionId} className="sr-only">
           {t(($) => $.shortcuts.current_binding, {
-            shortcut: shortcut ? formatShortcut(shortcut) : t(($) => $.shortcuts.unassigned),
+            shortcut: shortcut
+              ? formatShortcut(shortcut)
+              : action.defaultSequence
+                ? `${action.defaultSequence[0]} ${t(($) => $.shortcuts.sequence_then)} ${action.defaultSequence[1]}`
+                : t(($) => $.shortcuts.unassigned),
           })}
         </span>
         <div className="flex items-center justify-end gap-1.5">
@@ -321,6 +325,12 @@ function ShortcutRow({
               </span>
             ) : shortcut ? (
               <ShortcutKeycaps shortcut={shortcut} decorative />
+            ) : action.defaultSequence ? (
+              <ShortcutSequenceKeycaps
+                sequence={action.defaultSequence}
+                separator={t(($) => $.shortcuts.sequence_then)}
+                decorative
+              />
             ) : (
               <span className="font-sans font-normal text-muted-foreground">
                 {t(($) => $.shortcuts.unassigned)}
