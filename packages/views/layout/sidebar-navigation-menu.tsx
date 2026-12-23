@@ -47,22 +47,46 @@ export function SidebarNavigationMenu({
   const sessionScope = client.getSessionScope();
   const { isCompact } = useSidebar();
   const [open, setOpen] = useState(false);
+  const [escapeCloseComplete, setEscapeCloseComplete] = useState(false);
   const handingOff = useRef(false);
+  const restoreEscapeFocus = useRef(false);
   const modeLabelId = useId();
   const modeDescriptionId = useId();
 
   useEffect(() => {
+    restoreEscapeFocus.current = false;
+    setEscapeCloseComplete(false);
     setOpen(false);
   }, [preferences.owner, fullPath, client, sessionScope, authStatus, isCompact]);
+
+  useEffect(() => {
+    if (!escapeCloseComplete) return;
+    setEscapeCloseComplete(false);
+    if (open || handingOff.current || !restoreEscapeFocus.current) return;
+    restoreEscapeFocus.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body || !active.isConnected) {
+      triggerRef.current?.focus({ preventScroll: true });
+    }
+  }, [escapeCloseComplete, open, triggerRef]);
 
   const label = t(($) => $.navigation.customize_sidebar);
 
   return (
     <DropdownMenu
       open={open}
-      onOpenChange={(next) => {
-        if (next) handingOff.current = false;
+      onOpenChange={(next, details) => {
+        if (next) {
+          handingOff.current = false;
+          restoreEscapeFocus.current = false;
+          setEscapeCloseComplete(false);
+        } else if (details.reason === "escape-key" && !handingOff.current) {
+          restoreEscapeFocus.current = true;
+        }
         setOpen(next);
+      }}
+      onOpenChangeComplete={(next) => {
+        if (!next && restoreEscapeFocus.current) setEscapeCloseComplete(true);
       }}
     >
       <Tooltip>
@@ -75,7 +99,7 @@ export function SidebarNavigationMenu({
         >
           <SlidersHorizontal aria-hidden className="size-4" />
         </DropdownMenuTrigger>
-        <TooltipContent side="right">{label}</TooltipContent>
+        <TooltipContent side="bottom">{label}</TooltipContent>
       </Tooltip>
       <DropdownMenuContent
         side="bottom"

@@ -234,7 +234,7 @@ describe("IssueAgentHeaderChip", () => {
       expect(screen.getAllByTestId("event")).toHaveLength(1);
     });
     expect(screen.getByTestId("active-task-row")).toHaveTextContent(LIVE_TASK_ID);
-    expect(listTaskMessages).toHaveBeenCalledWith(LIVE_TASK_ID, { workspaceId: "ws-1" });
+    expect(listTaskMessages).toHaveBeenCalledWith(LIVE_TASK_ID, { workspaceId: "ws-1", since: 1 });
 
     mockState.tasks = [];
     rerender(

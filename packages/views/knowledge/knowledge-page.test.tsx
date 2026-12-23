@@ -319,7 +319,7 @@ describe("KnowledgePage", () => {
     expect(useKnowledgeViewStore.getState().introCollapsed).toBe(false);
     expect(screen.getByTestId("knowledge-intro-hero")).toBeInTheDocument();
 
-    const main = screen.getByRole("main");
+    const main = screen.getByTestId("knowledge-content-pane");
 
     // Slot 1 is always the dashed Create knowledge base card.
     const galleryItems = within(main).getAllByRole("listitem");
@@ -451,7 +451,7 @@ describe("KnowledgePage", () => {
     // Closing the last tab returns to the folder overview pane.
     fireEvent.click(screen.getByRole("button", { name: "Close Postgres Index Checklist" }));
     expect(
-      await within(screen.getByRole("main")).findByRole("heading", { name: "Runbooks" }),
+      await within(screen.getByTestId("knowledge-content-pane")).findByRole("heading", { name: "Runbooks" }),
     ).toBeInTheDocument();
 
     // Search filters the tree in real time.
@@ -573,7 +573,7 @@ describe("KnowledgePage", () => {
       <KnowledgePage destination={makeDestination({ knowledgeFolderId: FOLDER_1_ID })} />,
     );
 
-    const main = screen.getByRole("main");
+    const main = screen.getByTestId("knowledge-content-pane");
     const editBtn = await within(main).findByRole("button", { name: "Rename" });
     fireEvent.click(editBtn);
 
@@ -602,7 +602,7 @@ describe("KnowledgePage", () => {
       <KnowledgePage destination={makeDestination()} />,
     );
 
-    const main = screen.getByRole("main");
+    const main = screen.getByTestId("knowledge-content-pane");
     const titleBtn = await within(main).findByRole("button", { name: "Database" });
 
     // Double-click enters inline rename without triggering navigation.
@@ -720,7 +720,7 @@ describe("KnowledgePage", () => {
 
     try {
       renderWithProviders(<KnowledgePage destination={makeDestination()} />);
-      const main = screen.getByRole("main");
+      const main = screen.getByTestId("knowledge-content-pane");
       const moreButton = await within(main).findByRole("button", {
         name: "More actions for Database",
       });
@@ -753,7 +753,7 @@ describe("KnowledgePage", () => {
       <KnowledgePage destination={makeDestination()} />,
     );
 
-    const main = screen.getByRole("main");
+    const main = screen.getByTestId("knowledge-content-pane");
     const moreButton = await within(main).findByRole("button", {
       name: "More actions for Database",
     });
@@ -812,7 +812,7 @@ describe("KnowledgePage", () => {
 
     renderWithProviders(<KnowledgePage destination={makeDestination()} />);
 
-    const main = screen.getByRole("main");
+    const main = screen.getByTestId("knowledge-content-pane");
     expect(
       await within(main).findByRole("heading", { name: /Unfiled/ }),
     ).toBeInTheDocument();
@@ -956,7 +956,7 @@ describe("KnowledgePage", () => {
       adapter,
     );
 
-    const main = screen.getByRole("main");
+    const main = screen.getByTestId("knowledge-content-pane");
     fireEvent.click(await within(main).findByRole("button", { name: "Database" }));
     expect(adapter.push).toHaveBeenCalledWith(
       expect.stringContaining(`folder=${FOLDER_1_ID}`),
@@ -973,7 +973,7 @@ describe("KnowledgePage", () => {
       </QueryClientProvider>,
     );
     expect(
-      await within(screen.getByRole("main")).findByRole("heading", {
+      await within(screen.getByTestId("knowledge-content-pane")).findByRole("heading", {
         name: "Database",
       }),
     ).toBeInTheDocument();
@@ -987,7 +987,7 @@ describe("KnowledgePage", () => {
       </QueryClientProvider>,
     );
     expect(
-      await within(screen.getByRole("main")).findByRole("button", {
+      await within(screen.getByTestId("knowledge-content-pane")).findByRole("button", {
         name: "Create knowledge base",
       }),
     ).toBeInTheDocument();
@@ -1385,7 +1385,7 @@ describe("KnowledgePage Batch 2 (distillation jobs, markdown import/export)", ()
       );
     });
     expect(
-      await within(screen.getByRole("main")).findByText("Migration Rules Card"),
+      await within(screen.getByTestId("knowledge-content-pane")).findByText("Migration Rules Card"),
     ).toBeInTheDocument();
 
     fireEvent.click(within(sidebar).getByRole("button", { name: "Global only" }));

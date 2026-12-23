@@ -386,8 +386,8 @@ export function SidebarGlobalRail({
       data-sidebar="global-rail"
       data-sidebar-scope="global"
       className={cn(
-        "flex w-12 shrink-0 flex-col items-center py-2",
-        showDivider && "border-r border-sidebar-border/80 pr-1",
+        "flex w-12 max-lg:w-13 shrink-0 flex-col items-center py-2",
+        showDivider && "border-r border-sidebar-border/80",
       )}
     >
       {activeWorkspace && <WorkspaceNotificationRealtime scope={scope} />}
@@ -423,7 +423,6 @@ export function SidebarGlobalRail({
                 aria-label={inboxTitle}
                 aria-current={inboxSelected ? "page" : undefined}
                 aria-description={inboxBadgeLabel}
-                title={inboxBadgeLabel ? `${inboxTitle} · ${inboxBadgeLabel}` : inboxTitle}
                 className={railButtonBase}
               />
             }

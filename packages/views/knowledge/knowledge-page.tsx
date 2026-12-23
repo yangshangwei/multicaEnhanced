@@ -1290,7 +1290,7 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
       />
 
       {/* Right Precision Workspace Pane (starts at y=0, aligned 48px header) */}
-      <main className="flex min-w-0 flex-1 flex-col bg-surface">
+      <div data-testid="knowledge-content-pane" className="flex min-w-0 flex-1 flex-col bg-surface">
         {selectedDocId ? (
           <KnowledgeDocPane
             key={selectedDocId}
@@ -1992,7 +1992,7 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
             </div>
           </>
         )}
-      </main>
+      </div>
 
       {sharedOverlays}
     </div>

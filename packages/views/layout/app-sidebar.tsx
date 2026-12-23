@@ -210,7 +210,7 @@ function SidebarSettingsIconLink({
       >
         <Icon aria-hidden className="size-4" />
       </TooltipTrigger>
-      <TooltipContent side="right">{label}</TooltipContent>
+      <TooltipContent side="bottom">{label}</TooltipContent>
     </Tooltip>
   );
 }

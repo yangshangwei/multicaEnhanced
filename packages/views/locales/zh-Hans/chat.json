@@ -71,7 +71,6 @@
       "runtime_version_unsupported": "智能体的 CLI 版本过低。升级后重试。",
       "fallback": "出了点问题，智能体未能完成回复。请重试。"
     },
-    "tools_one": "{{count}} 个工具",
     "tools_other": "{{count}} 个工具",
     "tool_result_named": "{{tool}} 结果：",
     "tool_result_unnamed": "结果：",
