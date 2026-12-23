@@ -1049,10 +1049,15 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       },
       clearContent: () => {
         preMountTextRef.current = null;
-        if (!debounceRef.current) {
-          pendingFlushRef.current = null;
-          pendingBaseRef.current = null;
+        if (debounceRef.current) {
+          clearTimeout(debounceRef.current);
+          debounceRef.current = undefined;
         }
+        pendingFlushRef.current = null;
+        pendingBaseRef.current = null;
+        lastEmittedRef.current = "";
+        documentBaseRef.current = "";
+        lastSyncedValueRef.current = "";
         if (preMountTextareaRef.current) {
           preMountTextareaRef.current.value = "";
         }

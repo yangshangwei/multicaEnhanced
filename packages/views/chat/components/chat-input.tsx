@@ -302,12 +302,19 @@ export function ChatInput({
   const captureInputDraftWriter = useChatStore((s) => s.captureInputDraftWriter);
   const writeClosingDraft = useMemo(() => selectionDraftStore
     ? null : captureInputDraftWriter(workspaceSlug), [captureInputDraftWriter, selectionDraftStore, workspaceSlug]);
-  useLayoutEffect(() => () => {
-    if (!writeClosingDraft) return;
-    const pending = editorRef.current?.flushPendingUpdate();
-    if (pending !== null && pending !== undefined) {
-      writeClosingDraft(editorDraftKeyRef.current, pending);
-    }
+  useLayoutEffect(() => {
+    const flushClosingDraft = () => {
+      if (!writeClosingDraft) return;
+      const pending = editorRef.current?.flushPendingUpdate();
+      if (pending !== null && pending !== undefined) {
+        writeClosingDraft(editorDraftKeyRef.current, pending);
+      }
+    };
+    window.addEventListener("pagehide", flushClosingDraft);
+    return () => {
+      window.removeEventListener("pagehide", flushClosingDraft);
+      flushClosingDraft();
+    };
   }, [writeClosingDraft]);
 
   // Write a document into a draft slot: text, plus a prune of the attachments
@@ -562,6 +569,7 @@ export function ChatInput({
     }
     appliedRestoreIdRef.current = restoreDraftRequest.id;
     setInputDraft(draftKey, restoreDraftRequest.content);
+    editorRef.current?.adoptContent(restoreDraftRequest.content);
     // Restores carry completed server rows — stage them as uploaded entries.
     setInputDraftAttachments(
       draftKey,
