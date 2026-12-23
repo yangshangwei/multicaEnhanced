@@ -199,5 +199,41 @@
     "help_feedback": "Help and feedback",
     "favorites_hint": "Favorites appear in Simple mode. Editing them keeps your current mode.",
     "theme_failed": "Could not save the theme. Try again."
+  },
+  "dispatch_pulse": {
+    "title": "Dispatch status",
+    "approvals_label": "Approvals",
+    "approvals_pending_one": "{{count}} pending approval",
+    "approvals_pending_other": "{{count}} pending approvals",
+    "approvals_none": "No pending approvals",
+    "agents_label": "Active agents",
+    "agents_running_one": "{{count}} running",
+    "agents_running_other": "{{count}} running",
+    "agents_queued_one": "{{count}} queued",
+    "agents_queued_other": "{{count}} queued",
+    "agents_idle": "Idle",
+    "daemon_label": "Local daemon",
+    "runtimes_label": "Runtimes",
+    "runtimes_online": "{{online}} / {{total}} online",
+    "runtimes_offline": "All runtimes offline",
+    "runtimes_none": "No runtimes connected",
+    "daemon_state": {
+      "running": "Running",
+      "starting": "Starting...",
+      "stopping": "Stopping...",
+      "installing_cli": "Installing CLI...",
+      "stopped": "Daemon stopped",
+      "auth_expired": "Daemon sign-in expired",
+      "recovery_paused": "Daemon recovery paused",
+      "cli_not_found": "CLI not found",
+      "unknown": "Checking daemon..."
+    },
+    "summary_ready": "Dispatch ready",
+    "summary_idle": "Agents idle",
+    "action_review_approvals": "Review",
+    "action_view_agents": "Agents",
+    "action_check_runtimes": "Runtimes",
+    "action_daemon_settings": "Settings",
+    "cached_hint": "Showing cached status for {{workspace}}"
   }
 }

@@ -3429,13 +3429,9 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
           className={cn("relative flex-1 overflow-y-auto", presentation === "triage" ? "[scrollbar-gutter:stable]" : "[scrollbar-gutter:stable_both-edges]")}
         >
         {/* Gutters: 32px is a comfortable reading margin on a desktop column
-            but eats 16% of a 393px phone, so below `md` they drop to 12px.
-            `max-md:pb-chat-launcher` reserves the launcher's corner at the end
-            of the scroll: below `md` the composer is not pinned (see
-            `useStickyComposer`), so it lands here — right where the launcher
-            floats — once the reader scrolls to the bottom. */}
+            but eats 16% of a 393px phone, so below `md` they drop to 12px. */}
         <div className={cn(
-          "w-full max-w-4xl max-md:pb-chat-launcher",
+          "w-full max-w-4xl",
           presentation === "triage"
             ? cn(PAGE_GUTTER, "py-5 md:py-6")
             : "mx-auto px-3 py-6 md:px-8 md:py-8",

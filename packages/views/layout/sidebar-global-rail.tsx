@@ -38,7 +38,9 @@ import { SidebarTrigger, useSidebar } from "@multica/ui/components/ui/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/ui/tooltip";
 import { useT } from "../i18n";
 import { AppLink, currentPath, useNavigation } from "../navigation";
+import { SidebarChatLauncher } from "../chat/components/sidebar-chat-launcher";
 import { WorkspaceAvatar } from "../workspace/workspace-avatar";
+import { GlobalRailDispatchPulse } from "./live-dispatch-pulse";
 import type { SidebarContextMode } from "./sidebar-navigation-model";
 
 const EMPTY_INBOX_SUMMARY: Awaited<ReturnType<typeof api.getInboxUnreadSummary>> = [];
@@ -152,7 +154,7 @@ export function SidebarGlobalRail({
   const navigation = useNavigation();
   const scope = useCollaborationScope();
   const client = useQueryClient();
-  const { isCompact, hasExternalTrigger, railOnly } = useSidebar();
+  const { isCompact, hasExternalTrigger, railOnly, setOpenMobile } = useSidebar();
   const destination = parseAccountPath(currentPath(navigation));
   const owner = JSON.stringify([scope.apiScope, scope.userId]);
   const rememberedWorkspace = useScopeHistoryStore((state) =>
@@ -519,7 +521,17 @@ export function SidebarGlobalRail({
         renderWorkspaceList()
       )}
 
-      <div className="mt-auto flex shrink-0 flex-col items-center pt-2">{accountMenu}</div>
+      <div className="mt-auto flex shrink-0 flex-col items-center gap-1.5 pt-2">
+        <SidebarChatLauncher
+          workspace={workspace}
+          activeWorkspace={activeWorkspace}
+          onBeforeOpen={() => {
+            if (isCompact) setOpenMobile(false);
+          }}
+        />
+        <GlobalRailDispatchPulse workspace={workspace} activeWorkspace={activeWorkspace} />
+        {accountMenu}
+      </div>
     </div>
   );
 }

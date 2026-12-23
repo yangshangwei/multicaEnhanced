@@ -1511,7 +1511,7 @@ export function KnowledgePage({ destination }: KnowledgePageProps) {
             </PageHeader>
 
             {/* Right Pane Scrollable Gallery / List Body */}
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 pb-chat-launcher sm:px-6">
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
               <div className="mx-auto max-w-6xl space-y-6">
                 {isListError ? (
                   <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-border bg-page-canvas px-6 py-12 text-center">

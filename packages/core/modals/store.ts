@@ -41,7 +41,8 @@ export type PersonalSettingsSection =
   | "preferences"
   | "notifications"
   | "shortcuts"
-  | "tokens";
+  | "tokens"
+  | "daemon";
 
 export interface PersonalSettingsOpenRequest {
   section: PersonalSettingsSection;

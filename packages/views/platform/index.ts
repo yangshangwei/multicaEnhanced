@@ -12,6 +12,8 @@ export {
 } from "./local-directory";
 export {
   useLocalDaemonStatus,
+  isDaemonAttentionState,
+  type DaemonSupervisorState,
   type LocalDaemonStatus,
 } from "./use-local-daemon-status";
 export {

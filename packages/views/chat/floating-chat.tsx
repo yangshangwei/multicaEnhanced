@@ -5,7 +5,6 @@ import { bindChatHostWorkspaceSlug, useChatStore } from "@multica/core/chat";
 import { useWorkspacePaths, useWorkspaceScope } from "@multica/core/paths";
 import { usePopupVisibility } from "@multica/ui/components/ui/popup-visibility";
 import { useNavigation } from "../navigation";
-import { ChatFab } from "./components/chat-fab";
 import { isFloatingChatRouteSuppressed } from "./floating-chat-visibility";
 
 const ChatWindow = lazy(() =>
@@ -13,10 +12,10 @@ const ChatWindow = lazy(() =>
 );
 
 /**
- * Mount point for the floating chat overlay (FAB + window). Rendered once in
- * each app shell's dashboard layout and inside explicit workspace panels (such
- * as the unified account inbox); owns the gates that decide whether the overlay
- * exists at all:
+ * Mount point for the right-edge chat context drawer (triggered via Cmd+J or
+ * the sidebar rail launcher). Rendered once in each app shell's dashboard
+ * layout and inside explicit workspace panels (such as the unified account
+ * inbox); owns the gates that decide whether the overlay exists at all:
  *
  *  1. The floating-chat preference in Settings → Preferences (`floatingChatEnabled`). When a user turns
  *     the floating window off, Chat lives only in its dedicated tab.
@@ -49,14 +48,11 @@ export function FloatingChat() {
   // Suppress on the Chat tab — it renders the same conversation full-page.
   if (isFloatingChatRouteSuppressed(pathname, wsPaths.chat())) return null;
 
+  if (!hasOpened) return null;
+
   return (
-    <>
-      {hasOpened && (
-        <Suspense fallback={null}>
-          <ChatWindow autoFocusOnMount={openedOnDemand} />
-        </Suspense>
-      )}
-      <ChatFab />
-    </>
+    <Suspense fallback={null}>
+      <ChatWindow autoFocusOnMount={openedOnDemand} />
+    </Suspense>
   );
 }

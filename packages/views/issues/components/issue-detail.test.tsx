@@ -1412,7 +1412,7 @@ describe("IssueDetail (shared)", () => {
     expect(scrollIntoViewSpy).not.toHaveBeenCalled();
   });
 
-  it("reserves the chat launcher's corner at the end of the mobile scroll", async () => {
+  it("renders the unpinned mobile detail scroll container without legacy corner clearance", async () => {
     mockViewport.isMobile = true;
 
     const { container } = renderIssueDetail();
@@ -1421,9 +1421,7 @@ describe("IssueDetail (shared)", () => {
       expect(screen.getByText("Implement authentication")).toBeInTheDocument();
     });
 
-    // Unpinned, the composer lands in that corner once the reader reaches the
-    // bottom, so the column has to end above the launcher rather than under it.
-    expect(container.querySelector(".max-md\\:pb-chat-launcher")).not.toBeNull();
+    expect(container.querySelector(".max-w-4xl")).toHaveClass("px-3", "py-6");
   });
 
   it("hides metadata content from the sidebar and shows a button when the bag has keys", async () => {

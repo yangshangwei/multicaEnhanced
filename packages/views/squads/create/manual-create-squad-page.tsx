@@ -232,7 +232,7 @@ export function ManualCreateSquadPage() {
         </div>
 
       </main>
-      <footer className="pe-chat-launcher flex shrink-0 flex-wrap items-center justify-end gap-2 border-t bg-background py-3 pl-5">
+      <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t bg-background px-5 py-3">
         <Button
           variant="ghost"
           onClick={() => backOrReplace(wsPaths.newSquad())}

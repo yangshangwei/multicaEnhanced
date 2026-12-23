@@ -141,7 +141,7 @@ export function AgentBatchToolbar({
         {rows.length > 0 && (
           <div
             key="agent-batch-toolbar"
-            className="w-full min-w-0 shrink-0 px-3 py-2 pe-chat-launcher md:absolute md:bottom-6 md:left-1/2 md:z-floating md:w-max md:max-w-[calc(100%-2rem)] md:-translate-x-1/2 md:p-0"
+            className="w-full min-w-0 shrink-0 px-3 py-2 md:absolute md:bottom-6 md:left-1/2 md:z-floating md:w-max md:max-w-[calc(100%-2rem)] md:-translate-x-1/2 md:p-0"
           >
             <motion.div
               className="flex min-w-0 flex-wrap items-center gap-1 rounded-lg border bg-background px-2 py-1.5 shadow-lg"

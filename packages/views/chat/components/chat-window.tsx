@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { motion } from "motion/react";
+import { motion, useReducedMotion } from "motion/react";
 import { Minus, Maximize2, Minimize2, ChevronDown, ChevronLeft, ChevronRight, Clock, BellRing, Plus, Check, Archive, Pencil, Loader2, Square } from "lucide-react";
 import { Button } from "@multica/ui/components/ui/button";
 import { cn } from "@multica/ui/lib/utils";
@@ -15,6 +15,7 @@ import {
 import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useAuthStore } from "@multica/core/auth";
+import { useShortcut } from "@multica/core/shortcuts";
 import { agentListOptions, memberListOptions } from "@multica/core/workspace/queries";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { canAssignAgent } from "@multica/views/issues/components";
@@ -26,6 +27,7 @@ import {
   useWorkspaceAgentAvailability,
 } from "@multica/core/agents";
 import { ActorAvatar } from "../../common/actor-avatar";
+import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { useAppForeground } from "../../common/use-app-foreground";
 import {
   RowActionsMenu,
@@ -106,7 +108,9 @@ export function ChatWindow({
   const isOpen = useChatStore((s) => s.isOpen);
   const isExpanded = useChatStore((s) => s.isExpanded);
   const windowRef = useRef<HTMLDivElement>(null);
-  const { renderWidth, renderHeight, isAtMax, boundsReady, isDragging, toggleExpand, startDrag } = useChatResize(windowRef);
+  const { renderWidth, isAtMax, boundsReady, isDragging, toggleExpand, startDrag } = useChatResize(windowRef);
+  const shouldReduceMotion = useReducedMotion() ?? false;
+  const toggleChatShortcut = useShortcut("toggleChat");
   const isVisible = isOpen && (isExpanded || boundsReady);
   const activeSessionId = useChatStore((s) => s.activeSessionId);
   const { data: quickActionsPending = null } = useQuery(
@@ -784,14 +788,14 @@ export function ChatWindow({
   // (Lark/IM-style) and the resize/expand affordances disappear with it.
   const isMobile = useIsMobile();
 
-  // `@container`: the window is user-resizable from 360px to 90% of the
+  // `@container`: the drawer is user-resizable from 360px to 90% of the
   // viewport, so the chat body's gutter (CHAT_GUTTER) has to key off the
-  // window's own width, not the page behind it.
+  // drawer's own width, not the page behind it.
   const containerClass = cn(
     "absolute z-floating flex flex-col overflow-hidden bg-surface-raised @container",
     isMobile
       ? "inset-x-0"
-      : "right-2 rounded-xl shadow-[var(--floating-shadow)] ring-1 ring-surface-border",
+      : "right-0 top-0 bottom-0 border-l border-surface-border shadow-[var(--floating-shadow)]",
   );
   // Soft keyboards shrink only the *visual* viewport — the layout viewport
   // (and this panel's bottom-anchored parent) keeps its full height, so
@@ -799,8 +803,8 @@ export function ChatWindow({
   // behind the keyboard while iOS pans the page and chops the panel's top
   // instead. While the keyboard is up, pin the panel to the visual
   // viewport: bottom glued to its bottom edge (occludedBottom tracks any
-  // pan), height/maxHeight bounded by the visible strip, so the composer
-  // rides the keyboard's top edge.
+  // pan), height bounded by the visible strip, so the composer rides the
+  // keyboard's top edge.
   //
   // Every branch writes the SAME style keys with explicit values: motion.div
   // applies styles imperatively and never unsets a key that merely
@@ -808,7 +812,6 @@ export function ChatWindow({
   // leave the keyboard geometry stuck on the DOM after the keyboard closes.
   const keyboard = useVisualViewportKeyboard();
   const containerStyle: React.CSSProperties = {
-    transformOrigin: "bottom right",
     pointerEvents: isVisible ? "auto" : "none",
     ...(isMobile
       ? {
@@ -819,17 +822,17 @@ export function ChatWindow({
           maxHeight: "none",
         }
       : {
-          // Floating card; only the anchor and the height cap live here.
-          top: "auto",
-          bottom: keyboard ? keyboard.occludedBottom + 8 : 8,
-          maxHeight: keyboard ? keyboard.viewportHeight - 16 : "none",
+          // Right-edge full-height slide-over context drawer.
+          top: keyboard ? "auto" : 0,
+          bottom: keyboard ? keyboard.occludedBottom : 0,
+          maxHeight: "none",
         }),
   };
 
   // Width/height are ALWAYS owned by motion, in both modes: useIsMobile
   // resolves after the first client render, and a key that merely vanishes
   // from `animate` keeps its last DOM value — a phone's first frame would
-  // otherwise leave the desktop card's inline width stuck on the
+  // otherwise leave the desktop drawer's inline width stuck on the
   // full-screen panel. Mixed units (px <-> "100%") skip interpolation and
   // jump, which is the behavior we want for keyboard snaps anyway.
   const motionSize = isMobile
@@ -837,10 +840,14 @@ export function ChatWindow({
         width: "100%",
         height: keyboard ? keyboard.viewportHeight : "100%",
       }
-    : { width: renderWidth, height: renderHeight };
+    : {
+        width: renderWidth,
+        height: keyboard ? keyboard.viewportHeight : "100%",
+      };
 
   const contextItems = useChatContextItems(wsId);
   const queuedTasks = pendingTask?.queued_tasks ?? [];
+  const hiddenX = shouldReduceMotion ? 0 : "100%";
 
   return (
     <motion.div
@@ -854,18 +861,22 @@ export function ChatWindow({
       onFocusCapture={onFocusCapture}
       className={containerClass}
       style={containerStyle}
-      initial={{ opacity: 0, scale: 0.95, ...motionSize }}
+      initial={{ opacity: 0, x: hiddenX, ...motionSize }}
       animate={{
         opacity: isVisible ? 1 : 0,
-        scale: isVisible ? 1 : 0.95,
+        x: isVisible ? 0 : hiddenX,
         ...motionSize,
       }}
-      transition={{
-        width: isDragging ? { duration: 0 } : { type: "spring", duration: 0.3, bounce: 0 },
-        height: isDragging ? { duration: 0 } : { type: "spring", duration: 0.3, bounce: 0 },
-        opacity: { duration: 0.15 },
-        scale: { type: "spring", duration: 0.2, bounce: 0 },
-      }}
+      transition={
+        shouldReduceMotion
+          ? { duration: 0 }
+          : {
+              width: isDragging ? { duration: 0 } : { type: "spring", duration: 0.25, bounce: 0 },
+              height: { duration: 0 },
+              x: { type: "spring", duration: 0.24, bounce: 0 },
+              opacity: { duration: 0.15 },
+            }
+      }
     >
       {!isMobile && <ChatResizeHandles onDragStart={startDrag} />}
       {/* Header — ⊕ new + session dropdown | window tools */}
@@ -885,7 +896,7 @@ export function ChatWindow({
             >
               <Plus />
             </TooltipTrigger>
-            <TooltipContent side="top">{t(($) => $.window.new_chat_tooltip)}</TooltipContent>
+            <TooltipContent side="bottom">{t(($) => $.window.new_chat_tooltip)}</TooltipContent>
           </Tooltip>
           <SessionDropdown
             sessions={sessions}
@@ -917,7 +928,7 @@ export function ChatWindow({
               >
                 {isExpanded || isAtMax ? <Minimize2 /> : <Maximize2 />}
               </TooltipTrigger>
-              <TooltipContent side="top">
+              <TooltipContent side="bottom">
                 {isExpanded || isAtMax ? t(($) => $.window.restore_tooltip) : t(($) => $.window.expand_tooltip)}
               </TooltipContent>
             </Tooltip>
@@ -936,7 +947,10 @@ export function ChatWindow({
             >
               <Minus />
             </TooltipTrigger>
-            <TooltipContent side="top">{t(($) => $.window.minimize_tooltip)}</TooltipContent>
+            <TooltipContent side="bottom">
+              {t(($) => $.window.minimize_tooltip)}
+              {toggleChatShortcut ? <ShortcutKeycaps shortcut={toggleChatShortcut} className="ml-1.5" /> : null}
+            </TooltipContent>
           </Tooltip>
         </div>
       </div>}

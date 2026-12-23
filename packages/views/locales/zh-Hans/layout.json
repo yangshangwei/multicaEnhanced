@@ -197,5 +197,38 @@
     "help_feedback": "帮助与反馈",
     "favorites_hint": "常用入口在精简模式中显示，编辑后仍保持当前模式。",
     "theme_failed": "无法保存主题，请重试。"
+  },
+  "dispatch_pulse": {
+    "title": "调度状态",
+    "approvals_label": "审批",
+    "approvals_pending_other": "{{count}} 项待审批",
+    "approvals_none": "暂无待审批",
+    "agents_label": "运行中智能体",
+    "agents_running_other": "{{count}} 个运行中",
+    "agents_queued_other": "{{count}} 个排队中",
+    "agents_idle": "空闲",
+    "daemon_label": "本地守护进程",
+    "runtimes_label": "运行时",
+    "runtimes_online": "{{online}} / {{total}} 在线",
+    "runtimes_offline": "所有运行时均离线",
+    "runtimes_none": "未连接运行时",
+    "daemon_state": {
+      "running": "运行中",
+      "starting": "启动中...",
+      "stopping": "停止中...",
+      "installing_cli": "正在安装 CLI...",
+      "stopped": "守护进程已停止",
+      "auth_expired": "守护进程登录已过期",
+      "recovery_paused": "守护进程恢复已暂停",
+      "cli_not_found": "未找到 CLI",
+      "unknown": "正在检测守护进程..."
+    },
+    "summary_ready": "调度就绪",
+    "summary_idle": "智能体空闲",
+    "action_review_approvals": "去审批",
+    "action_view_agents": "查看",
+    "action_check_runtimes": "运行时",
+    "action_daemon_settings": "设置",
+    "cached_hint": "显示 {{workspace}} 的缓存状态"
   }
 }

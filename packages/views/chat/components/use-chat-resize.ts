@@ -62,7 +62,9 @@ export function useChatResize(
   const renderHeight = isExpanded ? maxH : clamp(chatHeight, CHAT_MIN_H, maxH);
 
   // ── Expand / Restore ──────────────────────────────────────────────────
-  const isAtMax = renderWidth >= maxW && renderHeight >= maxH;
+  // Right-edge context drawer always fills container height; expand/restore
+  // toggles horizontal drawer width.
+  const isAtMax = renderWidth >= maxW;
 
   const toggleExpand = useCallback(() => {
     if (isExpanded || isAtMax) {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { agentApprovalListOptions } from "../agent-approvals/queries";
 import { agentListOptions, squadListOptions } from "../workspace/queries";
 import { runtimeListOptions } from "../runtimes/queries";
 import { agentTaskSnapshotOptions } from "./queries";
@@ -26,4 +27,5 @@ export function useWorkspacePresencePrefetch(wsId: string | undefined): void {
   useQuery({ ...runtimeListOptions(wsId ?? ""), enabled: !!wsId });
   useQuery({ ...agentTaskSnapshotOptions(wsId ?? ""), enabled: !!wsId });
   useQuery({ ...squadListOptions(wsId ?? ""), enabled: !!wsId });
+  useQuery({ ...agentApprovalListOptions(wsId ?? "", "pending"), enabled: !!wsId });
 }

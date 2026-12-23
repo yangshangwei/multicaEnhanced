@@ -461,6 +461,38 @@ function hasKeyframesWithoutReducedMotion(css: string): boolean {
   return !/prefers-reduced-motion\b/.test(stripped);
 }
 
+// ── 6. Retired bottom-right chat launcher clearance tokens/utilities ───────
+
+const retiredLauncherTokens = [
+  `--${["chat", "launcher", "clearance"].join("-")}`,
+  `--${["chat", "launcher", "size"].join("-")}`,
+  `--${["chat", "launcher", "inset"].join("-")}`,
+  ["pe", "chat", "launcher"].join("-"),
+  ["pb", "chat", "launcher"].join("-"),
+  ["above", "chat", "launcher"].join("-"),
+] as const;
+
+const retiredLauncherRe = new RegExp(
+  String.raw`(?:(?<![\w-])(?:${retiredLauncherTokens
+    .slice(3)
+    .join("|")})(?![\w-])|${retiredLauncherTokens.slice(0, 3).join("|")}(?![\w-]))`,
+  "g",
+);
+
+function findRetiredLauncherClearance(source: string): { line: number; found: string }[] {
+  const stripped = stripComments(source);
+  const violations: { line: number; found: string }[] = [];
+
+  for (const match of stripped.matchAll(retiredLauncherRe)) {
+    violations.push({
+      line: lineOf(stripped, match.index),
+      found: match[0],
+    });
+  }
+
+  return violations;
+}
+
 // ── the contract ───────────────────────────────────────────────────────────
 
 describe("visual system guards", () => {
@@ -723,6 +755,48 @@ describe("visual system guards", () => {
       expect(
         violations,
         `CSS animations missing prefers-reduced-motion:\n${violations.join("\n")}`,
+      ).toEqual([]);
+    });
+  });
+
+  describe("6. retired bottom-right chat launcher clearance", () => {
+    const clearanceVar = retiredLauncherTokens[0];
+    const peUtil = retiredLauncherTokens[3];
+    const pbUtil = retiredLauncherTokens[4];
+    const aboveUtil = retiredLauncherTokens[5];
+
+    describe("the detector itself", () => {
+      it.each([
+        ["clearance CSS variable", `<div className="max-w-[calc(100%-var(${clearanceVar}))]" />`],
+        ["inline-end clearance utility", `<footer className="${peUtil} py-3" />`],
+        ["bottom padding clearance utility", `<div className="max-md:${pbUtil}" />`],
+        ["vertical offset clearance utility", `<div className="fixed ${aboveUtil} right-4" />`],
+      ])("catches %s", (_shape, source) => {
+        expect(findRetiredLauncherClearance(source).length).toBeGreaterThan(0);
+      });
+
+      it.each([
+        ["standard spacing utilities", `<footer className="px-5 py-3" />`],
+        ["data attribute for sidebar rail launcher", `<button data-chat-launcher="" />`],
+        ["comment mentioning retired utility", `// removed ${peUtil} and ${clearanceVar}\nconst ok = true;`],
+      ])("leaves %s alone", (_shape, source) => {
+        expect(findRetiredLauncherClearance(source)).toEqual([]);
+      });
+    });
+
+    it("product UI has zero bottom-right chat launcher clearance tokens or utilities", () => {
+      const violations: string[] = [];
+      for (const file of getRepoFiles()) {
+        for (const { line, found } of findRetiredLauncherClearance(file.source)) {
+          violations.push(
+            `${file.rel}:${line}  ${found}  (bottom-right FAB was retired; remove clearance workarounds)`,
+          );
+        }
+      }
+
+      expect(
+        violations,
+        `Retired chat launcher clearance references:\n${violations.join("\n")}`,
       ).toEqual([]);
     });
   });

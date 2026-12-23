@@ -548,7 +548,7 @@ export function KnowledgeDocPane({
       </PageHeader>
 
       {/* Scrollable Reading / Editing Canvas */}
-      <div className="min-h-0 flex-1 overflow-y-auto pb-chat-launcher">
+      <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-[72ch] space-y-5 px-5 py-6 sm:px-8 sm:py-8">
           {/* Pending Distillation Draft Banner + Line-Level Diff Preview */}
           {isDraft && (

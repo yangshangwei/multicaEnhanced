@@ -26,7 +26,7 @@ export function CollaborationConversionOverlayHost() {
   }, [target, scope, sourceId, issueId]);
   return <>
     {target && <OwnedConversionOverlay target={target} />}
-    {!open && (first || storageError) && <div className="above-chat-launcher fixed right-4 z-50 max-w-[calc(100vw-2rem)] rounded-lg border border-border bg-background p-3 shadow-sm">
+    {!open && (first || storageError) && <div className="fixed bottom-4 right-4 z-50 max-w-[calc(100vw-2rem)] rounded-lg border border-border bg-background p-3 shadow-sm">
       {storageError ? <p role="alert">{t(($) => $.workflow.storageError)}</p>
         : first && <Button variant="outline" onClick={() => openConversion(scope, first.sourceId, first.issueId)}>{t(($) => $.conversion.recover)}</Button>}
     </div>}

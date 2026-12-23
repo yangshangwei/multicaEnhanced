@@ -33,9 +33,6 @@ vi.mock("./components/chat-window", () => ({
     return <div data-testid="chat-window" data-autofocus={String(Boolean(props.autoFocusOnMount))} />;
   },
 }));
-vi.mock("./components/chat-fab", () => ({
-  ChatFab: () => <div data-testid="chat-fab" />,
-}));
 
 import { FloatingChat } from "./floating-chat";
 
@@ -57,7 +54,6 @@ describe("FloatingChat", () => {
 
     expect(mocks.bindSlug).toHaveBeenCalledWith("space");
     expect(await screen.findByTestId("chat-window")).toHaveAttribute("data-autofocus", "false");
-    expect(screen.getByTestId("chat-fab")).toBeInTheDocument();
 
     view.rerender(
       <PopupVisibilityProvider visible={false}>
@@ -67,7 +63,6 @@ describe("FloatingChat", () => {
 
     expect(mocks.unbindSlug).toHaveBeenCalledOnce();
     expect(screen.queryByTestId("chat-window")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("chat-fab")).not.toBeInTheDocument();
   });
 
   it("defers ChatWindow mount until first open and enables autoFocusOnMount on demand", async () => {
@@ -79,7 +74,6 @@ describe("FloatingChat", () => {
     );
 
     expect(screen.queryByTestId("chat-window")).not.toBeInTheDocument();
-    expect(screen.getByTestId("chat-fab")).toBeInTheDocument();
 
     mocks.isOpen = true;
     view.rerender(

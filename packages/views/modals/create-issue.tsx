@@ -30,11 +30,18 @@ import type {
   IssuePriority,
   IssueAssigneeType,
   IssuePropertyValue,
-  SourceContextPreview,
 } from "@multica/core/types";
 import { contentReferencesAttachment } from "@multica/core/types";
 import { DialogContent } from "@multica/ui/components/ui/dialog";
 import { IssueCreateHeader } from "./issue-create-header";
+import {
+  extractSourceContextData,
+  IssueComposerDropZone,
+  IssueComposerFooter,
+  IssueComposerSourceContext,
+  IssueComposerSubmitButton,
+  IssueComposerToolbar,
+} from "./issue-composer-scaffold";
 import type { IssueDraftWorkspace } from "./use-issue-draft-workspace";
 import {
   DropdownMenu,
@@ -46,13 +53,10 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
-import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@multica/ui/components/ui/tooltip";
 import { Button } from "@multica/ui/components/ui/button";
-import { Switch } from "@multica/ui/components/ui/switch";
-import { ContentEditor, type ContentEditorRef, TitleEditor, type TitleEditorRef, useFileDropZone, FileDropOverlay, useUploadGate, useComposerSubmit } from "../editor";
+import { ContentEditor, type ContentEditorRef, TitleEditor, type TitleEditorRef, useFileDropZone, useUploadGate, useComposerSubmit } from "../editor";
 import { useIssueCreateUploads } from "./use-issue-create-uploads";
 import { useShortcut } from "@multica/core/shortcuts";
-import { ShortcutKeycaps } from "../common/shortcut-keycaps";
 import { StatusIcon, StatusPicker, PriorityIcon, PriorityPicker, StagePicker, StartDatePicker, DueDatePicker, LabelPicker } from "../issues/components";
 import { maxSiblingStage } from "../issues/components/pickers/stage-picker";
 import { ProjectPicker } from "../projects/components/project-picker";
@@ -85,7 +89,6 @@ import {
   type DuplicateIssueErrorBody,
   parseWithFallback,
 } from "@multica/core/api";
-import { FileUploadButton } from "@multica/ui/components/common/file-upload-button";
 import { ClearablePillButton, PillButton } from "../common/pill-button";
 import { ActorAvatar } from "../common/actor-avatar";
 import { PropertyIcon } from "../common/property-icon";
@@ -95,7 +98,7 @@ import {
 } from "../issues/components/pickers/custom-property-picker";
 import { IssuePickerModal } from "./issue-picker-modal";
 import { useT } from "../i18n";
-import { SourceContextPreviewCard, useSourceContextFailureMessage } from "./source-context-preview";
+import { useSourceContextFailureMessage } from "./source-context-preview";
 import { useIssueLimitUpgradePrompt } from "./use-issue-limit-upgrade-prompt";
 import { IssueDescriptionAssist } from "./issue-description-assist";
 import { ManualCreateAssigneePicker } from "./manual-create-assignee-picker";
@@ -243,16 +246,12 @@ export function ManualCreatePanel({
   const router = useNavigation();
   const p = useWorkspacePaths();
   const workspaceName = useCurrentWorkspace()?.name;
-  const anchorCommentId = typeof data?.anchor_comment_id === "string" ? data.anchor_comment_id : null;
-  const sourcePreview = data?.source_context_preview as SourceContextPreview | undefined;
-  const sourceContextLoading = data?.source_context_loading === true;
-  const sourceContextFailed = data?.source_context_failed === true;
-  const sourceContextError = data?.source_context_error;
-  const refetchSourceContext = data?.source_context_refetch as (() => Promise<unknown>) | undefined;
-  const sourceContextExpanded = typeof data?.source_context_expanded === "boolean"
-    ? data.source_context_expanded
-    : undefined;
-  const onSourceContextExpandedChange = data?.source_context_on_expanded_change as ((expanded: boolean) => void) | undefined;
+  const sourceContext = extractSourceContextData(data);
+  const {
+    anchorCommentId,
+    preview: sourcePreview,
+    refetch: refetchSourceContext,
+  } = sourceContext;
   const sourceContextFailureMessage = useSourceContextFailureMessage();
   const showIssueLimitUpgradePrompt = useIssueLimitUpgradePrompt();
 
@@ -928,49 +927,12 @@ export function ManualCreatePanel({
             : "ready";
   const submitBusy = submitState === "submitting" || submitState === "uploading";
 
-  // Built once and reused by both footer branches: rendering a separate Button
-  // per branch is how the keycaps drifted out of one of them before.
-  const createButton = (
-    <Button
-      size="sm"
-      data-testid={reviewing ? "review-submit" : undefined}
-      onClick={handleSubmit}
-      // Native `disabled` for the transient busy states, but `aria-disabled`
-      // for a missing title — a native-disabled button is not focusable, so
-      // keyboard and screen-reader users could never reach the tooltip that
-      // explains why nothing happens. `handleSubmit` is the real gate either way.
-      disabled={submitBusy || submission?.blocked || (activeReview && !activeReview.ready)}
-      aria-disabled={submitState === "missing_title" || submitState === "source_unavailable" || submitState === "iteration_unavailable" || undefined}
-      aria-busy={submitBusy || undefined}
-      // The Button base only dims/blocks on native `disabled`, so aria-disabled
-      // would otherwise stay a fully lit, pressable-looking primary button.
-      // Deliberately no `pointer-events-none`: this control still has to hover
-      // its tooltip and take the click that focuses the title.
-      className="justify-self-end sm:min-h-9 sm:px-3 aria-disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:active:translate-y-0 max-sm:min-h-11 pointer-coarse:min-h-11"
-    >
-      {submitState === "submitting" ? (
-        t(($) => $.create_issue.submitting)
-      ) : submitState === "uploading" ? (
-        tEditor(($) => $.upload.in_progress)
-      ) : (
-        <>
-          {submission?.label ?? t(($) => $.create_issue.submit)}
-          {/* Decorative: the accessible name must stay "Create Issue", not
-              "Create Issue Command Enter". Absent when `send` is unbound.
-              Hidden on phones — no ⌘ key there, and the footer row is at its
-              tightest. */}
-          {sendShortcut ? (
-            <ShortcutKeycaps
-              shortcut={sendShortcut}
-              decorative
-              className="ml-1 max-sm:hidden"
-              keyClassName="border-background/30 bg-background/15 text-primary-foreground shadow-none"
-            />
-          ) : null}
-        </>
-      )}
-    </Button>
-  );
+  const submitStatusContent =
+    submitState === "submitting"
+      ? t(($) => $.create_issue.submitting)
+      : submitState === "uploading"
+        ? tEditor(($) => $.upload.in_progress)
+        : undefined;
 
   return (
     <>
@@ -1024,78 +986,75 @@ export function ManualCreatePanel({
             </div>
 
             {/* Description — takes remaining space */}
-            <div ref={descriptionScrollRef} {...descDropZoneProps} className="relative flex flex-col flex-1 min-h-0 overflow-y-auto px-5">
-              {submission?.context}
-              <p id={descriptionLabelId} className="mb-1 text-label font-medium text-muted-foreground">{t(($) => $.create_issue.description_label)}</p>
-              <div ref={descriptionContentRef} className="flex min-h-24 flex-auto shrink-0 flex-col [&>div]:min-h-0">
-                <ContentEditor
-                  ref={descEditorRef}
-                  mentionPicker="categorized"
-                  aria-labelledby={descriptionLabelId}
-                  defaultValue={draft.manual.description}
-                  placeholder={t(($) => $.create_issue.description_placeholder)}
-                  onUpdate={(md) => setManual({ description: md })}
-                  onSubmit={handleSubmit}
-                  onUploadFile={handleUpload}
-                  onUploadingChange={uploadGate.onUploadingChange}
-                  flushPendingOnUnmount={!!submission}
-                  debounceMs={500}
-                  attachments={draftAttachments}
-                />
-              </div>
-              <IssueDescriptionAssist
-                key={`${wsId}:${formResetKey}`}
-                wsId={wsId}
-                mode="manual"
-                compact={!submission}
-                draftAction={!submission && review?.action(() => {
-                  const editor = descEditorRef.current;
-                  if (!editor || submitBusy || gate.isBlocked()) return;
-                  const text = (editor.flushPendingUpdate() ?? editor.getMarkdown()).trim();
-                  const currentTitle = (titleEditorRef.current?.getText() ?? title).trim();
-                  const original = draftStore.getState().draft.manual;
-                  if (original.title !== currentTitle || original.description !== text) {
-                    setManual({ title: currentTitle, description: text });
-                  }
-                  if (text) review.start({ title: currentTitle, text });
-                })}
-                editorRef={descEditorRef}
-                onNeedsSpace={onNeedsSpace}
-                onRevealEditor={(position) => {
-                  requestAnimationFrame(() => {
-                    const scroll = descriptionScrollRef.current;
-                    const content = descriptionContentRef.current;
-                    if (scroll && content?.contains(content.ownerDocument.activeElement)) {
-                      scroll.scrollTop = position === "start"
-                        ? 0
-                        : Math.max(0, content.offsetHeight - scroll.clientHeight);
+            <IssueComposerDropZone
+              containerRef={descriptionScrollRef}
+              contentRef={descriptionContentRef}
+              dropZoneProps={descDropZoneProps}
+              isDragOver={descDragOver}
+              className="flex-1 min-h-0 overflow-y-auto"
+              header={submission?.context}
+              labelId={descriptionLabelId}
+              label={t(($) => $.create_issue.description_label)}
+              labelClassName="mb-1"
+              contentClassName="min-h-24"
+              assist={
+                <IssueDescriptionAssist
+                  key={`${wsId}:${formResetKey}`}
+                  wsId={wsId}
+                  mode="manual"
+                  compact={!submission}
+                  draftAction={!submission && review?.action(() => {
+                    const editor = descEditorRef.current;
+                    if (!editor || submitBusy || gate.isBlocked()) return;
+                    const text = (editor.flushPendingUpdate() ?? editor.getMarkdown()).trim();
+                    const currentTitle = (titleEditorRef.current?.getText() ?? title).trim();
+                    const original = draftStore.getState().draft.manual;
+                    if (original.title !== currentTitle || original.description !== text) {
+                      setManual({ title: currentTitle, description: text });
                     }
-                  });
-                }}
-                value={draft.manual.description}
-                title={title}
+                    if (text) review.start({ title: currentTitle, text });
+                  })}
+                  editorRef={descEditorRef}
+                  onNeedsSpace={onNeedsSpace}
+                  onRevealEditor={(position) => {
+                    requestAnimationFrame(() => {
+                      const scroll = descriptionScrollRef.current;
+                      const content = descriptionContentRef.current;
+                      if (scroll && content?.contains(content.ownerDocument.activeElement)) {
+                        scroll.scrollTop = position === "start"
+                          ? 0
+                          : Math.max(0, content.offsetHeight - scroll.clientHeight);
+                      }
+                    });
+                  }}
+                  value={draft.manual.description}
+                  title={title}
+                  attachments={draftAttachments}
+                  onChange={(description) => setManual({ description })}
+                  uploading={gate.uploading}
+                  isBlocked={gate.isBlocked}
+                  submitting={submitting}
+                />
+              }
+            >
+              <ContentEditor
+                ref={descEditorRef}
+                mentionPicker="categorized"
+                aria-labelledby={descriptionLabelId}
+                defaultValue={draft.manual.description}
+                placeholder={t(($) => $.create_issue.description_placeholder)}
+                onUpdate={(md) => setManual({ description: md })}
+                onSubmit={handleSubmit}
+                onUploadFile={handleUpload}
+                onUploadingChange={uploadGate.onUploadingChange}
+                flushPendingOnUnmount={!!submission}
+                debounceMs={500}
                 attachments={draftAttachments}
-                onChange={(description) => setManual({ description })}
-                uploading={gate.uploading}
-                isBlocked={gate.isBlocked}
-                submitting={submitting}
               />
-              {descDragOver && <FileDropOverlay />}
-            </div>
+            </IssueComposerDropZone>
             </>}
 
-            {anchorCommentId && (
-              <SourceContextPreviewCard
-                preview={sourcePreview}
-                loading={sourceContextLoading}
-                failed={sourceContextFailed}
-                error={sourceContextError}
-                onRetry={refetchSourceContext ? () => { void refetchSourceContext(); } : undefined}
-                constrainToParent
-                expanded={sourceContextExpanded}
-                onExpandedChange={onSourceContextExpandedChange}
-              />
-            )}
+            <IssueComposerSourceContext source={sourceContext} />
 
             {/* Pre-trigger preview — a passive caption above the toolbar; reveals
                 when an agent assignee will pick the issue up. */}
@@ -1103,7 +1062,11 @@ export function ManualCreatePanel({
 
             {/* Property toolbar — each field renders per the Settings → Preferences
                 selection (see showField above). */}
-            <div role="group" aria-label={t(($) => $.create_issue.properties_label)} className={cn("flex items-center gap-1.5 px-4 py-2 shrink-0 flex-wrap [&_button]:max-sm:min-h-11 [&_button]:max-sm:min-w-11 [&_button]:pointer-coarse:min-h-11 [&_button]:pointer-coarse:min-w-11 [&_button]:focus-visible:outline-none [&_button]:focus-visible:ring-2 [&_button]:focus-visible:ring-ring [&_button]:focus-visible:ring-inset", reviewing && "relative sm:max-md:flex-nowrap sm:max-md:overflow-x-auto sm:max-md:[&>*]:shrink-0")}>
+            <IssueComposerToolbar
+              ariaLabel={t(($) => $.create_issue.properties_label)}
+              reviewing={reviewing}
+              className="pt-2"
+            >
               {/* Status */}
               {showField.status && !submission && (
                 <StatusPicker
@@ -1459,7 +1422,7 @@ export function ManualCreatePanel({
                   )}
                 </DropdownMenuContent>
               </DropdownMenu>
-            </div>
+            </IssueComposerToolbar>
 
             {/* Parent / child pickers — rendered inline so they stack over this
                 modal instead of replacing it via useModalStore. */}
@@ -1492,38 +1455,42 @@ export function ManualCreatePanel({
               }}
             />
 
-            <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-t px-3 py-2 sm:px-5 sm:py-3">
-              <div className="flex min-h-7 items-center gap-2 mr-auto">
-                {!reviewing && <FileUploadButton
-                  size="sm"
-                  className="max-sm:size-11 pointer-coarse:size-11"
-                  multiple
-                  onSelect={(file) => descEditorRef.current?.uploadFile(file)}
-                />}
-              </div>
-              {!submission && <label className="flex min-h-7 shrink-0 items-center gap-1.5 text-caption text-muted-foreground cursor-pointer select-none max-sm:min-h-11 pointer-coarse:min-h-11">
-                <Switch
-                  size="sm"
-                  checked={keepOpen}
-                  onCheckedChange={setKeepOpen}
+            <IssueComposerFooter
+              reviewing={reviewing}
+              onUploadSelect={(file) => descEditorRef.current?.uploadFile(file)}
+              keepOpen={
+                submission
+                  ? undefined
+                  : {
+                      checked: keepOpen,
+                      onCheckedChange: setKeepOpen,
+                      label: t(($) => $.create_issue.create_another),
+                    }
+              }
+              secondaryAction={submission?.secondaryAction}
+              submitTooltip={
+                submitState === "missing_title"
+                  ? t(($) => $.create_issue.title_required)
+                  : undefined
+              }
+              submitButton={
+                <IssueComposerSubmitButton
+                  data-testid={reviewing ? "review-submit" : undefined}
+                  onClick={handleSubmit}
+                  disabled={submitBusy || submission?.blocked || (activeReview && !activeReview.ready)}
+                  aria-disabled={
+                    submitState === "missing_title" ||
+                    submitState === "source_unavailable" ||
+                    submitState === "iteration_unavailable" ||
+                    undefined
+                  }
+                  aria-busy={submitBusy || undefined}
+                  label={submission?.label ?? t(($) => $.create_issue.submit)}
+                  statusContent={submitStatusContent}
+                  shortcut={sendShortcut}
                 />
-                {t(($) => $.create_issue.create_another)}
-              </label>}
-              {submission?.secondaryAction}
-              {submitState === "missing_title" ? (
-                <TooltipProvider delay={200}>
-                  <Tooltip>
-                    {/* No `<span>` wrapper needed now: aria-disabled leaves the
-                        button focusable and hoverable, so it can anchor its own
-                        tooltip. */}
-                    <TooltipTrigger render={createButton} />
-                    <TooltipContent side="top">{t(($) => $.create_issue.title_required)}</TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              ) : (
-                createButton
-              )}
-            </div>
+              }
+            />
     </>
   );
 }

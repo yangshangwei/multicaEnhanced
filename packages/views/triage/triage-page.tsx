@@ -747,7 +747,7 @@ function TriageWorkspacePage({ wsId }: { wsId: string }) {
           item.issue.admission_status === "duplicate") && (
         <div className={cn("shrink-0 border-t border-surface-border bg-background py-3", PAGE_GUTTER)}>
           {pending && canReview && (
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-3 pe-chat-launcher">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
               <div className="flex min-w-0 flex-wrap gap-2">
                 {(["duplicate", "reject", "snooze"] as const).map((name) => (
                   <Button
@@ -1105,7 +1105,7 @@ function Pagination({
 }) {
   const { t } = useT("triage");
   return (
-    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-surface-border ps-3 pe-chat-launcher py-2">
+    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-surface-border px-3 py-2">
       <span className="text-caption text-muted-foreground">
         {t(($) => $.total, { count: total })}
       </span>
