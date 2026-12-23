@@ -8,6 +8,7 @@ import { deriveWorkloadDetail } from "@multica/core/agents/derive-presence";
 import { agentTaskSnapshotOptions } from "@multica/core/agents/queries";
 import { useModalStore } from "@multica/core/modals";
 import { paths } from "@multica/core/paths";
+import { useIsWorkspaceAccessDenied } from "@multica/core/projects";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import {
   isApprovalPending,
@@ -187,17 +188,19 @@ function WorkspaceDispatchDataBridge({
   daemon: LocalDaemonStatus;
   children: (snapshot: DispatchPulseSnapshot) => React.ReactNode;
 }) {
+  const workspaceDenied = useIsWorkspaceAccessDenied(workspace.id);
+  const queriesEnabled = activeWorkspace && !workspaceDenied;
   const { data: tasks = EMPTY_TASKS } = useQuery({
     ...agentTaskSnapshotOptions(workspace.id),
-    enabled: activeWorkspace,
+    enabled: queriesEnabled,
   });
   const { data: approvals = EMPTY_APPROVALS } = useQuery({
     ...agentApprovalListOptions(workspace.id, "pending"),
-    enabled: activeWorkspace,
+    enabled: queriesEnabled,
   });
   const { data: runtimes = EMPTY_RUNTIMES } = useQuery({
     ...runtimeListOptions(workspace.id),
-    enabled: activeWorkspace,
+    enabled: queriesEnabled,
   });
 
   const snapshot = React.useMemo(

@@ -33,6 +33,10 @@ export function canAccessProject(wsId: string, projectId?: string, generation = 
   const state = useProjectAccessStore.getState();
   return generation === sessionGeneration && !state.denied[accessKey(wsId)] && !state.denied[accessKey(wsId, projectId)] && !state.deleted[accessKey(wsId, projectId)];
 }
+/** Reactive selector that flips true once the workspace itself has been denied in this session. */
+export function useIsWorkspaceAccessDenied(wsId: string | undefined): boolean {
+  return useProjectAccessStore((state) => Boolean(wsId && state.denied[accessKey(wsId)]));
+}
 export function isProjectAccessLost(error: unknown): boolean {
   return error instanceof ApiError && (error.status === 401 || (error.status === 404 && errorCode(error) === "workspace_access_denied") || (error.status === 403 && !["project_evidence_forbidden", "project_permission_denied", "project_updates_disabled"].includes(errorCode(error) ?? "")));
 }
