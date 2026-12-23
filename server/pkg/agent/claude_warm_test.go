@@ -81,6 +81,9 @@ func TestClaudeWarmPoolReusesProcessAcrossTurnsAndKillsOnCancel(t *testing.T) {
 	if !strings.Contains(r1.Output, "turn=1") {
 		t.Fatalf("turn 1 output = %q, want turn=1", r1.Output)
 	}
+	if r1.WarmReused {
+		t.Fatalf("turn 1 cold start should report WarmReused=false")
+	}
 	if pool.Len() != 1 {
 		t.Fatalf("pool.Len() after turn 1 = %d, want 1", pool.Len())
 	}
@@ -122,6 +125,9 @@ func TestClaudeWarmPoolReusesProcessAcrossTurnsAndKillsOnCancel(t *testing.T) {
 	}
 	if !strings.Contains(r2.Output, "turn=2") {
 		t.Fatalf("expected turn=2 from reused warm process, got %q", r2.Output)
+	}
+	if !r2.WarmReused {
+		t.Fatalf("turn 2 warm pool hit should report WarmReused=true")
 	}
 
 	// Turn 3: cancel mid-turn must terminate the process and NOT return it to the pool.

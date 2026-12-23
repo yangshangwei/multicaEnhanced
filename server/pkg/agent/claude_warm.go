@@ -570,6 +570,7 @@ func (b *claudeBackend) executeWarm(ctx context.Context, prompt string, opts Exe
 			ResumeRejected:    resumeRejected,
 			Usage:             usage,
 			DurationMs:        duration.Milliseconds(),
+			WarmReused:        reusedWarm,
 			FailureDiagnostic: failureDiag,
 		}
 	}()

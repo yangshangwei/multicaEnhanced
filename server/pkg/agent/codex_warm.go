@@ -558,6 +558,7 @@ func (b *codexBackend) executeWarm(ctx context.Context, prompt string, opts Exec
 				}
 				return
 			}
+			reusedWarm = false
 			status, output, errStr, usage, keepWarm, startTurnErr = runTurnOnProc(proc, false)
 		}
 
@@ -598,6 +599,7 @@ func (b *codexBackend) executeWarm(ctx context.Context, prompt string, opts Exec
 			SessionID:  sessionID,
 			Usage:      usage,
 			DurationMs: time.Since(startTime).Milliseconds(),
+			WarmReused: reusedWarm,
 		}
 	}()
 

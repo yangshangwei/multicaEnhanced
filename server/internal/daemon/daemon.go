@@ -4947,7 +4947,9 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 			d.exitClaim()
 			continue
 		}
+		claimStart := time.Now()
 		tasks, err := d.ClaimTasksWSFirst(pollerCtx, d.cfg.DaemonID, runtimeIDs, len(slots))
+		claimDurationMs := time.Since(claimStart).Milliseconds()
 		if err != nil {
 			d.exitClaim()
 			releaseSlots(slots)
@@ -4969,6 +4971,7 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 				break
 			}
 			t := *tasks[i]
+			t.ClaimDurationMs = claimDurationMs
 			slot := slots[i]
 			taskTarget := t.IssueID
 			if taskTarget == "" && t.ChatSessionID != "" {
@@ -6770,18 +6773,19 @@ func (d *Daemon) prepareExecutionEnvironment(ctx context.Context, params execenv
 	return execenv.PrepareIsolated(ctx, command, params, d.logger)
 }
 
-func (d *Daemon) reuseExecutionEnvironment(ctx context.Context, params execenv.ReuseParams) (*execenv.Environment, error) {
+func (d *Daemon) reuseExecutionEnvironment(ctx context.Context, params execenv.ReuseParams) (*execenv.Environment, bool, error) {
 	if fastEnv := execenv.TryFastReuse(params, d.logger); fastEnv != nil {
-		return fastEnv, nil
+		return fastEnv, true, nil
 	}
 	if d.executionEnvironmentCommand == nil {
-		return execenv.Reuse(params, d.logger), nil
+		return execenv.Reuse(params, d.logger), false, nil
 	}
 	command, err := d.executionEnvironmentCommand()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return execenv.ReuseIsolated(ctx, command, params, d.logger)
+	env, err := execenv.ReuseIsolated(ctx, command, params, d.logger)
+	return env, false, err
 }
 
 func (d *Daemon) effectiveTaskPrepareTimeout() time.Duration {
@@ -6992,6 +6996,10 @@ func qualifyTaskModel(
 }
 
 func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot int, taskLog *slog.Logger) (taskResult TaskResult, returnErr error) {
+	timing := newTaskTiming(task, provider)
+	ctx = withTaskTiming(ctx, timing)
+	defer func() { timing.emit(taskLog, taskResult, returnErr) }()
+
 	diagnosticModel := ""
 	diagnosticStage := "prepare"
 	defer func() {
@@ -7445,7 +7453,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			defer d.unmarkActiveStore(store)
 		}
 	}
+	execenvStart := time.Now()
 	envReused := false
+	fastReuseHit := false
 	priorClaim, priorWorkDir, lockedPriorInfo, reusable, reuseErr := d.lockReusablePriorEnvRoot(ctx, task, localAssignment, envClaim.RootDir())
 	if reuseErr != nil {
 		// Cancelled while waiting for the previous run to let go of its
@@ -7463,7 +7473,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			reuseBeforeUseTestHook()
 		}
 		var err error
-		env, err = d.reuseExecutionEnvironment(prepareCtx, execenv.ReuseParams{
+		env, fastReuseHit, err = d.reuseExecutionEnvironment(prepareCtx, execenv.ReuseParams{
 			WorkspacesRoot: d.cfg.WorkspacesRoot,
 			Profile:        d.cfg.Profile,
 			// The canonical path the lock was taken on. Handing Reuse the raw
@@ -7501,6 +7511,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				taskLog.Info("reused workdir is not the directory that was claimed; starting a fresh environment",
 					"task", shortID(task.ID))
 				env = nil
+				fastReuseHit = false
 			}
 		}
 		// Reuse can decline (nil) and fall through to a fresh Prepare below.
@@ -7622,6 +7633,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			}
 		}
 	}
+	timing.recordExecenv(time.Since(execenvStart), envReused, fastReuseHit)
 	if target := task.DeliveryVerificationTarget; target != nil {
 		if env.LocalWorktree == nil || env.LocalWorktree.Verification == nil || *env.LocalWorktree.Verification != target.Candidate {
 			// An incompatible preparation helper may have ignored the target.
@@ -7832,10 +7844,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// taskfailure.Classify path records the failure with the same
 	// "start task failed: <…>" string and the same failure_reason
 	// taxonomy as before — see MUL-2946 for the classifier contract.
+	startTaskAt := time.Now()
 	if err := d.client.StartTask(prepareCtx, task.ID, taskKnowledgeFence(task)); err != nil {
 		stopPrepareLease()
 		return TaskResult{}, fmt.Errorf("start task failed: %w", err)
 	}
+	timing.recordStartTask(time.Since(startTaskAt))
 	stopPrepareLease()
 	prepareComplete = true
 	cancelPrepare()
@@ -8112,6 +8126,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		taskModelSelection{Model: model, ThinkingLevel: thinkingLevel, ServiceTier: serviceTier}, taskLog)
 	model, thinkingLevel, serviceTier = selection.Model, selection.ThinkingLevel, selection.ServiceTier
 	diagnosticModel = model
+	timing.recordModel(model)
 
 	var idleWatchdogTimeout time.Duration
 	if provider == "opencode" || provider == "codearts" {
@@ -8790,7 +8805,7 @@ func freshSessionMayHelp(errText string) bool {
 // messages and is owned by the caller so a same-task retry continues the
 // sequence instead of restarting at 1 — the server orders the transcript by
 // seq alone, and duplicate seqs would interleave the two attempts' rows.
-func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, prompt string, opts agent.ExecOptions, taskLog *slog.Logger, taskID, codexHome string, msgSeq *atomic.Int32) (agent.Result, int32, error) {
+func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, prompt string, opts agent.ExecOptions, taskLog *slog.Logger, taskID, codexHome string, msgSeq *atomic.Int32) (finalRes agent.Result, finalTools int32, finalErr error) {
 	// Wrap the caller's ctx so the idle watchdog (below) can interrupt both
 	// the agent subprocess (via the ctx passed to backend.Execute) AND the
 	// drain loop with a single cancel. Without this layer the backend would
@@ -8799,6 +8814,12 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	agentCtx, agentCancel := context.WithCancel(ctx)
 	defer agentCancel()
 
+	timing := taskTimingFrom(ctx)
+	execStart := time.Now()
+	defer func() {
+		timing.recordRunDone(time.Since(execStart), finalRes.WarmReused, finalTools)
+	}()
+
 	finishProcess := func(bool) {}
 	if opts.Knowledge == nil {
 		finishProcess = beginCancellationProcess(ctx)
@@ -8806,6 +8827,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	// Negotiated execution records actual processes in its synchronous launch
 	// callbacks. An authorization refusal is not a process with unknown exit.
 	session, err := backend.Execute(agentCtx, prompt, opts)
+	timing.recordSpawn(time.Since(execStart))
 	if err != nil {
 		markBudgetUsageStartFailed(ctx)
 		if reason := agent.KnowledgeFailureReason(err); reason != "" {
@@ -9088,6 +9110,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 						}()
 					}
 				case agent.MessageToolUse:
+					timing.recordFirstToken(execStart)
 					n := toolCount.Add(1)
 					inFlightTools.Add(1)
 					if opts.Knowledge == nil {
@@ -9158,6 +9181,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					}
 				case agent.MessageThinking:
 					if msg.Content != "" {
+						timing.recordFirstToken(execStart)
 						mu.Lock()
 						sealPendingTextLocked()
 						if pendingThinkingSeq == 0 {
@@ -9169,6 +9193,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					}
 				case agent.MessageText:
 					if msg.Content != "" {
+						timing.recordFirstToken(execStart)
 						if opts.Knowledge == nil {
 							taskLog.Debug("agent", "text", truncateLog(msg.Content, 200))
 						}

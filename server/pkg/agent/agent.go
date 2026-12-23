@@ -243,6 +243,9 @@ type Result struct {
 	// a successful final answer. Failed Output keeps its existing empty shape.
 	KnowledgeOutput string `json:"-"`
 	DurationMs      int64
+	// WarmReused reports whether this execution reused a warm subprocess from
+	// WarmPool instead of spawning a fresh process.
+	WarmReused      bool                  `json:"-"`
 	SessionID       string
 	Usage           map[string]TokenUsage // keyed by model name
 	// ResumeRejected is positive evidence that this run's requested resume
