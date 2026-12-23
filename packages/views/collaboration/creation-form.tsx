@@ -226,7 +226,7 @@ function CreationSourcePicker({
     }
     trigger={
       <>
-        <span className={styles.workspace}><Layers3 aria-hidden className="size-4 sm:size-6" /></span>
+        <span className={styles.workspace}><Layers3 aria-hidden className="size-4 sm:size-5" /></span>
         <span className="min-w-0">
           <span className="block truncate text-caption text-muted-foreground">{t(($) => $.creation.source)}</span>
           <span className="flex items-center gap-1 text-body font-semibold sm:gap-2 sm:text-title-sm">
