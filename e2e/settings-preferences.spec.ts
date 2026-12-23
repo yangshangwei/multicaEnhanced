@@ -48,7 +48,7 @@ const test = base.extend<{ preferences: PreferencesFixture }>({
 test.use({ viewport: { width: 1440, height: 1000 }, trace: "retain-on-failure" });
 
 async function openPreferences(page: Page, slug: string) {
-  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await page.getByRole("link", { name: "Workspace settings", exact: true }).click();
   await expect(page).toHaveURL(`/${slug}/settings`);
   await expect(page.getByRole("tab", { name: "General", exact: true })).toHaveAttribute("aria-selected", "true");
   await page.getByRole("tab", { name: "Preferences", exact: true }).click();
@@ -59,7 +59,7 @@ async function openPreferences(page: Page, slug: string) {
 
 test("grouped settings remain reachable from the sidebar and floating chat survives navigation and reload", async ({ page, preferences }) => {
   const { slug } = preferences;
-  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await page.getByRole("link", { name: "Workspace settings", exact: true }).click();
   await expect(page.getByRole("tab", { name: "General", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("tabpanel").getByRole("heading", { name: "General", exact: true })).toBeVisible();
   const navigation = page.getByRole("tablist");

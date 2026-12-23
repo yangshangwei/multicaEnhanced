@@ -135,7 +135,7 @@ test("desktop skin matrix, independent modes, persisted native windows and real 
     await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
     // Existing keyboard command opens real settings; navigation is retained.
     await (await app.browserWindow(page)).evaluate((window) => window.focus());
-    await page.getByRole("link", { name: "设置", exact: true }).and(page.locator('[data-sidebar="menu-button"]')).click();
+    await page.getByRole("link", { name: "工作空间设置", exact: true }).and(page.locator('[data-sidebar="menu-button"]')).click();
     await page.getByRole("tab", { name: "外观", exact: true }).click();
     await expect(page.getByRole("radio")).toHaveCount(expectedSkins.length);
     await page.getByRole("radio", { name: /暖纸/ }).click();

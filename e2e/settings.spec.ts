@@ -12,7 +12,8 @@ test.describe("Settings", () => {
 
     const nameInput = page.getByRole("textbox", { name: "Name", exact: true });
     const originalName = await nameInput.inputValue();
-    const workspacePicker = page.getByRole("button", { name: "Switch workspace", exact: true });
+    const workspaceHeader = page.locator('[data-sidebar="header"][data-sidebar-scope="workspace"]');
+    const workspaceRailButton = page.locator(`[data-sidebar="rail-workspace"][data-workspace-slug="${workspaceSlug}"]`);
 
     async function renameWorkspace(name: string) {
       const saved = page.waitForResponse((response) =>
@@ -34,17 +35,15 @@ test.describe("Settings", () => {
       await renameWorkspace(newName);
 
       // Sidebar should reflect the new name WITHOUT page refresh.
-      await expect(workspacePicker).toBeVisible();
-      await expect(workspacePicker).toContainText(newName);
-      await expect(workspacePicker).toHaveAccessibleDescription(newName);
+      await expect(workspaceHeader).toContainText(newName);
+      await expect(workspaceRailButton).toHaveAccessibleName(newName);
       await page.reload({ waitUntil: "domcontentloaded" });
       await expect(nameInput).toHaveValue(newName);
     } finally {
       // Restore the shared workspace even if an outcome assertion fails.
       await renameWorkspace(originalName);
-      await expect(workspacePicker).toBeVisible();
-      await expect(workspacePicker).toContainText(originalName);
-      await expect(workspacePicker).toHaveAccessibleDescription(originalName);
+      await expect(workspaceHeader).toContainText(originalName);
+      await expect(workspaceRailButton).toHaveAccessibleName(originalName);
     }
   });
 

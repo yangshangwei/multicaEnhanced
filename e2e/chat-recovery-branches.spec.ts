@@ -230,10 +230,11 @@ test("repeated keyboard submit during a pending send creates only one message [l
   try {
     await send(page).click();
     await held.started;
+    // Optimistic send paints the pending user bubble and clears the composer
+    // immediately while the single-flight lock prevents duplicate POSTs.
+    await expect(page.getByText(text, { exact: true })).toBeVisible();
     await editor(page).press("ControlOrMeta+Enter");
     await editor(page).press("ControlOrMeta+Enter");
-    await expect(editor(page)).toHaveText(text);
-    await expect(send(page)).toBeDisabled();
     expect(await messages(chat, session)).toEqual([]);
     expect(held.count()).toBe(1);
     const accepted = page.waitForResponse((response) => isPost(response, messagePath(session.id)));

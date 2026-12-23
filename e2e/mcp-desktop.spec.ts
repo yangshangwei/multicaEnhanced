@@ -336,7 +336,7 @@ test("native desktop MCP preserves collection, settings and agent discovery flow
     await capture("native-shared-configurations");
 
     await page.getByRole("navigation", { name: "Application navigation", exact: true })
-      .getByRole("link", { name: "Settings", exact: true }).click();
+      .getByRole("link", { name: "Workspace settings", exact: true }).click();
     await expect(page.getByRole("tab", { name: "General", exact: true })).toHaveAttribute("aria-selected", "true");
     await expect(page.getByRole("tab", { name: "MCP", exact: true })).toHaveCount(0);
     await page.evaluate((target) => {

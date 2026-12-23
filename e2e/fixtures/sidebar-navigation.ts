@@ -22,7 +22,7 @@ export async function openSidebarNavigation(page: Page, { timeout = 15_000 }: Si
     await expect(page.locator('[data-slot="sidebar-container"]')).toHaveCount(0, { timeout });
   }
   await expect.poll(async () => await navigation.isVisible() || await trigger.isVisible(), { timeout }).toBe(true);
-  if (!await navigation.isVisible() || await page.locator('[data-slot="sidebar"][data-state="collapsed"]').count() > 0) {
+  if (!await navigation.isVisible() || (await page.locator('[data-slot="sidebar"][data-state="collapsed"]').count() > 0 && await trigger.isVisible() && await trigger.isEnabled())) {
     await trigger.click({ timeout });
   }
   await expect(navigation).toBeVisible({ timeout });
@@ -50,12 +50,23 @@ export async function openNewIssue(page: Page, options: SidebarOptions = {}) {
 
 export async function switchToFullMode(page: Page) {
   const navigation = await openSidebarNavigation(page);
-  const more = navigation.getByRole("button", { name: moreName });
   const groups = navigation.getByRole("button", {
-    name: /^(Resources & connections|资源与连接|Expand collaboration navigation|展开协作空间导航|Collapse collaboration navigation|收起协作空间导航)$/,
+    name: /^(Resources & connections|资源与连接|AI Team|AI 团队)$/,
   }).first();
-  await expect(more.or(groups)).toBeVisible({ timeout: 15_000 });
+  const customize = navigation.getByRole("button", { name: /^(Customize sidebar|自定义侧栏)$/ });
+  const more = navigation.getByRole("button", { name: moreName });
+  await expect(customize.or(more).or(groups).first()).toBeVisible({ timeout: 15_000 });
   if (await groups.isVisible()) return;
+  if (await customize.isVisible()) {
+    await customize.click();
+    const fullOption = page.getByRole("menuitemradio", { name: /^(Full|完整|完整模式)$/ });
+    await expect(fullOption).toBeVisible();
+    await fullOption.click();
+    await expect(fullOption).toHaveAttribute("aria-checked", "true");
+    await page.keyboard.press("Escape");
+    await expect(groups).toBeVisible();
+    return;
+  }
   await more.click();
   const panel = page.getByRole("dialog", { name: moreName });
   await panel.getByRole("button", { name: /^(Switch to full mode|切换到完整模式)$/ }).click();
@@ -66,10 +77,16 @@ export async function switchToFullMode(page: Page) {
 export async function openNewCollaborationIssue(page: Page, options: SidebarOptions = {}) {
   const navigation = await openSidebarNavigation(page, options);
   const start = navigation.getByRole("button", { name: startCollaborationName });
+  const railCollaboration = navigation.locator('[data-rail-item="collaboration"]');
   const collaborationName = /^(Collaboration|协作)$/;
   const collaboration = navigation.getByRole("button", { name: collaborationName });
-  await expect(start.or(collaboration)).toBeVisible({ timeout: options.timeout ?? 15_000 });
+  await expect(start.or(railCollaboration).or(collaboration).first()).toBeVisible({ timeout: options.timeout ?? 15_000 });
   if (await start.isVisible()) return start.click(options);
+  if (await railCollaboration.isVisible()) {
+    await railCollaboration.click(options);
+    await expect(start).toBeVisible({ timeout: options.timeout ?? 15_000 });
+    return start.click(options);
+  }
   await collaboration.click(options);
   await page.getByRole("dialog", { name: collaborationName })
     .getByRole("button", { name: startCollaborationName }).click(options);
@@ -80,7 +97,7 @@ export async function openAccountMenu(page: Page, options: SidebarOptions & { ke
     ? page.getByRole("navigation", { name: navigationName })
     : await openSidebarNavigation(page, options);
   await expect(navigation).toBeVisible({ timeout: options.timeout ?? 15_000 });
-  const account = navigation.getByTestId("sidebar-footer-row").getByRole("button")
+  const account = navigation.getByRole("button")
     .filter({ has: page.locator('[data-slot="avatar"]') });
   await expect(account).toHaveCount(1);
   await expect(account).toHaveAccessibleName(/\S/);

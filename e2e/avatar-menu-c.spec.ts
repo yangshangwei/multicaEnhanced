@@ -16,7 +16,7 @@ type Platform = "Web" | "Desktop";
 type Profile = { id: string; name: string; timezone: string | null };
 type AppearanceWindow = Window & { desktopAPI: { appearance: AppearanceAPI } };
 const navigation = (page: Page) => page.getByRole("navigation", { name: /^(Application navigation|应用导航)$/ });
-const accountButton = (page: Page) => navigation(page).getByTestId("sidebar-footer-row").getByRole("button").filter({ has: page.locator('[data-slot="avatar"]') });
+const accountButton = (page: Page) => navigation(page).getByRole("button").filter({ has: page.locator('[data-slot="avatar"]') });
 const sidebarToggle = (page: Page) => page.locator('[data-slot="sidebar-trigger"]:visible').first();
 const panel = (page: Page) => page.getByRole("dialog", { name: /^(Personal settings|个人设置|Settings|设置)$/ });
 const copy = {

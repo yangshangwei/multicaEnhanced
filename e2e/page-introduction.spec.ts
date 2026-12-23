@@ -5,7 +5,7 @@ import { p1Authenticate, p1Capture, p1NoOverflow, p1Session } from "./fixtures/p
 
 const summary = (page: Page) => page.locator('[data-page-guide="mcp"][data-guide-presentation="summary"]');
 const full = (page: Page) => page.locator('[data-guide-presentation="full"]');
-const accountButton = (page: Page) => page.getByTestId("sidebar-footer-row").getByRole("button");
+const accountButton = (page: Page) => page.getByRole("navigation", { name: /^(Application navigation|应用导航)$/ }).getByRole("button").filter({ has: page.locator('[data-slot="avatar"]') });
 
 async function openBackup(page: Page) {
   const account = accountButton(page);

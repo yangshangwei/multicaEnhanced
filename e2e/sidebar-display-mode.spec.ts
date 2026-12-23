@@ -17,7 +17,7 @@ const visibleToggle = (page: Page) => page.locator('[data-slot="sidebar-trigger"
 const moreButton = (page: Page) => nav(page).getByRole("button", { name: "More", exact: true });
 const editorDialog = (page: Page) => page.getByRole("dialog", { name: "Customize navigation", exact: true });
 const moreDialog = (page: Page) => page.getByRole("dialog", { name: "More", exact: true });
-const accountButton = (page: Page) => nav(page).getByTestId("sidebar-footer-row").getByRole("button").filter({ has: page.locator('[data-slot="avatar"]') });
+const accountButton = (page: Page) => nav(page).getByRole("button").filter({ has: page.locator('[data-slot="avatar"]') });
 
 async function seed() {
   const api = new TestApiClient();
@@ -124,7 +124,7 @@ test("Desktop More toggles favorites and account editing remains usable", async 
     await expect(editor.getByRole("checkbox", { name: "My Issues", exact: true })).toBeChecked();
     await capture(page, native, info, "editor-open");
     await page.keyboard.press("Escape");
-    await expect(accountButton(page)).toBeFocused();
+    await expect(customizeSidebarButton(page)).toBeFocused();
     const currentUrl = page.url();
     await moreButton(page).click();
     const panel = moreDialog(page);
@@ -323,9 +323,8 @@ for (const platform of ["Web", "Desktop"] as const) {
       await commentNode!.dispose();
       await mode(page, "Simple");
       await capture(page, native, info, `${platform}-simple-en-light`);
-      await openAccountPreferences(page);
+      await openSidebarMenu(page);
       await capture(page, native, info, `${platform}-account-menu-en-light`);
-      await page.keyboard.press("Escape");
       await page.keyboard.press("Escape");
 
       const editor = await openEditor(page);
@@ -334,7 +333,7 @@ for (const platform of ["Web", "Desktop"] as const) {
       await editor.getByRole("checkbox", { name: "MCP", exact: true }).check();
       await editor.getByRole("button", { name: "Close navigation panel", exact: true }).click();
       await expect(editor).toBeHidden();
-      await expect(accountButton(page)).toBeFocused();
+      await expect(customizeSidebarButton(page)).toBeFocused();
       await expect(nav(page).getByRole("link", { name: "Projects", exact: true })).toHaveCount(0);
       const mcp = nav(page).getByRole("link", { name: "MCP", exact: true });
       await mcp.click();
@@ -344,7 +343,7 @@ for (const platform of ["Web", "Desktop"] as const) {
       await editor.getByRole("checkbox", { name: "MCP", exact: true }).uncheck();
       await editor.getByRole("button", { name: "Close navigation panel", exact: true }).click();
       await expect(editor).toBeHidden();
-      await expect(accountButton(page)).toBeFocused();
+      await expect(customizeSidebarButton(page)).toBeFocused();
       expect(page.url()).toBe(mcpUrl);
       await expect(moreButton(page)).toHaveAttribute("aria-current", "location");
       await moreButton(page).focus();
@@ -385,16 +384,20 @@ for (const platform of ["Web", "Desktop"] as const) {
       await page.reload();
       await expect(moreButton(page)).toBeVisible();
       expect((await preferences(page)).state.navigationByOwner[owner]).toEqual(stored.state.navigationByOwner[owner]);
-      await nav(page).getByRole("button", { name: "Switch workspace", exact: true }).click();
-      await page.getByRole("menuitem").filter({ hasText: fixture.second.name }).click();
+      await nav(page).locator(`[data-sidebar="rail-workspace"][data-workspace-slug="${fixture.second.slug}"]`).click();
       await expect(nav(page).getByRole("link", { name: "My Issues", exact: true })).toHaveAttribute("href", new RegExp(`/${fixture.second.slug}/my-issues$`));
       expect((await preferences(page)).state.navigationByOwner).toEqual(stored.state.navigationByOwner);
 
       // Both modes remain reachable in a rail without changing stored width.
       await resize(page, native, 1100, 960);
       await expect(page.locator('[data-slot="sidebar"][data-collapsible="icon"]')).toBeVisible();
-      await mode(page, "Full");
-      await mode(page, "Simple");
+      await accountButton(page).click();
+      await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+      const railSettingsDialog = page.getByRole("dialog", { name: /^(Personal settings|Settings)$/ });
+      await expect(railSettingsDialog).toBeVisible();
+      await railSettingsDialog.getByRole("button", { name: "Full", exact: true }).click();
+      await railSettingsDialog.getByRole("button", { name: "Simple", exact: true }).click();
+      await page.keyboard.press("Escape");
       expect(await page.evaluate(() => localStorage.getItem("sidebar_width"))).toBe("300");
       await capture(page, native, info, `${platform}-simple-rail`);
 

@@ -89,7 +89,7 @@ test.describe("Personal Knowledge Base", () => {
       await expect(introHero).toBeVisible();
 
       // Open folder immediately and edit its description.
-      await main.getByRole("button", { name: "E2E 架构规范库", exact: true }).click();
+      await main.getByLabel("Knowledge bases").getByRole("button", { name: "E2E 架构规范库", exact: true }).click();
       await expect(
         main.getByRole("heading", { name: "E2E 架构规范库" }),
       ).toBeVisible();
@@ -217,19 +217,28 @@ test.describe("Personal Knowledge Base", () => {
 
       await page.goto("/account?view=knowledge", { waitUntil: "domcontentloaded" });
       const sidebar = page.getByTestId("knowledge-tree-sidebar");
-      const main = page.getByRole("main");
+      const main = page.getByTestId("knowledge-content-pane");
 
       // CJK search ranks title match ahead of body-only match, and literal `%_` does not wildcard-match everything.
       const searchBox = sidebar.getByRole("searchbox");
+      const searchRes = page.waitForResponse(
+        (res) =>
+          res.request().method() === "GET" &&
+          res.url().includes("/api/me/knowledge/documents") &&
+          res.url().includes("q="),
+      );
       await searchBox.fill("知识库检索");
+      expect((await searchRes).ok()).toBe(true);
       await expect(main.getByText("知识库检索架构卡").first()).toBeVisible({
         timeout: 15000,
       });
       await expect(main.getByText("上线踩坑记忆").first()).toBeVisible();
-      const mainText = await main.innerText();
-      expect(mainText.indexOf("知识库检索架构卡")).toBeLessThan(
-        mainText.indexOf("上线踩坑记忆"),
-      );
+      await expect
+        .poll(async () => {
+          const text = await main.innerText();
+          return text.indexOf("知识库检索架构卡") < text.indexOf("上线踩坑记忆");
+        })
+        .toBe(true);
 
       await searchBox.fill("%_NONEXISTENT_LITERAL_%");
       await expect(main.getByText("No matching notes")).toBeVisible({

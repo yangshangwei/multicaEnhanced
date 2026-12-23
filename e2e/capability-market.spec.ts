@@ -196,9 +196,8 @@ test("capability market isolates workspace resources, preferences and transient 
 
     // Use the real workspace switcher so the same application instance must
     // rehydrate the prior workspace's preferences without retaining a draft.
-    await expect(page.getByRole("button", { name: "Switch workspace", exact: true })).toHaveAttribute("aria-description", second.name);
-    await page.getByRole("button", { name: "Switch workspace", exact: true }).click();
-    await page.getByRole("menuitem", { name: new RegExp(`${first.name}$`) }).click();
+    await expect(page.locator(`[data-sidebar="rail-workspace"][data-workspace-slug="${second.slug}"]`)).toHaveAttribute("data-active", "true");
+    await page.locator(`[data-sidebar="rail-workspace"][data-workspace-slug="${first.slug}"]`).click();
     await expect(page).toHaveURL(`/${first.slug}/issues`);
     const firstResources = page.getByRole("navigation", { name: "Application navigation", exact: true })
       .getByRole("button", { name: "Resources & connections", exact: true });
@@ -216,9 +215,8 @@ test("capability market isolates workspace resources, preferences and transient 
     await expect(dialog.getByRole("textbox", { name: "Name", exact: true })).not.toHaveValue(draftName);
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Switch workspace", exact: true })).toHaveAttribute("aria-description", first.name);
-    await page.getByRole("button", { name: "Switch workspace", exact: true }).click();
-    await page.getByRole("menuitem", { name: new RegExp(`${second.name}$`) }).click();
+    await expect(page.locator(`[data-sidebar="rail-workspace"][data-workspace-slug="${first.slug}"]`)).toHaveAttribute("data-active", "true");
+    await page.locator(`[data-sidebar="rail-workspace"][data-workspace-slug="${second.slug}"]`).click();
     // Wait for the switch to land, as above: until then the sidebar's Skills
     // link still points at the first workspace.
     await expect(page).toHaveURL(`/${second.slug}/issues`);

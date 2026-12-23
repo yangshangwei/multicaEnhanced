@@ -24,7 +24,7 @@ const editor = (page: Page) => page.locator('[data-slot="chat-input-surface"]:vi
 
 async function openPreferences(page: Page) {
   const navigation = await openSidebarNavigation(page);
-  await navigation.getByRole("link", { name: "Settings", exact: true }).click();
+  await navigation.getByRole("link", { name: "Workspace settings", exact: true }).click();
   await expect(page.getByRole("tab", { name: "Preferences", exact: true })).toBeVisible();
   await page.getByRole("tab", { name: "Preferences", exact: true }).click();
   const floating = page.getByRole("switch", { name: "Floating chat window", exact: true });

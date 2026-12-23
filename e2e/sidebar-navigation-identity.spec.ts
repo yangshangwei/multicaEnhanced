@@ -74,7 +74,7 @@ async function login(page: Page, account: Actor) {
     } finally { await db.end(); }
   }
   await expect(navigation(page)).toBeVisible();
-  await expect(navigation(page).getByRole("button", { name: "Switch workspace", exact: true })).toHaveAccessibleDescription(account.workspace.name);
+  await expect(navigation(page).locator(`[data-sidebar="rail-workspace"][data-workspace-slug="${account.workspace.slug}"]`)).toHaveAttribute("data-active", "true");
 }
 
 async function logout(page: Page) {

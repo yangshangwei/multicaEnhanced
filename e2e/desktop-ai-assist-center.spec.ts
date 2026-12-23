@@ -263,7 +263,7 @@ test("desktop AI assist service center configures models, fails over on outage, 
     };
 
     // 1. Open Settings -> AI 辅助服务
-    await page.getByRole("link", { name: "设置", exact: true }).and(page.locator('[data-sidebar="menu-button"]')).click();
+    await page.getByRole("link", { name: "工作空间设置", exact: true }).and(page.locator('[data-sidebar="menu-button"]')).click();
     await page.getByRole("tab", { name: "AI 辅助服务", exact: true }).click();
     const panel = page.getByRole("tabpanel");
     await expect(panel.getByRole("heading", { name: "AI 辅助服务", exact: true })).toBeVisible();

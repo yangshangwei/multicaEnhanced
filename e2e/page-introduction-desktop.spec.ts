@@ -23,7 +23,7 @@ test("Electron populated MCP introduction keeps data and supports native narrow 
   await page.keyboard.press("Escape");
   await expect(entry).toBeFocused();
 
-  const account = page.getByTestId("sidebar-footer-row").getByRole("button");
+  const account = nav.getByRole("button").filter({ has: page.locator('[data-slot="avatar"]') });
   await account.click();
   await page.getByRole("menuitem", { name: "Help and feedback", exact: true }).click();
   await page.getByRole("menuitem", { name: "Current page introduction", exact: true }).click();
@@ -53,7 +53,7 @@ test("Electron closes account help when a same-URL active tab is closed natively
   await page.getByRole("button", { name: "New tab", exact: true }).click();
   await expect(page.locator('[data-tab-frame]')).toHaveCount(before + 1);
   await expect(page.getByRole("button", { name: "About Issues", exact: true })).toBeVisible();
-  await page.getByTestId("sidebar-footer-row").getByRole("button").click();
+  await nav.getByRole("button").filter({ has: page.locator('[data-slot="avatar"]') }).click();
   await page.getByRole("menuitem", { name: "Help and feedback", exact: true }).click();
   await page.getByRole("menuitem", { name: "Current page introduction", exact: true }).click();
   const guide = page.locator('[data-guide-presentation="full"]');
