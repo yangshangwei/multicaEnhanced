@@ -125,7 +125,11 @@ export function useIssueSidebarWidth({
   }
 
   const reset = () => setPixels(DEFAULT_SIDEBAR_WIDTH);
-  const action = preference?.wide ? "restore" : target >= bounds.wide ? "reset" : "widen";
+  const action: "restore" | "reset" | "widen" = preference?.wide
+    ? "restore"
+    : target >= bounds.wide
+      ? "reset"
+      : "widen";
 
   return {
     action,

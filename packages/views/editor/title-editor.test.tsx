@@ -1,16 +1,20 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { createRef } from "react";
 
 const mockFocus = vi.hoisted(() => vi.fn());
 const mockViewFocus = vi.hoisted(() => vi.fn());
 const mockDispatch = vi.hoisted(() => vi.fn());
 const mockSetSelection = vi.hoisted(() => vi.fn((selection: unknown) => ({ selection })));
 const mockSetContent = vi.hoisted(() => vi.fn());
+const mockInsertContent = vi.hoisted(() => vi.fn());
 const mockBlur = vi.hoisted(() => vi.fn());
 const editorState = vi.hoisted(() => ({
   isFocused: false,
   isDestroyed: false,
   text: "",
+  available: true,
+  deferOnCreate: false,
 }));
 
 vi.mock("../i18n", () => ({
@@ -18,9 +22,23 @@ vi.mock("../i18n", () => ({
 }));
 
 const editorRef = vi.hoisted<{ current: unknown }>(() => ({ current: null }));
+const onCreateFired = vi.hoisted(() => ({ value: false }));
+const latestEditorOptions = vi.hoisted<{
+  current?: {
+    onCreate?: (args: { editor: unknown }) => void;
+    onUpdate?: (args: { editor: unknown }) => void;
+  };
+}>(() => ({}));
 
 vi.mock("@tiptap/react", () => ({
-  useEditor: () => {
+  useEditor: (options?: {
+    onCreate?: (args: { editor: unknown }) => void;
+    onUpdate?: (args: { editor: unknown }) => void;
+  }) => {
+    latestEditorOptions.current = options;
+    if (!editorState.available) {
+      return null;
+    }
     if (!editorRef.current) {
       editorRef.current = {
         get isFocused() {
@@ -33,11 +51,16 @@ vi.mock("@tiptap/react", () => ({
           focus: mockFocus,
           blur: mockBlur,
           setContent: mockSetContent,
+          insertContent: mockInsertContent,
         },
         state: { doc: { type: "doc" }, tr: { setSelection: mockSetSelection } },
         view: { dispatch: mockDispatch, focus: mockViewFocus },
         getText: () => editorState.text,
       };
+    }
+    if (!onCreateFired.value && !editorState.deferOnCreate) {
+      onCreateFired.value = true;
+      options?.onCreate?.({ editor: editorRef.current });
     }
     return editorRef.current;
   },
@@ -49,7 +72,11 @@ vi.mock("@tiptap/pm/state", () => ({
 }));
 
 import { createShortcutChord } from "@multica/core/shortcuts";
-import { TitleEditor, titleShortcutSubmitAllowed } from "./title-editor";
+import {
+  TitleEditor,
+  titleShortcutSubmitAllowed,
+  type TitleEditorRef,
+} from "./title-editor";
 
 describe("TitleEditor", () => {
   beforeEach(() => {
@@ -57,7 +84,11 @@ describe("TitleEditor", () => {
     editorState.isFocused = false;
     editorState.isDestroyed = false;
     editorState.text = "";
+    editorState.available = true;
+    editorState.deferOnCreate = false;
     editorRef.current = null;
+    onCreateFired.value = false;
+    latestEditorOptions.current = undefined;
   });
 
   it("syncs editor content when defaultValue changes externally and editor is unfocused", () => {
@@ -147,16 +178,21 @@ describe("TitleEditor", () => {
   });
 
   describe("autoFocus", () => {
-    beforeEach(() => vi.useFakeTimers());
+    beforeEach(() => {
+      editorState.deferOnCreate = true;
+    });
     afterEach(() => {
-      vi.useRealTimers();
       document.body.replaceChildren();
     });
 
-    it("focuses the title at its end once the dialog has settled", () => {
+    it("focuses the title at its end immediately on onCreate without a 50ms timer", () => {
       render(<TitleEditor autoFocus />);
       expect(mockViewFocus).not.toHaveBeenCalled();
-      vi.advanceTimersByTime(50);
+
+      act(() => {
+        latestEditorOptions.current?.onCreate?.({ editor: editorRef.current });
+      });
+
       expect(mockSetSelection).toHaveBeenCalledWith({ atEndOf: { type: "doc" } });
       expect(mockDispatch).toHaveBeenCalledWith({ selection: { atEndOf: { type: "doc" } } });
       expect(mockViewFocus).toHaveBeenCalledTimes(1);
@@ -166,7 +202,9 @@ describe("TitleEditor", () => {
     // check below could already be stale; the autofocus must not use it.
     it("focuses in the same task as the focus check", () => {
       render(<TitleEditor autoFocus />);
-      vi.advanceTimersByTime(50);
+      act(() => {
+        latestEditorOptions.current?.onCreate?.({ editor: editorRef.current });
+      });
       expect(mockFocus).not.toHaveBeenCalled();
       expect(mockViewFocus).toHaveBeenCalledTimes(1);
     });
@@ -175,12 +213,14 @@ describe("TitleEditor", () => {
       const button = document.body.appendChild(document.createElement("button"));
       render(<TitleEditor autoFocus />);
       button.focus();
-      vi.advanceTimersByTime(50);
+      act(() => {
+        latestEditorOptions.current?.onCreate?.({ editor: editorRef.current });
+      });
       expect(mockViewFocus).toHaveBeenCalledTimes(1);
     });
 
-    // Regression: the delayed focus used to fire unconditionally, so text typed
-    // into the description inside the 50ms window landed in the title instead.
+    // Regression: autofocus must never steal focus when the user already moved
+    // into another text field before onCreate ran.
     it.each([
       // ProseMirror sets the attribute; jsdom does not reflect the property.
       ["a rich-text editor", () => {
@@ -196,9 +236,120 @@ describe("TitleEditor", () => {
       render(<TitleEditor autoFocus />);
       field.focus();
       expect(document.activeElement).toBe(field);
-      vi.advanceTimersByTime(50);
+      act(() => {
+        latestEditorOptions.current?.onCreate?.({ editor: editorRef.current });
+      });
       expect(mockViewFocus).not.toHaveBeenCalled();
       expect(mockFocus).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("pre-mount focus latch and keystroke buffering", () => {
+    beforeEach(() => {
+      editorState.available = false;
+      editorState.deferOnCreate = true;
+    });
+
+    it("latches imperative focus() while editor is null and focuses ProseMirror on onCreate", () => {
+      const ref = createRef<TitleEditorRef>();
+      const { rerender } = render(<TitleEditor ref={ref} placeholder="Issue title" />);
+
+      const preMountInput = screen.getByPlaceholderText("Issue title");
+      expect(preMountInput).toHaveAttribute("data-editor-premount", "title");
+
+      act(() => {
+        ref.current?.focus();
+      });
+      expect(document.activeElement).toBe(preMountInput);
+      expect(mockViewFocus).not.toHaveBeenCalled();
+
+      editorState.available = true;
+      rerender(<TitleEditor ref={ref} placeholder="Issue title" />);
+
+      act(() => {
+        latestEditorOptions.current?.onCreate?.({ editor: editorRef.current });
+      });
+
+      expect(mockSetSelection).toHaveBeenCalledWith({ atEndOf: { type: "doc" } });
+      expect(mockDispatch).toHaveBeenCalledWith({ selection: { atEndOf: { type: "doc" } } });
+      expect(mockViewFocus).toHaveBeenCalledTimes(1);
+    });
+
+    it("captures typing in the pre-mount input while editor is null and flushes it into Tiptap on onCreate", () => {
+      const ref = createRef<TitleEditorRef>();
+      const onChange = vi.fn();
+      const { rerender } = render(
+        <TitleEditor ref={ref} placeholder="Issue title" onChange={onChange} />,
+      );
+
+      const preMountInput = screen.getByPlaceholderText("Issue title");
+      fireEvent.focus(preMountInput);
+      fireEvent.change(preMountInput, { target: { value: "First-frame title" } });
+
+      expect(ref.current?.getText()).toBe("First-frame title");
+      expect(onChange).not.toHaveBeenCalled();
+
+      // Tiptap mounts and renders EditorContent before onCreate fires.
+      editorState.available = true;
+      rerender(
+        <TitleEditor ref={ref} placeholder="Issue title" onChange={onChange} />,
+      );
+      expect(mockSetContent).not.toHaveBeenCalled();
+
+      // Deferred onCreate injects buffered text, emits onChange, and restores focus.
+      act(() => {
+        latestEditorOptions.current?.onCreate?.({ editor: editorRef.current });
+      });
+
+      expect(mockSetContent).toHaveBeenCalledTimes(1);
+      expect(mockSetContent).toHaveBeenCalledWith(
+        {
+          type: "doc",
+          content: [
+            {
+              type: "paragraph",
+              content: [{ type: "text", text: "First-frame title" }],
+            },
+          ],
+        },
+        { emitUpdate: false },
+      );
+      expect(onChange).toHaveBeenCalledExactlyOnceWith("First-frame title");
+      expect(mockViewFocus).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not emit spurious onChange or setContent when pre-mount input is untouched", () => {
+      const onChange = vi.fn();
+      const { rerender } = render(
+        <TitleEditor defaultValue="Initial" placeholder="Issue title" onChange={onChange} />,
+      );
+
+      editorState.available = true;
+      editorState.text = "Initial";
+      rerender(
+        <TitleEditor defaultValue="Initial" placeholder="Issue title" onChange={onChange} />,
+      );
+
+      act(() => {
+        latestEditorOptions.current?.onCreate?.({ editor: editorRef.current });
+      });
+
+      expect(mockSetContent).not.toHaveBeenCalled();
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("inserts directly via insertContent once mounted even before deferred onCreate fires", () => {
+      editorState.available = true;
+      editorState.text = "Fix bug";
+      const ref = createRef<TitleEditorRef>();
+      render(<TitleEditor ref={ref} defaultValue="Fix bug" />);
+
+      act(() => {
+        ref.current?.insertText?.(" now");
+      });
+
+      expect(mockInsertContent).toHaveBeenCalledExactlyOnceWith(" now");
+      expect(mockSetContent).not.toHaveBeenCalled();
     });
   });
 });

@@ -294,6 +294,12 @@ interface ContentEditorRef {
    *  `afterAccepted: "blur"` on surfaces where a send ends the turn, so the
    *  composer stops reading as "still writing". */
   blur: () => void;
+  /**
+   * Insert plain text at the current selection (or buffer it while Tiptap is
+   * still mounting). Used by `useLazyEditor` to flush keystrokes typed between
+   * activation and `onReady`.
+   */
+  insertText?: (text: string) => void;
   uploadFile: (file: File) => void;
   /** True when file uploads are still in progress. */
   hasActiveUploads: () => boolean;
@@ -591,17 +597,50 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     // auto-focusing a brand-new conversation) would hit a null editor and no-op.
     // Latch the intent here and honor it in `onCreate` once the editor exists.
     const focusOnReadyRef = useRef(false);
+    const createdRef = useRef(false);
+    const preMountTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+    const preMountTextRef = useRef<string | null>(null);
+    const preMountFocusedRef = useRef(false);
     // Large markdown is parsed in chunks to dodge marked's O(n²) tokenizer (see
     // parseMarkdownChunked). Small docs stay on the single-parse fast path.
     const mountChunked = initialContent.length > MARKDOWN_CHUNK_THRESHOLD;
+
+    const scheduleDebouncedUpdate = (ed: Editor, cachedMarkdown?: string) => {
+      if (!onUpdateRef.current) return;
+      pendingBaseRef.current = documentBaseRef.current;
+      if (flushPendingOnUnmountRef.current) {
+        pendingFlushRef.current = cachedMarkdown ?? normalizeEditorMarkdown(ed);
+      }
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+      debounceRef.current = setTimeout(() => {
+        debounceRef.current = undefined;
+        pendingFlushRef.current = null;
+        const base = pendingBaseRef.current ?? documentBaseRef.current;
+        pendingBaseRef.current = null;
+        const baseline = lastEmittedRef.current ?? documentBaseRef.current;
+        const md = normalizeEditorMarkdown(ed);
+        if (md === baseline) {
+          if (lastEmittedRef.current === null) lastEmittedRef.current = baseline;
+          return;
+        }
+        lastEmittedRef.current = md;
+        onUpdateRef.current?.(md, base);
+      }, debounceMs);
+    };
 
     const editor = useEditor({
       immediatelyRender: false,
       // Explicit for clarity — the real perf win is useEditorState in BubbleMenu.
       shouldRerenderOnTransaction: false,
       onCreate: ({ editor: ed }) => {
+        createdRef.current = true;
+        const bufferedPreMountText = preMountTextRef.current;
+        preMountTextRef.current = null;
+        const hasBufferedPreMount = bufferedPreMountText !== null;
         const untouchedBeforeCreate =
-          debounceRef.current === undefined && lastEmittedRef.current === null;
+          !hasBufferedPreMount &&
+          debounceRef.current === undefined &&
+          lastEmittedRef.current === null;
         // For large docs we mount empty (below) and parse in chunks here, so the
         // O(n²) marked tokenizer never sees the whole document at once. Skip if
         // user input or an external sync/flush already happened before deferred
@@ -628,17 +667,25 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         if (untouchedBeforeCreate) {
           repairEmptyListItems(ed);
         }
+        if (hasBufferedPreMount) {
+          ed.commands.setContent(bufferedPreMountText, {
+            emitUpdate: false,
+            contentType: "markdown",
+          });
+          scheduleDebouncedUpdate(ed, normalizeMarkdown(bufferedPreMountText));
+        }
         // Creation is deferred, so user input may already have queued a save.
         // Keep the pre-edit document base instead of absorbing unsent text, and
         // preserve any watermark already established by an earlier flush/sync.
         if (lastEmittedRef.current === null) {
           lastEmittedRef.current =
-            debounceRef.current === undefined
+            debounceRef.current === undefined && !hasBufferedPreMount
               ? normalizeEditorMarkdown(ed)
               : documentBaseRef.current;
         }
-        if (focusOnReadyRef.current) {
+        if (focusOnReadyRef.current || preMountFocusedRef.current) {
           focusOnReadyRef.current = false;
+          preMountFocusedRef.current = false;
           ed.commands.focus("end");
         }
       },
@@ -671,26 +718,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         resolveIssueIdentifierRef,
       }),
       onUpdate: ({ editor: ed }) => {
-        if (!onUpdateRef.current) return;
-        pendingBaseRef.current = documentBaseRef.current;
-        if (flushPendingOnUnmountRef.current) {
-          pendingFlushRef.current = normalizeEditorMarkdown(ed);
-        }
-        if (debounceRef.current) clearTimeout(debounceRef.current);
-        debounceRef.current = setTimeout(() => {
-          debounceRef.current = undefined;
-          pendingFlushRef.current = null;
-          const base = pendingBaseRef.current ?? documentBaseRef.current;
-          pendingBaseRef.current = null;
-          const baseline = lastEmittedRef.current ?? documentBaseRef.current;
-          const md = normalizeEditorMarkdown(ed);
-          if (md === baseline) {
-            if (lastEmittedRef.current === null) lastEmittedRef.current = baseline;
-            return;
-          }
-          lastEmittedRef.current = md;
-          onUpdateRef.current?.(md, base);
-        }, debounceMs);
+        scheduleDebouncedUpdate(ed);
       },
       onBlur: () => {
         onBlurRef.current?.();
@@ -801,11 +829,22 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     // debounce can't swallow the last edit when the surrounding modal closes.
     useEffect(() => {
       const finishPendingUpdate = () => {
-        if (!debounceRef.current) return;
-        clearTimeout(debounceRef.current);
-        debounceRef.current = undefined;
-        if (!flushPendingOnUnmountRef.current) return;
-        const pending = pendingFlushRef.current;
+        const hasPreMount = preMountTextRef.current !== null;
+        if (!debounceRef.current && !hasPreMount) return;
+        if (debounceRef.current) {
+          clearTimeout(debounceRef.current);
+          debounceRef.current = undefined;
+        }
+        const preMount = preMountTextRef.current;
+        preMountTextRef.current = null;
+        if (!flushPendingOnUnmountRef.current) {
+          pendingFlushRef.current = null;
+          pendingBaseRef.current = null;
+          return;
+        }
+        const pending =
+          pendingFlushRef.current ??
+          (preMount !== null ? normalizeMarkdown(preMount) : null);
         const base = pendingBaseRef.current ?? documentBaseRef.current;
         pendingFlushRef.current = null;
         pendingBaseRef.current = null;
@@ -830,6 +869,10 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     }, []);
 
     const isDocumentDirty = useCallback((ed: Editor) => {
+      if (preMountTextRef.current !== null) {
+        const baseline = lastEmittedRef.current ?? documentBaseRef.current;
+        return normalizeMarkdown(preMountTextRef.current) !== baseline;
+      }
       if (lastEmittedRef.current === null && debounceRef.current === undefined) {
         return false;
       }
@@ -991,12 +1034,28 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       // through `stripBlobUrls`; that wrapper is gone because an in-flight
       // placeholder no longer serialises at all, which is strictly stronger
       // than scrubbing it back out afterwards.
-      getMarkdown: () => editor?.getMarkdown() ?? "",
+      getMarkdown: () =>
+        preMountTextRef.current !== null
+          ? preMountTextRef.current
+          : (editor?.getMarkdown() ?? ""),
       getDocumentBaseMarkdown: () => documentBaseRef.current,
       isReady: () => !!editor?.isInitialized && !editor.isDestroyed,
-      isContentDirty: () =>
-        !!editor && !editor.isDestroyed && isDocumentDirty(editor),
+      isContentDirty: () => {
+        if (preMountTextRef.current !== null) {
+          const baseline = lastEmittedRef.current ?? documentBaseRef.current;
+          return normalizeMarkdown(preMountTextRef.current) !== baseline;
+        }
+        return !!editor && !editor.isDestroyed && isDocumentDirty(editor);
+      },
       clearContent: () => {
+        preMountTextRef.current = null;
+        if (!debounceRef.current) {
+          pendingFlushRef.current = null;
+          pendingBaseRef.current = null;
+        }
+        if (preMountTextareaRef.current) {
+          preMountTextareaRef.current.value = "";
+        }
         editor?.commands.clearContent();
       },
       focus: (options) => {
@@ -1010,12 +1069,19 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
             editor.commands.scrollIntoView();
           });
         } else if (editor) editor.commands.focus();
-        // Editor not mounted yet — defer the focus to `onCreate`.
-        else focusOnReadyRef.current = true;
+        // Editor not mounted yet — focus the pre-mount shell if available and
+        // defer ProseMirror focus to `onCreate`.
+        else {
+          if (!options?.ifFocusUnchanged) {
+            preMountTextareaRef.current?.focus();
+          }
+          focusOnReadyRef.current = true;
+        }
       },
       focusAtCoords: (coords: { x: number; y: number }) => {
         if (!editor) {
           // Editor not mounted yet — degrade to the latched plain focus.
+          preMountTextareaRef.current?.focus();
           focusOnReadyRef.current = true;
           return;
         }
@@ -1026,13 +1092,32 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       focusAtAnchor: (anchor: TextAnchor) => {
         if (!editor) {
           // Editor not mounted yet — degrade to the latched plain focus.
+          preMountTextareaRef.current?.focus();
           focusOnReadyRef.current = true;
           return;
         }
         editor.commands.focus(posFromAnchor(editor.state.doc, anchor));
       },
       blur: () => {
+        preMountFocusedRef.current = false;
+        focusOnReadyRef.current = false;
+        preMountTextareaRef.current?.blur();
         editor?.commands.blur();
+      },
+      insertText: (text: string) => {
+        if (!text) return;
+        if (!editor || editor.isDestroyed || (mountChunked && !createdRef.current)) {
+          const next = (preMountTextRef.current ?? initialMarkdown) + text;
+          preMountTextRef.current = next;
+          if (onUpdateRef.current) {
+            pendingBaseRef.current = documentBaseRef.current;
+            if (flushPendingOnUnmountRef.current) {
+              pendingFlushRef.current = normalizeMarkdown(next);
+            }
+          }
+          return;
+        }
+        editor.commands.insertContent(text);
       },
       uploadFile: (file: File) => {
         if (!editor || !onUploadFileRef.current) return;
@@ -1056,6 +1141,23 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         return true;
       },
       flushPendingUpdate: () => {
+        if (preMountTextRef.current !== null) {
+          const buffered = normalizeMarkdown(preMountTextRef.current);
+          preMountTextRef.current = null;
+          if (debounceRef.current) {
+            clearTimeout(debounceRef.current);
+            debounceRef.current = undefined;
+          }
+          pendingFlushRef.current = null;
+          pendingBaseRef.current = null;
+          const baseline = lastEmittedRef.current ?? documentBaseRef.current;
+          if (buffered === baseline) {
+            if (lastEmittedRef.current === null) lastEmittedRef.current = baseline;
+            return null;
+          }
+          lastEmittedRef.current = buffered;
+          return buffered;
+        }
         // No armed timer = nothing typed since the last emit. The editor is
         // already clean, so the host has nothing to re-route.
         if (!debounceRef.current) return null;
@@ -1097,7 +1199,44 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       editor.commands.focus("end");
     };
 
-    if (!editor) return null;
+    if (!editor) {
+      if (!isVisible) return null;
+      return (
+        <div className="relative flex flex-1 min-h-full flex-col">
+          <textarea
+            ref={preMountTextareaRef}
+            data-editor-premount="content"
+            defaultValue={initialMarkdown}
+            placeholder={placeholderText}
+            aria-label={ariaLabel}
+            aria-labelledby={ariaLabelledBy}
+            aria-describedby={ariaDescribedBy}
+            aria-required={ariaRequired}
+            aria-invalid={ariaInvalid}
+            className={cn(
+              "flex-1 w-full resize-none bg-transparent rich-text-editor text-body outline-none placeholder:text-muted-foreground",
+              className,
+            )}
+            onFocus={() => {
+              preMountFocusedRef.current = true;
+            }}
+            onBlur={() => {
+              preMountFocusedRef.current = false;
+            }}
+            onChange={(event) => {
+              const next = event.target.value;
+              preMountTextRef.current = next;
+              if (onUpdateRef.current) {
+                pendingBaseRef.current = documentBaseRef.current;
+                if (flushPendingOnUnmountRef.current) {
+                  pendingFlushRef.current = normalizeMarkdown(next);
+                }
+              }
+            }}
+          />
+        </div>
+      );
+    }
 
     return (
       <AttachmentDownloadProvider attachments={providerAttachments}>

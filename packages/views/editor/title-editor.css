@@ -18,7 +18,8 @@
 }
 
 /* Opt-in: a creation prompt should read as a hint, not as a title already typed. */
-.title-editor.title-editor-quiet-placeholder .is-editor-empty:first-child::before {
+.title-editor.title-editor-quiet-placeholder .is-editor-empty:first-child::before,
+.title-editor.title-editor-quiet-placeholder::placeholder {
   font-size: var(--text-body);
   font-weight: 400;
 }

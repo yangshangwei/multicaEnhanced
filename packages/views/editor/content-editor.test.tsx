@@ -8,6 +8,7 @@ import { renderWithI18n } from "../test/i18n";
 
 const mockFocus = vi.hoisted(() => vi.fn());
 const mockSetContent = vi.hoisted(() => vi.fn());
+const mockInsertContent = vi.hoisted(() => vi.fn());
 const mockSetTextSelection = vi.hoisted(() => vi.fn());
 const mockDispatch = vi.hoisted(() => vi.fn());
 const emptyTr = vi.hoisted(() => ({ __emptyTransaction: true }));
@@ -21,6 +22,7 @@ const editorState = vi.hoisted(() => ({
   isFocused: false,
   isDestroyed: false,
   markdown: "",
+  available: true,
   // Nodes the mocked doc reports via `descendants`. The content-sync effect
   // walks these to detect in-flight uploads; default empty = nothing uploading.
   uploadingNodes: [] as Array<{ attrs: { uploading?: boolean } }>,
@@ -104,6 +106,9 @@ vi.mock("@tiptap/react", () => ({
     onUpdate?: (args: { editor: unknown }) => void;
   }) => {
     latestEditorOptions.current = options;
+    if (!editorState.available) {
+      return null;
+    }
     if (!editorRef.current) {
       editorRef.current = {
         get isFocused() {
@@ -116,6 +121,7 @@ vi.mock("@tiptap/react", () => ({
           focus: mockFocus,
           clearContent: vi.fn(),
           setContent: mockSetContent,
+          insertContent: mockInsertContent,
           setTextSelection: mockSetTextSelection,
         },
         getMarkdown: () => editorState.markdown,
@@ -168,6 +174,7 @@ describe("ContentEditor", () => {
     editorState.isFocused = false;
     editorState.isDestroyed = false;
     editorState.markdown = "";
+    editorState.available = true;
     editorState.uploadingNodes = [];
     editorRef.current = null;
     transactionListeners.current = [];
@@ -1271,5 +1278,201 @@ describe("ContentEditor — in-session attachment tracking (MUL-3192)", () => {
 
     expect(providerProps.attachments).toHaveLength(1);
     expect(providerProps.attachments?.[0]?.id).toBe("dedup-1");
+  });
+});
+
+describe("ContentEditor — pre-mount input buffering", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    editorState.isFocused = false;
+    editorState.isDestroyed = false;
+    editorState.markdown = "";
+    editorState.available = false;
+    editorState.uploadingNodes = [];
+    editorRef.current = null;
+    transactionListeners.current = [];
+    onCreateFired.value = false;
+    latestEditorOptions.current = undefined;
+    mockSetContent.mockImplementation((next: unknown) => {
+      if (typeof next === "string") editorState.markdown = next;
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    editorState.available = true;
+    mockSetContent.mockReset();
+  });
+
+  it("renders null when hidden before editor mounts (preserves inert closed chat contract)", () => {
+    const { container } = render(
+      <ContentEditor isVisible={false} placeholder="Message agent..." />,
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it.each(["autosave", "unmount"] as const)(
+    "captures typing before Tiptap mounts and flushes it cleanly through %s",
+    (delivery) => {
+      vi.useFakeTimers();
+      onCreateFired.value = true;
+      const onUpdate = vi.fn();
+      const ref = createRef<ContentEditorRef>();
+      const { rerender, unmount } = render(
+        <ContentEditor
+          ref={ref}
+          defaultValue=""
+          placeholder="Add description..."
+          onUpdate={onUpdate}
+          debounceMs={300}
+          flushPendingOnUnmount
+        />,
+      );
+
+      const preMount = screen.getByPlaceholderText("Add description...");
+      expect(preMount).toHaveAttribute("data-editor-premount", "content");
+
+      act(() => {
+        ref.current?.focus();
+      });
+      expect(document.activeElement).toBe(preMount);
+
+      fireEvent.focus(preMount);
+      fireEvent.change(preMount, {
+        target: { value: "Typed on the very first frame" },
+      });
+
+      expect(ref.current?.getMarkdown()).toBe("Typed on the very first frame");
+      expect(ref.current?.isContentDirty()).toBe(true);
+      expect(onUpdate).not.toHaveBeenCalled();
+
+      // Tiptap mounts and fires deferred onCreate.
+      editorState.available = true;
+      rerender(
+        <ContentEditor
+          ref={ref}
+          defaultValue=""
+          placeholder="Add description..."
+          onUpdate={onUpdate}
+          debounceMs={300}
+          flushPendingOnUnmount
+        />,
+      );
+
+      act(() => {
+        latestEditorOptions.current?.onCreate?.({ editor: editorRef.current });
+      });
+
+      expect(mockSetContent).toHaveBeenCalledWith(
+        "Typed on the very first frame",
+        expect.objectContaining({ emitUpdate: false, contentType: "markdown" }),
+      );
+      expect(mockFocus).toHaveBeenCalledWith("end");
+
+      if (delivery === "autosave") {
+        act(() => vi.advanceTimersByTime(300));
+      } else {
+        unmount();
+      }
+
+      expect(onUpdate).toHaveBeenCalledExactlyOnceWith(
+        "Typed on the very first frame",
+        "",
+      );
+      act(() => vi.advanceTimersByTime(300));
+      expect(onUpdate).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("flushes buffered pre-mount typing on unmount even if Tiptap never mounted (when flushPendingOnUnmount is set)", () => {
+    const onUpdate = vi.fn();
+    const { unmount } = render(
+      <ContentEditor
+        defaultValue="baseline"
+        placeholder="Add description..."
+        onUpdate={onUpdate}
+        debounceMs={300}
+        flushPendingOnUnmount
+      />,
+    );
+
+    const preMount = screen.getByPlaceholderText("Add description...");
+    fireEvent.change(preMount, { target: { value: "baseline + first frame" } });
+
+    unmount();
+
+    expect(onUpdate).toHaveBeenCalledExactlyOnceWith(
+      "baseline + first frame",
+      "baseline",
+    );
+  });
+
+  it("drops buffered pre-mount typing on unmount by default when flushPendingOnUnmount is false", () => {
+    const onUpdate = vi.fn();
+    const { unmount } = render(
+      <ContentEditor
+        defaultValue=""
+        placeholder="Add description..."
+        onUpdate={onUpdate}
+        debounceMs={300}
+      />,
+    );
+
+    const preMount = screen.getByPlaceholderText("Add description...");
+    fireEvent.change(preMount, { target: { value: "cancelled early draft" } });
+
+    unmount();
+
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
+
+  it("emits zero spurious saves when untouched before Tiptap mounts", () => {
+    vi.useFakeTimers();
+    onCreateFired.value = true;
+    const onUpdate = vi.fn();
+    editorState.markdown = "Existing body";
+    const { rerender, unmount } = render(
+      <ContentEditor
+        defaultValue="Existing body"
+        placeholder="Add description..."
+        onUpdate={onUpdate}
+        debounceMs={300}
+        flushPendingOnUnmount
+      />,
+    );
+
+    editorState.available = true;
+    rerender(
+      <ContentEditor
+        defaultValue="Existing body"
+        placeholder="Add description..."
+        onUpdate={onUpdate}
+        debounceMs={300}
+        flushPendingOnUnmount
+      />,
+    );
+
+    act(() => {
+      latestEditorOptions.current?.onCreate?.({ editor: editorRef.current });
+      vi.advanceTimersByTime(500);
+    });
+    unmount();
+
+    expect(mockSetContent).not.toHaveBeenCalled();
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
+
+  it("inserts directly via insertContent once mounted even before deferred onCreate fires (preserves lazy caret)", () => {
+    editorState.available = true;
+    onCreateFired.value = true;
+    const ref = createRef<ContentEditorRef>();
+    render(<ContentEditor ref={ref} defaultValue="Existing body" />);
+
+    act(() => {
+      ref.current?.insertText?.("!");
+    });
+
+    expect(mockInsertContent).toHaveBeenCalledExactlyOnceWith("!");
+    expect(mockSetContent).not.toHaveBeenCalled();
   });
 });

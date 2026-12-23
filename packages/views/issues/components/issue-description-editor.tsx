@@ -1,4 +1,4 @@
-import { useState, type ComponentProps, type RefObject } from "react";
+import { memo, useState, type ComponentProps, type RefObject } from "react";
 import { api, errorCode } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { useUpdateIssue } from "@multica/core/issues/mutations";
@@ -24,7 +24,7 @@ type Props = Pick<ComponentProps<typeof ContentEditor>, "attachments" | "onUploa
   pendingAttachments: RefObject<Attachment[]>;
 };
 
-export function IssueDescriptionEditor({
+export const IssueDescriptionEditor = memo(function IssueDescriptionEditor({
   draftKey, server, userId, issueId, issueIdentifier, description, editorRef, pendingAttachments, ...editorProps
 }: Props) {
   const { t } = useT("issues");
@@ -144,4 +144,4 @@ export function IssueDescriptionEditor({
       </div>
     ) : null}
   </>;
-}
+});
