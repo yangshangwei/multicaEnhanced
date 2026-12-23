@@ -14,11 +14,16 @@ function Control({compact = false, disabled = false}: {compact?:boolean;disabled
 it("changes content mode with named keyboard controls", async () => {
   renderWithI18n(<Control />);
   const simple = screen.getByRole("button", {name:"Simple"});
-  expect(screen.getByRole("button",{name:"Full"})).toHaveAttribute("aria-pressed","true");
+  const full = screen.getByRole("button", {name:"Full"});
+  expect(full).toHaveAttribute("aria-pressed","true");
+  expect(full).toHaveAttribute("data-active", "");
+  expect(simple).not.toHaveAttribute("data-active");
   simple.focus();
   await userEvent.keyboard("{Enter}");
   expect(simple).toHaveAttribute("aria-pressed","true");
-  expect(screen.getByRole("button",{name:"Full"})).toHaveAttribute("aria-pressed","false");
+  expect(simple).toHaveAttribute("data-active", "");
+  expect(full).toHaveAttribute("aria-pressed","false");
+  expect(full).not.toHaveAttribute("data-active");
 });
 it("offers a keyboard mode menu in the icon rail and restores its trigger", async () => {
   renderWithI18n(<Control compact />);

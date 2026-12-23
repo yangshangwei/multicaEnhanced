@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
-import { SlidersHorizontal } from "lucide-react";
+import { Check, SlidersHorizontal } from "lucide-react";
 import { getApi } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { useSidebar } from "@multica/ui/components/ui/sidebar";
@@ -23,7 +23,7 @@ import type { useSidebarNavigationPreferences } from "./use-sidebar-navigation-p
 const rowClass =
   "min-h-9 gap-2.5 px-2 max-lg:min-h-11 [@media(any-pointer:coarse)]:min-h-11";
 const radioClass =
-  "min-h-8 min-w-0 flex-1 justify-center px-2 text-muted-foreground data-checked:bg-background data-checked:font-medium data-checked:text-foreground data-checked:hover:bg-background data-checked:focus:bg-background focus-visible:ring-2 focus-visible:ring-ring [&_[data-slot=dropdown-menu-radio-item-indicator]]:hidden max-lg:min-h-11 [@media(any-pointer:coarse)]:min-h-11";
+  "min-h-7 min-w-0 flex-1 justify-center gap-1.5 rounded-md border border-transparent px-2 text-label font-normal text-muted-foreground hover:bg-transparent hover:text-foreground focus:bg-transparent focus:text-foreground data-checked:border-surface-border data-checked:bg-surface data-checked:font-semibold data-checked:text-foreground data-checked:shadow-sm data-checked:hover:bg-surface data-checked:focus:bg-surface dark:data-checked:border-input-fill dark:data-checked:bg-surface-selected dark:data-checked:hover:bg-surface-selected dark:data-checked:focus:bg-surface-selected focus-visible:ring-2 focus-visible:ring-ring [&_[data-slot=dropdown-menu-radio-item-indicator]]:hidden max-lg:min-h-11 [@media(any-pointer:coarse)]:min-h-11";
 
 /**
  * In-context sidebar customization control anchored in the workspace sidebar
@@ -95,7 +95,7 @@ export function SidebarNavigationMenu({
             }}
             aria-labelledby={modeLabelId}
             aria-describedby={modeDescriptionId}
-            className="mx-1 flex gap-1 rounded-md bg-muted p-1"
+            className="mx-1 grid grid-cols-2 gap-0.5 rounded-lg border border-surface-border bg-input-fill/75 p-0.5 dark:bg-app-shell"
           >
             {(["simple", "full"] as const).map((mode) => (
               <DropdownMenuRadioItem
@@ -105,7 +105,10 @@ export function SidebarNavigationMenu({
                 disabled={!preferences.ready}
                 className={radioClass}
               >
-                {t(($) => $.navigation[mode])}
+                {preferences.mode === mode ? (
+                  <Check aria-hidden className="size-3.5 shrink-0 text-brand" />
+                ) : null}
+                <span>{t(($) => $.navigation[mode])}</span>
               </DropdownMenuRadioItem>
             ))}
           </DropdownMenuRadioGroup>

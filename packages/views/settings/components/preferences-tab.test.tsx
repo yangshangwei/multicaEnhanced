@@ -244,6 +244,9 @@ describe("PreferencesTab — Navigation", () => {
     useSidebarPreferences.setState({ navigationByOwner: {} });
     const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
+    expect(
+      screen.getByText("Show your favorites. Find every feature in More."),
+    ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Simple" }));
     expect(useSidebarPreferences.getState().navigationByOwner["test-owner"]?.mode).toBe("simple");
     await user.click(screen.getByRole("button", { name: "Customize navigation" }));
@@ -255,6 +258,12 @@ describe("PreferencesTab — Navigation", () => {
       pinnedEntryIds: ["chat", "myIssues", "issues", "projects", "agents"],
       simpleModeHintSeen: false,
     });
+    await user.click(screen.getByRole("button", { name: "Close navigation panel" }));
+    await user.click(screen.getByRole("button", { name: "Full" }));
+    expect(useSidebarPreferences.getState().navigationByOwner["test-owner"]?.mode).toBe("full");
+    expect(
+      screen.getByText("Show all available navigation groups and features."),
+    ).toBeInTheDocument();
   });
   it("updates and persists sidebar width presets when rendered inside SidebarProvider", async () => {
     const { SidebarProvider } = await import("@multica/ui/components/ui/sidebar");

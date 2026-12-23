@@ -122,13 +122,26 @@ function NavigationPreferencesCard({
       description={t(($) => $.preferences.navigation.hint)}
     >
       <SettingsCard>
-        <SettingsRow label={layoutT(($) => $.navigation.mode)}>
+        <SettingsRow
+          label={layoutT(($) => $.navigation.mode)}
+          description={
+            preferences.mode === "simple"
+              ? layoutT(($) => $.navigation.simple_description)
+              : layoutT(($) => $.navigation.full_description)
+          }
+        >
           <SidebarNavigationModeControl
             mode={preferences.mode}
             disabled={!preferences.ready}
             onModeChange={(mode) => {
+              const changed = mode !== preferences.mode;
               setEditorOpen(false);
               preferences.setMode(mode);
+              if (changed) {
+                toast.success(t(($) => $.auto_save.toast_saved), {
+                  id: "settings-auto-save",
+                });
+              }
             }}
           />
         </SettingsRow>
