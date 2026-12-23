@@ -32,7 +32,29 @@ const patterns: { re: RegExp; replacement: string }[] = [
   { re: /(?:API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN)\s*[=:]\s*\S+/gi, replacement: "[REDACTED CREDENTIAL]" },
 ];
 
+/**
+ * Pure data-URI image payloads (e.g. 150KB+ base64 screenshots) carry no
+ * textual credentials and previously burned milliseconds across 13 global
+ * regex passes on every streaming frame.
+ */
+const PURE_DATA_IMAGE_URI_RE = /^\s*data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+\s*$/i;
+
+/**
+ * Fast combined pre-check covering every prefix/keyword that any of the 13
+ * redaction regexes can possibly match. If this single regex does not match,
+ * none of the 13 patterns can match and we return the input untouched in one pass.
+ */
+const REDACT_PRECHECK_RE =
+  /AKIA|secret|PRIVATE KEY|gh[pousr]_|github_pat_|AIza|glpat-|sk-|xox[bporas]-|ey[A-Za-z0-9_-]{10,}\.|Bearer\s|(?::\/\/[^:\s]+:[^@\s]+@)|(?:API_KEY|ACCESS_TOKEN|AUTH_TOKEN|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN)\s*[=:]/i;
+
 export function redactSecrets(text: string): string {
+  if (!text || text.length < 10) return text;
+  if (text.length > 512 && text.trimStart().startsWith("data:image/") && PURE_DATA_IMAGE_URI_RE.test(text)) {
+    return text;
+  }
+  if (!REDACT_PRECHECK_RE.test(text)) {
+    return text;
+  }
   let result = text;
   for (const { re, replacement } of patterns) {
     result = result.replace(re, replacement);

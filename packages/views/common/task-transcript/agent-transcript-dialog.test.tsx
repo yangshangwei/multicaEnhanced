@@ -11,7 +11,7 @@ import type { SupportedLocale } from "@multica/core/i18n";
 import type { AgentRuntime, AgentTask } from "@multica/core/types/agent";
 import { useTranscriptViewStore } from "@multica/core/agents/stores";
 import { renderWithI18n } from "../../test/i18n";
-import { AgentTranscriptDialog } from "./agent-transcript-dialog";
+import { AgentTranscriptDialog, findRootCauseStepSeq } from "./agent-transcript-dialog";
 import type { TimelineItem } from "./build-timeline";
 
 const copyTextMock = vi.hoisted(() => vi.fn().mockResolvedValue(true));
@@ -922,5 +922,106 @@ describe("AgentTranscriptDialog — reason vs raw diagnostics", () => {
 
     expect(screen.queryByText("Technical details")).not.toBeInTheDocument();
     expect(screen.queryByText("Reason")).not.toBeInTheDocument();
+  });
+});
+
+describe("AgentTranscriptDialog — failure auto-focus, shortcuts & embedded mode", () => {
+  const failedItems: TimelineItem[] = [
+    {
+      seq: 1,
+      type: "tool_use",
+      tool: "Read",
+      input: { file_path: "src/app.ts" },
+      created_at: "2026-12-15T10:00:00Z",
+    },
+    {
+      seq: 2,
+      type: "tool_result",
+      tool: "Read",
+      output: "const x = 1;",
+      created_at: "2026-12-15T10:00:01Z",
+    },
+    {
+      seq: 3,
+      type: "tool_use",
+      tool: "Bash",
+      input: { command: "pnpm test" },
+      created_at: "2026-12-15T10:00:02Z",
+    },
+    {
+      seq: 4,
+      type: "tool_result",
+      tool: "Bash",
+      output: "Error: assertion failed\nexit status 1",
+      created_at: "2026-12-15T10:00:05Z",
+    },
+  ];
+
+  it("auto-focuses the root-cause failing step when opening a failed run and closes inspector first on Escape", async () => {
+    const onOpenChange = vi.fn();
+    renderWithI18n(
+      <AgentTranscriptDialog
+        open
+        onOpenChange={onOpenChange}
+        task={{ ...baseTask, status: "failed" }}
+        items={failedItems}
+        agentName="Claude"
+      />,
+    );
+
+    // Root-cause Bash step is automatically selected in the inspector
+    expect(await screen.findByRole("button", { name: "Close details" })).toBeInTheDocument();
+
+    // First Escape closes the inspector without closing the dialog
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("button", { name: "Close details" })).not.toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    // Pressing 'f' toggles changes & commands only, hiding the Read step
+    fireEvent.keyDown(window, { key: "f" });
+    expect(screen.getByText("1 of 2 steps")).toBeInTheDocument();
+
+    // Pressing 'e' jumps straight back to the failing Bash step
+    fireEvent.keyDown(window, { key: "e" });
+    expect(await screen.findByRole("button", { name: "Close details" })).toBeInTheDocument();
+  });
+
+  it("renders inline without a dialog wrapper when embedded is true", () => {
+    const onBack = vi.fn();
+    renderWithI18n(
+      <AgentTranscriptDialog
+        open
+        onOpenChange={vi.fn()}
+        task={baseTask}
+        items={failedItems}
+        agentName="Claude"
+        embedded
+        onBack={onBack}
+      />,
+    );
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    const backButton = screen.getByRole("button", { name: "Back" });
+    fireEvent.click(backButton);
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("findRootCauseStepSeq prefers explicit error steps over failing tool output", () => {
+    expect(
+      findRootCauseStepSeq([
+        {
+          kind: "call",
+          seq: 1,
+          tool: "Bash",
+          call: { seq: 1, type: "tool_use", tool: "Bash", input: { command: "test" } },
+          result: { seq: 2, type: "tool_result", output: "exit status 1" },
+        },
+        {
+          kind: "error",
+          seq: 5,
+          item: { seq: 5, type: "error", content: "Process crashed" },
+        },
+      ]),
+    ).toBe(5);
   });
 });

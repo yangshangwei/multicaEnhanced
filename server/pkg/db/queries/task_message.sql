@@ -83,6 +83,10 @@ SELECT * FROM task_message
 WHERE task_id = $1 AND seq > $2
 ORDER BY seq ASC;
 
+-- name: GetTaskMessageBySeq :one
+SELECT * FROM task_message
+WHERE task_id = $1 AND seq = $2;
+
 -- name: DeleteTaskMessages :exec
 DELETE FROM task_message
 WHERE task_id = $1;

@@ -493,6 +493,8 @@ import {
   AdoptBranchResponseSchema,
   TaskCheckpointListSchema,
   EMPTY_TASK_CHECKPOINTS,
+  TaskCheckpointBatchMapSchema,
+  EMPTY_TASK_CHECKPOINT_BATCH_MAP,
   ChatDraftRestoresResponseSchema,
   ChatMessageListSchema,
   ChatMessagesPageSchema,
@@ -5515,8 +5517,38 @@ export class ApiClient {
     return result;
   }
 
-  async listTaskMessages(taskId: string, options?: { workspaceId?: string; signal?: AbortSignal }): Promise<TaskMessagePayload[]> {
-    return this.fetch(`/api/tasks/${taskId}/messages`, workspaceRequestInit(options));
+  async listTaskMessages(
+    taskId: string,
+    options?: {
+      workspaceId?: string;
+      signal?: AbortSignal;
+      since?: number;
+      mode?: "summary" | "full";
+    },
+  ): Promise<TaskMessagePayload[]> {
+    const params = new URLSearchParams();
+    if (options?.since !== undefined && options.since > 0) {
+      params.set("since", String(options.since));
+    }
+    if (options?.mode === "summary") {
+      params.set("mode", "summary");
+    }
+    const qs = params.toString();
+    return this.fetch(
+      `/api/tasks/${encodeURIComponent(taskId)}/messages${qs ? `?${qs}` : ""}`,
+      workspaceRequestInit(options),
+    );
+  }
+
+  async getTaskMessage(
+    taskId: string,
+    seq: number,
+    options?: { workspaceId?: string; signal?: AbortSignal },
+  ): Promise<TaskMessagePayload> {
+    return this.fetch(
+      `/api/tasks/${encodeURIComponent(taskId)}/messages/${encodeURIComponent(String(seq))}`,
+      workspaceRequestInit(options),
+    );
   }
 
   async getTaskCodeReview(
@@ -5886,6 +5918,25 @@ export class ApiClient {
       TaskCheckpointListSchema,
       EMPTY_TASK_CHECKPOINTS,
       { endpoint: "GET /api/tasks/:taskId/checkpoints" },
+    );
+  }
+
+  async listTaskCheckpointsBatch(
+    taskIds: readonly string[],
+    options?: { workspaceId?: string; signal?: AbortSignal },
+  ): Promise<Record<string, TaskCheckpoint[]>> {
+    const uniqueIds = [...new Set(taskIds.map((id) => id.trim()).filter(Boolean))].slice(0, 100);
+    if (uniqueIds.length === 0) return EMPTY_TASK_CHECKPOINT_BATCH_MAP;
+    const params = new URLSearchParams({ task_ids: uniqueIds.join(",") });
+    const raw = await this.fetch<unknown>(
+      `/api/task-checkpoints?${params.toString()}`,
+      workspaceRequestInit(options),
+    );
+    return parseWithFallback<Record<string, TaskCheckpoint[]>>(
+      raw,
+      TaskCheckpointBatchMapSchema,
+      EMPTY_TASK_CHECKPOINT_BATCH_MAP,
+      { endpoint: "GET /api/task-checkpoints" },
     );
   }
 

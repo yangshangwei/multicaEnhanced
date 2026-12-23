@@ -5,6 +5,7 @@ import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../../../common/actor-avatar";
 import { formatDuration } from "../../../agents/components/agent-activity-hover-content";
 import { useT } from "../../../i18n";
+import { LiveElapsedTimer } from "../../../common/live-elapsed-timer";
 import type { LiveExecutionTraceState } from "./use-live-execution-trace";
 import {
   isActiveTaskStatus,
@@ -99,6 +100,12 @@ export function IssueExecutionBanner({
   const isWaitingDir = focusTask?.status === "waiting_local_directory";
   const isQueued =
     focusTask?.status === "queued" || focusTask?.status === "dispatched";
+
+  // When the right-hand execution panel is already open and the run is healthy
+  // (no stall, no waiting directory, no squad escalation), hide the top banner
+  // so it never duplicates the sidebar or pushes issue content down.
+  const hasUrgentAlert = showForAttention || !!stall || isWaitingDir;
+  if (tracePanelOpen && !hasUrgentAlert) return null;
 
   // Squad banner variant
   if (squadRelay) {
@@ -270,10 +277,22 @@ export function IssueExecutionBanner({
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          {elapsedText && (
-            <span className="font-mono text-micro font-medium tabular-nums text-info">
-              {elapsedText}
-            </span>
+          {isActiveTaskStatus(focusTask.status) ? (
+            <LiveElapsedTimer
+              startedAt={
+                focusTask.status === "running"
+                  ? (focusTask.started_at ?? focusTask.dispatched_at ?? focusTask.created_at)
+                  : focusTask.created_at
+              }
+              active
+              className="font-mono text-micro font-medium tabular-nums text-info"
+            />
+          ) : (
+            elapsedText && (
+              <span className="font-mono text-micro font-medium tabular-nums text-info">
+                {elapsedText}
+              </span>
+            )
           )}
           <span className="hidden items-center gap-0.5 text-micro font-medium text-foreground md:inline-flex">
             {t(($) => $.execution_trace.banner_view_trace)}

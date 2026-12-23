@@ -106,7 +106,7 @@ import { ThreadMinimap } from "./thread-minimap";
 import { ThreadNavPanel, mentionsUser, type ThreadNavThread } from "./thread-nav-panel";
 import { collectThreadReplies, deriveThreadResolution } from "./thread-utils";
 import { IssueAgentHeaderChip } from "./issue-agent-header-chip";
-import { ExecutionLogSection, IssueRunAnchor } from "./execution-log-section";
+import { IssueRunAnchor } from "./execution-log-section";
 import {
   ExecutionTopologyDialog,
   ExecutionTracePanel,
@@ -2580,11 +2580,10 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
     const panel = sidebarRef.current;
     const sidebarCollapsed = panel ? panel.isCollapsed() : !desktopSidebarOpen;
 
-    // When the right sidebar is already expanded on the trace tab, clicking
-    // "View trace" on the top banner opens the full execution topology dialog
-    // instead of acting as a no-op.
+    // When the right sidebar is already expanded on the trace tab, pulse and
+    // focus it in place instead of abruptly launching another modal.
     if (!sidebarCollapsed && activeSidebarTab === "trace") {
-      setTopologyOpen(true);
+      revealSidebarTrace();
       return;
     }
 
@@ -2954,16 +2953,8 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
         </div>
       )}
 
-      {/* Execution log — active runs + collapsed past runs, each carrying its
-          own token spend, with the issue total on the section header.
-          Self-contained; owns its own collapse state and WS subscriptions.
-          Hides itself when there are no runs to show. */}
-      {executionAllowed && <ExecutionLogSection issueId={id} workspaceId={wsId} identifier={issue.identifier} />}
-
-      {/* Details — creator and timestamps. Sits below the execution log
-          because it is the least-read block in the sidebar: the values
-          never change once the issue exists, while the log above it is
-          what people actually come here to check. */}
+      {/* Details — creator and timestamps. Execution runs & usage now live
+          exclusively in the unified right-side Execution panel (no duplicate log). */}
       <div>
         <button
           type="button"
@@ -3087,6 +3078,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
           <ExecutionTracePanel
             issueId={id}
             workspaceId={wsId}
+            identifier={issue.identifier}
             trace={liveExecutionTrace}
             onSelectTask={setSelectedTraceTaskId}
             onJumpToComment={handleJumpToTraceComment}

@@ -327,6 +327,10 @@ export interface TaskMessagePayload {
   content?: string;
   input?: Record<string, unknown>;
   output?: string;
+  /** True when the server returned a summary preview that can be expanded via GET /messages/:seq. */
+  output_truncated?: boolean;
+  /** Original byte length of `output` when `output_truncated` is true. */
+  output_byte_length?: number;
   created_at?: string;
   /** Client-only flag marking an ephemeral streamed draft not yet replaced by persisted task:message. */
   _streaming?: true;

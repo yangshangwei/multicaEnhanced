@@ -44,6 +44,8 @@ vi.mock("@multica/core/api", () => ({
   },
 }));
 
+const batchCheckpointsSpy = vi.hoisted(() => vi.fn());
+
 vi.mock("@multica/core/agents/queries", () => ({
   agentTaskSnapshotOptions: (wsId: string) => ({
     queryKey: ["agent-task-snapshot", wsId],
@@ -53,9 +55,18 @@ vi.mock("@multica/core/agents/queries", () => ({
     queryKey: ["issue-execution-summaries", wsId],
     queryFn: async () => mockData.summaries,
   }),
-  taskCheckpointsOptions: (wsId: string, taskId: string) => ({
-    queryKey: ["task-checkpoints", wsId, taskId],
-    queryFn: async () => mockData.checkpointsByTaskId[taskId] ?? [],
+  taskCheckpointsBatchOptions: (wsId: string, taskIds: readonly string[]) => ({
+    queryKey: ["task-checkpoints-batch", wsId, [...taskIds].sort().join(",")],
+    queryFn: async () => {
+      batchCheckpointsSpy(taskIds);
+      const out: Record<string, TaskCheckpoint[]> = {};
+      for (const id of taskIds) {
+        if (mockData.checkpointsByTaskId[id]) {
+          out[id] = mockData.checkpointsByTaskId[id]!;
+        }
+      }
+      return out;
+    },
   }),
 }));
 
@@ -125,10 +136,14 @@ vi.mock("../../../common/task-transcript", () => ({
   TranscriptButton: ({
     open,
     task,
+    embedded,
+    onBack,
     onOpenChange,
   }: {
     open?: boolean;
     task: AgentTask;
+    embedded?: boolean;
+    onBack?: () => void;
     onOpenChange?: (open: boolean) => void;
   }) =>
     open ? (
@@ -136,7 +151,8 @@ vi.mock("../../../common/task-transcript", () => ({
         type="button"
         data-testid="mock-topology-transcript"
         data-task-id={task.id}
-        onClick={() => onOpenChange?.(false)}
+        data-embedded={String(Boolean(embedded))}
+        onClick={() => (onBack ? onBack() : onOpenChange?.(false))}
       >
         Transcript open
       </button>
@@ -301,6 +317,7 @@ function renderWithQuery(ui: React.ReactElement) {
 
 afterEach(() => {
   cleanup();
+  batchCheckpointsSpy.mockClear();
   mockData.snapshotTasks = [];
   mockData.summaries = [];
   mockData.workspaceIssues = [];
@@ -412,13 +429,13 @@ describe("ExecutionTopologyDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: /Local Mac Mini/ }));
     expect(screen.getByText(/feat\/child-ui · apps\/web/)).toBeTruthy();
 
-    // Full log button opens transcript for the currently focused task
+    // Full log button switches to embedded evidence view inside the same workbench (zero nested modals)
     fireEvent.click(screen.getByRole("button", { name: /Full log/i }));
-    expect(
-      screen.getByTestId("mock-topology-transcript").getAttribute("data-task-id"),
-    ).toBe("t-child");
+    const embeddedTranscript = screen.getByTestId("mock-topology-transcript");
+    expect(embeddedTranscript.getAttribute("data-task-id")).toBe("t-child");
+    expect(embeddedTranscript.getAttribute("data-embedded")).toBe("true");
 
-    // Switching to Workspace scope reveals tasks across the entire workspace
+    // Switching to Workspace scope reveals per-runtime swimlanes across the entire workspace
     fireEvent.click(screen.getByRole("tab", { name: "Workspace" }));
     expect(
       (await screen.findAllByText(/MUL-99 · Unrelated hotfix/)).length,
@@ -701,5 +718,11 @@ describe("ExecutionTopologyDialog", () => {
     // Clicking a stage checkpoint pill opens ForkRetryDrawer pre-locked to seq #14
     fireEvent.click(explorePill);
     expect(await screen.findByText(/seq #14/)).toBeTruthy();
+
+    // Checkpoints for all visible tasks were fetched in a single batched query (no N+1)
+    expect(batchCheckpointsSpy).toHaveBeenCalledTimes(1);
+    expect(batchCheckpointsSpy).toHaveBeenCalledWith(
+      expect.arrayContaining(["t-root", "t-fork-1"]),
+    );
   });
 });

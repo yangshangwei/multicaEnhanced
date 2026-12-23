@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -178,6 +179,101 @@ func (h *Handler) ListTaskCheckpoints(w http.ResponseWriter, r *http.Request) {
 	for _, row := range rows {
 		out = append(out, checkpointToResponse(row))
 	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+const maxBatchCheckpointTaskIDs = 100
+
+type discardResponseWriter struct {
+	header http.Header
+}
+
+func (d *discardResponseWriter) Header() http.Header {
+	if d.header == nil {
+		d.header = make(http.Header)
+	}
+	return d.header
+}
+func (d *discardResponseWriter) Write(p []byte) (int, error) { return len(p), nil }
+func (d *discardResponseWriter) WriteHeader(int)             {}
+
+// ListTaskCheckpointsBatch returns checkpoints for up to 100 tasks in a single
+// request, keyed by task_id. Only tasks readable by the caller are included.
+func (h *Handler) ListTaskCheckpointsBatch(w http.ResponseWriter, r *http.Request) {
+	if isMachineCredentialActor(r) {
+		writeError(w, http.StatusForbidden, "task not accessible")
+		return
+	}
+	if _, ok := requireUserID(w, r); !ok {
+		return
+	}
+	wsID := h.resolveWorkspaceID(r)
+	wsUUID, ok := parseUUIDOrBadRequest(w, wsID, "workspace_id")
+	if !ok {
+		return
+	}
+
+	raw := strings.TrimSpace(r.URL.Query().Get("task_ids"))
+	if raw == "" {
+		writeJSON(w, http.StatusOK, map[string][]protocol.TaskCheckpointResponse{})
+		return
+	}
+
+	parts := strings.Split(raw, ",")
+	seen := make(map[string]struct{}, len(parts))
+	taskUUIDs := make([]pgtype.UUID, 0, len(parts))
+	for _, part := range parts {
+		id := strings.TrimSpace(part)
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		if len(taskUUIDs) >= maxBatchCheckpointTaskIDs {
+			writeError(w, http.StatusBadRequest, "too many task_ids (max 100)")
+			return
+		}
+		uid, valid := parseUUIDOrBadRequest(w, id, "task_ids")
+		if !valid {
+			return
+		}
+		seen[id] = struct{}{}
+		taskUUIDs = append(taskUUIDs, uid)
+	}
+
+	if len(taskUUIDs) == 0 {
+		writeJSON(w, http.StatusOK, map[string][]protocol.TaskCheckpointResponse{})
+		return
+	}
+
+	rows, err := h.Queries.ListTaskCheckpointsByTaskIDs(r.Context(), db.ListTaskCheckpointsByTaskIDsParams{
+		WorkspaceID: wsUUID,
+		Column2:     taskUUIDs,
+	})
+	if err != nil {
+		slog.Error("batch list task checkpoints failed", "workspace_id", wsID, "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to list task checkpoints")
+		return
+	}
+
+	// Enforce the exact same per-task read access rules as ListTaskCheckpoints
+	// for every task that has checkpoint rows, preventing any permission drift.
+	allowedCache := make(map[string]bool)
+	out := make(map[string][]protocol.TaskCheckpointResponse)
+	for _, row := range rows {
+		tid := uuidToString(row.TaskID)
+		allowed, checked := allowedCache[tid]
+		if !checked {
+			_, _, allowed = h.requireTaskReadAccess(&discardResponseWriter{}, r, tid)
+			allowedCache[tid] = allowed
+		}
+		if !allowed {
+			continue
+		}
+		out[tid] = append(out[tid], checkpointToResponse(row))
+	}
+
 	writeJSON(w, http.StatusOK, out)
 }
 

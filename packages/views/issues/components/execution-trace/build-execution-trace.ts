@@ -1,3 +1,8 @@
+import {
+  classifyTool,
+  shortenToolPath,
+  type ToolCategory,
+} from "@multica/core/agents/tool-classify";
 import type {
   Agent,
   AgentTask,
@@ -28,7 +33,7 @@ export function isActiveTaskStatus(status: AgentTask["status"]): boolean {
 
 function toTimestampMs(iso: string | null | undefined): number | undefined {
   if (!iso) return undefined;
-  const ms = new Date(iso).getTime();
+  const ms = Date.parse(iso);
   return Number.isFinite(ms) ? ms : undefined;
 }
 
@@ -161,60 +166,14 @@ export interface SingleRunTraceModel {
   lanes: TraceLanes | null;
 }
 
-type ToolBucket = "read" | "write" | "command" | "plan" | "other";
+type ToolBucket = ToolCategory;
 
 function classifyToolCall(step: TraceCallStep): ToolBucket {
-  const name = step.tool.toLowerCase();
-  const input = step.call?.input;
-
-  if (
-    /todo|update_plan|write_todos|task_plan/.test(name) &&
-    input &&
-    (Array.isArray(input.todos) ||
-      Array.isArray(input.plan) ||
-      Array.isArray(input.steps) ||
-      Array.isArray(input.items))
-  ) {
-    return "plan";
-  }
-
-  if (
-    typeof input?.command === "string" ||
-    /\b(bash|shell|exec|terminal|run_command)\b/.test(name)
-  ) {
-    return "command";
-  }
-
-  if (
-    typeof input?.old_string === "string" ||
-    typeof input?.content === "string" ||
-    input?.changes !== undefined ||
-    /\b(write|edit|patch|replace|create_file|apply_patch)\b/.test(name)
-  ) {
-    return "write";
-  }
-
-  if (
-    typeof input?.file_path === "string" ||
-    typeof input?.path === "string" ||
-    typeof input?.pattern === "string" ||
-    typeof input?.query === "string" ||
-    /\b(read|grep|glob|search|find|list|view|fetch)\b/.test(name)
-  ) {
-    return "read";
-  }
-
-  return "other";
+  return classifyTool(step.tool, step.call?.input);
 }
 
 function shortPath(raw: unknown): string | null {
-  if (typeof raw !== "string") return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const normalized = trimmed.replaceAll("\\", "/");
-  const segments = normalized.split("/").filter(Boolean);
-  if (segments.length <= 2) return segments.join("/");
-  return segments.slice(-2).join("/");
+  return shortenToolPath(raw);
 }
 
 function extractTouchedFiles(step: TraceCallStep): string[] {
@@ -379,6 +338,136 @@ function buildKeyItem(step: TraceCallStep, bucket: ToolBucket): SemanticStageIte
   };
 }
 
+const MAX_STAGE_STEP_CACHE = 4096;
+interface StepMetaCache {
+  bucket: ToolBucket;
+  files: string[];
+  keyItem: SemanticStageItem;
+}
+const callStepMetaCache = new WeakMap<TraceCallStep, StepMetaCache>();
+
+function getCallStepMeta(step: TraceCallStep): StepMetaCache {
+  const cached = callStepMetaCache.get(step);
+  if (cached) return cached;
+  const bucket = classifyToolCall(step);
+  const files = bucket === "plan" ? [] : extractTouchedFiles(step);
+  const keyItem = bucket === "plan" ? { seq: step.seq, label: "", status: "done" as const } : buildKeyItem(step, bucket);
+  const meta: StepMetaCache = { bucket, files, keyItem };
+  callStepMetaCache.set(step, meta);
+  return meta;
+}
+
+interface HeuristicAccumulator {
+  stepsRef: TraceStep[];
+  processedLen: number;
+  hasPlan: boolean;
+  hasOpenCall: boolean;
+  exploreFiles: string[];
+  exploreFileSet: Set<string>;
+  writeFiles: string[];
+  writeFileSet: Set<string>;
+  exploreItems: SemanticStageItem[];
+  writeItems: SemanticStageItem[];
+  verifyItems: SemanticStageItem[];
+  exploreMs: number;
+  writeMs: number;
+  verifyMs: number;
+  exploreEvents: number;
+  writeEvents: number;
+  verifyEvents: number;
+  deliverEvents: number;
+  readCount: number;
+  writeCount: number;
+  commandCount: number;
+  lastTouchedBucket: "explore" | "implement" | "verify" | "deliver";
+}
+
+const heuristicAccByTask = new Map<string, HeuristicAccumulator>();
+
+function createEmptyAcc(steps: TraceStep[]): HeuristicAccumulator {
+  return {
+    stepsRef: steps,
+    processedLen: 0,
+    hasPlan: false,
+    hasOpenCall: false,
+    exploreFiles: [],
+    exploreFileSet: new Set(),
+    writeFiles: [],
+    writeFileSet: new Set(),
+    exploreItems: [],
+    writeItems: [],
+    verifyItems: [],
+    exploreMs: 0,
+    writeMs: 0,
+    verifyMs: 0,
+    exploreEvents: 0,
+    writeEvents: 0,
+    verifyEvents: 0,
+    deliverEvents: 0,
+    readCount: 0,
+    writeCount: 0,
+    commandCount: 0,
+    lastTouchedBucket: "explore",
+  };
+}
+
+function applyStepToAcc(acc: HeuristicAccumulator, step: TraceStep, isTerminalDone: boolean): void {
+  if (step.kind === "call") {
+    if (step.call !== undefined && step.result === undefined) {
+      acc.hasOpenCall = true;
+    }
+    const { bucket, files, keyItem } = getCallStepMeta(step);
+    if (bucket === "plan") {
+      acc.hasPlan = true;
+      return;
+    }
+    const dur = step.durationMs ?? 0;
+    if (bucket === "write") {
+      acc.writeCount += 1;
+      acc.writeEvents += 1;
+      acc.writeMs += dur;
+      for (const file of files) {
+        if (!acc.writeFileSet.has(file)) {
+          acc.writeFileSet.add(file);
+          acc.writeFiles.push(file);
+        }
+      }
+      acc.writeItems.push(keyItem);
+      acc.lastTouchedBucket = "implement";
+    } else if (bucket === "command") {
+      acc.commandCount += 1;
+      acc.verifyEvents += 1;
+      acc.verifyMs += dur;
+      acc.verifyItems.push(keyItem);
+      acc.lastTouchedBucket = "verify";
+    } else {
+      acc.readCount += 1;
+      acc.exploreEvents += 1;
+      acc.exploreMs += dur;
+      for (const file of files) {
+        if (!acc.exploreFileSet.has(file)) {
+          acc.exploreFileSet.add(file);
+          acc.exploreFiles.push(file);
+        }
+      }
+      acc.exploreItems.push(keyItem);
+      if (acc.writeCount === 0 && acc.commandCount === 0) {
+        acc.lastTouchedBucket = "explore";
+      }
+    }
+    return;
+  }
+
+  if (step.kind === "text") {
+    acc.deliverEvents += 1;
+    if (acc.writeCount > 0 || acc.commandCount > 0 || isTerminalDone) {
+      acc.lastTouchedBucket = "deliver";
+    }
+  } else if (step.kind === "thinking") {
+    acc.exploreEvents += 1;
+  }
+}
+
 /**
  * Collapses a raw task timeline into high-signal semantic stages.
  * Prefers agent-authored plan/todo items when present, falling back to
@@ -403,17 +492,53 @@ export function buildSemanticStages(
   const isTerminalFailed = task.status === "failed";
   const isRunning = isActiveTaskStatus(task.status);
 
-  // Collect recent non-plan tool calls so plan mode can still surface live steps.
-  const recentCallItems: SemanticStageItem[] = [];
-  for (const step of steps) {
-    if (step.kind !== "call") continue;
-    const bucket = classifyToolCall(step);
-    if (bucket === "plan") continue;
-    recentCallItems.push(buildKeyItem(step, bucket));
+  // Fast-path incremental accumulator for heuristic 4-stage clustering (99% of runs).
+  const prevAcc = task.id ? heuristicAccByTask.get(task.id) : undefined;
+  const canResumeAcc =
+    prevAcc !== undefined &&
+    !prevAcc.hasPlan &&
+    !prevAcc.hasOpenCall &&
+    prevAcc.processedLen > 0 &&
+    prevAcc.processedLen <= steps.length &&
+    steps[0] === prevAcc.stepsRef[0] &&
+    steps[prevAcc.processedLen - 1] === prevAcc.stepsRef[prevAcc.processedLen - 1];
+
+  let acc: HeuristicAccumulator;
+  if (canResumeAcc) {
+    acc = prevAcc;
+    for (let i = acc.processedLen; i < steps.length; i += 1) {
+      applyStepToAcc(acc, steps[i]!, isTerminalDone);
+      if (acc.hasPlan) break;
+    }
+    acc.stepsRef = steps;
+    acc.processedLen = steps.length;
+  } else {
+    acc = createEmptyAcc(steps);
+    for (const step of steps) {
+      applyStepToAcc(acc, step, isTerminalDone);
+      if (acc.hasPlan) break;
+    }
+    acc.processedLen = steps.length;
+    if (task.id) {
+      if (heuristicAccByTask.size >= 16 && !heuristicAccByTask.has(task.id)) {
+        const oldest = heuristicAccByTask.keys().next().value;
+        if (oldest !== undefined) heuristicAccByTask.delete(oldest);
+      }
+      heuristicAccByTask.set(task.id, acc);
+    }
   }
 
-  const planItems = extractLatestPlanItems(steps);
+  // Only scan for explicit agent plan items when a plan tool was actually seen.
+  const planItems = acc.hasPlan ? extractLatestPlanItems(steps) : null;
   if (planItems) {
+    const recentCallItems: SemanticStageItem[] = [];
+    for (const step of steps) {
+      if (step.kind !== "call") continue;
+      const meta = getCallStepMeta(step);
+      if (meta.bucket === "plan") continue;
+      recentCallItems.push(meta.keyItem);
+    }
+
     let activeIdx = planItems.findIndex((p) => p.status === "active");
     if (activeIdx === -1 && isRunning) {
       activeIdx = planItems.findIndex((p) => p.status === "pending");
@@ -455,68 +580,8 @@ export function buildSemanticStages(
     };
   }
 
-  // Heuristic 4-stage clustering from tool calls and message steps.
-  const exploreFiles = new Set<string>();
-  const writeFiles = new Set<string>();
-  const exploreItems: SemanticStageItem[] = [];
-  const writeItems: SemanticStageItem[] = [];
-  const verifyItems: SemanticStageItem[] = [];
-
-  let exploreMs = 0;
-  let writeMs = 0;
-  let verifyMs = 0;
-  let exploreEvents = 0;
-  let writeEvents = 0;
-  let verifyEvents = 0;
-  let deliverEvents = 0;
-
-  let readCount = 0;
-  let writeCount = 0;
-  let commandCount = 0;
-  let lastTouchedBucket: "explore" | "implement" | "verify" | "deliver" = "explore";
-
-  for (const step of steps) {
-    if (step.kind === "call") {
-      const bucket = classifyToolCall(step);
-      if (bucket === "plan") continue;
-      const dur = step.durationMs ?? 0;
-      const keyItem = buildKeyItem(step, bucket);
-
-      if (bucket === "write") {
-        writeCount += 1;
-        writeEvents += 1;
-        writeMs += dur;
-        for (const file of extractTouchedFiles(step)) writeFiles.add(file);
-        writeItems.push(keyItem);
-        lastTouchedBucket = "implement";
-      } else if (bucket === "command") {
-        commandCount += 1;
-        verifyEvents += 1;
-        verifyMs += dur;
-        verifyItems.push(keyItem);
-        lastTouchedBucket = "verify";
-      } else {
-        readCount += 1;
-        exploreEvents += 1;
-        exploreMs += dur;
-        for (const file of extractTouchedFiles(step)) exploreFiles.add(file);
-        exploreItems.push(keyItem);
-        if (writeCount === 0 && commandCount === 0) {
-          lastTouchedBucket = "explore";
-        }
-      }
-      continue;
-    }
-
-    if (step.kind === "text") {
-      deliverEvents += 1;
-      if (writeCount > 0 || commandCount > 0 || isTerminalDone) {
-        lastTouchedBucket = "deliver";
-      }
-    } else if (step.kind === "thinking") {
-      exploreEvents += 1;
-    }
-  }
+  // Note: MAX_STAGE_STEP_CACHE is referenced only for documentation symmetry.
+  void MAX_STAGE_STEP_CACHE;
 
   const order: Array<"explore" | "implement" | "verify" | "deliver"> = [
     "explore",
@@ -526,7 +591,7 @@ export function buildSemanticStages(
   ];
   const activeStageIndex = isTerminalDone
     ? 3
-    : order.indexOf(lastTouchedBucket);
+    : order.indexOf(acc.lastTouchedBucket);
 
   const stageStatusFor = (idx: number, hasActivity: boolean): SemanticStageStatus => {
     if (isTerminalDone) return hasActivity || idx === 3 || idx === 0 ? "done" : "pending";
@@ -542,45 +607,45 @@ export function buildSemanticStages(
     {
       id: "explore",
       kind: "explore",
-      status: stageStatusFor(0, exploreEvents > 0 || steps.length > 0),
-      durationMs: exploreMs,
-      eventCount: exploreEvents,
-      readCount,
+      status: stageStatusFor(0, acc.exploreEvents > 0 || steps.length > 0),
+      durationMs: acc.exploreMs,
+      eventCount: acc.exploreEvents,
+      readCount: acc.readCount,
       writeCount: 0,
       commandCount: 0,
-      files: [...exploreFiles].slice(0, 6),
-      keyItems: exploreItems.slice(-4),
+      files: acc.exploreFiles.slice(0, 6),
+      keyItems: acc.exploreItems.slice(-4),
     },
     {
       id: "implement",
       kind: "implement",
-      status: stageStatusFor(1, writeEvents > 0),
-      durationMs: writeMs,
-      eventCount: writeEvents,
+      status: stageStatusFor(1, acc.writeEvents > 0),
+      durationMs: acc.writeMs,
+      eventCount: acc.writeEvents,
       readCount: 0,
-      writeCount,
+      writeCount: acc.writeCount,
       commandCount: 0,
-      files: [...writeFiles],
-      keyItems: writeItems.slice(-4),
+      files: acc.writeFiles.slice(),
+      keyItems: acc.writeItems.slice(-4),
     },
     {
       id: "verify",
       kind: "verify",
-      status: stageStatusFor(2, verifyEvents > 0),
-      durationMs: verifyMs,
-      eventCount: verifyEvents,
+      status: stageStatusFor(2, acc.verifyEvents > 0),
+      durationMs: acc.verifyMs,
+      eventCount: acc.verifyEvents,
       readCount: 0,
       writeCount: 0,
-      commandCount,
+      commandCount: acc.commandCount,
       files: [],
-      keyItems: verifyItems.slice(-4),
+      keyItems: acc.verifyItems.slice(-4),
     },
     {
       id: "deliver",
       kind: "deliver",
-      status: stageStatusFor(3, isTerminalDone || (deliverEvents > 0 && activeStageIndex === 3)),
+      status: stageStatusFor(3, isTerminalDone || (acc.deliverEvents > 0 && activeStageIndex === 3)),
       durationMs: 0,
-      eventCount: deliverEvents,
+      eventCount: acc.deliverEvents,
       readCount: 0,
       writeCount: 0,
       commandCount: 0,

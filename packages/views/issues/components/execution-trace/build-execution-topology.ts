@@ -280,8 +280,8 @@ export function buildExecutionTopology({
     return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
   });
 
-  // Cap workspace-wide graph to keep curves crisp and readable.
-  const maxNodes = scope === "workspace" ? 18 : 14;
+  // Keep enough recent tasks visible without truncating active workspace runs.
+  const maxNodes = scope === "workspace" ? 60 : 30;
   const visibleTasks = sortedTasks.slice(0, maxNodes);
 
   const originMap = new Map<string, TopologyOriginNode>();
@@ -671,4 +671,82 @@ export function buildTopologyStagePills(
   }
 
   return pills;
+}
+
+export interface RuntimeLaneGroup {
+  runtime: TopologyRuntimeNode;
+  tasks: TopologyTaskNode[];
+}
+
+/**
+ * Groups visible task nodes into ordered per-runtime swimlanes for the
+ * workspace control-room workbench.
+ */
+export function buildRuntimeLanes(
+  graph: ExecutionTopologyGraph,
+  visibleTasks: readonly TopologyTaskNode[],
+): RuntimeLaneGroup[] {
+  const byRuntime = new Map<string, TopologyTaskNode[]>();
+  for (const task of visibleTasks) {
+    const list = byRuntime.get(task.runtimeId);
+    if (list) list.push(task);
+    else byRuntime.set(task.runtimeId, [task]);
+  }
+  return graph.runtimes
+    .map((runtime) => ({
+      runtime,
+      tasks: byRuntime.get(runtime.id) ?? [],
+    }))
+    .filter((lane) => lane.tasks.length > 0);
+}
+
+export interface ForkLineageRow {
+  node: TopologyTaskNode;
+  /** Tree indentation depth (0 for root tasks, 1+ for forked descendants). */
+  depth: number;
+}
+
+/**
+ * Orders task nodes into a depth-first fork tree so child branches render
+ * cleanly beneath their parent without dynamic SVG bezier curves.
+ */
+export function buildForkLineageRows(
+  tasks: readonly TopologyTaskNode[],
+): ForkLineageRow[] {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const childrenByParent = new Map<string, TopologyTaskNode[]>();
+  const roots: TopologyTaskNode[] = [];
+
+  for (const task of tasks) {
+    const parentId = task.forkedFromTaskId;
+    if (parentId && parentId !== task.id && byId.has(parentId)) {
+      const children = childrenByParent.get(parentId);
+      if (children) children.push(task);
+      else childrenByParent.set(parentId, [task]);
+    } else {
+      roots.push(task);
+    }
+  }
+
+  const rows: ForkLineageRow[] = [];
+  const visited = new Set<string>();
+  const visit = (node: TopologyTaskNode, depth: number) => {
+    if (visited.has(node.id)) return;
+    visited.add(node.id);
+    rows.push({ node, depth: Math.min(depth, 4) });
+    const children = childrenByParent.get(node.id);
+    if (!children) return;
+    for (const child of children) {
+      visit(child, depth + 1);
+    }
+  };
+
+  for (const root of roots) {
+    visit(root, 0);
+  }
+  // Safety net in case of cyclic metadata.
+  for (const task of tasks) {
+    if (!visited.has(task.id)) visit(task, 0);
+  }
+  return rows;
 }

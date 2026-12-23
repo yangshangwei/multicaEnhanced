@@ -49,6 +49,8 @@ export const taskCheckpointKeys = {
   all: (wsId: string) => ["workspaces", wsId, "task-checkpoints"] as const,
   byTask: (wsId: string, taskId: string) =>
     [...taskCheckpointKeys.all(wsId), taskId] as const,
+  batch: (wsId: string, sortedIdsKey: string) =>
+    [...taskCheckpointKeys.all(wsId), "batch", sortedIdsKey] as const,
 };
 
 export function taskCheckpointsOptions(wsId: string, taskId: string) {
@@ -56,6 +58,16 @@ export function taskCheckpointsOptions(wsId: string, taskId: string) {
     queryKey: taskCheckpointKeys.byTask(wsId, taskId),
     queryFn: ({ signal }) =>
       api.listTaskCheckpoints(taskId, { workspaceId: wsId, signal }),
+    staleTime: 10_000,
+  });
+}
+
+export function taskCheckpointsBatchOptions(wsId: string, taskIds: readonly string[]) {
+  const sortedIds = [...new Set(taskIds.filter(Boolean))].sort();
+  return queryOptions({
+    queryKey: taskCheckpointKeys.batch(wsId, sortedIds.join(",")),
+    queryFn: ({ signal }) =>
+      api.listTaskCheckpointsBatch(sortedIds, { workspaceId: wsId, signal }),
     staleTime: 10_000,
   });
 }

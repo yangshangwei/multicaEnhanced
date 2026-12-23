@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -5783,9 +5784,27 @@ func (h *Handler) hydrateTaskUsage(ctx context.Context, issueID pgtype.UUID, res
 	}
 }
 
+const maxSummaryTaskMessageOutputBytes = 1024
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
 // ListTaskMessagesByUser returns task messages for a task.
 // Used by the frontend under regular user auth (not daemon auth).
 // Verifies the task belongs to the caller's workspace.
+// Optional query params:
+//   - since=<seq>: returns only messages with seq > since.
+//   - mode=summary: truncates large tool outputs to a preview and marks
+//     output_truncated=true + output_byte_length so callers can fetch full
+//     outputs on demand via GET /api/tasks/{taskId}/messages/{seq}.
 func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request) {
 	taskID := chi.URLParam(r, "taskId")
 	task, _, ok := h.requireTaskReadAccess(w, r, taskID)
@@ -5816,14 +5835,53 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	summaryMode := r.URL.Query().Get("mode") == "summary"
 	issueID := uuidToString(task.IssueID)
 
 	resp := make([]protocol.TaskMessagePayload, len(messages))
 	for i, m := range messages {
-		resp[i] = taskMessageToPayload(m, taskID, issueID)
+		p := taskMessageToPayload(m, taskID, issueID)
+		if summaryMode && len(p.Output) > maxSummaryTaskMessageOutputBytes {
+			p.OutputByteLength = len(p.Output)
+			p.Output = truncateUTF8Bytes(p.Output, maxSummaryTaskMessageOutputBytes)
+			p.OutputTruncated = true
+		}
+		resp[i] = p
 	}
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// GetTaskMessageBySeqByUser returns a single full task message (untruncated output)
+// for on-demand inspection when the list was fetched with mode=summary.
+func (h *Handler) GetTaskMessageBySeqByUser(w http.ResponseWriter, r *http.Request) {
+	taskID := chi.URLParam(r, "taskId")
+	task, _, ok := h.requireTaskReadAccess(w, r, taskID)
+	if !ok {
+		return
+	}
+	seqStr := chi.URLParam(r, "seq")
+	seqVal, err := strconv.Atoi(seqStr)
+	if err != nil || seqVal < 0 {
+		writeError(w, http.StatusBadRequest, "invalid seq parameter")
+		return
+	}
+
+	msg, err := h.Queries.GetTaskMessageBySeq(r.Context(), db.GetTaskMessageBySeqParams{
+		TaskID: task.ID,
+		Seq:    int32(seqVal),
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "task message not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to get task message")
+		return
+	}
+
+	issueID := uuidToString(task.IssueID)
+	writeJSON(w, http.StatusOK, taskMessageToPayload(msg, taskID, issueID))
 }
 
 // GetIssueUsage returns aggregated token usage for all tasks belonging to an issue.

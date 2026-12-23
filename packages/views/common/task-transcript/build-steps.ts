@@ -1,3 +1,4 @@
+import { classifyTool, isShellToolInput } from "@multica/core/agents/tool-classify";
 import type { TimelineItem } from "./build-timeline";
 
 /**
@@ -74,12 +75,21 @@ export const MIN_GROUP_SIZE = 3;
  * rather than a tool-name allowlist, so it holds for every backend.
  */
 function isShellCall(step: TraceCallStep): boolean {
-  return typeof step.call?.input?.command === "string";
+  return isShellToolInput(step.call?.input);
 }
+
+const MAX_ISO_CACHE_SIZE = 4096;
+const isoMsCache = new Map<string, number>();
 
 function timeMs(iso: string | undefined): number | undefined {
   if (!iso) return undefined;
-  const ms = new Date(iso).getTime();
+  const cached = isoMsCache.get(iso);
+  if (cached !== undefined) return Number.isNaN(cached) ? undefined : cached;
+  const ms = Date.parse(iso);
+  if (isoMsCache.size >= MAX_ISO_CACHE_SIZE) {
+    isoMsCache.clear();
+  }
+  isoMsCache.set(iso, Number.isFinite(ms) ? ms : Number.NaN);
   return Number.isFinite(ms) ? ms : undefined;
 }
 
@@ -92,60 +102,159 @@ function durationBetween(start?: string, end?: string): number | undefined {
   return Math.max(0, b - a);
 }
 
-/** Fold `tool_use` / `tool_result` pairs into single steps, in stream order. */
-export function buildSteps(items: TimelineItem[]): TraceStep[] {
-  const steps: TraceStep[] = [];
-  // Open calls per tool, oldest first. FIFO rather than nearest-preceding:
-  // when a provider runs two calls of the same tool in parallel it returns
-  // them in call order more often than in reverse.
-  const open = new Map<string, TraceCallStep[]>();
+// Incremental memoization for `buildSteps(items)`.
+interface StepsCacheEntry {
+  items: TimelineItem[];
+  steps: TraceStep[];
+  /** Maps tool name -> indices inside `steps` of still-open calls (FIFO). */
+  openIndices: Map<string, number[]>;
+}
 
-  for (const item of items) {
-    if (item.type === "tool_use") {
-      const tool = item.tool ?? "";
-      const step: TraceCallStep = {
-        kind: "call",
-        seq: item.seq,
-        tool,
-        call: item,
-        startedAt: item.created_at,
-      };
-      steps.push(step);
-      const queue = open.get(tool);
-      if (queue) queue.push(step);
-      else open.set(tool, [step]);
-      continue;
-    }
+const MAX_STEPS_CACHE_ENTRIES = 8;
+const stepsCache: StepsCacheEntry[] = [];
+const exactStepsCache = new WeakMap<TimelineItem[], TraceStep[]>();
 
-    if (item.type === "tool_result") {
-      const tool = item.tool ?? "";
-      const pending = open.get(tool)?.shift();
-      if (pending) {
-        pending.result = item;
-        pending.endedAt = item.created_at;
-        pending.durationMs = durationBetween(pending.startedAt, item.created_at);
-        continue;
-      }
-      // Orphan result: keep it as a step of its own so no output is dropped.
-      steps.push({
-        kind: "call",
-        seq: item.seq,
-        tool,
-        result: item,
-        startedAt: item.created_at,
-        endedAt: item.created_at,
-      });
-      continue;
-    }
+function cloneOpenIndices(src: Map<string, number[]>): Map<string, number[]> {
+  const copy = new Map<string, number[]>();
+  for (const [tool, indices] of src) {
+    if (indices.length > 0) copy.set(tool, indices.slice());
+  }
+  return copy;
+}
 
-    steps.push({
-      kind: item.type,
+function recordStepsCache(entry: StepsCacheEntry): void {
+  exactStepsCache.set(entry.items, entry.steps);
+  // Replace an existing entry sharing the same first item (same stream).
+  const first = entry.items[0];
+  const existingIdx = first
+    ? stepsCache.findIndex((c) => c.items[0] === first)
+    : -1;
+  if (existingIdx !== -1) {
+    stepsCache.splice(existingIdx, 1);
+  } else if (stepsCache.length >= MAX_STEPS_CACHE_ENTRIES) {
+    stepsCache.shift();
+  }
+  stepsCache.push(entry);
+}
+
+function applyItemToSteps(
+  item: TimelineItem,
+  steps: TraceStep[],
+  openIndices: Map<string, number[]>,
+  cloneOnMutate: boolean,
+): void {
+  if (item.type === "tool_use") {
+    const tool = item.tool ?? "";
+    const step: TraceCallStep = {
+      kind: "call",
       seq: item.seq,
-      item,
+      tool,
+      call: item,
       startedAt: item.created_at,
-    });
+    };
+    const idx = steps.push(step) - 1;
+    const queue = openIndices.get(tool);
+    if (queue) queue.push(idx);
+    else openIndices.set(tool, [idx]);
+    return;
   }
 
+  if (item.type === "tool_result") {
+    const tool = item.tool ?? "";
+    const queue = openIndices.get(tool);
+    const pendingIdx = queue?.shift();
+    if (pendingIdx !== undefined) {
+      const prev = steps[pendingIdx] as TraceCallStep;
+      const updated: TraceCallStep = cloneOnMutate ? { ...prev } : prev;
+      updated.result = item;
+      updated.endedAt = item.created_at;
+      updated.durationMs = durationBetween(updated.startedAt, item.created_at);
+      if (cloneOnMutate) steps[pendingIdx] = updated;
+      return;
+    }
+    // Orphan result: keep it as a step of its own so no output is dropped.
+    steps.push({
+      kind: "call",
+      seq: item.seq,
+      tool,
+      result: item,
+      startedAt: item.created_at,
+      endedAt: item.created_at,
+    });
+    return;
+  }
+
+  steps.push({
+    kind: item.type,
+    seq: item.seq,
+    item,
+    startedAt: item.created_at,
+  });
+}
+
+/** Fold `tool_use` / `tool_result` pairs into single steps, in stream order. */
+export function buildSteps(items: TimelineItem[]): TraceStep[] {
+  if (items.length === 0) return [];
+
+  const exact = exactStepsCache.get(items);
+  if (exact) return exact;
+
+  // Incremental prefix fast-path: common case when streaming appends 1..k items
+  // or updates only the coalesced trailing text/thinking item.
+  const firstItem = items[0];
+  if (firstItem) {
+    const cached = stepsCache.find(
+      (c) =>
+        c.items.length > 0 &&
+        c.items.length <= items.length &&
+        c.items[0] === firstItem,
+    );
+    if (cached) {
+      const prevLen = cached.items.length;
+      const tailIndex = prevLen - 1;
+      const prefixUntouched =
+        prevLen === 1 || items[tailIndex - 1] === cached.items[tailIndex - 1];
+      const tailSame = items[tailIndex] === cached.items[tailIndex];
+      const tailCoalescedMessage =
+        !tailSame &&
+        items[tailIndex]!.seq === cached.items[tailIndex]!.seq &&
+        items[tailIndex]!.type === cached.items[tailIndex]!.type &&
+        (items[tailIndex]!.type === "text" || items[tailIndex]!.type === "thinking");
+
+      if (prefixUntouched && (tailSame || tailCoalescedMessage)) {
+        const steps = cached.steps.slice();
+        const openIndices = cloneOpenIndices(cached.openIndices);
+
+        if (tailCoalescedMessage && steps.length > 0) {
+          const updatedItem = items[tailIndex]!;
+          const lastStep = steps[steps.length - 1]!;
+          if (lastStep.kind === updatedItem.type && lastStep.seq === updatedItem.seq) {
+            steps[steps.length - 1] = {
+              kind: updatedItem.type,
+              seq: updatedItem.seq,
+              item: updatedItem,
+              startedAt: updatedItem.created_at,
+            };
+          }
+        }
+
+        for (let i = prevLen; i < items.length; i += 1) {
+          applyItemToSteps(items[i]!, steps, openIndices, true);
+        }
+
+        recordStepsCache({ items, steps, openIndices });
+        return steps;
+      }
+    }
+  }
+
+  const steps: TraceStep[] = [];
+  const openIndices = new Map<string, number[]>();
+  for (const item of items) {
+    applyItemToSteps(item, steps, openIndices, false);
+  }
+
+  recordStepsCache({ items, steps, openIndices });
   return steps;
 }
 
@@ -239,7 +348,15 @@ interface Interval {
 }
 
 function mergeIntervals(intervals: Interval[]): Interval[] {
-  const sorted = [...intervals].sort((a, b) => a.start - b.start);
+  if (intervals.length <= 1) return intervals.map((i) => ({ ...i }));
+  let alreadySorted = true;
+  for (let i = 1; i < intervals.length; i += 1) {
+    if (intervals[i]!.start < intervals[i - 1]!.start) {
+      alreadySorted = false;
+      break;
+    }
+  }
+  const sorted = alreadySorted ? intervals : [...intervals].sort((a, b) => a.start - b.start);
   const out: Interval[] = [];
   for (const interval of sorted) {
     const prev = out[out.length - 1];
@@ -247,9 +364,14 @@ function mergeIntervals(intervals: Interval[]): Interval[] {
       prev.end = Math.max(prev.end, interval.end);
       continue;
     }
-    out.push({ ...interval });
+    out.push({ start: interval.start, end: interval.end });
   }
   return out;
+}
+
+interface TimedMessage {
+  ms: number;
+  kind: "text" | "thinking" | "error";
 }
 
 /**
@@ -261,6 +383,9 @@ function mergeIntervals(intervals: Interval[]): Interval[] {
  * gaps between tool calls ARE the model's time, which is what makes the
  * "28 minutes went where" question answerable at all.
  *
+ * Runs in O(N) time by pre-parsing timestamps and using a monotonic pointer
+ * sweep across non-call messages instead of scanning all steps per gap.
+ *
  * Returns null when the events carry no usable timestamps; callers drop the
  * timeline entirely rather than draw an axis that means nothing.
  */
@@ -269,42 +394,115 @@ export function buildLanes(
   runStart: string | undefined,
   runEnd: string | undefined,
 ): TraceLanes | null {
-  const stamps = steps
-    .flatMap((step) => [timeMs(step.startedAt), timeMs(step.kind === "call" ? step.endedAt : undefined)])
-    .filter((ms): ms is number => ms !== undefined);
-  if (stamps.length === 0) return null;
+  let minStamp = Infinity;
+  let maxStamp = -Infinity;
+  let hasStamp = false;
 
-  const startMs = Math.min(timeMs(runStart) ?? Infinity, ...stamps);
-  const endMs = Math.max(timeMs(runEnd) ?? -Infinity, ...stamps);
+  const rawCalls: Interval[] = [];
+  const messages: TimedMessage[] = [];
+  let messagesSorted = true;
+  let prevMsgMs = -Infinity;
+
+  for (const step of steps) {
+    const sMs = timeMs(step.startedAt);
+    if (sMs !== undefined) {
+      hasStamp = true;
+      if (sMs < minStamp) minStamp = sMs;
+      if (sMs > maxStamp) maxStamp = sMs;
+    }
+
+    if (step.kind === "call") {
+      const eMs = timeMs(step.endedAt);
+      if (eMs !== undefined) {
+        hasStamp = true;
+        if (eMs < minStamp) minStamp = eMs;
+        if (eMs > maxStamp) maxStamp = eMs;
+      }
+      if (sMs !== undefined && eMs !== undefined && eMs > sMs) {
+        rawCalls.push({ start: sMs, end: eMs });
+      }
+    } else if (sMs !== undefined) {
+      if (sMs < prevMsgMs) messagesSorted = false;
+      prevMsgMs = sMs;
+      messages.push({ ms: sMs, kind: step.kind });
+    }
+  }
+
+  if (!hasStamp) return null;
+
+  const runStartMs = timeMs(runStart);
+  const runEndMs = timeMs(runEnd);
+  const startMs = runStartMs !== undefined ? Math.min(runStartMs, minStamp) : minStamp;
+  const endMs = runEndMs !== undefined ? Math.max(runEndMs, maxStamp) : maxStamp;
   const totalMs = endMs - startMs;
   if (!Number.isFinite(totalMs) || totalMs <= 0) return null;
 
-  const calls: Interval[] = [];
-  for (const step of steps) {
-    if (step.kind !== "call") continue;
-    const start = timeMs(step.startedAt);
-    const end = timeMs(step.endedAt);
-    if (start === undefined || end === undefined || end <= start) continue;
-    calls.push({
-      start: Math.max(startMs, start),
-      end: Math.min(endMs, end),
-    });
+  const clampedCalls: Interval[] = [];
+  for (const c of rawCalls) {
+    const s = Math.max(startMs, c.start);
+    const e = Math.min(endMs, c.end);
+    if (e > s) clampedCalls.push({ start: s, end: e });
   }
 
-  const merged = mergeIntervals(calls.filter((c) => c.end > c.start));
-  const tool: LaneSegment[] = merged.map((c) => ({
-    startMs: c.start - startMs,
-    durationMs: c.end - c.start,
-    kind: "tool",
-  }));
+  const merged = mergeIntervals(clampedCalls);
+  let toolMs = 0;
+  const tool: LaneSegment[] = merged.map((c) => {
+    const dur = c.end - c.start;
+    toolMs += dur;
+    return {
+      startMs: c.start - startMs,
+      durationMs: dur,
+      kind: "tool",
+    };
+  });
 
-  // Model segments fill every gap the tools left, including the head and tail.
+  if (!messagesSorted && messages.length > 1) {
+    messages.sort((a, b) => a.ms - b.ms);
+  }
+
+  // O(N) monotonic pointer sweep to determine each model gap's kind.
   const model: LaneSegment[] = [];
+  let modelMs = 0;
+  let msgCursor = 0;
+
+  const kindForGapLinear = (from: number, to: number): LaneSegmentKind => {
+    // Advance past messages strictly before `from`.
+    while (msgCursor < messages.length && messages[msgCursor]!.ms < from) {
+      msgCursor += 1;
+    }
+    let kind: LaneSegmentKind = "think";
+    let scan = msgCursor;
+    while (scan < messages.length && messages[scan]!.ms <= to) {
+      const msgKind = messages[scan]!.kind;
+      if (msgKind === "error") {
+        kind = "error";
+        break;
+      }
+      if (msgKind === "text") {
+        kind = "report";
+      }
+      scan += 1;
+    }
+    // Keep cursor at first message with ms >= to so boundary timestamps (ms === to)
+    // remain visible if a subsequent adjacent gap starts at `to`.
+    while (msgCursor < messages.length && messages[msgCursor]!.ms < to) {
+      msgCursor += 1;
+    }
+    return kind;
+  };
+
   let cursor = startMs;
   const pushModel = (from: number, to: number) => {
     if (to <= from) return;
-    model.push({ startMs: from - startMs, durationMs: to - from, kind: kindForGap(steps, from, to) });
+    const dur = to - from;
+    modelMs += dur;
+    model.push({
+      startMs: from - startMs,
+      durationMs: dur,
+      kind: kindForGapLinear(from, to),
+    });
   };
+
   for (const interval of merged) {
     pushModel(cursor, interval.start);
     cursor = Math.max(cursor, interval.end);
@@ -314,28 +512,10 @@ export function buildLanes(
   return {
     model,
     tool,
-    modelMs: model.reduce((sum, s) => sum + s.durationMs, 0),
-    toolMs: tool.reduce((sum, s) => sum + s.durationMs, 0),
+    modelMs,
+    toolMs,
     totalMs,
   };
-}
-
-/**
- * What the model was doing in this gap, judged by the messages that landed in
- * it: an error outranks a report, a report outranks plain thinking. Colour
- * therefore carries state (fine / delivered / failed), never taxonomy — the
- * token set has no categorical ramp to spend on five event types.
- */
-function kindForGap(steps: TraceStep[], from: number, to: number): LaneSegmentKind {
-  let kind: LaneSegmentKind = "think";
-  for (const step of steps) {
-    if (step.kind === "call") continue;
-    const at = timeMs(step.startedAt);
-    if (at === undefined || at < from || at > to) continue;
-    if (step.kind === "error") return "error";
-    if (step.kind === "text") kind = "report";
-  }
-  return kind;
 }
 
 /**
@@ -408,20 +588,11 @@ export function toolKindTotals(steps: TraceStep[]): ToolKindTotals {
   const totals: ToolKindTotals = { command: 0, write: 0, read: 0, other: 0 };
   for (const step of steps) {
     if (step.kind !== "call" || step.durationMs === undefined) continue;
-    const input = step.call?.input;
+    const category = classifyTool(step.tool, step.call?.input);
     const kind: keyof ToolKindTotals =
-      typeof input?.command === "string"
-        ? "command"
-        : typeof input?.old_string === "string" ||
-            typeof input?.content === "string" ||
-            input?.changes !== undefined
-          ? "write"
-          : typeof input?.file_path === "string" ||
-              typeof input?.path === "string" ||
-              typeof input?.pattern === "string" ||
-              typeof input?.query === "string"
-            ? "read"
-            : "other";
+      category === "command" || category === "write" || category === "read"
+        ? category
+        : "other";
     totals[kind] += step.durationMs;
   }
   return totals;

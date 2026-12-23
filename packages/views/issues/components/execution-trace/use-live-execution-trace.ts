@@ -7,6 +7,7 @@ import { taskCheckpointsOptions } from "@multica/core/agents/queries";
 import {
   chatKeys,
   isTaskMessageTaskId,
+  mergeTaskMessagesBySeq,
   taskMessagesOptions,
 } from "@multica/core/chat/queries";
 import { issueKeys } from "@multica/core/issues/queries";
@@ -28,6 +29,7 @@ import type {
 import type { TaskMessagePayload } from "@multica/core/types/events";
 import { buildTimeline, type TimelineItem } from "../../../common/task-transcript/build-timeline";
 import {
+  DEFAULT_STALL_THRESHOLD_MS,
   buildSemanticStages,
   buildSquadRelayModel,
   detectExecutionStall,
@@ -65,8 +67,74 @@ export interface LiveExecutionTraceState {
   stall: ExecutionStallState | null;
   agents: Agent[];
   runtimes: AgentRuntime[];
+  /**
+   * Snapshot timestamp taken on data change (NOT ticked every second).
+   * Live elapsed clocks render through the leaf `<LiveElapsedTimer />` component
+   * so parent views like IssueDetail incur 0 timer-driven re-renders.
+   */
   nowMs: number;
   loadingFocusMessages: boolean;
+}
+
+function getLastActivityTimestampMs(
+  task: AgentTask | null,
+  items: readonly TimelineItem[],
+): number | undefined {
+  if (!task || task.status !== "running") return undefined;
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const iso = items[i]?.created_at;
+    if (iso) {
+      const ms = Date.parse(iso);
+      if (Number.isFinite(ms)) return ms;
+    }
+  }
+  const fallbackIso = task.started_at ?? task.dispatched_at ?? task.created_at;
+  if (!fallbackIso) return undefined;
+  const ms = Date.parse(fallbackIso);
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
+/**
+ * One-shot timer for execution stall detection. Instead of ticking every second,
+ * arms a single `setTimeout` for the exact remaining silence window until
+ * `DEFAULT_STALL_THRESHOLD_MS` elapses, flipping state at most once per stall.
+ */
+function useExecutionStall(
+  task: AgentTask | null,
+  items: readonly TimelineItem[],
+  enabled: boolean,
+  thresholdMs = DEFAULT_STALL_THRESHOLD_MS,
+): ExecutionStallState | null {
+  const lastActivityMs = useMemo(
+    () => getLastActivityTimestampMs(task, items),
+    [task, items],
+  );
+  const [stallTriggerMs, setStallTriggerMs] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!enabled || !task || task.status !== "running" || lastActivityMs === undefined) {
+      setStallTriggerMs(null);
+      return;
+    }
+    const now = Date.now();
+    const elapsed = now - lastActivityMs;
+    if (elapsed >= thresholdMs) {
+      setStallTriggerMs(now);
+      return;
+    }
+    setStallTriggerMs(null);
+    const remaining = Math.max(0, thresholdMs - elapsed);
+    const timer = setTimeout(() => {
+      setStallTriggerMs(Date.now());
+    }, remaining);
+    return () => clearTimeout(timer);
+  }, [enabled, task, lastActivityMs, thresholdMs]);
+
+  return useMemo(() => {
+    if (!enabled || !task || task.status !== "running") return null;
+    const referenceNow = stallTriggerMs ?? Date.now();
+    return detectExecutionStall(task, items, referenceNow, thresholdMs);
+  }, [enabled, task, items, stallTriggerMs, thresholdMs]);
 }
 
 /**
@@ -97,15 +165,6 @@ export function useLiveExecutionTrace({
     [tasks],
   );
   const hasActiveTask = activeTasks.length > 0;
-
-  // Tick every second only while at least one task is actively running.
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    if (!enabled || !hasActiveTask) return;
-    setNowMs(Date.now());
-    const id = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [enabled, hasActiveTask]);
 
   const { data: agents = [] } = useQuery({
     ...agentListOptions(workspaceId),
@@ -143,9 +202,9 @@ export function useLiveExecutionTrace({
       tasks,
       agents,
       comments,
-      nowMs,
+      nowMs: Date.now(),
     });
-  }, [resolvedSquad, squadMembers, tasks, agents, comments, nowMs]);
+  }, [resolvedSquad, squadMembers, tasks, agents, comments]);
 
   // Resolve the single task whose micro-steps we subscribe to.
   const focusTask = useMemo<AgentTask | null>(() => {
@@ -161,7 +220,7 @@ export function useLiveExecutionTrace({
     }
     // Fall back to the newest task by created_at.
     return [...tasks].sort(
-      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+      (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at),
     )[0]!;
   }, [tasks, selectedTaskId, squadRelay, activeTasks]);
 
@@ -185,6 +244,8 @@ export function useLiveExecutionTrace({
   const [loadingFocusMessages, setLoadingFocusMessages] = useState(false);
 
   // One-shot seq-merged backfill when the focused task changes or transitions status.
+  // Uses `?since=<lastSeq>` when messages are already cached so reconnects/status flips
+  // only fetch the delta instead of re-downloading megabytes of historical output.
   useEffect(() => {
     if (!canFetchMessages) {
       setLoadingFocusMessages(false);
@@ -194,16 +255,24 @@ export function useLiveExecutionTrace({
     const existing = queryClient.getQueryData<TaskMessagePayload[]>(
       chatKeys.taskMessages(focusTaskId, workspaceId),
     );
+    const lastSeq =
+      existing && existing.length > 0
+        ? existing.reduce((max, m) => (m.seq > max ? m.seq : max), 0)
+        : 0;
     if (!existing || existing.length === 0) {
       setLoadingFocusMessages(true);
     }
     api
-      .listTaskMessages(focusTaskId, { workspaceId })
+      .listTaskMessages(focusTaskId, {
+        workspaceId,
+        since: lastSeq > 0 ? lastSeq : undefined,
+        mode: "summary",
+      })
       .then((msgs) => {
         if (cancelled) return;
         queryClient.setQueryData<TaskMessagePayload[]>(
           chatKeys.taskMessages(focusTaskId, workspaceId),
-          msgs,
+          (prev) => (prev && prev.length > 0 ? mergeTaskMessagesBySeq(prev, msgs) : msgs),
         );
       })
       .catch(() => {
@@ -219,19 +288,16 @@ export function useLiveExecutionTrace({
   }, [canFetchMessages, focusTaskId, focusTaskStatus, queryClient, workspaceId]);
 
   const focusItems = useMemo(
-    () => buildTimeline(rawFocusMessages ?? []),
+    () => buildTimeline(rawFocusMessages ?? [], { lazyRedactOutput: true }),
     [rawFocusMessages],
   );
 
   const singleRunTrace = useMemo<SingleRunTraceModel | null>(() => {
     if (!focusTask) return null;
-    return buildSemanticStages(focusItems, focusTask, nowMs);
-  }, [focusItems, focusTask, nowMs]);
+    return buildSemanticStages(focusItems, focusTask, Date.now());
+  }, [focusItems, focusTask]);
 
-  const stall = useMemo<ExecutionStallState | null>(
-    () => detectExecutionStall(focusTask, focusItems, nowMs),
-    [focusTask, focusItems, nowMs],
-  );
+  const stall = useExecutionStall(focusTask, focusItems, enabled);
 
   const focusAgent = useMemo(
     () => (focusTask ? agents.find((a) => a.id === focusTask.agent_id) ?? null : null),
@@ -261,7 +327,7 @@ export function useLiveExecutionTrace({
     stall,
     agents,
     runtimes,
-    nowMs,
+    nowMs: Date.now(),
     loadingFocusMessages,
   };
 }

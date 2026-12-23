@@ -8,6 +8,8 @@ import type {
 } from "@multica/core/types";
 import {
   buildExecutionTopology,
+  buildForkLineageRows,
+  buildRuntimeLanes,
   buildTopologyStagePills,
   computeHighlightedTopology,
   type TopologyIssueMeta,
@@ -518,6 +520,60 @@ describe("buildExecutionTopology & computeHighlightedTopology", () => {
       { stageKind: "explore", inherited: true, seq: 14 },
       { stageKind: "implement", inherited: false, seq: 9 },
       { stageKind: "verify", inherited: false, seq: 18 },
+    ]);
+  });
+
+  it("builds depth-first fork lineage rows and groups workspace tasks into per-runtime swimlanes", () => {
+    const root = makeTask({
+      id: "t-root",
+      issue_id: "i-1",
+      agent_id: "a1",
+      runtime_id: "rt1",
+      status: "failed",
+      created_at: "2026-12-21T08:00:00Z",
+    });
+    const child = makeTask({
+      id: "t-child",
+      issue_id: "i-1",
+      agent_id: "a1",
+      runtime_id: "rt2",
+      status: "running",
+      forked_from_task_id: "t-root",
+      created_at: "2026-12-21T08:05:00Z",
+    });
+    const grandchild = makeTask({
+      id: "t-grandchild",
+      issue_id: "i-1",
+      agent_id: "a1",
+      runtime_id: "rt2",
+      status: "completed",
+      forked_from_task_id: "t-child",
+      created_at: "2026-12-21T08:10:00Z",
+    });
+
+    const graph = buildExecutionTopology({
+      scope: "workspace",
+      tasks: [root, child, grandchild],
+      summaries: [],
+      agents: [makeAgent("a1", "Coder")],
+      runtimes: [
+        makeRuntime("rt1", "raw-1", "Cloud Box", "cloud"),
+        makeRuntime("rt2", "raw-2", "Local Mini", "local"),
+      ],
+      issuesById: new Map([["i-1", { id: "i-1", identifier: "MUL-1", title: "Lock" }]]),
+    });
+
+    const rows = buildForkLineageRows(graph.tasks);
+    expect(rows.map((r) => [r.node.id, r.depth])).toEqual([
+      ["t-root", 0],
+      ["t-child", 1],
+      ["t-grandchild", 2],
+    ]);
+
+    const lanes = buildRuntimeLanes(graph, graph.tasks);
+    expect(lanes.map((l) => [l.runtime.label, l.tasks.length])).toEqual([
+      ["Local Mini", 2],
+      ["Cloud Box", 1],
     ]);
   });
 });

@@ -32,6 +32,7 @@ import { runtimeKeys } from "../runtimes/queries";
 import { labelKeys } from "../labels/queries";
 import { propertyKeys } from "../properties/queries";
 import { issueStatusKeys } from "../issue-statuses/queries";
+import { classifyTool, shortenToolPath } from "../agents/tool-classify";
 import {
   agentTaskSnapshotKeys,
   issueExecutionSummaryKeys,
@@ -1572,9 +1573,9 @@ export function useRealtimeSync(
       let nextAction = target.current_action;
 
       if (payload.type === "tool_use") {
-        const tool = (payload.tool ?? "").toLowerCase();
         const input = payload.input;
-        if (typeof input?.command === "string" || /\b(bash|shell|exec|terminal|run_command)\b/.test(tool)) {
+        const category = classifyTool(payload.tool, input);
+        if (category === "command") {
           if (nextStageIndex < 2) {
             nextStageIndex = 2;
             nextStageKind = "verify";
@@ -1583,20 +1584,13 @@ export function useRealtimeSync(
             const cleaned = input.command.replace(/\s+/g, " ").trim();
             nextAction = cleaned.length > 56 ? `${cleaned.slice(0, 55)}…` : cleaned;
           }
-        } else if (
-          typeof input?.old_string === "string" ||
-          typeof input?.content === "string" ||
-          input?.changes !== undefined ||
-          /\b(write|edit|patch|replace|create_file|apply_patch)\b/.test(tool)
-        ) {
+        } else if (category === "write") {
           if (nextStageIndex < 1) {
             nextStageIndex = 1;
             nextStageKind = "implement";
           }
-          const fp = typeof input?.file_path === "string" ? input.file_path : typeof input?.path === "string" ? input.path : "";
-          if (fp) {
-            const parts = fp.replaceAll("\\", "/").split("/").filter(Boolean);
-            const shortFp = parts.slice(-2).join("/");
+          const shortFp = shortenToolPath(input?.file_path ?? input?.path);
+          if (shortFp) {
             nextAction = payload.tool ? `${payload.tool} ${shortFp}` : shortFp;
           }
         }

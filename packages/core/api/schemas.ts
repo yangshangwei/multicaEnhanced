@@ -2048,6 +2048,9 @@ export const TaskCheckpointSchema = z.object({
 export const TaskCheckpointListSchema = z.array(TaskCheckpointSchema);
 export const EMPTY_TASK_CHECKPOINTS: import("../types").TaskCheckpoint[] = [];
 
+export const TaskCheckpointBatchMapSchema = z.record(z.string(), TaskCheckpointListSchema);
+export const EMPTY_TASK_CHECKPOINT_BATCH_MAP: Record<string, import("../types").TaskCheckpoint[]> = {};
+
 // Task cancellation (`POST /api/tasks/:id/cancel`) is consumed directly by
 // chat recovery. Its optional message payload must be well-formed before the
 // UI deletes a message from cache or restores text into the input.

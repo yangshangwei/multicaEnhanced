@@ -43,13 +43,13 @@ interface SquadRelayTrackProps {
 }
 
 const ROLE_CARD_TONE: Record<SquadRoleNodeStatus, string> = {
-  done: "border-success/35 bg-success/5",
-  skipped: "border-dashed border-border bg-muted/40 opacity-75",
-  active: "border-info bg-info/10 ring-2 ring-info/20",
-  needs_retest: "border-dashed border-info/50 bg-info/5",
-  returned: "border-warning/60 bg-warning/10",
-  failed: "border-destructive/50 bg-destructive/10",
-  upcoming: "border-dashed border-border/80 bg-background/60 opacity-75",
+  done: "border-border border-l-2 border-l-success bg-card",
+  skipped: "border-dashed border-border bg-muted/30 opacity-70",
+  active: "border-info/40 border-l-2 border-l-info bg-info/5",
+  needs_retest: "border-dashed border-info/45 border-l-2 border-l-info bg-info/5",
+  returned: "border-warning/45 border-l-2 border-l-warning bg-warning/5",
+  failed: "border-destructive/45 border-l-2 border-l-destructive bg-destructive/5",
+  upcoming: "border-dashed border-border/70 bg-background/50 opacity-70",
 };
 
 function RoleStatusGlyph({ status }: { status: SquadRoleNodeStatus }) {
@@ -111,11 +111,11 @@ function RoleCard({
       disabled={!clickable}
       onClick={clickable ? onSelect : undefined}
       className={cn(
-        "grid min-w-0 grid-cols-[auto_minmax(0,1fr)_fit-content(40%)] items-center gap-1.5 rounded-lg border px-2 py-1.5 text-left transition-colors @[384px]/trace:flex @[384px]/trace:flex-col @[384px]/trace:items-stretch @[384px]/trace:gap-1",
+        "grid min-w-0 grid-cols-[auto_minmax(0,1fr)_fit-content(40%)] items-center gap-1.5 rounded-md border px-2 py-1 text-left transition-colors @[384px]/trace:flex @[384px]/trace:flex-col @[384px]/trace:items-stretch @[384px]/trace:gap-1",
         ROLE_CARD_TONE[role.status],
-        clickable && "cursor-pointer hover:border-foreground/30",
+        clickable && "cursor-pointer hover:border-foreground/30 hover:bg-accent/30",
         !clickable && "cursor-default",
-        isSelected && "ring-2 ring-brand/40",
+        isSelected && "ring-1 ring-brand/50",
       )}
     >
       <div className="flex items-center justify-between gap-1">
@@ -176,7 +176,7 @@ export function SquadRelayTrack({
   const runtimeLabel = runtime ? runtimeDisplayName(runtime) : null;
 
   return (
-    <div className="rounded-xl border border-border bg-card p-3 shadow-2xs">
+    <div className="rounded-lg border border-border bg-card p-2.5">
       {/* Squad header */}
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
@@ -193,7 +193,7 @@ export function SquadRelayTrack({
                 {squad.name}
               </span>
               {relay.isCustomOrder && (
-                <span className="rounded-full border border-border bg-muted/70 px-1.5 py-0.5 text-micro font-medium text-muted-foreground">
+                <span className="rounded border border-border bg-muted/60 px-1.5 py-0.5 text-micro font-medium text-muted-foreground">
                   {t(($) => $.execution_trace.custom_dynamic_order)}
                 </span>
               )}
@@ -206,9 +206,9 @@ export function SquadRelayTrack({
             </div>
           </div>
         </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
           {runtimeLabel && (
-            <span className="inline-flex min-w-0 items-center gap-1 rounded-lg border border-success/30 bg-success/10 px-2 py-0.5 text-micro font-medium text-success">
+            <span className="inline-flex min-w-0 items-center gap-1 rounded-md bg-success/10 px-1.5 py-0.5 text-micro font-medium text-success">
               {runtime?.runtime_mode === "cloud" ? (
                 <Cloud className="size-3 shrink-0" />
               ) : (
@@ -221,7 +221,7 @@ export function SquadRelayTrack({
             <button
               type="button"
               onClick={() => onForkTask(selectedTaskId)}
-              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 text-micro font-medium text-muted-foreground transition-colors hover:border-info/40 hover:bg-info/10 hover:text-info"
+              className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-micro font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
               title={t(($) => $.execution_trace.fork_action)}
             >
               <GitFork className="size-3" />
@@ -232,7 +232,7 @@ export function SquadRelayTrack({
             <button
               type="button"
               onClick={onOpenTopology}
-              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 text-micro font-medium text-muted-foreground transition-colors hover:border-info/40 hover:bg-info/10 hover:text-info"
+              className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-micro font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
               title={t(($) => $.execution_trace.topology_open_button)}
             >
               <Network className="size-3" />
@@ -245,7 +245,7 @@ export function SquadRelayTrack({
 
       {/* The trace container excludes the sidebar's 16px gutter on each side. */}
       {roles.length > 0 && (
-        <div className="mt-2.5 grid grid-cols-1 gap-1.5 @[384px]/trace:grid-cols-3 @[639px]/trace:grid-cols-5">
+        <div className="mt-2 grid grid-cols-1 gap-1 @[384px]/trace:grid-cols-3 @[639px]/trace:grid-cols-5">
           {roles.map((role) => (
             <RoleCard
               key={role.agentId}
