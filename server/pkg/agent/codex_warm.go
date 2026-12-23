@@ -106,6 +106,20 @@ func (p *codexWarmProcess) Alive() bool {
 	}
 }
 
+// ProcessExited returns affirmative process-reap evidence once the warm
+// process's wait goroutine has reaped the child and closed procDone.
+func (p *codexWarmProcess) ProcessExited() bool {
+	if p == nil {
+		return false
+	}
+	select {
+	case <-p.procDone:
+		return p.cmd != nil && p.cmd.ProcessState != nil
+	default:
+		return false
+	}
+}
+
 func (p *codexWarmProcess) Close() {
 	if p == nil {
 		return
@@ -376,30 +390,31 @@ func (b *codexBackend) executeWarm(ctx context.Context, prompt string, opts Exec
 		finalStatus := "completed"
 		var finalError string
 
-		startFresh := func() error {
+		startFresh := func() (bool, error) {
 			fresh, err := b.startWarmProcess(runCtx, execPath, opts)
 			if err != nil {
-				return err
+				return true, err
 			}
 			threadID, _, err := fresh.client.startOrResumeThread(runCtx, opts, b.cfg.Logger)
 			if err != nil {
 				fresh.Close()
-				return err
+				return fresh.ProcessExited(), err
 			}
 			fresh.client.threadID = threadID
 			fresh.setSessionID(threadID)
 			proc = fresh
 			reusedWarm = false
-			return nil
+			return false, nil
 		}
 
 		if proc == nil {
-			if err := startFresh(); err != nil {
+			if exited, err := startFresh(); err != nil {
 				resCh <- Result{
 					Status:         "failed",
 					Error:          err.Error(),
 					DurationMs:     time.Since(startTime).Milliseconds(),
 					ResumeRejected: isCodexResumeOverflow(opts, err),
+					ProcessExited:  exited,
 				}
 				return
 			}
@@ -549,12 +564,14 @@ func (b *codexBackend) executeWarm(ctx context.Context, prompt string, opts Exec
 				"error", startTurnErr,
 			)
 			proc.Close()
-			if err := startFresh(); err != nil {
+			oldExited := proc.ProcessExited()
+			if freshExited, err := startFresh(); err != nil {
 				resCh <- Result{
 					Status:         "failed",
 					Error:          err.Error(),
 					DurationMs:     time.Since(startTime).Milliseconds(),
 					ResumeRejected: isCodexResumeOverflow(opts, err),
+					ProcessExited:  oldExited && freshExited,
 				}
 				return
 			}
@@ -567,9 +584,10 @@ func (b *codexBackend) executeWarm(ctx context.Context, prompt string, opts Exec
 			finalStatus = "failed"
 			finalError = withAgentStderr(fmt.Sprintf("codex turn/start failed: %v", startTurnErr), "codex", sanitizeCodexDiagnostic(proc.stderrBuf.Tail()))
 			resCh <- Result{
-				Status:     finalStatus,
-				Error:      finalError,
-				DurationMs: time.Since(startTime).Milliseconds(),
+				Status:        finalStatus,
+				Error:         finalError,
+				DurationMs:    time.Since(startTime).Milliseconds(),
+				ProcessExited: proc.ProcessExited(),
 			}
 			return
 		}
@@ -593,13 +611,14 @@ func (b *codexBackend) executeWarm(ctx context.Context, prompt string, opts Exec
 		)
 
 		resCh <- Result{
-			Status:     status,
-			Output:     output,
-			Error:      errStr,
-			SessionID:  sessionID,
-			Usage:      usage,
-			DurationMs: time.Since(startTime).Milliseconds(),
-			WarmReused: reusedWarm,
+			Status:        status,
+			Output:        output,
+			Error:         errStr,
+			SessionID:     sessionID,
+			Usage:         usage,
+			DurationMs:    time.Since(startTime).Milliseconds(),
+			WarmReused:    reusedWarm,
+			ProcessExited: proc.ProcessExited(),
 		}
 	}()
 

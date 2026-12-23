@@ -80,6 +80,20 @@ func (p *claudeWarmProcess) ExitErr() error {
 	return p.exitErr
 }
 
+// ProcessExited returns affirmative process-reap evidence once the warm
+// process's wait goroutine has reaped the child and closed procDone.
+func (p *claudeWarmProcess) ProcessExited() bool {
+	if p == nil {
+		return false
+	}
+	select {
+	case <-p.procDone:
+		return p.cmd != nil && p.cmd.ProcessState != nil
+	default:
+		return false
+	}
+}
+
 func (p *claudeWarmProcess) Close() {
 	if p == nil {
 		return
@@ -323,9 +337,10 @@ func (b *claudeBackend) executeWarm(ctx context.Context, prompt string, opts Exe
 					fresh, startErr := b.startWarmProcess(execPath, opts)
 					if startErr != nil {
 						resCh <- Result{
-							Status:     "failed",
-							Error:      startErr.Error(),
-							DurationMs: time.Since(startTime).Milliseconds(),
+							Status:        "failed",
+							Error:         startErr.Error(),
+							DurationMs:    time.Since(startTime).Milliseconds(),
+							ProcessExited: proc.ProcessExited(),
 						}
 						return
 					}
@@ -341,9 +356,10 @@ func (b *claudeBackend) executeWarm(ctx context.Context, prompt string, opts Exe
 				proc.Close()
 				<-writeDone
 				resCh <- Result{
-					Status:     "aborted",
-					Error:      "execution cancelled",
-					DurationMs: time.Since(startTime).Milliseconds(),
+					Status:        "aborted",
+					Error:         "execution cancelled",
+					DurationMs:    time.Since(startTime).Milliseconds(),
+					ProcessExited: proc.ProcessExited(),
 				}
 				return
 			}
@@ -571,6 +587,7 @@ func (b *claudeBackend) executeWarm(ctx context.Context, prompt string, opts Exe
 			Usage:             usage,
 			DurationMs:        duration.Milliseconds(),
 			WarmReused:        reusedWarm,
+			ProcessExited:     proc.ProcessExited(),
 			FailureDiagnostic: failureDiag,
 		}
 	}()

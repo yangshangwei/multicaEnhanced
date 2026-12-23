@@ -84,6 +84,9 @@ func TestClaudeWarmPoolReusesProcessAcrossTurnsAndKillsOnCancel(t *testing.T) {
 	if r1.WarmReused {
 		t.Fatalf("turn 1 cold start should report WarmReused=false")
 	}
+	if r1.ProcessExited {
+		t.Fatalf("turn 1 parked warm process should report ProcessExited=false")
+	}
 	if pool.Len() != 1 {
 		t.Fatalf("pool.Len() after turn 1 = %d, want 1", pool.Len())
 	}
@@ -150,6 +153,9 @@ func TestClaudeWarmPoolReusesProcessAcrossTurnsAndKillsOnCancel(t *testing.T) {
 	r3 := <-s3.Result
 	if r3.Status != "aborted" {
 		t.Fatalf("turn 3 expected aborted status, got %+v", r3)
+	}
+	if !r3.ProcessExited {
+		t.Fatalf("turn 3 cancelled warm process must report ProcessExited=true for confirmed cancellation receipts")
 	}
 	if pool.Len() != 0 {
 		t.Fatalf("cancelled warm process must not return to pool; pool.Len() = %d", pool.Len())

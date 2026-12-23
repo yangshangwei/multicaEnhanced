@@ -99,6 +99,9 @@ func TestCodexWarmPoolReusesAppServerAcrossTurnsAndKillsOnCancel(t *testing.T) {
 	if r1.WarmReused {
 		t.Fatalf("turn 1 cold start should report WarmReused=false")
 	}
+	if r1.ProcessExited {
+		t.Fatalf("turn 1 parked warm process should report ProcessExited=false")
+	}
 
 	// Turn 2: different per-turn token/task_id, same stable config -> skips initialize & thread/resume!
 	backend2 := &codexBackend{
@@ -161,6 +164,9 @@ func TestCodexWarmPoolReusesAppServerAcrossTurnsAndKillsOnCancel(t *testing.T) {
 	r3 := <-s3.Result
 	if r3.Status != "aborted" {
 		t.Fatalf("turn 3 expected aborted status, got %+v", r3)
+	}
+	if !r3.ProcessExited {
+		t.Fatalf("turn 3 cancelled Codex warm process must report ProcessExited=true for confirmed cancellation receipts")
 	}
 	if pool.Len() != 0 {
 		t.Fatalf("cancelled Codex warm process must not return to pool; pool.Len() = %d", pool.Len())
