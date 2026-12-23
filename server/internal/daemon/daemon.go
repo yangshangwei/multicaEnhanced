@@ -381,6 +381,7 @@ type Daemon struct {
 	repoCache     repoCacheBackend
 	skillCache    *SkillBundleCache
 	warmPool      *agent.WarmPool
+	timingHistory taskTimingHistory
 	logger        *slog.Logger
 
 	mu           sync.Mutex
@@ -6998,7 +6999,10 @@ func qualifyTaskModel(
 func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot int, taskLog *slog.Logger) (taskResult TaskResult, returnErr error) {
 	timing := newTaskTiming(task, provider)
 	ctx = withTaskTiming(ctx, timing)
-	defer func() { timing.emit(taskLog, taskResult, returnErr) }()
+	defer func() {
+		rec := timing.emit(taskLog, taskResult, returnErr)
+		d.timingHistory.add(rec)
+	}()
 
 	diagnosticModel := ""
 	diagnosticStage := "prepare"

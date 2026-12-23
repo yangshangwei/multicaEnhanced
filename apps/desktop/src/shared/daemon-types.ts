@@ -70,6 +70,27 @@ export interface DaemonPrefs {
   autoStop: boolean;
 }
 
+export interface DaemonTaskTiming {
+  task_id: string;
+  finished_at: string;
+  provider: string;
+  model: string;
+  status: string;
+  resume: boolean;
+  claim_ms: number;
+  execenv_ms: number;
+  start_task_ms: number;
+  spawn_ms: number;
+  ttft_ms: number;
+  run_ms: number;
+  total_ms: number;
+  env_reused: boolean;
+  fast_reuse_hit: boolean;
+  warm_hit: boolean;
+  tools: number;
+  attempts: number;
+}
+
 export type LocalRuntimeProbe =
   | {
       probeResult: "success";

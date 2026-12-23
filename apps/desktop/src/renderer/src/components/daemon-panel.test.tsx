@@ -13,6 +13,7 @@ vi.mock("sonner", () => ({
 }));
 
 let receiveLog: (line: string) => void;
+let getTimingsMock: ReturnType<typeof vi.fn>;
 const onOpenChange = vi.fn();
 
 function panel(locale: SupportedLocale = "en", runtimeCount = 1) {
@@ -31,11 +32,13 @@ function panel(locale: SupportedLocale = "en", runtimeCount = 1) {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(copyText).mockResolvedValue(true);
+  getTimingsMock = vi.fn().mockResolvedValue([]);
   Object.defineProperty(window, "daemonAPI", {
     configurable: true,
     value: {
       startLogStream: vi.fn(),
       stopLogStream: vi.fn(),
+      getTimings: getTimingsMock,
       onLogLine: vi.fn((callback: (line: string) => void) => {
         receiveLog = callback;
         return vi.fn();
@@ -122,5 +125,63 @@ describe("DaemonPanel language selection", () => {
     });
     expect(screen.getByText("没有匹配的日志")).toBeInTheDocument();
     expect(screen.getByText("试试其他搜索词或调整日志级别筛选。")).toBeInTheDocument();
+  });
+
+  it("switches to the Timings tab and renders stage breakdown and reuse hit rates", async () => {
+    getTimingsMock.mockResolvedValue([
+      {
+        task_id: "t-warm",
+        finished_at: "2026-12-23T00:50:00Z",
+        provider: "claude",
+        model: "claude-sonnet-4-6",
+        status: "completed",
+        resume: true,
+        claim_ms: 12,
+        execenv_ms: 4,
+        start_task_ms: 8,
+        spawn_ms: 2,
+        ttft_ms: 650,
+        run_ms: 1800,
+        total_ms: 1850,
+        env_reused: true,
+        fast_reuse_hit: true,
+        warm_hit: true,
+        tools: 1,
+        attempts: 1,
+      },
+      {
+        task_id: "t-cold",
+        finished_at: "2026-12-23T00:49:00Z",
+        provider: "codex",
+        model: "gpt-5.4",
+        status: "completed",
+        resume: false,
+        claim_ms: 18,
+        execenv_ms: 95,
+        start_task_ms: 10,
+        spawn_ms: 420,
+        ttft_ms: 1450,
+        run_ms: 3200,
+        total_ms: 3400,
+        env_reused: false,
+        fast_reuse_hit: false,
+        warm_hit: false,
+        tools: 0,
+        attempts: 1,
+      },
+    ]);
+
+    render(panel("en"));
+    fireEvent.click(screen.getByRole("tab", { name: "Timings" }));
+
+    expect(await screen.findByText("2 recent tasks")).toBeInTheDocument();
+    expect(screen.getByText("Warm 50%")).toBeInTheDocument();
+    expect(screen.getByText("Fast reuse 50%")).toBeInTheDocument();
+    expect(screen.getByText("TTFT p50 1.1s")).toBeInTheDocument();
+    expect(screen.getByText("claude-sonnet-4-6")).toBeInTheDocument();
+    expect(screen.getByText("650ms")).toBeInTheDocument();
+    expect(screen.getByText("warm")).toBeInTheDocument();
+    expect(screen.getByText("fast")).toBeInTheDocument();
+    expect(getTimingsMock).toHaveBeenCalledOnce();
   });
 });

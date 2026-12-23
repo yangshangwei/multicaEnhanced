@@ -384,11 +384,30 @@ func (d *Daemon) shutdownHandler() http.HandlerFunc {
 	}
 }
 
+// TimingsResponse is returned by the daemon's local /timings endpoint.
+type TimingsResponse struct {
+	Timings []TaskTimingRecord `json:"timings"`
+}
+
+func (d *Daemon) timingsHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(TimingsResponse{
+			Timings: d.timingHistory.snapshot(),
+		})
+	}
+}
+
 // serveHealth runs the health HTTP server on the given listener.
 // Blocks until ctx is cancelled.
 func (d *Daemon) serveHealth(ctx context.Context, ln net.Listener, startedAt time.Time) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", d.healthHandler(startedAt))
+	mux.HandleFunc("/timings", d.timingsHandler())
 	mux.HandleFunc("/management/session", d.managementSessionHandler())
 	mux.HandleFunc("/management/handoff", d.managementHandoffHandler())
 	mux.HandleFunc("/shutdown", d.shutdownHandler())

@@ -82,6 +82,33 @@
       "start_hint": "Start the daemon to see logs here.",
       "waiting": "Waiting for logs…",
       "realtime_hint": "New entries will appear in real time."
+    },
+    "tabs": {
+      "logs": "Logs",
+      "timings": "Timings"
+    },
+    "timings": {
+      "refresh": "Refresh",
+      "count": "{{count}} recent tasks",
+      "warm_rate": "Warm {{rate}}",
+      "fast_reuse_rate": "Fast reuse {{rate}}",
+      "median_ttft": "TTFT p50 {{value}}",
+      "median_total": "Total p50 {{value}}",
+      "col_time": "Finished",
+      "col_provider": "Provider / Model",
+      "col_status": "Status",
+      "col_claim": "Claim",
+      "col_env": "Env",
+      "col_spawn": "Spawn",
+      "col_ttft": "TTFT",
+      "col_run": "Run",
+      "col_total": "Total",
+      "col_hits": "Reuse",
+      "badge_warm": "warm",
+      "badge_fast": "fast",
+      "badge_resume": "resume",
+      "empty_title": "No task timings recorded yet",
+      "empty_hint": "Completed or failed tasks run by this local daemon will appear here."
     }
   },
   "errors": {

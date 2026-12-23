@@ -13,6 +13,7 @@ import {
   ArrowDown,
   Copy as CopyIcon,
   ChevronRight,
+  RefreshCw,
   Search,
   Server,
   Trash2,
@@ -30,7 +31,7 @@ import {
 } from "@multica/ui/components/ui/dialog";
 import { toast } from "sonner";
 import { useT } from "@multica/views/i18n";
-import type { DaemonStatus } from "../../../shared/daemon-types";
+import type { DaemonStatus, DaemonTaskTiming } from "../../../shared/daemon-types";
 import {
   DAEMON_STATE_COLORS,
   formatUptime,
@@ -80,9 +81,31 @@ export function DaemonPanel({
   const [autoScroll, setAutoScroll] = useState(true);
   const [expandedFields, setExpandedFields] = useState<Set<number>>(new Set());
   const [expandedGroups, setExpandedGroups] = useState<Set<number>>(new Set());
+  const [activeTab, setActiveTab] = useState<"logs" | "timings">("logs");
+  const [timings, setTimings] = useState<DaemonTaskTiming[]>([]);
+  const [timingsLoading, setTimingsLoading] = useState(false);
 
   const idCounterRef = useRef(0);
   const logContainerRef = useRef<HTMLDivElement>(null);
+
+  const loadTimings = useCallback(async () => {
+    const fetcher = window.daemonAPI?.getTimings;
+    if (!fetcher) return;
+    setTimingsLoading(true);
+    try {
+      const next = await fetcher();
+      setTimings(Array.isArray(next) ? next : []);
+    } catch {
+      // Keep previous snapshot on transient localhost probe errors.
+    } finally {
+      setTimingsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open || activeTab !== "timings") return;
+    void loadTimings();
+  }, [open, activeTab, loadTimings]);
 
   // --- Log stream subscription ---
   // Active only while the modal is open. On open we replay the file's tail
@@ -98,9 +121,12 @@ export function DaemonPanel({
 
     window.daemonAPI.startLogStream();
     const unsub = window.daemonAPI.onLogLine((line) => {
+      const id = ++idCounterRef.current;
+      const parsed = parseLogLine(line, id);
+      if (parsed.message === "task timing summary") {
+        void loadTimings();
+      }
       setLogs((prev) => {
-        const id = ++idCounterRef.current;
-        const parsed = parseLogLine(line, id);
         const next =
           prev.length >= MAX_LOG_LINES
             ? [...prev.slice(prev.length - MAX_LOG_LINES + 1), parsed]
@@ -112,7 +138,7 @@ export function DaemonPanel({
       unsub();
       window.daemonAPI.stopLogStream();
     };
-  }, [open]);
+  }, [open, loadTimings]);
 
   // --- Derived: counts per level (for filter chip badges) ---
   const levelCounts = useMemo(() => {
@@ -260,6 +286,39 @@ export function DaemonPanel({
               {t(($) => $.daemon_logs.title)}
             </DialogTitle>
             <ContextBadge status={status} runtimeCount={runtimeCount} />
+            <div
+              role="tablist"
+              className="ml-1 inline-flex items-center rounded-md border bg-muted/40 p-0.5 text-caption"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "logs"}
+                onClick={() => setActiveTab("logs")}
+                className={cn(
+                  "rounded px-2 py-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  activeTab === "logs"
+                    ? "bg-background font-medium text-foreground shadow-2xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {t(($) => $.daemon_logs.tabs.logs)}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "timings"}
+                onClick={() => setActiveTab("timings")}
+                className={cn(
+                  "rounded px-2 py-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  activeTab === "timings"
+                    ? "bg-background font-medium text-foreground shadow-2xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {t(($) => $.daemon_logs.tabs.timings)}
+              </button>
+            </div>
           </div>
           <div className="flex shrink-0 items-center gap-1">
             <DialogMaximize />
@@ -274,6 +333,14 @@ export function DaemonPanel({
           </div>
         </div>
 
+        {activeTab === "timings" ? (
+          <TaskTimingsView
+            timings={timings}
+            loading={timingsLoading}
+            onRefresh={() => void loadTimings()}
+          />
+        ) : (
+          <>
         {/* Toolbar */}
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
           {/* Search */}
@@ -396,6 +463,8 @@ export function DaemonPanel({
             </button>
           )}
         </div>
+          </>
+        )}
       </DialogContent>
     </Dialog>
   );
@@ -684,6 +753,189 @@ function EmptyState({
       <p className="text-body">{title}</p>
       <p className="text-caption text-muted-foreground">{subtitle}</p>
     </div>
+  );
+}
+
+function formatTimingMs(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "—";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  return `${(ms / 1000).toFixed(1)}s`;
+}
+
+function medianOf(values: number[]): number {
+  const valid = values.filter((v) => Number.isFinite(v) && v >= 0).sort((a, b) => a - b);
+  if (valid.length === 0) return -1;
+  const mid = Math.floor(valid.length / 2);
+  return valid.length % 2 === 1 ? valid[mid]! : Math.round((valid[mid - 1]! + valid[mid]!) / 2);
+}
+
+function formatTimingClock(iso: string): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return iso || "—";
+  return parsed.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+}
+
+function TaskTimingsView({
+  timings,
+  loading,
+  onRefresh,
+}: {
+  timings: DaemonTaskTiming[];
+  loading: boolean;
+  onRefresh: () => void;
+}) {
+  const { t } = useT("desktop");
+
+  const stats = useMemo(() => {
+    const count = timings.length;
+    if (count === 0) {
+      return {
+        count: 0,
+        warmRate: "—",
+        fastReuseRate: "—",
+        medianTtft: "—",
+        medianTotal: "—",
+      };
+    }
+    const warmHits = timings.filter((r) => r.warm_hit).length;
+    const fastHits = timings.filter((r) => r.fast_reuse_hit).length;
+    return {
+      count,
+      warmRate: `${Math.round((warmHits / count) * 100)}%`,
+      fastReuseRate: `${Math.round((fastHits / count) * 100)}%`,
+      medianTtft: formatTimingMs(medianOf(timings.map((r) => r.ttft_ms))),
+      medianTotal: formatTimingMs(medianOf(timings.map((r) => r.total_ms))),
+    };
+  }, [timings]);
+
+  return (
+    <>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-2 text-caption text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-3 tabular-nums">
+          <span className="font-medium text-foreground">
+            {t(($) => $.daemon_logs.timings.count, { count: stats.count })}
+          </span>
+          {stats.count > 0 && (
+            <>
+              <span>{t(($) => $.daemon_logs.timings.warm_rate, { rate: stats.warmRate })}</span>
+              <span>{t(($) => $.daemon_logs.timings.fast_reuse_rate, { rate: stats.fastReuseRate })}</span>
+              <span>{t(($) => $.daemon_logs.timings.median_ttft, { value: stats.medianTtft })}</span>
+              <span>{t(($) => $.daemon_logs.timings.median_total, { value: stats.medianTotal })}</span>
+            </>
+          )}
+        </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-7"
+          onClick={onRefresh}
+          disabled={loading}
+        >
+          <RefreshCw className={cn("mr-1.5 size-3.5", loading && "animate-spin")} />
+          {t(($) => $.daemon_logs.timings.refresh)}
+        </Button>
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-auto bg-muted/20">
+        {timings.length === 0 ? (
+          <div className="flex h-full flex-col items-center justify-center gap-1 px-4 text-center text-muted-foreground">
+            <p className="text-body">{t(($) => $.daemon_logs.timings.empty_title)}</p>
+            <p className="text-caption">{t(($) => $.daemon_logs.timings.empty_hint)}</p>
+          </div>
+        ) : (
+          <table className="w-full border-collapse text-left font-mono text-caption tabular-nums">
+            <thead className="sticky top-0 border-b bg-muted/60 text-micro text-muted-foreground backdrop-blur-xs">
+              <tr>
+                <th className="px-3 py-1.5 font-medium">{t(($) => $.daemon_logs.timings.col_time)}</th>
+                <th className="px-3 py-1.5 font-medium">{t(($) => $.daemon_logs.timings.col_provider)}</th>
+                <th className="px-2 py-1.5 font-medium">{t(($) => $.daemon_logs.timings.col_status)}</th>
+                <th className="px-2 py-1.5 text-right font-medium">{t(($) => $.daemon_logs.timings.col_claim)}</th>
+                <th className="px-2 py-1.5 text-right font-medium">{t(($) => $.daemon_logs.timings.col_env)}</th>
+                <th className="px-2 py-1.5 text-right font-medium">{t(($) => $.daemon_logs.timings.col_spawn)}</th>
+                <th className="px-2 py-1.5 text-right font-medium">{t(($) => $.daemon_logs.timings.col_ttft)}</th>
+                <th className="px-2 py-1.5 text-right font-medium">{t(($) => $.daemon_logs.timings.col_run)}</th>
+                <th className="px-2 py-1.5 text-right font-medium">{t(($) => $.daemon_logs.timings.col_total)}</th>
+                <th className="px-3 py-1.5 font-medium">{t(($) => $.daemon_logs.timings.col_hits)}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border/50">
+              {timings.map((row, idx) => (
+                <tr key={`${row.task_id}-${row.finished_at}-${idx}`} className="hover:bg-muted/40">
+                  <td className="whitespace-nowrap px-3 py-1.5 text-muted-foreground" title={row.task_id}>
+                    {formatTimingClock(row.finished_at)}
+                  </td>
+                  <td className="max-w-[220px] truncate px-3 py-1.5 text-foreground" title={`${row.provider} ${row.model}`.trim()}>
+                    <span>{row.provider || "—"}</span>
+                    {row.model && (
+                      <span className="ml-1.5 text-muted-foreground">{row.model}</span>
+                    )}
+                  </td>
+                  <td className="whitespace-nowrap px-2 py-1.5">
+                    <span
+                      className={cn(
+                        "inline-block rounded border px-1 py-px text-micro",
+                        row.status === "completed"
+                          ? "border-emerald-500/30 text-emerald-600 dark:text-emerald-400"
+                          : row.status === "cancelled"
+                            ? "border-border text-muted-foreground"
+                            : "border-destructive/40 text-destructive",
+                      )}
+                    >
+                      {row.status}
+                    </span>
+                  </td>
+                  <td className="whitespace-nowrap px-2 py-1.5 text-right text-muted-foreground">
+                    {formatTimingMs(row.claim_ms)}
+                  </td>
+                  <td className="whitespace-nowrap px-2 py-1.5 text-right text-muted-foreground">
+                    {formatTimingMs(row.execenv_ms)}
+                  </td>
+                  <td className="whitespace-nowrap px-2 py-1.5 text-right text-muted-foreground">
+                    {formatTimingMs(row.spawn_ms)}
+                  </td>
+                  <td className="whitespace-nowrap px-2 py-1.5 text-right font-medium text-foreground">
+                    {formatTimingMs(row.ttft_ms)}
+                  </td>
+                  <td className="whitespace-nowrap px-2 py-1.5 text-right text-muted-foreground">
+                    {formatTimingMs(row.run_ms)}
+                  </td>
+                  <td className="whitespace-nowrap px-2 py-1.5 text-right font-medium text-foreground">
+                    {formatTimingMs(row.total_ms)}
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-1.5">
+                    <div className="flex items-center gap-1">
+                      {row.warm_hit && (
+                        <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1 py-px text-micro text-emerald-600 dark:text-emerald-400">
+                          {t(($) => $.daemon_logs.timings.badge_warm)}
+                        </span>
+                      )}
+                      {row.fast_reuse_hit && (
+                        <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1 py-px text-micro text-sky-600 dark:text-sky-400">
+                          {t(($) => $.daemon_logs.timings.badge_fast)}
+                        </span>
+                      )}
+                      {row.resume && !row.warm_hit && !row.fast_reuse_hit && (
+                        <span className="rounded border border-border px-1 py-px text-micro text-muted-foreground">
+                          {t(($) => $.daemon_logs.timings.badge_resume)}
+                        </span>
+                      )}
+                      {!row.warm_hit && !row.fast_reuse_hit && !row.resume && (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </>
   );
 }
 

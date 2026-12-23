@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -106,5 +108,41 @@ func TestTaskTimingConcurrentSafe(t *testing.T) {
 	wg.Wait()
 	if timing.ttftMs < 0 {
 		t.Fatalf("expected ttft_ms >= 0, got %d", timing.ttftMs)
+	}
+}
+
+func TestTaskTimingHistoryAndEndpoint(t *testing.T) {
+	d := &Daemon{}
+	d.timingHistory.cap = 3
+
+	d.timingHistory.add(TaskTimingRecord{TaskID: "t1", Provider: "claude", TotalMs: 100})
+	d.timingHistory.add(TaskTimingRecord{TaskID: "t2", Provider: "codex", TotalMs: 200, WarmHit: true})
+	d.timingHistory.add(TaskTimingRecord{TaskID: "t3", Provider: "claude", TotalMs: 300, FastReuseHit: true})
+	d.timingHistory.add(TaskTimingRecord{TaskID: "t4", Provider: "claude", TotalMs: 400, WarmHit: true, FastReuseHit: true})
+
+	handler := d.timingsHandler()
+
+	// Reject non-GET
+	postRec := httptest.NewRecorder()
+	handler.ServeHTTP(postRec, httptest.NewRequest(http.MethodPost, "/timings", nil))
+	if postRec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("expected 405 for POST, got %d", postRec.Code)
+	}
+
+	// GET returns newest-first bounded to cap=3 (t4, t3, t2)
+	getRec := httptest.NewRecorder()
+	handler.ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, "/timings", nil))
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for GET, got %d", getRec.Code)
+	}
+	var resp TimingsResponse
+	if err := json.Unmarshal(getRec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode /timings response: %v", err)
+	}
+	if len(resp.Timings) != 3 {
+		t.Fatalf("expected 3 records, got %d", len(resp.Timings))
+	}
+	if resp.Timings[0].TaskID != "t4" || resp.Timings[1].TaskID != "t3" || resp.Timings[2].TaskID != "t2" {
+		t.Fatalf("expected newest-first [t4 t3 t2], got %+v", resp.Timings)
 	}
 }
