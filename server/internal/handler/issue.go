@@ -4289,6 +4289,11 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Description != nil {
 		params.Description = pgtype.Text{String: util.SanitizeTextForPostgres(*req.Description), Valid: true}
+		if descActorType, descActorID := h.resolveActor(r, userID, workspaceID); descActorType == "member" {
+			if parsed, err := util.ParseUUID(descActorID); err == nil {
+				params.DescriptionUpdatedBy = parsed
+			}
+		}
 	}
 	// statusKeyForGuard is the resolved key when this request sets a status, and
 	// empty otherwise. Empty means "this write does not touch status", which the

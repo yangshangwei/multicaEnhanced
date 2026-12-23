@@ -30,7 +30,10 @@ type claudeWarmProcess struct {
 	pid           int
 
 	lines    chan claudeWarmLine
+	stopRead chan struct{}
 	procDone chan struct{}
+
+	stdinMu sync.Mutex
 
 	sessionIDMu sync.RWMutex
 	sessionID   string
@@ -44,7 +47,15 @@ type claudeWarmProcess struct {
 }
 
 func (p *claudeWarmProcess) closeStdin() {
-	p.closeStdinOnce.Do(func() { _ = p.stdin.Close() })
+	p.closeStdinOnce.Do(func() {
+		p.stdinMu.Lock()
+		defer p.stdinMu.Unlock()
+		_ = p.stdin.Close()
+	})
+}
+
+func (p *claudeWarmProcess) lockedStdin() io.Writer {
+	return lockedWriter{mu: &p.stdinMu, w: p.stdin}
 }
 
 func (p *claudeWarmProcess) setSessionID(id string) {
@@ -100,6 +111,7 @@ func (p *claudeWarmProcess) Close() {
 	}
 	p.closeOnce.Do(func() {
 		p.closed.Store(true)
+		close(p.stopRead)
 		p.closeStdin()
 		if p.cmd != nil && p.cmd.Process != nil {
 			select {
@@ -189,7 +201,7 @@ func (b *claudeBackend) startWarmProcess(execPath string, opts ExecOptions) (*cl
 	if opts.Cwd != "" {
 		cmd.Dir = opts.Cwd
 	}
-	cmd.Env = buildEnv(b.cfg.Env)
+	cmd.Env = buildWarmProcessEnv(b.cfg.Env)
 	if err := claudeRootSudoPreflight(args, cmd.Env); err != nil {
 		return nil, err
 	}
@@ -224,6 +236,7 @@ func (b *claudeBackend) startWarmProcess(execPath string, opts ExecOptions) (*cl
 		mcpConfigPath: mcpConfigPath,
 		pid:           cmd.Process.Pid,
 		lines:         make(chan claudeWarmLine, 256),
+		stopRead:      make(chan struct{}),
 		procDone:      make(chan struct{}),
 	}
 	if opts.ResumeSessionID != "" {
@@ -232,15 +245,23 @@ func (b *claudeBackend) startWarmProcess(execPath string, opts ExecOptions) (*cl
 
 	go func() {
 		scanner := newAgentStreamScanner(stdout)
+	scanLoop:
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
 			if line == "" {
 				continue
 			}
-			proc.lines <- claudeWarmLine{text: line}
+			select {
+			case proc.lines <- claudeWarmLine{text: line}:
+			case <-proc.stopRead:
+				break scanLoop
+			}
 		}
 		if err := scanner.Err(); err != nil {
-			proc.lines <- claudeWarmLine{err: err}
+			select {
+			case proc.lines <- claudeWarmLine{err: err}:
+			case <-proc.stopRead:
+			}
 			_ = stdout.Close()
 		}
 		proc.closeStdin()
@@ -317,7 +338,7 @@ func (b *claudeBackend) executeWarm(ctx context.Context, prompt string, opts Exe
 		writePrompt := func(target *claudeWarmProcess) <-chan error {
 			ch := make(chan error, 1)
 			go func() {
-				ch <- writeClaudeInput(target.stdin, prompt)
+				ch <- writeClaudeInput(target.lockedStdin(), prompt)
 			}()
 			return ch
 		}
@@ -467,7 +488,7 @@ func (b *claudeBackend) executeWarm(ctx context.Context, prompt string, opts Exe
 						})
 					}
 				case "control_request":
-					b.handleControlRequest(msg, proc.stdin)
+					b.handleControlRequest(msg, proc.lockedStdin())
 				}
 			}
 		}

@@ -474,7 +474,7 @@ func (q *Queries) JoinIterationParticipation(ctx context.Context, arg JoinIterat
 }
 
 const listIterationOperationIssues = `-- name: ListIterationOperationIssues :many
-SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count FROM issue WHERE workspace_id=$1
+SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count, description_updated_by FROM issue WHERE workspace_id=$1
  AND (current_iteration_id=ANY($2::uuid[])
  OR id=ANY($3::uuid[])) ORDER BY id
 `
@@ -526,6 +526,7 @@ func (q *Queries) ListIterationOperationIssues(ctx context.Context, arg ListIter
 			&i.AdmissionStatus,
 			&i.CurrentIterationID,
 			&i.IterationRolloverCount,
+			&i.DescriptionUpdatedBy,
 		); err != nil {
 			return nil, err
 		}
@@ -582,7 +583,7 @@ func (q *Queries) ListOpenIterations(ctx context.Context, workspaceID pgtype.UUI
 }
 
 const lockIterationOperationIssues = `-- name: LockIterationOperationIssues :many
-SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count FROM issue WHERE workspace_id=$1
+SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count, description_updated_by FROM issue WHERE workspace_id=$1
  AND (current_iteration_id=ANY($2::uuid[])
  OR id=ANY($3::uuid[])) ORDER BY id FOR UPDATE
 `
@@ -634,6 +635,7 @@ func (q *Queries) LockIterationOperationIssues(ctx context.Context, arg LockIter
 			&i.AdmissionStatus,
 			&i.CurrentIterationID,
 			&i.IterationRolloverCount,
+			&i.DescriptionUpdatedBy,
 		); err != nil {
 			return nil, err
 		}

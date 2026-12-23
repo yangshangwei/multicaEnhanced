@@ -529,8 +529,12 @@ func (h *Handler) UpdateSquad(w http.ResponseWriter, r *http.Request) {
 	}
 	h.publish(protocol.EventSquadUpdated, workspaceID, "member", requestUserID(r), map[string]any{"squad": resp})
 	for _, autopilot := range pausedAutopilots {
+		subs, err := h.Queries.ListAutopilotSubscribers(r.Context(), autopilot.ID)
+		if err != nil {
+			subs = nil
+		}
 		h.publish(protocol.EventAutopilotUpdated, workspaceID, "member", requestUserID(r), map[string]any{
-			"autopilot": autopilotToResponse(autopilot, nil),
+			"autopilot": autopilotToAutoPauseBroadcast(autopilot, subs, err == nil),
 		})
 	}
 	w.Header().Set(instructionsPreconditionHeader, "1")

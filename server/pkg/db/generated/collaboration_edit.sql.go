@@ -73,6 +73,10 @@ func (q *Queries) InsertCollaborationIssueLabels(ctx context.Context, arg Insert
 const updateCollaborationIssueFields = `-- name: UpdateCollaborationIssueFields :one
 UPDATE issue SET title = $1::text,
     description = $2::text,
+    description_updated_by = CASE
+        WHEN description IS DISTINCT FROM $2::text THEN NULL
+        ELSE description_updated_by
+    END,
     start_date = $3::date,
     due_date = $4::date,
     priority = $5::text,
@@ -80,7 +84,7 @@ UPDATE issue SET title = $1::text,
     revision = revision + 1, updated_at = clock_timestamp()
 WHERE id = $7::uuid AND workspace_id = $8::uuid
   AND EXISTS (SELECT 1 FROM issue_collaboration c WHERE c.issue_id = issue.id)
-RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count
+RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count, description_updated_by
 `
 
 type UpdateCollaborationIssueFieldsParams struct {
@@ -141,6 +145,7 @@ func (q *Queries) UpdateCollaborationIssueFields(ctx context.Context, arg Update
 		&i.AdmissionStatus,
 		&i.CurrentIterationID,
 		&i.IterationRolloverCount,
+		&i.DescriptionUpdatedBy,
 	)
 	return i, err
 }

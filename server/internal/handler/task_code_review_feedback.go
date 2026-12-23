@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -510,11 +509,35 @@ func (h *Handler) SubmitTaskCodeReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	now := time.Now().UTC()
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to begin transaction")
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	qtx := h.Queries.WithTx(tx)
+	lockedReview, err := qtx.GetTaskCodeReviewForUpdate(ctx, task.ID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "code review snapshot not found")
+		} else {
+			writeError(w, http.StatusInternalServerError, "failed to lock code review")
+		}
+		return
+	}
+	if lockedReview.WorkspaceID != wsUUID {
+		writeError(w, http.StatusNotFound, "code review snapshot not found")
+		return
+	}
+
 	// Only changes_requested submissions bundle and dispatch inline comments;
-	// approval submissions never consume open inline comments.
+	// approval submissions never consume open inline comments. Selection runs
+	// under the row lock so concurrent submits cannot double-dispatch comments.
 	var selectedComments []db.ListTaskCodeReviewCommentsByTaskRow
 	if verdict == protocol.CodeReviewStatusChangesRequested {
-		allComments, err := h.Queries.ListTaskCodeReviewCommentsByTask(ctx, db.ListTaskCodeReviewCommentsByTaskParams{
+		allComments, err := qtx.ListTaskCodeReviewCommentsByTask(ctx, db.ListTaskCodeReviewCommentsByTaskParams{
 			WorkspaceID: wsUUID,
 			TaskID:      task.ID,
 		})
@@ -534,15 +557,6 @@ func (h *Handler) SubmitTaskCodeReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	now := time.Now().UTC()
-	tx, err := h.TxStarter.Begin(ctx)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to begin transaction")
-		return
-	}
-	defer tx.Rollback(ctx)
-
-	qtx := h.Queries.WithTx(tx)
 	updatedReview, err := qtx.UpdateTaskCodeReviewVerdict(ctx, db.UpdateTaskCodeReviewVerdictParams{
 		TaskID:        task.ID,
 		WorkspaceID:   wsUUID,
@@ -559,10 +573,10 @@ func (h *Handler) SubmitTaskCodeReview(w http.ResponseWriter, r *http.Request) {
 	submissionID := pgtype.UUID{Bytes: uuid.New(), Valid: true}
 	submission, err := qtx.CreateTaskCodeReviewSubmission(ctx, db.CreateTaskCodeReviewSubmissionParams{
 		ID:                submissionID,
-		ReviewID:          review.ID,
+		ReviewID:          lockedReview.ID,
 		WorkspaceID:       wsUUID,
 		TaskID:            task.ID,
-		IssueID:           review.IssueID,
+		IssueID:           lockedReview.IssueID,
 		ReviewerID:        member.UserID,
 		Verdict:           verdict,
 		Summary:           summary,
@@ -575,29 +589,29 @@ func (h *Handler) SubmitTaskCodeReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to commit code review submission")
-		return
-	}
-
-	var issueCommentID string
-	var triggerOutcomes []CommentTriggerOutcome
-	dispatchedCommentIDs := make([]string, 0, len(selectedComments))
+	var (
+		issueCommentID       string
+		postedIssue          db.Issue
+		postedComment        db.CreateCommentRow
+		hasPostedComment     bool
+		triggerOutcomes      []CommentTriggerOutcome
+		dispatchedCommentIDs = make([]string, 0, len(selectedComments))
+		callerID             = uuidToString(member.UserID)
+	)
 
 	if dispatchToAgent && task.IssueID.Valid {
-		issue, err := h.Queries.GetIssue(ctx, task.IssueID)
+		issue, err := qtx.GetIssue(ctx, task.IssueID)
 		if err == nil && issue.WorkspaceID == wsUUID {
 			agentName := ""
 			agentIDStr := uuidToString(task.AgentID)
 			if task.AgentID.Valid {
-				if ag, err := h.Queries.GetAgent(ctx, task.AgentID); err == nil && ag.WorkspaceID == wsUUID {
+				if ag, err := qtx.GetAgent(ctx, task.AgentID); err == nil && ag.WorkspaceID == wsUUID {
 					agentName = ag.Name
 				}
 			}
 
 			markdown := formatCodeReviewFeedbackMarkdown(verdict, agentIDStr, agentName, summary, selectedComments)
-			callerID := uuidToString(member.UserID)
-			createdComment, err := h.Queries.CreateComment(ctx, db.CreateCommentParams{
+			createdComment, err := qtx.CreateComment(ctx, db.CreateCommentParams{
 				ID:          dbid.NewV7(),
 				IssueID:     issue.ID,
 				WorkspaceID: issue.WorkspaceID,
@@ -607,59 +621,78 @@ func (h *Handler) SubmitTaskCodeReview(w http.ResponseWriter, r *http.Request) {
 				Type:        "comment",
 			})
 			if err != nil {
-				slog.Warn("code review submit: failed to post issue comment", "task_id", taskID, "error", err)
-			} else {
-				comment := createdComment.Comment()
-				issueCommentID = uuidToString(comment.ID)
-				commentResp := commentToResponse(comment, nil, nil)
-				commentResp.IssueRevision = createdComment.IssueRevision
-				h.publish(protocol.EventCommentCreated, wsID, "member", callerID, map[string]any{
-					"comment":             commentResp,
-					"issue_title":         issue.Title,
-					"issue_assignee_type": textToPtr(issue.AssigneeType),
-					"issue_assignee_id":   uuidToPtr(issue.AssigneeID),
-					"issue_status":        issue.Status,
-					"issue_revision":      createdComment.IssueRevision,
-					"suppress_execution":  !createdComment.DispatchEligible,
+				writeError(w, http.StatusInternalServerError, "failed to post code review comment")
+				return
+			}
+			comment := createdComment.Comment()
+			issueCommentID = uuidToString(comment.ID)
+			postedIssue = issue
+			postedComment = createdComment
+			hasPostedComment = true
+
+			if err := qtx.SetTaskCodeReviewIssueCommentID(ctx, db.SetTaskCodeReviewIssueCommentIDParams{
+				TaskID:               task.ID,
+				WorkspaceID:          wsUUID,
+				ReviewIssueCommentID: comment.ID,
+			}); err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to link review issue comment")
+				return
+			}
+			if err := qtx.SetTaskCodeReviewSubmissionIssueCommentID(ctx, db.SetTaskCodeReviewSubmissionIssueCommentIDParams{
+				ID:             submission.ID,
+				WorkspaceID:    wsUUID,
+				IssueCommentID: comment.ID,
+			}); err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to link submission issue comment")
+				return
+			}
+			submission.IssueCommentID = comment.ID
+
+			if len(selectedComments) > 0 {
+				ids := make([]pgtype.UUID, 0, len(selectedComments))
+				for _, c := range selectedComments {
+					ids = append(ids, c.ID)
+					dispatchedCommentIDs = append(dispatchedCommentIDs, uuidToString(c.ID))
+				}
+				claimed, err := qtx.ClaimTaskCodeReviewCommentsForDispatch(ctx, db.ClaimTaskCodeReviewCommentsForDispatchParams{
+					DispatchedIssueCommentID: comment.ID,
+					WorkspaceID:              wsUUID,
+					TaskID:                   task.ID,
+					Column4:                  ids,
 				})
-
-				if verdict == protocol.CodeReviewStatusChangesRequested {
-					triggerOutcomes = h.triggerTasksForComment(ctx, issue, comment, nil, "member", callerID, callerID, nil)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, "failed to claim code review comments for dispatch")
+					return
 				}
-
-				if err := h.Queries.SetTaskCodeReviewIssueCommentID(ctx, db.SetTaskCodeReviewIssueCommentIDParams{
-					TaskID:               task.ID,
-					WorkspaceID:          wsUUID,
-					ReviewIssueCommentID: comment.ID,
-				}); err != nil {
-					slog.Warn("code review submit: failed to stamp review issue comment id", "task_id", taskID, "error", err)
-				}
-				if err := h.Queries.SetTaskCodeReviewSubmissionIssueCommentID(ctx, db.SetTaskCodeReviewSubmissionIssueCommentIDParams{
-					ID:             submission.ID,
-					WorkspaceID:    wsUUID,
-					IssueCommentID: comment.ID,
-				}); err != nil {
-					slog.Warn("code review submit: failed to stamp submission issue comment id", "task_id", taskID, "error", err)
-				} else {
-					submission.IssueCommentID = comment.ID
-				}
-
-				if len(selectedComments) > 0 {
-					ids := make([]pgtype.UUID, 0, len(selectedComments))
-					for _, c := range selectedComments {
-						ids = append(ids, c.ID)
-						dispatchedCommentIDs = append(dispatchedCommentIDs, uuidToString(c.ID))
-					}
-					if err := h.Queries.MarkTaskCodeReviewCommentsDispatched(ctx, db.MarkTaskCodeReviewCommentsDispatchedParams{
-						DispatchedIssueCommentID: comment.ID,
-						WorkspaceID:              wsUUID,
-						TaskID:                   task.ID,
-						Column4:                  ids,
-					}); err != nil {
-						slog.Warn("code review submit: failed to mark comments dispatched", "task_id", taskID, "error", err)
-					}
+				if len(claimed) != len(ids) {
+					writeError(w, http.StatusConflict, "one or more review comments were already dispatched")
+					return
 				}
 			}
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to commit code review submission")
+		return
+	}
+
+	if hasPostedComment {
+		comment := postedComment.Comment()
+		commentResp := commentToResponse(comment, nil, nil)
+		commentResp.IssueRevision = postedComment.IssueRevision
+		h.publish(protocol.EventCommentCreated, wsID, "member", callerID, map[string]any{
+			"comment":             commentResp,
+			"issue_title":         postedIssue.Title,
+			"issue_assignee_type": textToPtr(postedIssue.AssigneeType),
+			"issue_assignee_id":   uuidToPtr(postedIssue.AssigneeID),
+			"issue_status":        postedIssue.Status,
+			"issue_revision":      postedComment.IssueRevision,
+			"suppress_execution":  !postedComment.DispatchEligible,
+		})
+
+		if verdict == protocol.CodeReviewStatusChangesRequested {
+			triggerOutcomes = h.triggerTasksForComment(ctx, postedIssue, comment, nil, "member", callerID, callerID, nil)
 		}
 	}
 

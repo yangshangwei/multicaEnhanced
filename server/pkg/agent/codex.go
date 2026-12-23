@@ -1619,7 +1619,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 				return
 			}
 		}
-		c.threadID = threadID
+		c.setThreadID(threadID)
 		if resumed {
 			b.cfg.Logger.Info("codex thread resumed", "thread_id", threadID)
 		} else {
@@ -3324,7 +3324,7 @@ func (c *codexClient) handleEvent(msg map[string]any) {
 	switch msgType {
 	case "task_started":
 		if c.onMessage != nil {
-			c.onMessage(Message{Type: MessageStatus, Status: "running", SessionID: c.threadID})
+			c.onMessage(Message{Type: MessageStatus, Status: "running", SessionID: c.getThreadID()})
 		}
 	case "agent_message":
 		text, _ := msg["message"].(string)
@@ -3404,7 +3404,7 @@ func (c *codexClient) handleEvent(msg map[string]any) {
 func (c *codexClient) handleRawNotification(method string, params map[string]any) {
 	if c.strictKnowledge {
 		threadID, _ := params["threadId"].(string)
-		if threadID == "" || threadID != c.threadID {
+		if threadID == "" || threadID != c.getThreadID() {
 			return
 		}
 	}
@@ -3427,7 +3427,7 @@ func (c *codexClient) handleRawNotification(method string, params map[string]any
 			c.setTurnID(turnID)
 		}
 		if c.onMessage != nil {
-			c.onMessage(Message{Type: MessageStatus, Status: "running", SessionID: c.threadID})
+			c.onMessage(Message{Type: MessageStatus, Status: "running", SessionID: c.getThreadID()})
 		}
 
 	case "turn/completed":
@@ -3508,7 +3508,7 @@ func (c *codexClient) handleRawNotification(method string, params map[string]any
 					Type:      MessageStatus,
 					Status:    "retrying",
 					Content:   notice,
-					SessionID: c.threadID,
+					SessionID: c.getThreadID(),
 				})
 			}
 			if !willRetry {
@@ -3530,7 +3530,8 @@ func (c *codexClient) handleRawNotification(method string, params map[string]any
 
 func (c *codexClient) isNotificationFromOtherThread(params map[string]any) bool {
 	threadID, ok := params["threadId"].(string)
-	return ok && c.threadID != "" && threadID != c.threadID
+	current := c.getThreadID()
+	return ok && current != "" && threadID != current
 }
 
 func (c *codexClient) handleItemNotification(method string, params map[string]any) {

@@ -228,6 +228,54 @@ func autopilotToResponse(a db.Autopilot, subscribers []db.AutopilotSubscriber) A
 	}
 }
 
+func autopilotToAutoPauseBroadcast(a db.Autopilot, subscribers []db.AutopilotSubscriber, includeSubscribers bool) any {
+	resp := autopilotToResponse(a, subscribers)
+	if includeSubscribers {
+		return resp
+	}
+	// Omit `subscribers` when the lookup failed so frontend cache patchers
+	// preserve the previously cached subscribers instead of wiping them with [].
+	return struct {
+		ID                 string  `json:"id"`
+		WorkspaceID        string  `json:"workspace_id"`
+		Title              string  `json:"title"`
+		Description        *string `json:"description"`
+		ProjectID          *string `json:"project_id"`
+		AssigneeType       string  `json:"assignee_type"`
+		AssigneeID         string  `json:"assignee_id"`
+		Status             string  `json:"status"`
+		PauseReason        *string `json:"pause_reason"`
+		ExecutionMode      string  `json:"execution_mode"`
+		IssueTitleTemplate *string `json:"issue_title_template"`
+		TemplateKey        string  `json:"template_key"`
+		TemplateVersion    int32   `json:"template_version"`
+		CreatedByType      string  `json:"created_by_type"`
+		CreatedByID        string  `json:"created_by_id"`
+		LastRunAt          *string `json:"last_run_at"`
+		CreatedAt          string  `json:"created_at"`
+		UpdatedAt          string  `json:"updated_at"`
+	}{
+		ID:                 resp.ID,
+		WorkspaceID:        resp.WorkspaceID,
+		Title:              resp.Title,
+		Description:        resp.Description,
+		ProjectID:          resp.ProjectID,
+		AssigneeType:       resp.AssigneeType,
+		AssigneeID:         resp.AssigneeID,
+		Status:             resp.Status,
+		PauseReason:        resp.PauseReason,
+		ExecutionMode:      resp.ExecutionMode,
+		IssueTitleTemplate: resp.IssueTitleTemplate,
+		TemplateKey:        resp.TemplateKey,
+		TemplateVersion:    resp.TemplateVersion,
+		CreatedByType:      resp.CreatedByType,
+		CreatedByID:        resp.CreatedByID,
+		LastRunAt:          resp.LastRunAt,
+		CreatedAt:          resp.CreatedAt,
+		UpdatedAt:          resp.UpdatedAt,
+	}
+}
+
 func (h *Handler) triggerToResponse(t db.AutopilotTrigger) AutopilotTriggerResponse {
 	resp := AutopilotTriggerResponse{
 		ID:             uuidToString(t.ID),

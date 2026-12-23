@@ -143,12 +143,12 @@ RETURNING *;
 
 -- name: CreateIssue :one
 INSERT INTO issue (
-    workspace_id, title, description, status, priority,
+    workspace_id, title, description, description_updated_by, status, priority,
     assignee_type, assignee_id, creator_type, creator_id,
     parent_issue_id, position, start_date, due_date, number, project_id,
     stage, last_activity_at, id
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+    $1, $2, $3, CASE WHEN $8::text = 'member' THEN $9::uuid ELSE NULL::uuid END, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
     sqlc.narg('stage'), now(), COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
 ) RETURNING *;
 
@@ -226,6 +226,11 @@ WITH candidate AS (
 UPDATE issue AS i SET
     title = changed.next_title,
     description = changed.next_description,
+    description_updated_by = CASE
+        WHEN i.description IS DISTINCT FROM changed.next_description
+            THEN sqlc.narg('description_updated_by')::uuid
+        ELSE i.description_updated_by
+    END,
     status = changed.next_status,
     priority = changed.next_priority,
     assignee_type = changed.next_assignee_type,
@@ -279,12 +284,12 @@ RETURNING *;
 
 -- name: CreateIssueWithOrigin :one
 INSERT INTO issue (
-    workspace_id, title, description, status, priority,
+    workspace_id, title, description, description_updated_by, status, priority,
     assignee_type, assignee_id, creator_type, creator_id,
     parent_issue_id, position, start_date, due_date, number, project_id,
     origin_type, origin_id, stage, last_activity_at, id
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+    $1, $2, $3, CASE WHEN $8::text = 'member' THEN $9::uuid ELSE NULL::uuid END, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
     sqlc.narg('origin_type'), sqlc.narg('origin_id'), sqlc.narg('stage'), now(), COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
 ) RETURNING *;
 
@@ -634,6 +639,11 @@ FROM (
 -- name: UpdateIssueContentOnly :one
 UPDATE issue SET title = COALESCE(sqlc.narg(title)::text, title),
  description = COALESCE(sqlc.narg(description)::text, description),
+ description_updated_by = CASE
+     WHEN description IS DISTINCT FROM COALESCE(sqlc.narg(description)::text, description)
+         THEN sqlc.narg('description_updated_by')::uuid
+     ELSE description_updated_by
+ END,
  revision = revision + (ROW(title,description) IS DISTINCT FROM ROW(COALESCE(sqlc.narg(title)::text,title),COALESCE(sqlc.narg(description)::text,description)))::int,
  updated_at = CASE WHEN ROW(title,description) IS DISTINCT FROM ROW(COALESCE(sqlc.narg(title)::text,title),COALESCE(sqlc.narg(description)::text,description)) THEN now() ELSE updated_at END,
  last_activity_at = CASE WHEN ROW(title,description) IS DISTINCT FROM ROW(COALESCE(sqlc.narg(title)::text,title),COALESCE(sqlc.narg(description)::text,description)) THEN now() ELSE last_activity_at END

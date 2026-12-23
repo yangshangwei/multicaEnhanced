@@ -12,7 +12,22 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/protocol"
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
+
+func (c *codexClient) setThreadID(id string) {
+	c.turnStateMu.Lock()
+	c.threadID = id
+	c.turnStateMu.Unlock()
+}
+
+func (c *codexClient) getThreadID() string {
+	c.turnStateMu.Lock()
+	defer c.turnStateMu.Unlock()
+	return c.threadID
+}
 
 func (c *codexClient) setTurnID(id string) {
 	c.turnStateMu.Lock()
@@ -227,7 +242,7 @@ func (b *codexBackend) startWarmProcess(ctx context.Context, execPath string, op
 	if opts.Cwd != "" {
 		cmd.Dir = opts.Cwd
 	}
-	cmd.Env = buildEnv(b.cfg.Env)
+	cmd.Env = buildWarmProcessEnv(b.cfg.Env)
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -389,38 +404,72 @@ func (b *codexBackend) executeWarm(ctx context.Context, prompt string, opts Exec
 		startTime := time.Now()
 		finalStatus := "completed"
 		var finalError string
+		configuredDiagnosticModel := strings.TrimSpace(opts.Model)
+		buildFailureDiag := func(client *codexClient, status, errMsg, stage string) *protocol.FailureDiagnostic {
+			if status != "failed" && status != "timeout" {
+				return nil
+			}
+			var diag *protocol.FailureDiagnostic
+			var resolvedModel, modelProvider string
+			if client != nil {
+				client.turnErrorMu.Lock()
+				diag = taskfailure.NormalizeDiagnostic(client.failureDiagnostic, false)
+				resolvedModel = client.diagnosticResolvedModel
+				modelProvider = client.diagnosticModelProvider
+				client.turnErrorMu.Unlock()
+			}
+			if diag == nil {
+				diag = taskfailure.BasicDiagnostic(errMsg, "codex", configuredDiagnosticModel)
+				diag.Stage = stage
+			}
+			diag.RuntimeVersion = strings.TrimSpace(b.cfg.CodexVersion)
+			diag.ResolvedModel = resolvedModel
+			diag.ModelProvider = modelProvider
+			if resolvedModel != "" && configuredDiagnosticModel == "" {
+				diag.ModelSource = "runtime_default"
+			}
+			diag.ConfiguredModel = configuredDiagnosticModel
+			if configuredDiagnosticModel != "" {
+				diag.ModelSource = "explicit"
+			}
+			return taskfailure.NormalizeDiagnostic(diag, b.cfg.PrivateInput || opts.Knowledge != nil || opts.CodexEphemeral)
+		}
 
-		startFresh := func() (bool, error) {
+		threadResumed := reusedWarm
+		startFresh := func() (*codexClient, bool, error) {
 			fresh, err := b.startWarmProcess(runCtx, execPath, opts)
 			if err != nil {
-				return true, err
+				return nil, true, err
 			}
-			threadID, _, err := fresh.client.startOrResumeThread(runCtx, opts, b.cfg.Logger)
+			threadID, resumed, err := fresh.client.startOrResumeThread(runCtx, opts, b.cfg.Logger)
 			if err != nil {
 				fresh.Close()
-				return fresh.ProcessExited(), err
+				return fresh.client, fresh.ProcessExited(), err
 			}
-			fresh.client.threadID = threadID
+			fresh.client.setThreadID(threadID)
 			fresh.setSessionID(threadID)
 			proc = fresh
 			reusedWarm = false
-			return false, nil
+			threadResumed = resumed
+			return fresh.client, false, nil
 		}
 
 		if proc == nil {
-			if exited, err := startFresh(); err != nil {
+			if failedClient, exited, err := startFresh(); err != nil {
+				errMsg := err.Error()
 				resCh <- Result{
-					Status:         "failed",
-					Error:          err.Error(),
-					DurationMs:     time.Since(startTime).Milliseconds(),
-					ResumeRejected: isCodexResumeOverflow(opts, err),
-					ProcessExited:  exited,
+					Status:            "failed",
+					Error:             errMsg,
+					DurationMs:        time.Since(startTime).Milliseconds(),
+					ResumeRejected:    isCodexResumeOverflow(opts, err),
+					ProcessExited:     exited,
+					FailureDiagnostic: buildFailureDiag(failedClient, "failed", errMsg, "thread_setup"),
 				}
 				return
 			}
 		}
 
-		runTurnOnProc := func(target *codexWarmProcess, isReused bool) (string, string, string, map[string]TokenUsage, bool, error) {
+		runTurnOnProc := func(target *codexWarmProcess, resumed bool) (string, string, string, map[string]TokenUsage, bool, error) {
 			c := target.client
 			c.resetForNextTurn()
 
@@ -466,7 +515,7 @@ func (b *codexBackend) executeWarm(ctx context.Context, prompt string, opts Exec
 			threadID := target.SessionID()
 			turnParams := map[string]any{
 				"threadId": threadID,
-				"input":    codexTurnInput(prompt, opts.ResumeExpected, isReused || opts.ResumeSessionID != "", opts.ResumeContinuityNotice),
+				"input":    codexTurnInput(prompt, opts.ResumeExpected, resumed, opts.ResumeContinuityNotice),
 			}
 			applyCodexReasoningEffort(turnParams, opts.ThinkingLevel)
 			applyCodexServiceTier(turnParams, opts.ServiceTier)
@@ -557,7 +606,7 @@ func (b *codexBackend) executeWarm(ctx context.Context, prompt string, opts Exec
 			return status, output, errStr, usage, keep, nil
 		}
 
-		status, output, errStr, usage, keepWarm, startTurnErr := runTurnOnProc(proc, reusedWarm)
+		status, output, errStr, usage, keepWarm, startTurnErr := runTurnOnProc(proc, threadResumed)
 		if startTurnErr != nil && reusedWarm && runCtx.Err() == nil {
 			b.cfg.Logger.Info("codex warm process turn/start failed; falling back to fresh spawn",
 				"pid", proc.pid,
@@ -565,18 +614,20 @@ func (b *codexBackend) executeWarm(ctx context.Context, prompt string, opts Exec
 			)
 			proc.Close()
 			oldExited := proc.ProcessExited()
-			if freshExited, err := startFresh(); err != nil {
+			if failedClient, freshExited, err := startFresh(); err != nil {
+				errMsg := err.Error()
 				resCh <- Result{
-					Status:         "failed",
-					Error:          err.Error(),
-					DurationMs:     time.Since(startTime).Milliseconds(),
-					ResumeRejected: isCodexResumeOverflow(opts, err),
-					ProcessExited:  oldExited && freshExited,
+					Status:            "failed",
+					Error:             errMsg,
+					DurationMs:        time.Since(startTime).Milliseconds(),
+					ResumeRejected:    isCodexResumeOverflow(opts, err),
+					ProcessExited:     oldExited && freshExited,
+					FailureDiagnostic: buildFailureDiag(failedClient, "failed", errMsg, "thread_setup"),
 				}
 				return
 			}
 			reusedWarm = false
-			status, output, errStr, usage, keepWarm, startTurnErr = runTurnOnProc(proc, false)
+			status, output, errStr, usage, keepWarm, startTurnErr = runTurnOnProc(proc, threadResumed)
 		}
 
 		if startTurnErr != nil {
@@ -584,10 +635,11 @@ func (b *codexBackend) executeWarm(ctx context.Context, prompt string, opts Exec
 			finalStatus = "failed"
 			finalError = withAgentStderr(fmt.Sprintf("codex turn/start failed: %v", startTurnErr), "codex", sanitizeCodexDiagnostic(proc.stderrBuf.Tail()))
 			resCh <- Result{
-				Status:        finalStatus,
-				Error:         finalError,
-				DurationMs:    time.Since(startTime).Milliseconds(),
-				ProcessExited: proc.ProcessExited(),
+				Status:            finalStatus,
+				Error:             finalError,
+				DurationMs:        time.Since(startTime).Milliseconds(),
+				ProcessExited:     proc.ProcessExited(),
+				FailureDiagnostic: buildFailureDiag(proc.client, finalStatus, finalError, "turn_start"),
 			}
 			return
 		}
@@ -611,14 +663,15 @@ func (b *codexBackend) executeWarm(ctx context.Context, prompt string, opts Exec
 		)
 
 		resCh <- Result{
-			Status:        status,
-			Output:        output,
-			Error:         errStr,
-			SessionID:     sessionID,
-			Usage:         usage,
-			DurationMs:    time.Since(startTime).Milliseconds(),
-			WarmReused:    reusedWarm,
-			ProcessExited: proc.ProcessExited(),
+			Status:            status,
+			Output:            output,
+			Error:             errStr,
+			SessionID:         sessionID,
+			Usage:             usage,
+			DurationMs:        time.Since(startTime).Milliseconds(),
+			WarmReused:        reusedWarm,
+			ProcessExited:     proc.ProcessExited(),
+			FailureDiagnostic: buildFailureDiag(proc.client, status, errStr, "turn"),
 		}
 	}()
 

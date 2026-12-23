@@ -289,6 +289,65 @@ func (q *Queries) ListAgentApprovalRequestsByAgent(ctx context.Context, arg List
 	return items, nil
 }
 
+const listAgentApprovalRequestsForAgents = `-- name: ListAgentApprovalRequestsForAgents :many
+SELECT id, workspace_id, agent_id, task_id, issue_id, risk_class, summary, plan, status, decided_by, decided_at, decision_note, executed_at, execution_note, created_at, updated_at FROM agent_approval_request
+WHERE workspace_id = $1
+  AND agent_id = ANY($3::uuid[])
+  AND ($4::text IS NULL OR status = $4::text)
+ORDER BY created_at DESC
+LIMIT $2
+`
+
+type ListAgentApprovalRequestsForAgentsParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	Limit       int32         `json:"limit"`
+	AgentIds    []pgtype.UUID `json:"agent_ids"`
+	Status      pgtype.Text   `json:"status"`
+}
+
+// Scoped workspace review queue filtered to agents the calling member can view.
+func (q *Queries) ListAgentApprovalRequestsForAgents(ctx context.Context, arg ListAgentApprovalRequestsForAgentsParams) ([]AgentApprovalRequest, error) {
+	rows, err := q.db.Query(ctx, listAgentApprovalRequestsForAgents,
+		arg.WorkspaceID,
+		arg.Limit,
+		arg.AgentIds,
+		arg.Status,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentApprovalRequest{}
+	for rows.Next() {
+		var i AgentApprovalRequest
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.AgentID,
+			&i.TaskID,
+			&i.IssueID,
+			&i.RiskClass,
+			&i.Summary,
+			&i.Plan,
+			&i.Status,
+			&i.DecidedBy,
+			&i.DecidedAt,
+			&i.DecisionNote,
+			&i.ExecutedAt,
+			&i.ExecutionNote,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockAgentApprovalRequest = `-- name: LockAgentApprovalRequest :one
 SELECT id, workspace_id, agent_id, task_id, issue_id, risk_class, summary, plan, status, decided_by, decided_at, decision_note, executed_at, execution_note, created_at, updated_at FROM agent_approval_request WHERE id = $1 FOR UPDATE NOWAIT
 `

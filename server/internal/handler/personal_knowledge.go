@@ -323,7 +323,7 @@ func (h *Handler) collectInitiatorTaskInputs(ctx context.Context, task *db.Agent
 			}
 			if issue.Description.Valid && strings.TrimSpace(issue.Description.String) != "" {
 				suggestTexts = append(suggestTexts, issue.Description.String)
-				if issue.CreatorType == "member" && issue.CreatorID.Valid && issue.CreatorID.Bytes == initiatorUUID.Bytes {
+				if issue.DescriptionUpdatedBy.Valid && issue.DescriptionUpdatedBy.Bytes == initiatorUUID.Bytes {
 					mentionTexts = append(mentionTexts, issue.Description.String)
 				}
 			}
@@ -1189,6 +1189,15 @@ func (h *Handler) RetryPersonalKnowledgeDistillationJob(w http.ResponseWriter, r
 		return
 	}
 
+	existing, err := h.PersonalKnowledgeService.GetDistillationJob(r.Context(), ownerUUID, jobUUID)
+	if err != nil {
+		writeKnowledgeServiceError(w, err)
+		return
+	}
+	if !h.authorizeDistillSource(w, r, ownerUUID, existing.SourceType, existing.SourceWorkspaceID, existing.SourceRefID) {
+		return
+	}
+
 	job, err := h.PersonalKnowledgeService.RetryDistillationJob(r.Context(), ownerUUID, jobUUID)
 	if err != nil {
 		writeKnowledgeServiceError(w, err)
@@ -1235,6 +1244,50 @@ func (h *Handler) authorizeDistillSource(w http.ResponseWriter, r *http.Request,
 		}
 		if session.CreatorID.Bytes != ownerUUID.Bytes {
 			writeError(w, http.StatusForbidden, service.ErrKnowledgeForbidden.Error())
+			return false
+		}
+		if session.IsAgentIntro {
+			writeError(w, http.StatusForbidden, service.ErrKnowledgeForbidden.Error())
+			return false
+		}
+		if binding, berr := h.Queries.GetChannelChatSessionBindingBySessionAny(r.Context(), session.ID); berr == nil {
+			if execenv.AudienceOf(binding.ChannelType, binding.ChatType) != execenv.ChatAudienceDirect {
+				writeError(w, http.StatusForbidden, service.ErrKnowledgeForbidden.Error())
+				return false
+			}
+		} else if !errors.Is(berr, pgx.ErrNoRows) {
+			writeError(w, http.StatusInternalServerError, "failed to verify chat channel binding")
+			return false
+		}
+		agent, aerr := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{
+			ID:          session.AgentID,
+			WorkspaceID: wsUUID,
+		})
+		if aerr != nil {
+			if errors.Is(aerr, pgx.ErrNoRows) {
+				writeError(w, http.StatusNotFound, service.ErrKnowledgeNotFound.Error())
+			} else {
+				writeError(w, http.StatusInternalServerError, "failed to load chat agent")
+			}
+			return false
+		}
+		if agent.SystemKey.Valid && strings.HasPrefix(agent.SystemKey.String, "agent_builder:") {
+			writeError(w, http.StatusForbidden, service.ErrKnowledgeForbidden.Error())
+			return false
+		}
+		if !h.canAccessPrivateAgent(r.Context(), agent, "member", uuidToString(ownerUUID), uuidToString(wsUUID)) {
+			writeError(w, http.StatusForbidden, service.ErrKnowledgeForbidden.Error())
+			return false
+		}
+		if _, perr := h.Queries.GetPublicChatSessionInWorkspace(r.Context(), db.GetPublicChatSessionInWorkspaceParams{
+			ID:          session.ID,
+			WorkspaceID: wsUUID,
+		}); perr != nil {
+			if errors.Is(perr, pgx.ErrNoRows) {
+				writeError(w, http.StatusNotFound, service.ErrKnowledgeNotFound.Error())
+			} else {
+				writeError(w, http.StatusInternalServerError, "failed to verify chat session visibility")
+			}
 			return false
 		}
 		return true

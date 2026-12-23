@@ -17,6 +17,15 @@ WHERE workspace_id = $1
 ORDER BY created_at DESC
 LIMIT $2;
 
+-- name: ListAgentApprovalRequestsForAgents :many
+-- Scoped workspace review queue filtered to agents the calling member can view.
+SELECT * FROM agent_approval_request
+WHERE workspace_id = $1
+  AND agent_id = ANY(sqlc.arg('agent_ids')::uuid[])
+  AND (sqlc.narg('status')::text IS NULL OR status = sqlc.narg('status')::text)
+ORDER BY created_at DESC
+LIMIT $2;
+
 -- name: ListAgentApprovalRequestsByAgent :many
 -- What one agent has asked for. This is the read an agent itself performs to
 -- find out whether the human decided yet.

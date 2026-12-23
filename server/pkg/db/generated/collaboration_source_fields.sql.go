@@ -72,7 +72,7 @@ func (q *Queries) ListCollaborationSourceParents(ctx context.Context, arg ListCo
 }
 
 const lockCollaborationSourceParent = `-- name: LockCollaborationSourceParent :one
-SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count FROM issue
+SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count, description_updated_by FROM issue
 WHERE workspace_id = $1::uuid AND id = $2::uuid
 FOR SHARE NOWAIT
 `
@@ -119,6 +119,7 @@ func (q *Queries) LockCollaborationSourceParent(ctx context.Context, arg LockCol
 		&i.AdmissionStatus,
 		&i.CurrentIterationID,
 		&i.IterationRolloverCount,
+		&i.DescriptionUpdatedBy,
 	)
 	return i, err
 }
@@ -129,7 +130,7 @@ UPDATE issue SET project_id = $1::uuid,
     stage = $3::integer
 WHERE id = $4::uuid AND workspace_id = $5::uuid
   AND EXISTS (SELECT 1 FROM issue_collaboration c WHERE c.issue_id = issue.id)
-RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count
+RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count, description_updated_by
 `
 
 type UpdateCollaborationIssueStructureParams struct {
@@ -183,6 +184,7 @@ func (q *Queries) UpdateCollaborationIssueStructure(ctx context.Context, arg Upd
 		&i.AdmissionStatus,
 		&i.CurrentIterationID,
 		&i.IterationRolloverCount,
+		&i.DescriptionUpdatedBy,
 	)
 	return i, err
 }

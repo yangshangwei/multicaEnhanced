@@ -4556,6 +4556,7 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.evictTaskStreamRoute(taskID)
 	h.emitIssueExecutedOnFirstCompletion(r, task)
 
 	// MUL-4195: guarantee at-least-once processing. If a member posted a
@@ -5271,6 +5272,7 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request, taskID, works
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	h.evictTaskStreamRoute(taskID)
 	h.TaskService.NotifyTaskFinished(*task)
 
 	// Best-effort revoke of the mat_ task token minted at claim. Same
@@ -5449,7 +5451,102 @@ type taskStreamRoute struct {
 	expiresAt   time.Time
 }
 
-const taskStreamRouteTTL = 5 * time.Minute
+const (
+	taskStreamRouteTTL             = 5 * time.Minute
+	taskStreamRouteCacheMaxEntries = 4096
+)
+
+type taskStreamRouteCache struct {
+	mu      sync.Mutex
+	max     int
+	entries map[string]taskStreamRoute
+}
+
+func newTaskStreamRouteCache(max int) *taskStreamRouteCache {
+	if max <= 0 {
+		max = taskStreamRouteCacheMaxEntries
+	}
+	return &taskStreamRouteCache{
+		max:     max,
+		entries: make(map[string]taskStreamRoute),
+	}
+}
+
+func (c *taskStreamRouteCache) Get(taskID string, now time.Time) (taskStreamRoute, bool) {
+	if c == nil {
+		return taskStreamRoute{}, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry, ok := c.entries[taskID]
+	if !ok {
+		return taskStreamRoute{}, false
+	}
+	if !now.Before(entry.expiresAt) {
+		delete(c.entries, taskID)
+		return taskStreamRoute{}, false
+	}
+	return entry, true
+}
+
+func (c *taskStreamRouteCache) Set(taskID string, entry taskStreamRoute, now time.Time) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[string]taskStreamRoute)
+	}
+	if _, exists := c.entries[taskID]; !exists && len(c.entries) >= c.max {
+		for k, v := range c.entries {
+			if !now.Before(v.expiresAt) {
+				delete(c.entries, k)
+			}
+		}
+		if len(c.entries) >= c.max {
+			var oldestKey string
+			var oldestExp time.Time
+			first := true
+			for k, v := range c.entries {
+				if first || v.expiresAt.Before(oldestExp) {
+					oldestKey = k
+					oldestExp = v.expiresAt
+					first = false
+				}
+			}
+			if oldestKey != "" {
+				delete(c.entries, oldestKey)
+			}
+		}
+	}
+	c.entries[taskID] = entry
+}
+
+func (c *taskStreamRouteCache) Delete(taskID string) {
+	if c == nil || taskID == "" {
+		return
+	}
+	c.mu.Lock()
+	delete(c.entries, taskID)
+	c.mu.Unlock()
+}
+
+func (c *taskStreamRouteCache) Len() int {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.entries)
+}
+
+func (h *Handler) evictTaskStreamRoute(taskID string) {
+	if h == nil || h.taskStreamRouteCache == nil {
+		return
+	}
+	h.taskStreamRouteCache.Delete(taskID)
+}
 
 // HandleDaemonWSTaskStreamDelta forwards an ephemeral text/thinking delta from
 // a daemon WebSocket directly to frontend WebSocket subscribers without writing
@@ -5460,23 +5557,24 @@ func (h *Handler) HandleDaemonWSTaskStreamDelta(ctx context.Context, identity da
 		return
 	}
 	route, ok := h.resolveTaskStreamRoute(ctx, payload.TaskID)
-	if !ok || !route.broadcast || route.workspaceID == "" {
+	if !ok || !route.broadcast || route.workspaceID == "" || route.runtimeID == "" {
 		return
 	}
-	if !identity.AllowsWorkspace(route.workspaceID) {
+	if len(identity.AuthorizedWorkspaceIDs()) == 0 || !identity.AllowsWorkspace(route.workspaceID) {
 		return
 	}
-	if route.runtimeID != "" && len(identity.RuntimeIDs) > 0 {
-		matched := false
-		for _, rid := range identity.RuntimeIDs {
-			if rid == route.runtimeID {
-				matched = true
-				break
-			}
+	if len(identity.RuntimeIDs) == 0 {
+		return
+	}
+	matched := false
+	for _, rid := range identity.RuntimeIDs {
+		if rid == route.runtimeID {
+			matched = true
+			break
 		}
-		if !matched {
-			return
-		}
+	}
+	if !matched {
+		return
 	}
 
 	content := util.SanitizeTextForPostgres(redact.Text(payload.Content))
@@ -5499,14 +5597,8 @@ func (h *Handler) HandleDaemonWSTaskStreamDelta(ctx context.Context, identity da
 
 func (h *Handler) resolveTaskStreamRoute(ctx context.Context, taskID string) (taskStreamRoute, bool) {
 	now := time.Now()
-	if h.taskStreamRouteCache != nil {
-		if raw, ok := h.taskStreamRouteCache.Load(taskID); ok {
-			entry := raw.(taskStreamRoute)
-			if now.Before(entry.expiresAt) {
-				return entry, true
-			}
-			h.taskStreamRouteCache.Delete(taskID)
-		}
+	if entry, ok := h.taskStreamRouteCache.Get(taskID, now); ok {
+		return entry, true
 	}
 	taskUUID, err := util.ParseUUID(taskID)
 	if err != nil {
@@ -5529,9 +5621,7 @@ func (h *Handler) resolveTaskStreamRoute(ctx context.Context, taskID string) (ta
 		broadcast:   task.IssueID.Valid || task.ChatSessionID.Valid,
 		expiresAt:   now.Add(taskStreamRouteTTL),
 	}
-	if h.taskStreamRouteCache != nil {
-		h.taskStreamRouteCache.Store(taskID, entry)
-	}
+	h.taskStreamRouteCache.Set(taskID, entry, now)
 	return entry, true
 }
 
@@ -5702,6 +5792,7 @@ func (h *Handler) CancelTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.evictTaskStreamRoute(taskID)
 	slog.Info("task cancelled by user", "task_id", taskID, "issue_id", uuidToString(task.IssueID))
 	resp := taskToResponse(*task, uuidToString(issue.WorkspaceID))
 	// Keep this issue-scoped surface consistent with the list endpoints so a

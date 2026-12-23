@@ -174,6 +174,18 @@ func (h *Handler) CreateAgentApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "agent not found in this workspace")
 		return
 	}
+	if actorType != "agent" {
+		member, ok := h.workspaceMember(w, r, workspaceID)
+		if !ok {
+			return
+		}
+		canManage := roleAllowed(member.Role, "owner", "admin") || uuidToString(agent.OwnerID) == userID
+		canInvoke := h.canInvokeAgent(r.Context(), agent, actorType, actorID, userID, workspaceID)
+		if !canManage && !canInvoke {
+			writeError(w, http.StatusForbidden, "you do not have permission to create an approval request for this agent")
+			return
+		}
+	}
 
 	params := db.CreateAgentApprovalRequestParams{
 		WorkspaceID: wsUUID,
@@ -228,7 +240,8 @@ func (h *Handler) CreateAgentApproval(w http.ResponseWriter, r *http.Request) {
 // ListAgentApprovals returns the workspace's approval queue, newest first.
 func (h *Handler) ListAgentApprovals(w http.ResponseWriter, r *http.Request) {
 	workspaceID := h.resolveWorkspaceID(r)
-	if _, ok := h.workspaceMember(w, r, workspaceID); !ok {
+	member, ok := h.workspaceMember(w, r, workspaceID)
+	if !ok {
 		return
 	}
 	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
@@ -249,7 +262,8 @@ func (h *Handler) ListAgentApprovals(w http.ResponseWriter, r *http.Request) {
 
 	// An agent actor sees only its own requests. It has no business reading what
 	// other agents asked for, and the queue is a human review surface.
-	if actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID); actorType == "agent" {
+	userID := requestUserID(r)
+	if actorType, actorID := h.resolveActor(r, userID, workspaceID); actorType == "agent" {
 		agentUUID, err := util.ParseUUID(actorID)
 		if err != nil {
 			writeError(w, http.StatusForbidden, "agent identity could not be resolved")
@@ -268,15 +282,81 @@ func (h *Handler) ListAgentApprovals(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rows, err := h.Queries.ListAgentApprovalRequests(r.Context(), db.ListAgentApprovalRequestsParams{
-		WorkspaceID: wsUUID,
-		Status:      statusFilter,
-		Limit:       limit,
-	})
+	var (
+		rows []db.AgentApprovalRequest
+		err  error
+	)
+	if roleAllowed(member.Role, "owner", "admin") {
+		rows, err = h.Queries.ListAgentApprovalRequests(r.Context(), db.ListAgentApprovalRequestsParams{
+			WorkspaceID: wsUUID,
+			Status:      statusFilter,
+			Limit:       limit,
+		})
+	} else {
+		agents, listErr := h.Queries.ListAgents(r.Context(), wsUUID)
+		if listErr != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load workspace agents")
+			return
+		}
+		targetsByAgent, ok := h.loadInvocationTargetsByAgent(r.Context(), agents)
+		if !ok {
+			writeError(w, http.StatusInternalServerError, "failed to load agent permissions")
+			return
+		}
+		allowedAgentIDs := make([]pgtype.UUID, 0, len(agents))
+		for _, a := range agents {
+			if memberAllowedToViewAgent(a, targetsByAgent[uuidToString(a.ID)], userID, member.Role) {
+				allowedAgentIDs = append(allowedAgentIDs, a.ID)
+			}
+		}
+		if len(allowedAgentIDs) == 0 {
+			writeJSON(w, http.StatusOK, map[string]any{"approvals": []AgentApprovalResponse{}})
+			return
+		}
+		rows, err = h.Queries.ListAgentApprovalRequestsForAgents(r.Context(), db.ListAgentApprovalRequestsForAgentsParams{
+			WorkspaceID: wsUUID,
+			AgentIds:    allowedAgentIDs,
+			Status:      statusFilter,
+			Limit:       limit,
+		})
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list approval requests")
 		return
 	}
+
+	// Filter out rows attached to collaboration issues this caller cannot read (R53).
+	if len(rows) > 0 {
+		collabSvc := service.NewCollaborationService(h.Queries, h.TxStarter, h.IssueService)
+		issueReadable := make(map[pgtype.UUID]bool)
+		filtered := make([]db.AgentApprovalRequest, 0, len(rows))
+		for _, row := range rows {
+			if !row.IssueID.Valid {
+				filtered = append(filtered, row)
+				continue
+			}
+			allowed, cached := issueReadable[row.IssueID]
+			if !cached {
+				shared, checkErr := h.Queries.IsCollaborationIssue(r.Context(), row.IssueID)
+				if checkErr != nil {
+					writeError(w, http.StatusServiceUnavailable, "collaboration access unavailable")
+					return
+				}
+				if !shared {
+					allowed = true
+				} else {
+					_, accessErr := collabSvc.ResolveIssueAccess(r.Context(), nil, row.IssueID)
+					allowed = accessErr == nil
+				}
+				issueReadable[row.IssueID] = allowed
+			}
+			if allowed {
+				filtered = append(filtered, row)
+			}
+		}
+		rows = filtered
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{"approvals": agentApprovalsToResponse(rows)})
 }
 
@@ -346,10 +426,46 @@ func (h *Handler) loadApprovalInWorkspace(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusNotFound, "approval request not found")
 		return db.AgentApprovalRequest{}, false
 	}
-	if actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID); actorType == "agent" &&
-		actorID != uuidToString(approval.AgentID) {
-		writeError(w, http.StatusForbidden, "an agent may only read its own approval requests")
+	actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
+	if actorType == "agent" {
+		if actorID != uuidToString(approval.AgentID) {
+			writeError(w, http.StatusForbidden, "an agent may only read its own approval requests")
+			return db.AgentApprovalRequest{}, false
+		}
+		return approval, true
+	}
+
+	agent, err := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{
+		ID:          approval.AgentID,
+		WorkspaceID: approval.WorkspaceID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "approval request not found")
+		} else {
+			writeError(w, http.StatusInternalServerError, "failed to load the requesting agent")
+		}
 		return db.AgentApprovalRequest{}, false
+	}
+	if !h.canAccessPrivateAgent(r.Context(), agent, actorType, actorID, workspaceID) {
+		writeError(w, http.StatusForbidden, "you do not have access to this agent")
+		return db.AgentApprovalRequest{}, false
+	}
+	if approval.IssueID.Valid {
+		issue, ierr := h.Queries.GetIssueInWorkspace(r.Context(), db.GetIssueInWorkspaceParams{
+			ID:          approval.IssueID,
+			WorkspaceID: approval.WorkspaceID,
+		})
+		if ierr == nil {
+			authReq := r.Clone(r.Context())
+			authReq.Method = http.MethodGet
+			if h.rejectLegacyCollaborationAccess(w, authReq, issue) {
+				return db.AgentApprovalRequest{}, false
+			}
+		} else if !errors.Is(ierr, pgx.ErrNoRows) {
+			writeError(w, http.StatusInternalServerError, "failed to verify linked issue access")
+			return db.AgentApprovalRequest{}, false
+		}
 	}
 	return approval, true
 }

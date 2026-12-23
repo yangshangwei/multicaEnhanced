@@ -15,6 +15,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/collaboration"
+	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/llm"
@@ -315,14 +318,120 @@ func (s *PersonalKnowledgeService) LoadSourceMaterial(ctx context.Context, owner
 	}
 }
 
-func (s *PersonalKnowledgeService) requireWorkspaceMember(ctx context.Context, userID, workspaceID pgtype.UUID) error {
-	_, err := s.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+func (s *PersonalKnowledgeService) requireWorkspaceMemberWithRole(ctx context.Context, userID, workspaceID pgtype.UUID) (db.Member, error) {
+	member, err := s.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
 		UserID:      userID,
 		WorkspaceID: workspaceID,
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
+			return db.Member{}, ErrKnowledgeForbidden
+		}
+		return db.Member{}, err
+	}
+	return member, nil
+}
+
+func (s *PersonalKnowledgeService) requireMemberAllowedToViewAgent(ctx context.Context, member db.Member, agentID, workspaceID pgtype.UUID) (db.Agent, error) {
+	agent, err := s.Queries.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{
+		ID:          agentID,
+		WorkspaceID: workspaceID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return db.Agent{}, ErrKnowledgeNotFound
+		}
+		return db.Agent{}, err
+	}
+	if member.Role == "owner" || member.Role == "admin" {
+		return agent, nil
+	}
+	if agent.OwnerID.Valid && agent.OwnerID.Bytes == member.UserID.Bytes {
+		return agent, nil
+	}
+	if agent.PermissionMode != "public_to" {
+		return db.Agent{}, ErrKnowledgeForbidden
+	}
+	targets, err := s.Queries.ListAgentInvocationTargets(ctx, agent.ID)
+	if err != nil {
+		return db.Agent{}, err
+	}
+	for _, t := range targets {
+		switch t.TargetType {
+		case "workspace":
+			return agent, nil
+		case "member":
+			if t.TargetID.Valid && t.TargetID.Bytes == member.UserID.Bytes {
+				return agent, nil
+			}
+		}
+	}
+	return db.Agent{}, ErrKnowledgeForbidden
+}
+
+func (s *PersonalKnowledgeService) requireIssueReadableForDistillation(ctx context.Context, ownerUserID pgtype.UUID, issue db.Issue) error {
+	shared, err := s.Queries.IsCollaborationIssue(ctx, issue.ID)
+	if err != nil {
+		return err
+	}
+	if !shared {
+		return nil
+	}
+	row, err := s.Queries.GetCollaborationAccess(ctx, db.GetCollaborationAccessParams{
+		ViewerID: ownerUserID,
+		IssueID:  issue.ID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrKnowledgeForbidden
+		}
+		return err
+	}
+	caps := collaboration.CapabilitiesFor(
+		collaboration.Principal{UserID: util.UUIDToString(ownerUserID), Kind: auth.CredentialJWT},
+		collaboration.AccessState{
+			AccountActive:        row.AccountActive,
+			SourceMember:         row.SourceMember,
+			Participant:          row.Participant,
+			Creator:              row.InitiatorUserID == ownerUserID,
+			Handler:              issue.AssigneeType.Valid && issue.AssigneeType.String == "member" && issue.AssigneeID == ownerUserID,
+			InformationRecipient: row.InformationRequestID.Valid && row.InformationRecipientID == ownerUserID,
+			StatusCategory:       row.StatusCategory,
+			QueueState:           row.QueueState,
+			AIPolicy:             row.AiPolicy,
+		},
+	)
+	if !caps.Read {
+		return ErrKnowledgeForbidden
+	}
+	return nil
+}
+
+func (s *PersonalKnowledgeService) requireChatSessionDistillable(ctx context.Context, member db.Member, session db.ChatSession) error {
+	if session.IsAgentIntro {
+		return ErrKnowledgeForbidden
+	}
+	binding, err := s.Queries.GetChannelChatSessionBindingBySessionAny(ctx, session.ID)
+	if err == nil {
+		if execenv.AudienceOf(binding.ChannelType, binding.ChatType) != execenv.ChatAudienceDirect {
+			return ErrKnowledgeForbidden
+		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	agent, err := s.requireMemberAllowedToViewAgent(ctx, member, session.AgentID, session.WorkspaceID)
+	if err != nil {
+		return err
+	}
+	if agent.SystemKey.Valid && strings.HasPrefix(agent.SystemKey.String, "agent_builder:") {
+		return ErrKnowledgeForbidden
+	}
+	if _, err := s.Queries.GetPublicChatSessionInWorkspace(ctx, db.GetPublicChatSessionInWorkspaceParams{
+		ID:          session.ID,
+		WorkspaceID: session.WorkspaceID,
+	}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrKnowledgeNotFound
 		}
 		return err
 	}
@@ -344,11 +453,15 @@ func (s *PersonalKnowledgeService) loadChatSourceMaterialFromSession(ctx context
 	if workspaceID.Valid && session.WorkspaceID.Bytes != workspaceID.Bytes {
 		return KnowledgeSourceMaterial{}, ErrKnowledgeNotFound
 	}
-	if err := s.requireWorkspaceMember(ctx, ownerUserID, session.WorkspaceID); err != nil {
+	member, err := s.requireWorkspaceMemberWithRole(ctx, ownerUserID, session.WorkspaceID)
+	if err != nil {
 		return KnowledgeSourceMaterial{}, err
 	}
 	if session.CreatorID.Bytes != ownerUserID.Bytes {
 		return KnowledgeSourceMaterial{}, ErrKnowledgeForbidden
+	}
+	if err := s.requireChatSessionDistillable(ctx, member, session); err != nil {
+		return KnowledgeSourceMaterial{}, err
 	}
 
 	// Fetch only the most recent 40 visible messages plus an exact visible
@@ -410,7 +523,10 @@ func (s *PersonalKnowledgeService) loadIssueSourceMaterial(ctx context.Context, 
 	if workspaceID.Valid && issue.WorkspaceID.Bytes != workspaceID.Bytes {
 		return KnowledgeSourceMaterial{}, ErrKnowledgeNotFound
 	}
-	if err := s.requireWorkspaceMember(ctx, ownerUserID, issue.WorkspaceID); err != nil {
+	if _, err := s.requireWorkspaceMemberWithRole(ctx, ownerUserID, issue.WorkspaceID); err != nil {
+		return KnowledgeSourceMaterial{}, err
+	}
+	if err := s.requireIssueReadableForDistillation(ctx, ownerUserID, issue); err != nil {
 		return KnowledgeSourceMaterial{}, err
 	}
 
@@ -471,8 +587,43 @@ func (s *PersonalKnowledgeService) loadCodeReviewSourceMaterial(ctx context.Cont
 	if workspaceID.Valid && review.WorkspaceID.Bytes != workspaceID.Bytes {
 		return KnowledgeSourceMaterial{}, ErrKnowledgeNotFound
 	}
-	if err := s.requireWorkspaceMember(ctx, ownerUserID, review.WorkspaceID); err != nil {
+	member, err := s.requireWorkspaceMemberWithRole(ctx, ownerUserID, review.WorkspaceID)
+	if err != nil {
 		return KnowledgeSourceMaterial{}, err
+	}
+	task, err := s.Queries.GetAgentTask(ctx, taskID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return KnowledgeSourceMaterial{}, ErrKnowledgeNotFound
+		}
+		return KnowledgeSourceMaterial{}, err
+	}
+	if _, err := s.requireMemberAllowedToViewAgent(ctx, member, task.AgentID, review.WorkspaceID); err != nil {
+		return KnowledgeSourceMaterial{}, err
+	}
+
+	sourceTitle := "Code Review"
+	issueIDToCheck := review.IssueID
+	if !issueIDToCheck.Valid && task.IssueID.Valid {
+		issueIDToCheck = task.IssueID
+	}
+	if issueIDToCheck.Valid {
+		issue, ierr := s.Queries.GetIssue(ctx, issueIDToCheck)
+		if ierr != nil {
+			if errors.Is(ierr, pgx.ErrNoRows) {
+				return KnowledgeSourceMaterial{}, ErrKnowledgeNotFound
+			}
+			return KnowledgeSourceMaterial{}, ierr
+		}
+		if issue.WorkspaceID.Bytes != review.WorkspaceID.Bytes {
+			return KnowledgeSourceMaterial{}, ErrKnowledgeNotFound
+		}
+		if err := s.requireIssueReadableForDistillation(ctx, ownerUserID, issue); err != nil {
+			return KnowledgeSourceMaterial{}, err
+		}
+		if review.IssueID.Valid && strings.TrimSpace(issue.Title) != "" {
+			sourceTitle = "Code Review: " + strings.TrimSpace(issue.Title)
+		}
 	}
 
 	submissions, err := s.Queries.ListTaskCodeReviewSubmissionsByTask(ctx, db.ListTaskCodeReviewSubmissionsByTaskParams{
@@ -488,13 +639,6 @@ func (s *PersonalKnowledgeService) loadCodeReviewSourceMaterial(ctx context.Cont
 	})
 	if err != nil {
 		return KnowledgeSourceMaterial{}, err
-	}
-
-	sourceTitle := "Code Review"
-	if review.IssueID.Valid {
-		if issue, err := s.Queries.GetIssue(ctx, review.IssueID); err == nil && strings.TrimSpace(issue.Title) != "" {
-			sourceTitle = "Code Review: " + strings.TrimSpace(issue.Title)
-		}
 	}
 
 	var b strings.Builder
@@ -829,9 +973,17 @@ func (w *PersonalKnowledgeDistillationWorker) processJob(ctx context.Context, jo
 	}
 
 	var targetDocID pgtype.UUID
+	suggestedAction := result.SuggestedAction
 	if result.SuggestedTargetID != "" {
 		if parsed, err := util.ParseUUID(result.SuggestedTargetID); err == nil {
-			targetDocID = parsed
+			if _, lookupErr := w.svc.Queries.GetKnowledgeDocumentByIDAndOwner(jobCtx, db.GetKnowledgeDocumentByIDAndOwnerParams{
+				ID:          parsed,
+				OwnerUserID: job.OwnerUserID,
+			}); lookupErr == nil {
+				targetDocID = parsed
+			} else if suggestedAction == KnowledgeActionMerge {
+				suggestedAction = KnowledgeActionCreate
+			}
 		}
 	}
 
@@ -848,7 +1000,7 @@ func (w *PersonalKnowledgeDistillationWorker) processJob(ctx context.Context, jo
 		SourceWorkspaceID:  material.SourceWorkspaceID,
 		SourceRefID:        material.SourceRefID,
 		SourceTitle:        material.SourceTitle,
-		SuggestedAction:    result.SuggestedAction,
+		SuggestedAction:    suggestedAction,
 		SuggestedTargetDoc: targetDocID,
 		DistillationReason: result.Reason,
 	}); err != nil {
@@ -905,6 +1057,21 @@ func (s *PersonalKnowledgeService) ListDistillationJobs(ctx context.Context, own
 		PageLimit:   limit,
 		PageOffset:  offset,
 	})
+}
+
+// GetDistillationJob returns one distillation job owned by ownerUserID.
+func (s *PersonalKnowledgeService) GetDistillationJob(ctx context.Context, ownerUserID, jobID pgtype.UUID) (db.KnowledgeDistillationJob, error) {
+	job, err := s.Queries.GetKnowledgeDistillationJobByIDAndOwner(ctx, db.GetKnowledgeDistillationJobByIDAndOwnerParams{
+		ID:          jobID,
+		OwnerUserID: ownerUserID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return db.KnowledgeDistillationJob{}, ErrKnowledgeNotFound
+		}
+		return db.KnowledgeDistillationJob{}, err
+	}
+	return job, nil
 }
 
 // RetryDistillationJob re-queues a failed or skipped distillation job owned by

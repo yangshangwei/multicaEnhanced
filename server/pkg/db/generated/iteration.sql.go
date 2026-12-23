@@ -387,7 +387,7 @@ func (q *Queries) ListIssueDeleteIterationIDs(ctx context.Context, arg ListIssue
 }
 
 const listIterationCurrentIssues = `-- name: ListIterationCurrentIssues :many
-SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count FROM issue WHERE workspace_id = $1 AND current_iteration_id = $2 ORDER BY id
+SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count, description_updated_by FROM issue WHERE workspace_id = $1 AND current_iteration_id = $2 ORDER BY id
 `
 
 type ListIterationCurrentIssuesParams struct {
@@ -436,6 +436,7 @@ func (q *Queries) ListIterationCurrentIssues(ctx context.Context, arg ListIterat
 			&i.AdmissionStatus,
 			&i.CurrentIterationID,
 			&i.IterationRolloverCount,
+			&i.DescriptionUpdatedBy,
 		); err != nil {
 			return nil, err
 		}
@@ -538,7 +539,7 @@ func (q *Queries) ListIterationParticipations(ctx context.Context, arg ListItera
 }
 
 const lockIssueDeleteRows = `-- name: LockIssueDeleteRows :many
-SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count FROM issue WHERE workspace_id=$1
+SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count, description_updated_by FROM issue WHERE workspace_id=$1
  AND (id=ANY($2::uuid[]) OR parent_issue_id=ANY($2::uuid[]))
 ORDER BY id FOR UPDATE
 `
@@ -590,6 +591,7 @@ func (q *Queries) LockIssueDeleteRows(ctx context.Context, arg LockIssueDeleteRo
 			&i.AdmissionStatus,
 			&i.CurrentIterationID,
 			&i.IterationRolloverCount,
+			&i.DescriptionUpdatedBy,
 		); err != nil {
 			return nil, err
 		}
@@ -672,7 +674,7 @@ func (q *Queries) LockIssueIterationParticipation(ctx context.Context, arg LockI
 }
 
 const lockIterationCurrentIssues = `-- name: LockIterationCurrentIssues :many
-SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count FROM issue WHERE workspace_id = $1 AND current_iteration_id = $2 ORDER BY id FOR UPDATE
+SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count, description_updated_by FROM issue WHERE workspace_id = $1 AND current_iteration_id = $2 ORDER BY id FOR UPDATE
 `
 
 type LockIterationCurrentIssuesParams struct {
@@ -721,6 +723,7 @@ func (q *Queries) LockIterationCurrentIssues(ctx context.Context, arg LockIterat
 			&i.AdmissionStatus,
 			&i.CurrentIterationID,
 			&i.IterationRolloverCount,
+			&i.DescriptionUpdatedBy,
 		); err != nil {
 			return nil, err
 		}
@@ -827,7 +830,7 @@ UPDATE issue SET current_iteration_id = $1,
 WHERE workspace_id = $4 AND id = $5
     AND revision = $6
     AND admission_status IN ('not_required', 'accepted')
-RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count
+RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count, description_updated_by
 `
 
 type SetIssueCurrentIterationParams struct {
@@ -883,6 +886,7 @@ func (q *Queries) SetIssueCurrentIteration(ctx context.Context, arg SetIssueCurr
 		&i.AdmissionStatus,
 		&i.CurrentIterationID,
 		&i.IterationRolloverCount,
+		&i.DescriptionUpdatedBy,
 	)
 	return i, err
 }

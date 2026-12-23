@@ -2200,6 +2200,7 @@ type Issue struct {
 	AdmissionStatus        string             `json:"admission_status"`
 	CurrentIterationID     pgtype.UUID        `json:"current_iteration_id"`
 	IterationRolloverCount int32              `json:"iteration_rollover_count"`
+	DescriptionUpdatedBy   pgtype.UUID        `json:"description_updated_by"`
 }
 
 type IssueBudgetAttempt struct {

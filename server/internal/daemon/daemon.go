@@ -7816,26 +7816,45 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			cpTracker.Stop()
 		}()
 	}
-	taskTempDir, taskTempLock, err := ensureTaskTempDir(env.RootDir, task.WorkspaceID, task.ID)
-	if err != nil {
-		return TaskResult{}, fmt.Errorf("prepare task temp dir: %w", err)
-	}
-	defer func() {
-		// Drop the execution lock before removing the directory: while it is
-		// held the GC sweep correctly refuses to touch this directory, so a
-		// removal that fails here (a file inside still open — the Windows case
-		// in #7364) would otherwise leave the directory pinned until the daemon
-		// exits. Released first, the next GC cycle acquires the lock, sees the
-		// owner is gone and reclaims it. Nothing waits on the task path.
-		//
-		// RemoveTaskTempDir rather than os.RemoveAll so that a cleanup which
-		// fails here leaves the .task_lock marker intact — without it the next
-		// sweep could not tell this directory from a pre-lock leftover.
-		execenv.ReleaseTaskTempLock(taskTempLock)
-		if cerr := execenv.RemoveTaskTempDir(taskTempDir); cerr != nil {
-			taskLog.Warn("task temp dir cleanup failed", "path", taskTempDir, "error", cerr)
+	// Warm pool eligibility must be decided before preparing the temp directory:
+	// warm-pooled processes outlive a single turn, so their TMPDIR/TMP/TEMP must
+	// live under env.RootDir rather than a per-turn directory removed at exit.
+	// Local directory worktree mode is excluded because git worktree remove fails
+	// on Windows when a pooled child still holds a handle inside the worktree and
+	// leaks slots on Unix.
+	warmScope := warmSessionScope(task)
+	warmEligible := isWarmPoolEligibleForTask(d.warmPool, env, forkSession, task, provider, warmScope)
+
+	var taskTempDir string
+	if warmEligible {
+		warmTempDir := filepath.Join(env.RootDir, "tmp")
+		if err := os.MkdirAll(warmTempDir, 0o700); err != nil {
+			return TaskResult{}, fmt.Errorf("prepare warm task temp dir: %w", err)
 		}
-	}()
+		taskTempDir = warmTempDir
+	} else {
+		var taskTempLock *os.File
+		taskTempDir, taskTempLock, err = ensureTaskTempDir(env.RootDir, task.WorkspaceID, task.ID)
+		if err != nil {
+			return TaskResult{}, fmt.Errorf("prepare task temp dir: %w", err)
+		}
+		defer func() {
+			// Drop the execution lock before removing the directory: while it is
+			// held the GC sweep correctly refuses to touch this directory, so a
+			// removal that fails here (a file inside still open — the Windows case
+			// in #7364) would otherwise leave the directory pinned until the daemon
+			// exits. Released first, the next GC cycle acquires the lock, sees the
+			// owner is gone and reclaims it. Nothing waits on the task path.
+			//
+			// RemoveTaskTempDir rather than os.RemoveAll so that a cleanup which
+			// fails here leaves the .task_lock marker intact — without it the next
+			// sweep could not tell this directory from a pre-lock leftover.
+			execenv.ReleaseTaskTempLock(taskTempLock)
+			if cerr := execenv.RemoveTaskTempDir(taskTempDir); cerr != nil {
+				taskLog.Warn("task temp dir cleanup failed", "path", taskTempDir, "error", cerr)
+			}
+		}()
+	}
 
 	// Issue #3999 race A: now that env.WorkDir is on disk, transition the
 	// server-side state machine dispatched (or waiting_local_directory) →
@@ -8171,17 +8190,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		IsolateLocalSettings:   !inheritLocalConfig && provider == "claude",
 		QwenpawWorkspace:       env.QwenpawWorkspace,
 	}
-	if d.warmPool != nil &&
-		!env.LocalDirectory &&
-		!forkSession &&
-		task.KnowledgeContext == nil &&
-		agentEnv[cli.TaskEnvFileEnv] != "" &&
-		(provider == "claude" || provider == "codex") {
-		if scope := warmSessionScope(task); scope != "" {
-			execOpts.WarmPool = d.warmPool
-			execOpts.WarmSessionScope = scope
-			execOpts.WarmAgentID = task.AgentID
-		}
+	if warmEligible && agentEnv[cli.TaskEnvFileEnv] != "" {
+		execOpts.WarmPool = d.warmPool
+		execOpts.WarmSessionScope = warmScope
+		execOpts.WarmAgentID = task.AgentID
 	}
 	// Some providers do not reliably load the per-task runtime config files we
 	// write into the task workdir:
@@ -9824,6 +9836,18 @@ func socketSafeTempBaseDir() string {
 		}
 	}
 	return os.TempDir()
+}
+
+func isWarmPoolEligibleForTask(pool *agent.WarmPool, env *execenv.Environment, forkSession bool, task Task, provider, warmScope string) bool {
+	return pool != nil &&
+		env != nil &&
+		!env.LocalDirectory &&
+		env.LocalWorktree == nil &&
+		!forkSession &&
+		task.KnowledgeContext == nil &&
+		env.MulticaConfigRoot != "" &&
+		(provider == "claude" || provider == "codex") &&
+		warmScope != ""
 }
 
 // isBlockedEnvKey returns true if the key must not be overridden by user-

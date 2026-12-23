@@ -279,6 +279,45 @@ var warmPerTurnEnvKeys = map[string]struct{}{
 	"TEMP":                                {},
 }
 
+// warmStrippedPerTurnEnvKeys are single-turn Multica credentials/identifiers
+// that must never be baked into a long-lived warm subprocess's initial process
+// environment. The multica CLI reads the active turn's values from
+// MULTICA_TASK_ENV_FILE instead, while TMPDIR/TMP/TEMP remain pointed at the
+// persistent env-scoped temp directory.
+var warmStrippedPerTurnEnvKeys = map[string]struct{}{
+	"MULTICA_TOKEN":                       {},
+	"MULTICA_TASK_ID":                     {},
+	"MULTICA_ISSUE_ID":                    {},
+	"MULTICA_TASK_SLOT":                   {},
+	"MULTICA_QUICK_CREATE_TASK_ID":        {},
+	"MULTICA_QUICK_CREATE_ATTACHMENT_IDS": {},
+	"MULTICA_AUTOPILOT_RUN_ID":            {},
+	"MULTICA_AUTOPILOT_ID":                {},
+}
+
+func buildWarmProcessEnv(extra map[string]string) []string {
+	filteredExtra := make(map[string]string, len(extra))
+	for k, v := range extra {
+		if _, stripped := warmStrippedPerTurnEnvKeys[k]; stripped {
+			continue
+		}
+		filteredExtra[k] = v
+	}
+	base := buildEnv(filteredExtra)
+	out := make([]string, 0, len(base))
+	for _, kv := range base {
+		k := kv
+		if idx := strings.IndexByte(kv, '='); idx >= 0 {
+			k = kv[:idx]
+		}
+		if _, stripped := warmStrippedPerTurnEnvKeys[k]; stripped {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
 func computeWarmLaunchFingerprint(v any, env map[string]string) string {
 	type stableEnvKV struct {
 		K string `json:"k"`
