@@ -5,7 +5,43 @@ import { handlePersonalKnowledgeRealtimeEvent } from "../knowledge/cache";
 import { iterationManagementEvent, refreshIterationSettingsDependents } from "../iterations/realtime";
 import { invalidateSourceIssueViews, isCollaborationInvalidation } from "../collaboration/invalidation";
 import { projectManagementEvent } from "../projects/realtime";
-import { clearProtectedProjectContent, markProjectDeleted, isProjectDeletePending } from "../projects/access";
+import { clearProtectedProjectContent } from "../projects/access";
+import {
+  applyAgentStatusToCache,
+  applyAutopilotDeletedToCache,
+  applyAutopilotUpdatedToCache,
+  applyChatSessionReadToCache,
+  applyIssueReactionAddedToCache,
+  applyIssueReactionRemovedToCache,
+  applyLabelCreatedToCache,
+  applyLabelDeletedToCache,
+  applyLabelUpdatedToCache,
+  applyMemberUpdatedToCache,
+  applyNonTerminalTaskLifecycleToCache,
+  applyOtherMemberRemovedToCache,
+  applyPinCreatedToCache,
+  applyPinDeletedToCache,
+  applyPinReorderedToCache,
+  applyProjectCreatedToCache,
+  applyProjectDeletedToCache,
+  applyProjectUpdatedToCache,
+  applyPropertyChangedToCache,
+  applySkillCreatedOrUpdatedToCache,
+  applySkillDeletedToCache,
+  applySubscriberRemovedToCache,
+  applyTaskProgressToCache,
+  invalidateSquadMemberStatusQueries,
+  type AgentStatusEventPayload,
+  type AutopilotEventPayload,
+  type LabelEventPayload,
+  type PinCreatedEventPayload,
+  type PinDeletedEventPayload,
+  type PinReorderedEventPayload,
+  type ProjectEventPayload,
+  type PropertyEventPayload,
+  type SkillEventPayload,
+  type TaskProgressEventPayload,
+} from "./ws-cache-patchers";
 
 import { useEffect, useRef } from "react";
 import { useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
@@ -95,6 +131,7 @@ import {
 import { resolvePostAuthDestination, useHasOnboarded } from "../paths";
 import type {
   MemberAddedPayload,
+  MemberUpdatedPayload,
   WorkspaceDeletedPayload,
   WorkspaceUpdatedPayload,
   MemberRemovedPayload,
@@ -692,83 +729,172 @@ export async function handleInboxNew(
   showWebNotification(payload);
 }
 
+export {
+  applyAgentStatusToCache,
+  applyAutopilotDeletedToCache,
+  applyAutopilotUpdatedToCache,
+  applyChatSessionReadToCache,
+  applyIssueReactionAddedToCache,
+  applyIssueReactionRemovedToCache,
+  applyLabelCreatedToCache,
+  applyLabelDeletedToCache,
+  applyLabelUpdatedToCache,
+  applyMemberUpdatedToCache,
+  applyNonTerminalTaskLifecycleToCache,
+  applyOtherMemberRemovedToCache,
+  applyPinCreatedToCache,
+  applyPinDeletedToCache,
+  applyPinReorderedToCache,
+  applyProjectCreatedToCache,
+  applyProjectDeletedToCache,
+  applyProjectUpdatedToCache,
+  applyPropertyChangedToCache,
+  applySkillCreatedOrUpdatedToCache,
+  applySkillDeletedToCache,
+  applySubscriberRemovedToCache,
+  applyTaskProgressToCache,
+} from "./ws-cache-patchers";
+
+export interface ReconnectInvalidationScheduleOptions {
+  /** Override workspace id; defaults to `getCurrentWsId()` at schedule time. */
+  wsId?: string | null;
+  /** Base delay before Tier 1 workspace context invalidation (default: 180ms). */
+  tier1DelayMs?: number;
+  /** Bounded random jitter added to Tier 1 delay (default: 40ms). */
+  tier1JitterMs?: number;
+  /** Base delay before Tier 2 secondary metadata & detail invalidation (default: 550ms). */
+  tier2DelayMs?: number;
+  /** Bounded random jitter added to Tier 2 delay (default: 60ms). */
+  tier2JitterMs?: number;
+  /** Random source in [0, 1); injectable for deterministic tests. */
+  random?: () => number;
+}
+
+const DEFAULT_TIER1_DELAY_MS = 180;
+const DEFAULT_TIER1_JITTER_MS = 40;
+const DEFAULT_TIER2_DELAY_MS = 550;
+const DEFAULT_TIER2_JITTER_MS = 60;
+
 /**
- * Invalidates all workspace-scoped queries. Used after reconnect and when a
- * new WSClient instance is detected (workspace switch) to recover events
- * missed while disconnected.
+ * Staggered 3-tier workspace-scoped query invalidation used after WS reconnect
+ * or WSClient instance swap (workspace switch) to recover missed events without
+ * firing a 38-way synchronous refetch burst at t=0.
+ *
+ * - **Tier 0 (`0ms`, immediate)**: Foreground essentials (7 prefixes): issues,
+ *   chat, agent task snapshot, issue execution summaries, agent approvals,
+ *   inbox list, and cross-workspace inbox unread summary.
+ * - **Tier 1 (`180ms + 0..40ms` jitter)**: Active workspace context (9 prefixes):
+ *   agents, runtimes, working agents, projects, iterations, triage, workspace
+ *   list, inbox-entry, and inbox-actionable.
+ * - **Tier 2 (`550ms + 0..60ms` jitter)**: Secondary metadata & auxiliary
+ *   detail caches (22 prefixes): members, squads, skills, invitations, source
+ *   code, autopilots, 30d activity/run counts, labels, properties, issue
+ *   statuses, plus per-issue and per-chat-session detail prefixes.
+ *
+ * Returns a `cancel()` function that clears pending Tier 1/2 timers on unmount,
+ * re-reconnect, or workspace switch.
  */
-function invalidateWorkspaceScopedQueries(qc: QueryClient): void {
-  const wsId = getCurrentWsId();
+export function scheduleWorkspaceReconnectInvalidation(
+  qc: QueryClient,
+  options: ReconnectInvalidationScheduleOptions = {},
+): () => void {
+  const wsId = options.wsId !== undefined ? options.wsId : getCurrentWsId();
+  const rand = options.random ?? Math.random;
+  const tier1Delay =
+    (options.tier1DelayMs ?? DEFAULT_TIER1_DELAY_MS) +
+    Math.floor(rand() * Math.max(0, options.tier1JitterMs ?? DEFAULT_TIER1_JITTER_MS));
+  const tier2Delay =
+    (options.tier2DelayMs ?? DEFAULT_TIER2_DELAY_MS) +
+    Math.floor(rand() * Math.max(0, options.tier2JitterMs ?? DEFAULT_TIER2_JITTER_MS));
+
+  // Tier 0 (immediate): foreground essentials (<= 7 prefixes).
   if (wsId) {
-    qc.invalidateQueries({ queryKey: ["iterations", wsId] });
-    qc.invalidateQueries({ queryKey: triageKeys.all(wsId) });
     qc.invalidateQueries({ queryKey: issueKeys.all(wsId) });
-    qc.invalidateQueries({ queryKey: workspaceKeys.agents(wsId) });
-    qc.invalidateQueries({ queryKey: workspaceKeys.members(wsId) });
-    qc.invalidateQueries({ queryKey: workspaceKeys.squads(wsId) });
-    qc.invalidateQueries({ queryKey: workspaceKeys.skills(wsId) });
-    qc.invalidateQueries({ queryKey: workspaceKeys.invitations(wsId) });
-    qc.invalidateQueries({ queryKey: projectKeys.all(wsId) });
-    qc.invalidateQueries({ queryKey: sourceCodeKeys.workspace(wsId) });
-    qc.invalidateQueries({ queryKey: runtimeKeys.all(wsId) });
-    qc.invalidateQueries({ queryKey: autopilotKeys.all(wsId) });
+    qc.invalidateQueries({ queryKey: chatKeys.all(wsId) });
     qc.invalidateQueries({ queryKey: agentTaskSnapshotKeys.all(wsId) });
     qc.invalidateQueries({ queryKey: issueExecutionSummaryKeys.all(wsId) });
-    qc.invalidateQueries({ queryKey: workspaceWorkingAgentsKeys.all(wsId) });
-    qc.invalidateQueries({ queryKey: agentActivityKeys.all(wsId) });
-    qc.invalidateQueries({ queryKey: agentRunCountsKeys.all(wsId) });
-    qc.invalidateQueries({ queryKey: chatKeys.all(wsId) });
-    qc.invalidateQueries({ queryKey: labelKeys.all(wsId) });
-    qc.invalidateQueries({ queryKey: propertyKeys.all(wsId) });
-    // A catalog edit missed while disconnected would otherwise sit behind the
-    // 5-minute staleTime — long enough to offer a status the server already
-    // archived, or to keep painting its old name.
-    qc.invalidateQueries({ queryKey: issueStatusKeys.all(wsId) });
+    qc.invalidateQueries({ queryKey: agentApprovalKeys.all(wsId) });
   }
   // Cross-workspace, so outside the wsId guard: a reconnect may have missed
   // inbox events from any workspace, so re-pull the switcher-dot summary.
   qc.invalidateQueries({ queryKey: ["inbox"] });
-  onInboxSummaryInvalidate(qc);
-  // Per-issue caches are keyed without wsId, so the issueKeys.all(wsId)
-  // prefix above does not reach them. They rely entirely on WS events for
-  // freshness (staleTime: Infinity), so events missed while disconnected
-  // left them stale until a full reload — the inbox showed an agent's new
-  // comment while the issue timeline didn't (#3953). Inactive caches only
-  // get marked stale here and refetch on next mount; the one mounted issue
-  // refetches immediately, same as its own useWSReconnect already does.
-  qc.invalidateQueries({ queryKey: issueKeys.timelineAll() });
-  qc.invalidateQueries({ queryKey: issueKeys.reactionsAll() });
-  qc.invalidateQueries({ queryKey: issueKeys.subscribersAll() });
-  qc.invalidateQueries({ queryKey: issueKeys.usageAll() });
-  qc.invalidateQueries({ queryKey: issueKeys.attachmentsAll() });
-  qc.invalidateQueries({ queryKey: issueKeys.tasksAll() });
-  // Per-chat-session caches are also keyed without wsId, so the
-  // chatKeys.all(wsId) prefix above only reaches session lists / aggregates.
-  // Message streams rely on WS invalidation with staleTime: Infinity; recover
-  // sessions that missed chat/task events while the socket was disconnected.
-  qc.invalidateQueries({ queryKey: chatKeys.messagesAll() });
-  qc.invalidateQueries({ queryKey: chatKeys.messagesPageAll() });
-  qc.invalidateQueries({ queryKey: chatKeys.pendingTaskAll() });
-  qc.invalidateQueries({ queryKey: chatKeys.taskMessagesAll() });
-  // A chat:cancel_finalized broadcast missed while disconnected is exactly
-  // what the durable draft-restore rows exist for (#5219) — re-pull them so
-  // a mounted composer recovers the prompt without a remount.
-  qc.invalidateQueries({ queryKey: chatKeys.draftRestoresAll() });
-  qc.invalidateQueries({ queryKey: workspaceKeys.list() });
-}
+  qc.invalidateQueries({ queryKey: inboxKeys.unreadSummary() });
 
-function invalidateSquadMemberStatusQueries(qc: QueryClient, wsId: string): void {
-  qc.invalidateQueries({
-    predicate: (query) => {
-      const key = query.queryKey;
-      return (
-        key[0] === "workspaces" &&
-        key[1] === wsId &&
-        key[2] === "squads" &&
-        key[4] === "members-status"
-      );
-    },
-  });
+  const tracksLiveWorkspace = options.wsId === undefined;
+  let cancelled = false;
+  let tier1Timer: ReturnType<typeof setTimeout> | null = null;
+  let tier2Timer: ReturnType<typeof setTimeout> | null = null;
+
+  const isStaleWorkspace = () =>
+    tracksLiveWorkspace && Boolean(wsId) && getCurrentWsId() !== wsId;
+
+  // Tier 1: active workspace context.
+  tier1Timer = setTimeout(() => {
+    tier1Timer = null;
+    if (cancelled || isStaleWorkspace()) return;
+    if (wsId) {
+      qc.invalidateQueries({ queryKey: workspaceKeys.agents(wsId) });
+      qc.invalidateQueries({ queryKey: runtimeKeys.all(wsId) });
+      qc.invalidateQueries({ queryKey: workspaceWorkingAgentsKeys.all(wsId) });
+      qc.invalidateQueries({ queryKey: projectKeys.all(wsId) });
+      qc.invalidateQueries({ queryKey: ["iterations", wsId] });
+      qc.invalidateQueries({ queryKey: triageKeys.all(wsId) });
+    }
+    qc.invalidateQueries({ queryKey: workspaceKeys.list() });
+    qc.invalidateQueries({ queryKey: ["inbox-entry"] });
+    qc.invalidateQueries({ queryKey: ["inbox-actionable"] });
+  }, tier1Delay);
+
+  // Tier 2: secondary metadata & auxiliary per-issue / per-chat detail caches.
+  tier2Timer = setTimeout(() => {
+    tier2Timer = null;
+    if (cancelled || isStaleWorkspace()) return;
+    if (wsId) {
+      qc.invalidateQueries({ queryKey: workspaceKeys.members(wsId) });
+      qc.invalidateQueries({ queryKey: workspaceKeys.squads(wsId) });
+      qc.invalidateQueries({ queryKey: workspaceKeys.skills(wsId) });
+      qc.invalidateQueries({ queryKey: workspaceKeys.invitations(wsId) });
+      qc.invalidateQueries({ queryKey: sourceCodeKeys.workspace(wsId) });
+      qc.invalidateQueries({ queryKey: autopilotKeys.all(wsId) });
+      qc.invalidateQueries({ queryKey: agentActivityKeys.all(wsId) });
+      qc.invalidateQueries({ queryKey: agentRunCountsKeys.all(wsId) });
+      qc.invalidateQueries({ queryKey: labelKeys.all(wsId) });
+      qc.invalidateQueries({ queryKey: propertyKeys.all(wsId) });
+      // A catalog edit missed while disconnected would otherwise sit behind the
+      // 5-minute staleTime — long enough to offer a status the server already
+      // archived, or to keep painting its old name.
+      qc.invalidateQueries({ queryKey: issueStatusKeys.all(wsId) });
+    }
+    // Per-issue caches are keyed without wsId, so issueKeys.all(wsId) does not
+    // reach them. Inactive caches only get marked stale and refetch on next
+    // mount; mounted observers refetch via TanStack Query's default active mode.
+    qc.invalidateQueries({ queryKey: issueKeys.timelineAll() });
+    qc.invalidateQueries({ queryKey: issueKeys.reactionsAll() });
+    qc.invalidateQueries({ queryKey: issueKeys.subscribersAll() });
+    qc.invalidateQueries({ queryKey: issueKeys.usageAll() });
+    qc.invalidateQueries({ queryKey: issueKeys.attachmentsAll() });
+    qc.invalidateQueries({ queryKey: issueKeys.tasksAll() });
+    // Per-chat-session caches are also keyed without wsId.
+    qc.invalidateQueries({ queryKey: chatKeys.messagesAll() });
+    qc.invalidateQueries({ queryKey: chatKeys.messagesPageAll() });
+    qc.invalidateQueries({ queryKey: chatKeys.pendingTaskAll() });
+    qc.invalidateQueries({ queryKey: chatKeys.taskMessagesAll() });
+    // A chat:cancel_finalized broadcast missed while disconnected is exactly
+    // what the durable draft-restore rows exist for (#5219).
+    qc.invalidateQueries({ queryKey: chatKeys.draftRestoresAll() });
+  }, tier2Delay);
+
+  return () => {
+    cancelled = true;
+    if (tier1Timer) {
+      clearTimeout(tier1Timer);
+      tier1Timer = null;
+    }
+    if (tier2Timer) {
+      clearTimeout(tier2Timer);
+      tier2Timer = null;
+    }
+  };
 }
 
 export interface RealtimeSyncStores {
@@ -1024,21 +1150,30 @@ export function useRealtimeSync(
       "issue_reaction:added", "issue_reaction:removed",
       "subscriber:added", "subscriber:removed",
       "daemon:heartbeat",
+      // Incrementally patched workspace metadata / entity events: bypass coarse
+      // refreshMap invalidation storms.
+      "agent:status",
+      "member:updated", "member:removed",
+      "skill:created", "skill:updated", "skill:deleted",
+      "pin:created", "pin:deleted", "pin:reordered",
+      "label:created", "label:updated", "label:deleted",
+      "project:created", "project:updated", "project:deleted",
+      "autopilot:updated", "autopilot:deleted",
       // Chat events are handled explicitly below; do not double-invalidate.
       "chat:message", "chat:done", "chat:quick_actions", "chat:cancel_finalized", "chat:session_read",
       "chat:session_created", "chat:session_deleted", "chat:session_updated",
-      // task:message stays out of the prefix path because it fires per
-      // streamed message during a long run — invalidating the snapshot on
-      // every message would flood the network. Specific chat handlers below
-      // still receive it via ws.on() (a separate subscription channel).
+      // Streaming / non-terminal task events patch snapshot & execution summary
+      // caches incrementally instead of triggering the 11-way refreshMap.task
+      // invalidation storm (30d histograms, run counts, issue usage, table).
       "task:message",
+      "task:progress",
+      "task:queued", "task:dispatch", "task:running", "task:waiting_local_directory",
       "task:code_review_updated",
       "approval:updated",
-      // task:completed / task:failed deliberately NOT here. They go through
-      // both the task-prefix invalidate (refreshes the agent-task-snapshot
-      // cache) AND the chat-specific ws.on() handlers below. The two
-      // channels are independent — onAny dispatch and ws.on are separate
-      // subscriptions.
+      // Terminal task transitions (task:completed / task:failed / task:cancelled /
+      // task:branch_adopted) deliberately stay OUT of specificEvents so they
+      // still refresh 30d activity histograms, run counts, issue usage, and table
+      // projections via refreshMap.task alongside chat-specific ws.on() handlers.
     ]);
 
     const unsubAny = ws.onAny((msg) => {
@@ -1065,10 +1200,19 @@ export function useRealtimeSync(
         }
         return;
       }
-      if (msg.type === "project:deleted" && msg.payload && typeof msg.payload === "object") {
-        const payload = msg.payload as { project_id?: string; workspace_id?: string };
-        const wsId = payload.workspace_id ?? getCurrentWsId();
-        if (wsId && payload.project_id && !isProjectDeletePending(wsId, payload.project_id)) markProjectDeleted(qc, wsId, payload.project_id);
+      if (msg.type === "pin:created" || msg.type === "pin:deleted" || msg.type === "pin:reordered") {
+        const wsId = getCurrentWsId();
+        const userId = authStore.getState().user?.id;
+        if (wsId && userId) {
+          if (msg.type === "pin:created") {
+            applyPinCreatedToCache(qc, wsId, userId, msg.payload as PinCreatedEventPayload, msg.actor_id);
+          } else if (msg.type === "pin:deleted") {
+            applyPinDeletedToCache(qc, wsId, userId, msg.payload as PinDeletedEventPayload, msg.actor_id);
+          } else {
+            applyPinReorderedToCache(qc, wsId, userId, msg.payload as PinReorderedEventPayload, msg.actor_id);
+          }
+        }
+        return;
       }
       if (projectManagementEvent(msg.type)) {
         const wsId = getCurrentWsId();
@@ -1200,16 +1344,14 @@ export function useRealtimeSync(
       }
     });
 
-    // Definition changes (create / rename / options / archive) — refetch the
-    // catalog; issue caches keep raw value bags so they stay valid.
-    const unsubPropertyChanged = ["property:created", "property:updated"].map((event) =>
-      ws.on(event as "property:created" | "property:updated", () => {
+    // Definition changes (create / rename / options / archive) — patch cached
+    // catalog lists directly when payload carries the definition; still refresh
+    // Table query graphs because group order & option availability depend on it.
+    const unsubPropertyChanged = (["property:created", "property:updated"] as const).map((event) =>
+      ws.on(event, (p) => {
         const wsId = getCurrentWsId();
         if (wsId) {
-          qc.invalidateQueries({ queryKey: propertyKeys.all(wsId) });
-          // Group order, supported group types, and unavailable option values
-          // are derived from the property definition, not just issue rows.
-          qc.invalidateQueries({ queryKey: issueKeys.tableAll(wsId) });
+          applyPropertyChangedToCache(qc, wsId, event, p as PropertyEventPayload);
         }
       }),
     );
@@ -1325,12 +1467,13 @@ export function useRealtimeSync(
       if (issue_id) invalidateTimeline(issue_id);
     });
 
-    // --- Issue-level reactions & subscribers (global fallback) ---
+    // --- Issue-level reactions & subscribers (incremental cache patches) ---
 
     const unsubIssueReactionAdded = ws.on("issue_reaction:added", (p) => {
-      const { issue_id, issue_revision } = p as IssueReactionAddedPayload;
+      const payload = p as IssueReactionAddedPayload;
+      const { issue_id, issue_revision } = payload;
       if (issue_id) {
-        qc.invalidateQueries({ queryKey: issueKeys.reactions(issue_id) });
+        applyIssueReactionAddedToCache(qc, payload);
         const wsId = getCurrentWsId();
         if (wsId) {
           invalidateTriageIssue(qc, wsId, issue_id);
@@ -1340,9 +1483,10 @@ export function useRealtimeSync(
     });
 
     const unsubIssueReactionRemoved = ws.on("issue_reaction:removed", (p) => {
-      const { issue_id, issue_revision } = p as IssueReactionRemovedPayload;
+      const payload = p as IssueReactionRemovedPayload;
+      const { issue_id, issue_revision } = payload;
       if (issue_id) {
-        qc.invalidateQueries({ queryKey: issueKeys.reactions(issue_id) });
+        applyIssueReactionRemovedToCache(qc, payload);
         const wsId = getCurrentWsId();
         if (wsId) {
           invalidateTriageIssue(qc, wsId, issue_id);
@@ -1357,8 +1501,78 @@ export function useRealtimeSync(
     });
 
     const unsubSubscriberRemoved = ws.on("subscriber:removed", (p) => {
-      const { issue_id } = p as SubscriberRemovedPayload;
-      if (issue_id) qc.invalidateQueries({ queryKey: issueKeys.subscribers(issue_id) });
+      applySubscriberRemovedToCache(qc, p as SubscriberRemovedPayload);
+    });
+
+    // --- Incremental workspace entity / metadata patchers ---
+
+    const unsubAgentStatus = ws.on("agent:status", (p) => {
+      const wsId = getCurrentWsId();
+      if (wsId) {
+        applyAgentStatusToCache(qc, wsId, p as AgentStatusEventPayload);
+      }
+    });
+
+    const unsubMemberUpdated = ws.on("member:updated", (p) => {
+      const wsId = getCurrentWsId();
+      if (wsId) {
+        applyMemberUpdatedToCache(qc, wsId, p as Partial<MemberUpdatedPayload>);
+      }
+    });
+
+    const unsubSkillCreated = ws.on("skill:created", (p) => {
+      const wsId = getCurrentWsId();
+      if (wsId) applySkillCreatedOrUpdatedToCache(qc, wsId, p as SkillEventPayload);
+    });
+
+    const unsubSkillUpdated = ws.on("skill:updated", (p) => {
+      const wsId = getCurrentWsId();
+      if (wsId) applySkillCreatedOrUpdatedToCache(qc, wsId, p as SkillEventPayload);
+    });
+
+    const unsubSkillDeleted = ws.on("skill:deleted", (p) => {
+      const wsId = getCurrentWsId();
+      if (wsId) applySkillDeletedToCache(qc, wsId, p as SkillEventPayload);
+    });
+
+    const unsubLabelCreated = ws.on("label:created", (p) => {
+      const wsId = getCurrentWsId();
+      if (wsId) applyLabelCreatedToCache(qc, wsId, p as LabelEventPayload);
+    });
+
+    const unsubLabelUpdated = ws.on("label:updated", (p) => {
+      const wsId = getCurrentWsId();
+      if (wsId) applyLabelUpdatedToCache(qc, wsId, p as LabelEventPayload);
+    });
+
+    const unsubLabelDeleted = ws.on("label:deleted", (p) => {
+      const wsId = getCurrentWsId();
+      if (wsId) applyLabelDeletedToCache(qc, wsId, p as LabelEventPayload);
+    });
+
+    const unsubProjectCreated = ws.on("project:created", (p) => {
+      const wsId = getCurrentWsId();
+      if (wsId) applyProjectCreatedToCache(qc, wsId, p as ProjectEventPayload);
+    });
+
+    const unsubProjectUpdated = ws.on("project:updated", (p) => {
+      const wsId = getCurrentWsId();
+      if (wsId) applyProjectUpdatedToCache(qc, wsId, p as ProjectEventPayload);
+    });
+
+    const unsubProjectDeleted = ws.on("project:deleted", (p) => {
+      const wsId = getCurrentWsId();
+      applyProjectDeletedToCache(qc, wsId ?? "", p as ProjectEventPayload);
+    });
+
+    const unsubAutopilotUpdated = ws.on("autopilot:updated", (p) => {
+      const wsId = getCurrentWsId();
+      if (wsId) applyAutopilotUpdatedToCache(qc, wsId, p as AutopilotEventPayload);
+    });
+
+    const unsubAutopilotDeleted = ws.on("autopilot:deleted", (p) => {
+      const wsId = getCurrentWsId();
+      if (wsId) applyAutopilotDeletedToCache(qc, wsId, p as AutopilotEventPayload);
     });
 
     // --- Side-effect handlers (toast, navigation) ---
@@ -1411,9 +1625,16 @@ export function useRealtimeSync(
 
     const unsubMemberRemoved = ws.on("member:removed", (p) => {
       qc.resetQueries({ queryKey: failureDiagnosticKeys.all });
-      const { user_id, workspace_id } = p as MemberRemovedPayload;
+      const payload = p as MemberRemovedPayload;
+      const { user_id, workspace_id } = payload;
       const myUserId = authStore.getState().user?.id;
-      if (!myUserId || user_id !== myUserId) return;
+      if (!myUserId || user_id !== myUserId) {
+        const targetWsId = workspace_id || getCurrentWsId();
+        if (targetWsId && !isWorkspaceDeparturePending(targetWsId)) {
+          applyOtherMemberRemovedToCache(qc, targetWsId, payload);
+        }
+        return;
+      }
 
       const targetWsId = workspace_id || getCurrentWsId();
       if (!targetWsId) return;
@@ -1784,11 +2005,23 @@ export function useRealtimeSync(
       }
     });
 
-    // Lifecycle events are invalidation hints. They intentionally omit queue
-    // previews and message ids, so only the pending-task endpoint can author
-    // the complete queue shape.
+    const unsubTaskProgress = ws.on("task:progress", (p) => {
+      const wsId = getCurrentWsId();
+      if (wsId) {
+        applyTaskProgressToCache(qc, wsId, p as TaskProgressEventPayload);
+      }
+    });
+
+    // Lifecycle events are invalidation hints for chat pending-task queues.
+    // For workspace task presence / execution summary caches, non-terminal
+    // transitions patch in place without triggering the 11-way refreshMap.task
+    // storm (30d activity histograms, run counts, usage, table).
     const unsubTaskQueued = ws.on("task:queued", (p) => {
       const payload = p as TaskQueuedPayload;
+      const wsId = getCurrentWsId();
+      if (wsId) {
+        applyNonTerminalTaskLifecycleToCache(qc, wsId, "queued", payload);
+      }
       if (!payload.chat_session_id) return;
       qc.invalidateQueries({ queryKey: chatKeys.pendingTask(payload.chat_session_id) });
       invalidatePendingAggregate();
@@ -1802,6 +2035,10 @@ export function useRealtimeSync(
     // taskMessages → "Thinking · Ns".
     const unsubTaskDispatch = ws.on("task:dispatch", (p) => {
       const payload = p as TaskDispatchPayload;
+      const wsId = getCurrentWsId();
+      if (wsId) {
+        applyNonTerminalTaskLifecycleToCache(qc, wsId, "dispatched", payload);
+      }
       if (!payload.chat_session_id) return;
       qc.setQueryData<ChatPendingTask>(
         chatKeys.pendingTask(payload.chat_session_id),
@@ -1819,6 +2056,10 @@ export function useRealtimeSync(
     // would stay parked even after the daemon resumed work.
     const unsubTaskRunning = ws.on("task:running", (p) => {
       const payload = p as TaskRunningPayload;
+      const wsId = getCurrentWsId();
+      if (wsId) {
+        applyNonTerminalTaskLifecycleToCache(qc, wsId, "running", payload);
+      }
       if (!payload.chat_session_id) return;
       qc.setQueryData<ChatPendingTask>(
         chatKeys.pendingTask(payload.chat_session_id),
@@ -1838,6 +2079,15 @@ export function useRealtimeSync(
       "task:waiting_local_directory",
       (p) => {
         const payload = p as TaskWaitingLocalDirectoryPayload;
+        const wsId = getCurrentWsId();
+        if (wsId) {
+          applyNonTerminalTaskLifecycleToCache(
+            qc,
+            wsId,
+            "waiting_local_directory",
+            payload,
+          );
+        }
         if (!payload.chat_session_id) return;
         qc.setQueryData<ChatPendingTask>(
           chatKeys.pendingTask(payload.chat_session_id),
@@ -1925,9 +2175,13 @@ export function useRealtimeSync(
     });
 
     const unsubChatSessionRead = ws.on("chat:session_read", (p) => {
-      const payload = p as { chat_session_id: string };
+      const payload = p as { chat_session_id?: string };
       chatWsLogger.info("chat:session_read (global)", payload);
-      invalidateSessionLists();
+      const id = getCurrentWsId();
+      if (!id) return;
+      if (!applyChatSessionReadToCache(qc, id, payload)) {
+        invalidateSessionLists();
+      }
     });
 
     const unsubChatSessionCreated = ws.on("chat:session_created", (p) => {
@@ -2004,6 +2258,19 @@ export function useRealtimeSync(
       unsubIssueReactionRemoved();
       unsubSubscriberAdded();
       unsubSubscriberRemoved();
+      unsubAgentStatus();
+      unsubMemberUpdated();
+      unsubSkillCreated();
+      unsubSkillUpdated();
+      unsubSkillDeleted();
+      unsubLabelCreated();
+      unsubLabelUpdated();
+      unsubLabelDeleted();
+      unsubProjectCreated();
+      unsubProjectUpdated();
+      unsubProjectDeleted();
+      unsubAutopilotUpdated();
+      unsubAutopilotDeleted();
       unsubWsUpdated();
       unsubWsDeleted();
       unsubMemberRemoved();
@@ -2016,6 +2283,7 @@ export function useRealtimeSync(
       unsubTaskBranchAdopted();
       unsubApprovalUpdated();
       unsubTaskMessage();
+      unsubTaskProgress();
       unsubChatMessage();
       unsubChatDone();
       unsubChatQuickActions();
@@ -2038,24 +2306,41 @@ export function useRealtimeSync(
     };
   }, [ws, qc, authStore, onToast]);
 
-  // Reconnect -> refetch all data to recover missed events
+  // Shared cancellation handle for pending staggered reconnect invalidations.
+  // Any new reconnect, WSClient instance swap, or unmount cancels prior Tier 1/2
+  // timers so rapid reconnects never stack duplicate refetch bursts.
+  const reconnectCancelRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      reconnectCancelRef.current?.();
+      reconnectCancelRef.current = null;
+    };
+  }, []);
+
+  // Reconnect -> staggered 3-tier refetch to recover missed events
   useEffect(() => {
     if (!ws) return;
 
     const unsub = ws.onReconnect(async () => {
-      logger.info("reconnected, refetching all data");
+      logger.info("reconnected, scheduling staggered data refresh");
       try {
-        invalidateWorkspaceScopedQueries(qc);
+        reconnectCancelRef.current?.();
+        reconnectCancelRef.current = scheduleWorkspaceReconnectInvalidation(qc);
       } catch (e) {
         logger.error("reconnect refetch failed", e);
       }
     });
 
-    return unsub;
+    return () => {
+      unsub();
+      reconnectCancelRef.current?.();
+      reconnectCancelRef.current = null;
+    };
   }, [ws, qc]);
 
-  // New WSClient instance (workspace switch) -> invalidate workspace-scoped
-  // queries to recover events missed while the previous instance was torn down.
+  // New WSClient instance (workspace switch) -> staggered workspace-scoped
+  // invalidation to recover events missed while the previous instance was torn down.
   // Skips the initial assignment to avoid a redundant refetch on first mount.
   const wsInstanceRef = useRef<WSClient | null>(null);
   useEffect(() => {
@@ -2068,7 +2353,8 @@ export function useRealtimeSync(
     if (wsInstanceRef.current === ws) return;
     wsInstanceRef.current = ws;
 
-    logger.info("new WSClient instance detected, invalidating workspace queries");
-    invalidateWorkspaceScopedQueries(qc);
+    logger.info("new WSClient instance detected, scheduling staggered workspace refresh");
+    reconnectCancelRef.current?.();
+    reconnectCancelRef.current = scheduleWorkspaceReconnectInvalidation(qc);
   }, [ws, qc]);
 }

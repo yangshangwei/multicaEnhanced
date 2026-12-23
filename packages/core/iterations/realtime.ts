@@ -10,11 +10,20 @@ export async function refreshIterationSettingsDependents(client: QueryClient, ws
   ]);
 }
 
+const ITERATION_MANAGEMENT_EXCLUDED_EVENTS = new Set([
+  "task:message",
+  "task:progress",
+  "task:code_review_updated",
+  "agent:status",
+  "member:updated",
+  "label:created",
+]);
+
 /** Inputs to live iteration scope/statistics and protected historical summaries. */
 export function iterationManagementEvent(type: string): boolean {
+  if (ITERATION_MANAGEMENT_EXCLUDED_EVENTS.has(type)) return false;
   const [domain] = type.split(":");
-  if (domain === "task")
-    return type !== "task:message" && type !== "task:progress";
+  if (domain === "task") return true;
   return [
     "issue",
     "label",

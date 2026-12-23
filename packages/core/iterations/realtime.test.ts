@@ -25,6 +25,11 @@ it.each([
 it.each([
   "task:message",
   "task:progress",
+  "task:code_review_updated",
+  "agent:status",
+  "member:updated",
+  "label:created",
+  "issue_reminder:updated",
   "chat:message",
   "comment:created",
   "reaction:added",

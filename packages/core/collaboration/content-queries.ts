@@ -1,8 +1,17 @@
-import { infiniteQueryOptions, queryOptions, useMutation, useQueryClient, replaceEqualDeep, type InfiniteData, type QueryClient } from "@tanstack/react-query";
+import { infiniteQueryOptions, queryOptions, useMutation, useQueryClient, replaceEqualDeep, type InfiniteData, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { ApiError, getApi } from "../api";
-import { collaborationKeys, CollaborationUnavailableError, protectCollaborationRead, type CollaborationScope } from "./access";
+import {
+  collaborationAccessEpoch,
+  collaborationIssueAccessDenied,
+  collaborationKeys,
+  CollaborationUnavailableError,
+  isCollaborationScopeCurrent,
+  protectCollaborationRead,
+  type CollaborationScope,
+} from "./access";
 import type { InboxPinReceipt, InboxSnoozeReceipt } from "../types";
 import { inboxKeys } from "../inbox/queries";
+import type { CollaborationNotifications } from "./content-schema";
 import type { CollaborationNotificationView } from "./notification-view";
 import { parseCollaborationNotificationWindow, compareNotificationPosition, notificationWindowCoordinate, type CollaborationNotificationWindow } from "./notification-window";
 import { withQueryAccessBoundary } from "../query-access";
@@ -131,7 +140,108 @@ export function useUpdateCollaborationNotification(scope: CollaborationScope) {
   const client = useQueryClient();
   return useMutation({
     mutationKey: [...collaborationKeys.notifications(scope), "update"], retry: false, networkMode: "always",
+    onMutate: async ({ id, action }: { id: string; action: "read" | "archive" | "unarchive" }) => {
+      // Only read is optimistically patched in place; archive/unarchive move rows
+      // across views and remain strictly server-awaited.
+      if (action !== "read") return undefined;
+      if (!isCollaborationScopeCurrent(scope)) return undefined;
+      const scopeEpoch = collaborationAccessEpoch(client, scope, null);
+      const notificationsPrefix = collaborationKeys.notifications(scope);
+      await client.cancelQueries({ queryKey: notificationsPrefix }, { revert: false });
+      if (!isCollaborationScopeCurrent(scope) || collaborationAccessEpoch(client, scope, null) !== scopeEpoch) {
+        return undefined;
+      }
+
+      const targetId = id.toLowerCase();
+      const queries = client.getQueriesData<InfiniteData<CollaborationNotifications>>({
+        queryKey: notificationsPrefix,
+      });
+
+      let matchedIssueId: string | null = null;
+      let matchedIssueEpoch: number | null = null;
+      for (const [, data] of queries) {
+        if (!data || !Array.isArray(data.pages)) continue;
+        for (const page of data.pages) {
+          if (!page || !Array.isArray(page.items)) continue;
+          const found =
+            page.items.find((item) => item.id.toLowerCase() === targetId) ??
+            page.pinned_items?.find((item) => item.id.toLowerCase() === targetId);
+          if (found?.issue_id) {
+            if (collaborationIssueAccessDenied(client, scope, found.issue_id)) {
+              return undefined;
+            }
+            matchedIssueId = found.issue_id;
+            matchedIssueEpoch = collaborationAccessEpoch(client, scope, found.issue_id);
+            break;
+          }
+        }
+        if (matchedIssueId !== null) break;
+      }
+
+      const optimisticReadAt = new Date().toISOString();
+      const prevEntries: Array<[QueryKey, InfiniteData<CollaborationNotifications>]> = [];
+      for (const [queryKey, data] of queries) {
+        if (!data || !Array.isArray(data.pages)) continue;
+        let transitionedFromUnread = false;
+        for (const page of data.pages) {
+          if (!page || !Array.isArray(page.items)) continue;
+          if (
+            page.items.some((item) => item.id.toLowerCase() === targetId && item.read_at === null) ||
+            page.pinned_items?.some((item) => item.id.toLowerCase() === targetId && item.read_at === null)
+          ) {
+            transitionedFromUnread = true;
+            break;
+          }
+        }
+        if (!transitionedFromUnread) continue;
+
+        const nextPages = data.pages.map((page) => {
+          if (!page || !Array.isArray(page.items)) return page;
+          const nextItems = page.items.map((item) =>
+            item.id.toLowerCase() === targetId && item.read_at === null
+              ? { ...item, read_at: optimisticReadAt }
+              : item,
+          );
+          const nextPinned = page.pinned_items?.map((item) =>
+            item.id.toLowerCase() === targetId && item.read_at === null
+              ? { ...item, read_at: optimisticReadAt }
+              : item,
+          );
+          return {
+            ...page,
+            items: nextItems,
+            ...(nextPinned !== undefined ? { pinned_items: nextPinned } : {}),
+            unread_count: Math.max(0, page.unread_count - 1),
+          };
+        });
+        prevEntries.push([queryKey, data]);
+        client.setQueryData<InfiniteData<CollaborationNotifications>>(queryKey, {
+          ...data,
+          pages: nextPages,
+        });
+      }
+
+      return { scopeEpoch, issueId: matchedIssueId, issueEpoch: matchedIssueEpoch, prevEntries };
+    },
     mutationFn: ({ id, action }: { id: string; action: "read" | "archive" | "unarchive" }) => protectCollaborationRead(client, scope, null, () => getApi().updateCollaborationNotification(id, action)),
+    onError: (_error, _vars, ctx) => {
+      if (!ctx || ctx.prevEntries.length === 0) return;
+      // Never resurrect revoked or wiped notifications after access denial or scope change.
+      if (
+        !isCollaborationScopeCurrent(scope) ||
+        collaborationAccessEpoch(client, scope, null) !== ctx.scopeEpoch ||
+        (ctx.issueId !== null && (
+          collaborationIssueAccessDenied(client, scope, ctx.issueId) ||
+          collaborationAccessEpoch(client, scope, ctx.issueId) !== ctx.issueEpoch
+        ))
+      ) {
+        return;
+      }
+      for (const [queryKey, prevData] of ctx.prevEntries) {
+        if (client.getQueryData(queryKey) === undefined) continue;
+        client.setQueryData(queryKey, prevData);
+      }
+    },
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: collaborationKeys.notifications(scope) });
       void client.invalidateQueries({ queryKey: ["inbox-entry", scope.apiScope, scope.userId] });

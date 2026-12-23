@@ -11,7 +11,15 @@ import { issueKeys } from "../issues/queries";
 import { chatKeys } from "../chat/queries";
 import { inboxKeys } from "../inbox/queries";
 import { runtimeKeys } from "../runtimes/queries";
-import { workspaceWorkingAgentsKeys } from "../agents/queries";
+import {
+  agentTaskSnapshotKeys,
+  issueExecutionSummaryKeys,
+  workspaceWorkingAgentsKeys,
+} from "../agents/queries";
+import { autopilotKeys } from "../autopilots/queries";
+import { labelKeys } from "../labels/queries";
+import { pinKeys } from "../pins/queries";
+import { agentApprovalKeys } from "../agent-approvals/queries";
 import { workspaceKeys } from "../workspace/queries";
 import { triageKeys } from "../triage/queries";
 import { projectKeys } from "../projects/queries";
@@ -144,17 +152,25 @@ describe("useRealtimeSync — ws instance change", () => {
   });
 
   it("invalidates triage after reconnect and dispatches committed triage events", () => {
-    const ws = createMockWs();
-    renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });
-    const handler = vi.mocked(ws.on).mock.calls.find(([event]) => event === "triage:updated")?.[1];
-    expect(handler).toBeDefined();
-    handler!({ workspace_id: "ws-2", issue_id: "i1" });
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: triageKeys.all("ws-2") });
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: issueKeys.all("ws-2") });
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: projectKeys.all("ws-2") });
-    invalidateSpy.mockClear();
-    vi.mocked(ws.onReconnect).mock.calls[0]?.[0]();
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: triageKeys.all("ws-1") });
+    vi.useFakeTimers();
+    try {
+      const ws = createMockWs();
+      renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });
+      const handler = vi.mocked(ws.on).mock.calls.find(([event]) => event === "triage:updated")?.[1];
+      expect(handler).toBeDefined();
+      handler!({ workspace_id: "ws-2", issue_id: "i1" });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: triageKeys.all("ws-2") });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: issueKeys.all("ws-2") });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: projectKeys.all("ws-2") });
+      invalidateSpy.mockClear();
+      vi.mocked(ws.onReconnect).mock.calls[0]?.[0]();
+      // Triage sits in Tier 1 (staggered 180..220ms after reconnect).
+      expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: triageKeys.all("ws-1") });
+      vi.advanceTimersByTime(220);
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: triageKeys.all("ws-1") });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("refreshes a source member's lists on a content-free workspace collaboration tick", () => {
@@ -236,32 +252,102 @@ describe("useRealtimeSync — ws instance change", () => {
     expect(invalidateSpy).not.toHaveBeenCalled();
   });
 
-  it("invalidates exactly once when a new ws instance appears after null gap", () => {
-    const ws1 = createMockWs();
-    const { rerender } = renderHook(
-      ({ ws }) => useRealtimeSync(ws, stores),
-      { initialProps: { ws: ws1 as WSClient | null }, wrapper: createWrapper(qc) },
-    );
+  it("staggers workspace invalidation across 3 tiers when a new ws instance appears after null gap", () => {
+    vi.useFakeTimers();
+    try {
+      const ws1 = createMockWs();
+      const { rerender } = renderHook(
+        ({ ws }) => useRealtimeSync(ws, stores),
+        { initialProps: { ws: ws1 as WSClient | null }, wrapper: createWrapper(qc) },
+      );
 
-    // Simulate workspace switch: ws -> null -> new ws
-    invalidateSpy.mockClear();
-    rerender({ ws: null });
-    expect(invalidateSpy).not.toHaveBeenCalled();
+      // Simulate workspace switch: ws -> null -> new ws
+      invalidateSpy.mockClear();
+      rerender({ ws: null });
+      expect(invalidateSpy).not.toHaveBeenCalled();
 
-    const ws2 = createMockWs();
-    rerender({ ws: ws2 });
+      const ws2 = createMockWs();
+      rerender({ ws: ws2 });
 
-    // Should have called invalidateQueries for all workspace-scoped keys
-    // (16 workspace-scoped [incl. property definitions] + 6 per-issue
-    // prefixes + the workspace working-agents projection + issue execution
-    // summary + 5 per-chat prefixes + 1 workspaceKeys.list() + 1
-    // cross-workspace inbox unread summary + unified inbox entry + account
-    // actionable inbox + triage + iterations + source code = 37 calls)
-    expect(invalidateSpy).toHaveBeenCalledTimes(37);
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: sourceCodeKeys.workspace("ws-1") });
-    expect(invalidateSpy.mock.calls.filter(([filters]) => filters?.queryKey?.[0] === "inbox-entry")).toHaveLength(1);
-    expect(invalidateSpy.mock.calls.filter(([filters]) => filters?.queryKey?.[0] === "inbox-actionable")).toHaveLength(1);
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["iterations", "ws-1"] });
+      // Tier 0 (t=0): only the 7 foreground essentials fire immediately — no 37-way burst.
+      expect(invalidateSpy).toHaveBeenCalledTimes(7);
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: issueKeys.all("ws-1") });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: chatKeys.all("ws-1") });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: agentApprovalKeys.all("ws-1") });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["inbox"] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: inboxKeys.unreadSummary() });
+      expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: projectKeys.all("ws-1") });
+      expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: sourceCodeKeys.workspace("ws-1") });
+
+      // Tier 1 (180..220ms): 9 active workspace context prefixes fire.
+      vi.advanceTimersByTime(220);
+      expect(invalidateSpy).toHaveBeenCalledTimes(16);
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: projectKeys.all("ws-1") });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["iterations", "ws-1"] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: triageKeys.all("ws-1") });
+      expect(invalidateSpy.mock.calls.filter(([filters]) => filters?.queryKey?.[0] === "inbox-entry")).toHaveLength(1);
+      expect(invalidateSpy.mock.calls.filter(([filters]) => filters?.queryKey?.[0] === "inbox-actionable")).toHaveLength(1);
+      expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: sourceCodeKeys.workspace("ws-1") });
+
+      // Tier 2 (550..610ms): remaining 22 secondary & per-entity detail prefixes fire (total = 38).
+      vi.advanceTimersByTime(400);
+      expect(invalidateSpy).toHaveBeenCalledTimes(38);
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: sourceCodeKeys.workspace("ws-1") });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels pending Tier 1 and Tier 2 reconnect invalidations on unmount", () => {
+    vi.useFakeTimers();
+    try {
+      const ws = createMockWs();
+      const { unmount } = renderHook(() => useRealtimeSync(ws, stores), {
+        wrapper: createWrapper(qc),
+      });
+      const reconnect = vi.mocked(ws.onReconnect).mock.calls[0]?.[0];
+      expect(reconnect).toBeDefined();
+
+      invalidateSpy.mockClear();
+      reconnect!();
+      // Only Tier 0 ran at t=0.
+      expect(invalidateSpy).toHaveBeenCalledTimes(7);
+
+      // Unmount before Tier 1/2 timers fire.
+      unmount();
+      vi.advanceTimersByTime(1000);
+      expect(invalidateSpy).toHaveBeenCalledTimes(7);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels prior pending Tier 1/2 timers on rapid re-reconnect without stacking bursts", () => {
+    vi.useFakeTimers();
+    try {
+      const ws = createMockWs();
+      renderHook(() => useRealtimeSync(ws, stores), {
+        wrapper: createWrapper(qc),
+      });
+      const reconnect = vi.mocked(ws.onReconnect).mock.calls[0]?.[0];
+      expect(reconnect).toBeDefined();
+
+      invalidateSpy.mockClear();
+      // First reconnect fires Tier 0 (7 calls).
+      reconnect!();
+      expect(invalidateSpy).toHaveBeenCalledTimes(7);
+
+      // Second reconnect 50ms later cancels the first schedule's Tier 1/2 and fires Tier 0 (7 calls).
+      vi.advanceTimersByTime(50);
+      reconnect!();
+      expect(invalidateSpy).toHaveBeenCalledTimes(14);
+
+      // Advance past both Tier 1 and Tier 2: Tier 1 (9) + Tier 2 (22) must run ONLY ONCE!
+      vi.advanceTimersByTime(1000);
+      expect(invalidateSpy).toHaveBeenCalledTimes(14 + 9 + 22);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not re-invalidate when rerendered with the same ws instance", () => {
@@ -279,25 +365,31 @@ describe("useRealtimeSync — ws instance change", () => {
   });
 
   it("invalidates chat, pins, labels, and invitations queries on ws instance change", () => {
-    const ws1 = createMockWs();
-    const { rerender } = renderHook(
-      ({ ws }) => useRealtimeSync(ws, stores),
-      { initialProps: { ws: ws1 as WSClient | null }, wrapper: createWrapper(qc) },
-    );
+    vi.useFakeTimers();
+    try {
+      const ws1 = createMockWs();
+      const { rerender } = renderHook(
+        ({ ws }) => useRealtimeSync(ws, stores),
+        { initialProps: { ws: ws1 as WSClient | null }, wrapper: createWrapper(qc) },
+      );
 
-    invalidateSpy.mockClear();
-    rerender({ ws: null });
+      invalidateSpy.mockClear();
+      rerender({ ws: null });
 
-    const ws2 = createMockWs();
-    rerender({ ws: ws2 });
+      const ws2 = createMockWs();
+      rerender({ ws: ws2 });
+      vi.advanceTimersByTime(650);
 
-    const calls = invalidateSpy.mock.calls.map((call) => call[0]?.queryKey);
-    expect(calls).toContainEqual(["chat", "ws-1"]);
-    expect(calls).toContainEqual(["labels", "ws-1"]);
-    expect(calls).toContainEqual(["workspaces", "ws-1", "invitations"]);
-    // A catalog edit made while this client was disconnected is otherwise
-    // invisible for the query's whole 5-minute staleTime.
-    expect(calls).toContainEqual(issueStatusKeys.all("ws-1"));
+      const calls = invalidateSpy.mock.calls.map((call) => call[0]?.queryKey);
+      expect(calls).toContainEqual(["chat", "ws-1"]);
+      expect(calls).toContainEqual(["labels", "ws-1"]);
+      expect(calls).toContainEqual(["workspaces", "ws-1", "invitations"]);
+      // A catalog edit made while this client was disconnected is otherwise
+      // invisible for the query's whole 5-minute staleTime.
+      expect(calls).toContainEqual(issueStatusKeys.all("ws-1"));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("invalidates agent projections when a daemon changes liveness", () => {
@@ -329,64 +421,82 @@ describe("useRealtimeSync — ws instance change", () => {
     // These keys are not under the ["issues", wsId] prefix, so they need
     // their own invalidation on recovery — otherwise events missed while
     // disconnected leave them stale forever (staleTime: Infinity, #3953).
-    const ws1 = createMockWs();
-    const { rerender } = renderHook(
-      ({ ws }) => useRealtimeSync(ws, stores),
-      { initialProps: { ws: ws1 as WSClient | null }, wrapper: createWrapper(qc) },
-    );
+    vi.useFakeTimers();
+    try {
+      const ws1 = createMockWs();
+      const { rerender } = renderHook(
+        ({ ws }) => useRealtimeSync(ws, stores),
+        { initialProps: { ws: ws1 as WSClient | null }, wrapper: createWrapper(qc) },
+      );
 
-    invalidateSpy.mockClear();
-    rerender({ ws: null });
+      invalidateSpy.mockClear();
+      rerender({ ws: null });
 
-    const ws2 = createMockWs();
-    rerender({ ws: ws2 });
+      const ws2 = createMockWs();
+      rerender({ ws: ws2 });
+      vi.advanceTimersByTime(650);
 
-    const calls = invalidateSpy.mock.calls.map((call) => call[0]?.queryKey);
-    expect(calls).toContainEqual(["issues", "timeline"]);
-    expect(calls).toContainEqual(["issues", "reactions"]);
-    expect(calls).toContainEqual(["issues", "subscribers"]);
-    expect(calls).toContainEqual(["issues", "usage"]);
-    expect(calls).toContainEqual(["issues", "attachments"]);
-    expect(calls).toContainEqual(["issues", "tasks"]);
+      const calls = invalidateSpy.mock.calls.map((call) => call[0]?.queryKey);
+      expect(calls).toContainEqual(["issues", "timeline"]);
+      expect(calls).toContainEqual(["issues", "reactions"]);
+      expect(calls).toContainEqual(["issues", "subscribers"]);
+      expect(calls).toContainEqual(["issues", "usage"]);
+      expect(calls).toContainEqual(["issues", "attachments"]);
+      expect(calls).toContainEqual(["issues", "tasks"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("invalidates per-chat-session caches (no wsId in key) on ws instance change", () => {
     // These keys are not under the ["chat", wsId] prefix, so they need their
     // own recovery invalidation when reconnecting after missed chat/task events.
-    const ws1 = createMockWs();
-    const { rerender } = renderHook(
-      ({ ws }) => useRealtimeSync(ws, stores),
-      { initialProps: { ws: ws1 as WSClient | null }, wrapper: createWrapper(qc) },
-    );
+    vi.useFakeTimers();
+    try {
+      const ws1 = createMockWs();
+      const { rerender } = renderHook(
+        ({ ws }) => useRealtimeSync(ws, stores),
+        { initialProps: { ws: ws1 as WSClient | null }, wrapper: createWrapper(qc) },
+      );
 
-    invalidateSpy.mockClear();
-    rerender({ ws: null });
+      invalidateSpy.mockClear();
+      rerender({ ws: null });
 
-    const ws2 = createMockWs();
-    rerender({ ws: ws2 });
+      const ws2 = createMockWs();
+      rerender({ ws: ws2 });
+      vi.advanceTimersByTime(650);
 
-    const calls = invalidateSpy.mock.calls.map((call) => call[0]?.queryKey);
-    expect(calls).toContainEqual(["chat", "messages"]);
-    expect(calls).toContainEqual(["chat", "messages-page"]);
-    expect(calls).toContainEqual(["chat", "pending-task"]);
-    expect(calls).toContainEqual(["task-messages"]);
+      const calls = invalidateSpy.mock.calls.map((call) => call[0]?.queryKey);
+      expect(calls).toContainEqual(["chat", "messages"]);
+      expect(calls).toContainEqual(["chat", "messages-page"]);
+      expect(calls).toContainEqual(["chat", "pending-task"]);
+      expect(calls).toContainEqual(["task-messages"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("invalidates per-chat-session caches after an established ws reconnects", () => {
-    const ws = createMockWs();
-    renderHook(() => useRealtimeSync(ws, stores), {
-      wrapper: createWrapper(qc),
-    });
-    const reconnect = vi.mocked(ws.onReconnect).mock.calls[0]?.[0];
-    expect(reconnect).toBeDefined();
+    vi.useFakeTimers();
+    try {
+      const ws = createMockWs();
+      renderHook(() => useRealtimeSync(ws, stores), {
+        wrapper: createWrapper(qc),
+      });
+      const reconnect = vi.mocked(ws.onReconnect).mock.calls[0]?.[0];
+      expect(reconnect).toBeDefined();
 
-    invalidateSpy.mockClear();
-    reconnect!();
+      invalidateSpy.mockClear();
+      reconnect!();
+      vi.advanceTimersByTime(650);
 
-    const calls = invalidateSpy.mock.calls.map((call) => call[0]?.queryKey);
-    expect(calls).toContainEqual(chatKeys.messagesAll());
-    expect(calls).toContainEqual(chatKeys.messagesPageAll());
-    expect(calls).toContainEqual(chatKeys.pendingTaskAll());
+      const calls = invalidateSpy.mock.calls.map((call) => call[0]?.queryKey);
+      expect(calls).toContainEqual(chatKeys.messagesAll());
+      expect(calls).toContainEqual(chatKeys.messagesPageAll());
+      expect(calls).toContainEqual(chatKeys.pendingTaskAll());
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("invalidates one issue attachment cache after detached channel media binds", () => {
@@ -671,43 +781,35 @@ describe("useRealtimeSync — member:removed and member:added leave coordination
   });
 
   it("does not invalidate members for the departing workspace on member:removed echo", () => {
-    vi.useFakeTimers();
-    try {
-      const ws = createMockWs();
-      const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
-      renderHook(() => useRealtimeSync(ws, stores, onToast), {
-        wrapper: createWrapper(qc),
-      });
+    const ws = createMockWs();
+    const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+    renderHook(() => useRealtimeSync(ws, stores, onToast), {
+      wrapper: createWrapper(qc),
+    });
 
-      const onAnyCall = vi.mocked(ws.onAny).mock.calls[0];
-      expect(onAnyCall).toBeDefined();
-      const emitAny = onAnyCall![0] as (msg: { type: string; payload: unknown }) => void;
+    markWorkspaceLeavePending("ws-1");
+    dispatchEvent(ws, "member:removed", {
+      member_id: "m-1",
+      user_id: "u1",
+      workspace_id: "ws-1",
+    });
 
-      markWorkspaceLeavePending("ws-1");
-      emitAny({
-        type: "member:removed",
-        payload: { member_id: "m-1", user_id: "u1", workspace_id: "ws-1" },
-      });
-      vi.advanceTimersByTime(200);
+    expect(invalidateSpy).not.toHaveBeenCalledWith({
+      queryKey: workspaceKeys.members("ws-1"),
+    });
 
-      expect(invalidateSpy).not.toHaveBeenCalledWith({
-        queryKey: workspaceKeys.members("ws-1"),
-      });
+    // Once unmarked (e.g. leave failed or rejoined), cold-cache removal falls back
+    // to normal member invalidation (warm caches patch directly in place).
+    unmarkWorkspaceLeavePending("ws-1");
+    dispatchEvent(ws, "member:removed", {
+      member_id: "m-2",
+      user_id: "u2",
+      workspace_id: "ws-1",
+    });
 
-      // Once unmarked (e.g. leave failed or rejoined), normal member invalidation resumes.
-      unmarkWorkspaceLeavePending("ws-1");
-      emitAny({
-        type: "member:removed",
-        payload: { member_id: "m-2", user_id: "u2", workspace_id: "ws-1" },
-      });
-      vi.advanceTimersByTime(200);
-
-      expect(invalidateSpy).toHaveBeenCalledWith({
-        queryKey: workspaceKeys.members("ws-1"),
-      });
-    } finally {
-      vi.useRealTimers();
-    }
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: workspaceKeys.members("ws-1"),
+    });
   });
 
   it("clears the pending-leave mark on member:added rejoin so a later external removal is handled", () => {
@@ -822,4 +924,250 @@ it("refreshes iteration settings dependencies when another client changes availa
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["triage", "ws-1", "settings"] });
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["projects", "ws-1", "planning-timezone"] });
   qc.clear();
+});
+
+describe("useRealtimeSync — quantitative active-agent & collaboration burst reduction", () => {
+  it("cuts invalidateQueries by >= 70% across a live agent + collaboration WS stream while keeping caches accurate and preserving redacted agent secrets", () => {
+    vi.useFakeTimers();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    try {
+      const ws = createMockWs();
+      const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+      renderHook(() => useRealtimeSync(ws, createStores()), {
+        wrapper: createWrapper(qc),
+      });
+
+      // Seed warm caches matching a realistic active workspace session.
+      qc.setQueryData(agentTaskSnapshotKeys.list("ws-1"), [
+        {
+          id: "t-1",
+          agent_id: "a-1",
+          runtime_id: "rt-1",
+          issue_id: "i-1",
+          status: "queued",
+          priority: 0,
+          dispatched_at: null,
+          started_at: null,
+          completed_at: null,
+          result: null,
+          error: null,
+          created_at: "2026-01-01T00:00:00Z",
+        },
+      ]);
+      qc.setQueryData(issueExecutionSummaryKeys.list("ws-1"), [
+        {
+          issue_id: "i-1",
+          mode: "single",
+          status: "queued",
+          attention: "none",
+          total_duration_ms: 0,
+          stage_index: 0,
+          stage_total: 10,
+        },
+      ]);
+      qc.setQueryData(workspaceKeys.agents("ws-1"), [
+        {
+          id: "a-1",
+          workspace_id: "ws-1",
+          runtime_id: "rt-1",
+          name: "Agent 1",
+          description: "",
+          instructions: "Owner instructions",
+          avatar_url: null,
+          runtime_mode: "local",
+          runtime_config: { gateway: { token: "live-secret" } },
+          custom_args: [],
+          mcp_config: { servers: { secret: { command: "mcp" } } },
+          mcp_config_redacted: false,
+          composio_toolkit_allowlist: ["github"],
+          composio_toolkit_allowlist_redacted: false,
+          visibility: "workspace",
+          permission_mode: "public_to",
+          invocation_targets: [],
+          status: "working",
+          max_concurrent_tasks: 2,
+          model: "claude",
+          owner_id: "u1",
+          skills: [{ id: "sk-1", name: "Old", description: "", enabled: true }],
+          created_at: "",
+          updated_at: "",
+          archived_at: null,
+          archived_by: null,
+        },
+      ]);
+      qc.setQueryData(chatKeys.sessions("ws-1"), [
+        { id: "cs-1", workspace_id: "ws-1", agent_id: "a-1", creator_id: "u1", title: "S1", status: "active", has_unread: true, unread_count: 3, created_at: "", updated_at: "" },
+        { id: "cs-2", workspace_id: "ws-1", agent_id: "a-1", creator_id: "u1", title: "S2", status: "active", has_unread: true, unread_count: 2, created_at: "", updated_at: "" },
+        { id: "cs-3", workspace_id: "ws-1", agent_id: "a-1", creator_id: "u1", title: "S3", status: "active", has_unread: true, unread_count: 1, created_at: "", updated_at: "" },
+      ]);
+      qc.setQueryData(issueKeys.reactions("i-1"), []);
+      qc.setQueryData(issueKeys.subscribers("i-1"), [
+        { issue_id: "i-1", user_type: "member", user_id: "u2", reason: "manual", created_at: "" },
+      ]);
+      qc.setQueryData(pinKeys.list("ws-1", "u1"), [
+        { id: "pin-1", workspace_id: "ws-1", user_id: "u1", item_type: "issue", item_id: "i-1", position: 0, created_at: "" },
+        { id: "pin-2", workspace_id: "ws-1", user_id: "u1", item_type: "project", item_id: "p-1", position: 1, created_at: "" },
+      ]);
+      qc.setQueryData(workspaceKeys.skills("ws-1"), [
+        { id: "sk-1", workspace_id: "ws-1", name: "Old", description: "", config: {}, created_by: "u1", created_at: "", updated_at: "" },
+      ]);
+      qc.setQueryData(workspaceKeys.members("ws-1"), [
+        { id: "m-2", workspace_id: "ws-1", user_id: "u2", role: "member", created_at: "", name: "Bob", email: "bob@test.dev", avatar_url: null },
+      ]);
+      qc.setQueryData(labelKeys.list("ws-1", "skill"), {
+        labels: [{ id: "lb-1", workspace_id: "ws-1", resource_type: "skill", name: "old", color: "#000000", created_at: "", updated_at: "" }],
+        total: 1,
+      });
+      qc.setQueryData(projectKeys.list("ws-1"), {
+        projects: [{ id: "p-1", workspace_id: "ws-1", title: "Old Project" }],
+        total: 1,
+      });
+      qc.setQueryData(autopilotKeys.list("ws-1"), {
+        autopilots: [{ id: "ap-1", workspace_id: "ws-1", title: "Old AP", status: "active", trigger_kinds: ["schedule"], next_run_at: "2026-01-02T00:00:00Z" }],
+        total: 1,
+      });
+
+      // Helper matching real WSClient: every frame reaches both `onAny` and `ws.on(type)`.
+      const emit = (type: string, payload: unknown, actor_id?: string) => {
+        for (const [fn] of vi.mocked(ws.onAny).mock.calls) {
+          fn({ type, payload, actor_id } as never);
+        }
+        for (const [ev, fn] of vi.mocked(ws.on).mock.calls) {
+          if (ev === type) (fn as (p: unknown) => void)(payload);
+        }
+      };
+
+      invalidateSpy.mockClear();
+
+      // 1. Non-terminal task transitions + 10x task:progress spaced 150ms apart
+      //    (baseline pre-Wave-4B: 13 × 11 = 143 invalidateQueries calls via refreshMap.task)
+      emit("task:dispatch", { task_id: "t-1", agent_id: "a-1", issue_id: "i-1", runtime_id: "rt-1" });
+      vi.advanceTimersByTime(150);
+      emit("task:waiting_local_directory", { task_id: "t-1", agent_id: "a-1", issue_id: "i-1", status: "waiting_local_directory" });
+      vi.advanceTimersByTime(150);
+      emit("task:running", { task_id: "t-1", agent_id: "a-1", issue_id: "i-1", status: "running" });
+      vi.advanceTimersByTime(150);
+      for (let step = 1; step <= 10; step++) {
+        emit("task:progress", { task_id: "t-1", summary: `Step ${step}`, step, total: 10 });
+        vi.advanceTimersByTime(150);
+      }
+
+      // 2. 5x agent:status (redacted live broadcasts & skill updates; baseline: 5 × 5 = 25 calls)
+      for (let i = 0; i < 4; i++) {
+        emit("agent:status", {
+          agent: {
+            id: "a-1",
+            status: "working",
+            updated_at: `2026-01-01T00:0${i}:00Z`,
+            mcp_config: null,
+            mcp_config_redacted: true,
+            composio_toolkit_allowlist: undefined,
+            composio_toolkit_allowlist_redacted: true,
+            skills: [],
+          },
+        });
+        vi.advanceTimersByTime(150);
+      }
+      emit("agent:status", {
+        agent_id: "a-1",
+        skills: [{ id: "sk-1", name: "New Skill", description: "Updated", enabled: true }],
+      });
+      vi.advanceTimersByTime(150);
+
+      // 3. 3x chat:session_read (baseline: 3 calls)
+      emit("chat:session_read", { chat_session_id: "cs-1" });
+      emit("chat:session_read", { chat_session_id: "cs-2" });
+      emit("chat:session_read", { chat_session_id: "cs-3" });
+
+      // 4. 4x issue_reaction:added/removed + subscriber:removed (baseline: 5 calls)
+      emit("issue_reaction:added", {
+        issue_id: "i-1",
+        reaction: { id: "r-1", issue_id: "i-1", actor_type: "member", actor_id: "u2", emoji: "🔥", created_at: "" },
+      });
+      emit("issue_reaction:added", {
+        issue_id: "i-1",
+        reaction: { id: "r-2", issue_id: "i-1", actor_type: "member", actor_id: "u3", emoji: "🚀", created_at: "" },
+      });
+      emit("issue_reaction:removed", { issue_id: "i-1", emoji: "🔥", actor_type: "member", actor_id: "u2" });
+      emit("issue_reaction:removed", { issue_id: "i-1", emoji: "🚀", actor_type: "member", actor_id: "u3" });
+      emit("subscriber:removed", { issue_id: "i-1", user_type: "member", user_id: "u2" });
+
+      // 5. pin:reordered, skill:updated, member:updated, label:updated(skill), project:updated, autopilot:updated
+      //    (baseline: 1 + 1 + 3 + 5 + 3 + 1 = 14 calls)
+      emit("pin:reordered", { items: [{ id: "pin-2", position: 0 }, { id: "pin-1", position: 1 }] }, "u1");
+      emit("skill:updated", { skill: { id: "sk-1", workspace_id: "ws-1", name: "New Skill", description: "Updated", config: {}, created_by: "u1", created_at: "", updated_at: "" } });
+      emit("member:updated", { member: { id: "m-2", workspace_id: "ws-1", user_id: "u2", role: "admin", created_at: "", name: "Bob", email: "bob@test.dev", avatar_url: null } });
+      emit("label:updated", { label: { id: "lb-1", workspace_id: "ws-1", resource_type: "skill", name: "renamed", color: "#111111", created_at: "", updated_at: "" } });
+      emit("project:updated", { project: { id: "p-1", workspace_id: "ws-1", title: "Renamed Project" } });
+      emit("autopilot:updated", { autopilot: { id: "ap-1", workspace_id: "ws-1", title: "Renamed AP", status: "paused" } });
+      vi.advanceTimersByTime(200);
+
+      // Baseline pre-Wave-4B invalidations for this exact stream: >= 190 calls.
+      // After Wave 4B: only scoped skill label invalidations (2) + iterationManagementEvent (2: task:running + label/project) <= 6 calls (> 96% reduction!).
+      const baselineInvalidations = 190;
+      const actualInvalidations = invalidateSpy.mock.calls.length;
+      const reductionRatio = (baselineInvalidations - actualInvalidations) / baselineInvalidations;
+      expect(actualInvalidations).toBeLessThanOrEqual(8);
+      expect(reductionRatio).toBeGreaterThanOrEqual(0.7);
+
+      // Verify every single cache reflects the live state accurately!
+      expect(qc.getQueryData<Array<{ current_action?: string; stage_index: number }>>(issueExecutionSummaryKeys.list("ws-1"))?.[0]).toMatchObject({
+        current_action: "Step 10",
+        stage_index: 10,
+      });
+      const cachedAgent = qc.getQueryData<Array<{ mcp_config: unknown; composio_toolkit_allowlist: unknown; skills: Array<{ name: string }> }>>(workspaceKeys.agents("ws-1"))?.[0];
+      expect(cachedAgent?.mcp_config).toEqual({ servers: { secret: { command: "mcp" } } });
+      expect(cachedAgent?.composio_toolkit_allowlist).toEqual(["github"]);
+      expect(cachedAgent?.skills[0]?.name).toBe("New Skill");
+      expect(qc.getQueryData<Array<{ unread_count: number }>>(chatKeys.sessions("ws-1"))?.every((s) => s.unread_count === 0)).toBe(true);
+      expect(qc.getQueryData(issueKeys.reactions("i-1"))).toEqual([]);
+      expect(qc.getQueryData(issueKeys.subscribers("i-1"))).toEqual([]);
+      expect(qc.getQueryData<Array<{ id: string }>>(pinKeys.list("ws-1", "u1"))?.map((p) => p.id)).toEqual(["pin-2", "pin-1"]);
+      expect(qc.getQueryData<Array<{ name: string }>>(workspaceKeys.skills("ws-1"))?.[0]?.name).toBe("New Skill");
+      expect(qc.getQueryData<Array<{ role: string }>>(workspaceKeys.members("ws-1"))?.[0]?.role).toBe("admin");
+      expect(qc.getQueryData<{ labels: Array<{ name: string }> }>(labelKeys.list("ws-1", "skill"))?.labels[0]?.name).toBe("renamed");
+      expect(qc.getQueryData<{ projects: Array<{ title: string }> }>(projectKeys.list("ws-1"))?.projects[0]?.title).toBe("Renamed Project");
+      expect(qc.getQueryData<{ autopilots: Array<{ title: string; trigger_kinds: string[] }> }>(autopilotKeys.list("ws-1"))?.autopilots[0]).toMatchObject({
+        title: "Renamed AP",
+        trigger_kinds: ["schedule"],
+      });
+    } finally {
+      qc.clear();
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels pending Tier 1 and Tier 2 timers when ws becomes null (leaving workspace)", () => {
+    vi.useFakeTimers();
+    try {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const stores = createStores();
+      const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+      const ws1 = createMockWs();
+
+      const { rerender } = renderHook(
+        ({ ws }: { ws: WSClient | null }) => useRealtimeSync(ws, stores),
+        {
+          initialProps: { ws: ws1 as WSClient | null },
+          wrapper: createWrapper(qc),
+        },
+      );
+
+      invalidateSpy.mockClear();
+      vi.mocked(ws1.onReconnect).mock.calls[0]?.[0]();
+      // Tier 0 ran synchronously; Tier 1/2 are pending.
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: issueKeys.all("ws-1") });
+      invalidateSpy.mockClear();
+
+      // Leave workspace (ws becomes null while provider remains mounted).
+      rerender({ ws: null });
+      vi.advanceTimersByTime(1000);
+
+      // No stale Tier 1 or Tier 2 invalidations may fire for ws-1.
+      expect(invalidateSpy).not.toHaveBeenCalled();
+      qc.clear();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

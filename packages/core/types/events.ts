@@ -103,6 +103,11 @@ export type WSEventType =
   | "pin:created"
   | "pin:deleted"
   | "pin:reordered"
+  | "autopilot:created"
+  | "autopilot:updated"
+  | "autopilot:deleted"
+  | "autopilot:run_start"
+  | "autopilot:run_done"
   | "invitation:created"
   | "invitation:accepted"
   | "invitation:declined"
@@ -683,6 +688,11 @@ export interface WSEventPayloadMap {
   "pin:created": unknown;
   "pin:deleted": unknown;
   "pin:reordered": unknown;
+  "autopilot:created": unknown;
+  "autopilot:updated": unknown;
+  "autopilot:deleted": unknown;
+  "autopilot:run_start": unknown;
+  "autopilot:run_done": unknown;
   "github_installation:created": unknown;
   "github_installation:deleted": unknown;
   "pull_request:linked": unknown;

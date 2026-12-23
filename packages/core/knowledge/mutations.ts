@@ -4,13 +4,14 @@ import type {
   CreateKnowledgeDocumentRequest,
   CreateKnowledgeFolderRequest,
   DistillKnowledgeRequest,
-  KnowledgeDocument,
+  KnowledgeFolder,
   MergeKnowledgeDraftRequest,
   PublishKnowledgeDraftRequest,
   UpdateKnowledgeDocumentRequest,
   UpdateKnowledgeFolderRequest,
 } from "../types/knowledge";
 import {
+  applyKnowledgeDocumentOptimisticPatch,
   beginLocalKnowledgeMutation,
   markLocalKnowledgeMutation,
   patchKnowledgeDocumentInCaches,
@@ -38,15 +39,36 @@ export function useCreateKnowledgeFolder() {
 export function useUpdateKnowledgeFolder() {
   const qc = useQueryClient();
   return useMutation({
-    onMutate: ({ id }) => beginLocalKnowledgeMutation("folder_updated", id),
+    onMutate: async ({ id, input }: { id: string; input: UpdateKnowledgeFolderRequest }) => {
+      const echoHandle = beginLocalKnowledgeMutation("folder_updated", id);
+      await qc.cancelQueries({ queryKey: knowledgeKeys.folders() });
+      const prevFolders = qc.getQueryData<KnowledgeFolder[]>(knowledgeKeys.folders());
+      const patch: Partial<KnowledgeFolder> = {};
+      if (input.name !== undefined) patch.name = input.name;
+      if (input.description !== undefined) patch.description = input.description;
+      if (input.position !== undefined) patch.position = input.position;
+      if (input.parent_id !== undefined) patch.parent_id = input.parent_id;
+      qc.setQueryData<KnowledgeFolder[]>(knowledgeKeys.folders(), (old) =>
+        old ? old.map((folder) => (folder.id === id ? { ...folder, ...patch } : folder)) : old,
+      );
+      return { echoHandle, prevFolders };
+    },
     mutationFn: ({ id, input }: { id: string; input: UpdateKnowledgeFolderRequest }) =>
       api.updateKnowledgeFolder(id, input),
-    onSuccess: (_folder, _vars, echoHandle) => {
-      echoHandle?.finalize();
+    onSuccess: (folder, _vars, ctx) => {
+      ctx?.echoHandle.finalize();
+      if (folder?.id) {
+        qc.setQueryData<KnowledgeFolder[]>(knowledgeKeys.folders(), (old) =>
+          old ? old.map((item) => (item.id === folder.id ? folder : item)) : old,
+        );
+      }
       qc.invalidateQueries({ queryKey: knowledgeKeys.folders() });
     },
-    onError: (_err, _vars, echoHandle) => {
-      echoHandle?.cancel();
+    onError: (_err, _vars, ctx) => {
+      ctx?.echoHandle.cancel();
+      if (ctx?.prevFolders !== undefined && qc.getQueryData(knowledgeKeys.folders()) !== undefined) {
+        qc.setQueryData(knowledgeKeys.folders(), ctx.prevFolders);
+      }
     },
   });
 }
@@ -85,18 +107,31 @@ export function useCreateKnowledgeDocument() {
 export function useUpdateKnowledgeDocument() {
   const qc = useQueryClient();
   return useMutation({
-    onMutate: ({ id }) => beginLocalKnowledgeMutation("document_updated", id),
+    onMutate: async ({ id, input }: { id: string; input: UpdateKnowledgeDocumentRequest }) => {
+      const echoHandle = beginLocalKnowledgeMutation("document_updated", id);
+      await Promise.all([
+        qc.cancelQueries({ queryKey: knowledgeKeys.documentDetail(id) }),
+        qc.cancelQueries({ queryKey: knowledgeKeys.documents() }),
+      ]);
+      const snapshot = applyKnowledgeDocumentOptimisticPatch(qc, id, input);
+      return { echoHandle, ...snapshot };
+    },
     mutationFn: ({ id, input }: { id: string; input: UpdateKnowledgeDocumentRequest }) =>
       api.updateKnowledgeDocument(id, input),
-    onSuccess: (doc, _vars, echoHandle) => {
-      const prevDoc = qc.getQueryData<KnowledgeDocument>(
-        knowledgeKeys.documentDetail(doc.id),
-      );
-      echoHandle?.finalize();
-      patchKnowledgeDocumentInCaches(qc, doc, prevDoc);
+    onSuccess: (doc, _vars, ctx) => {
+      ctx?.echoHandle.finalize();
+      patchKnowledgeDocumentInCaches(qc, doc, ctx?.prevDoc);
     },
-    onError: (_err, _vars, echoHandle) => {
-      echoHandle?.cancel();
+    onError: (_err, { id }, ctx) => {
+      ctx?.echoHandle.cancel();
+      const detailKey = knowledgeKeys.documentDetail(id);
+      if (ctx?.prevDoc !== undefined && qc.getQueryData(detailKey) !== undefined) {
+        qc.setQueryData(detailKey, ctx.prevDoc);
+      }
+      for (const [queryKey, prevList] of ctx?.prevLists ?? []) {
+        if (qc.getQueryData(queryKey) === undefined) continue;
+        qc.setQueryData(queryKey, prevList);
+      }
     },
   });
 }

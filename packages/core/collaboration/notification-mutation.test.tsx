@@ -2,11 +2,12 @@ import { withHumanDeliveryContract } from "./test-server";
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, type InfiniteData } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { ApiClient, setApiInstance } from "../api";
-import { collaborationScope } from "./access";
+import { clearCollaborationAccess, collaborationScope } from "./access";
 import { collaborationNotificationsOptions, useCollaborationNotificationPreference, useUpdateCollaborationNotification } from "./content-queries";
+import type { CollaborationNotifications } from "./content-schema";
 import { inboxKeys } from "../inbox/queries";
 import { COLLABORATION_NOTIFICATION_VIEWS } from "./notification-view";
 
@@ -118,4 +119,153 @@ it("refreshes collaboration and inbox state after a stale preference conflict", 
   expect(options.every((option) => client.getQueryState(option.queryKey)?.isInvalidated === true)).toBe(true);
   expect(client.getQueryState(inboxListKey)?.isInvalidated).toBe(true);
   expect(client.getQueryState(inboxKeys.unreadSummary())?.isInvalidated).toBe(true);
+});
+
+it("optimistically marks a notification read and rolls back cleanly on transient 500 error", async () => {
+  const api = new ApiClient("https://server.example");
+  setApiInstance(api);
+  const scope = collaborationScope(id);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  clients.push(client);
+  const allOptions = collaborationNotificationsOptions(client, scope, "all");
+  const unreadItem = {
+    id,
+    issue_id: issueId,
+    event_seq: "1",
+    kind: "comment",
+    is_mention: false,
+    source_kind: "issue" as const,
+    source_id: null,
+    issue_title: "Private notification title",
+    can_open: true,
+    created_at: timestamp,
+    read_at: null,
+    archived_at: null,
+  };
+  client.setQueryData<InfiniteData<CollaborationNotifications>>(allOptions.queryKey, {
+    pages: [{ items: [unreadItem], unread_count: 3, next_cursor: null, view: "all" }],
+    pageParams: [undefined],
+  });
+  let finish!: (res: Response) => void;
+  vi.stubGlobal("fetch", withHumanDeliveryContract(vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; }))));
+  const hook = renderHook(() => useUpdateCollaborationNotification(scope), {
+    wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+
+  let pending!: Promise<unknown>;
+  await act(async () => {
+    pending = hook.result.current.mutateAsync({ id, action: "read" }).catch((err) => err);
+  });
+
+  const optimistic = client.getQueryData<InfiniteData<CollaborationNotifications>>(allOptions.queryKey);
+  expect(optimistic?.pages[0]?.items[0]?.read_at).not.toBeNull();
+  expect(optimistic?.pages[0]?.unread_count).toBe(2);
+
+  await act(async () => {
+    finish(response({ code: "internal_error" }, 500));
+    await pending;
+  });
+
+  const rolledBack = client.getQueryData<InfiniteData<CollaborationNotifications>>(allOptions.queryKey);
+  expect(rolledBack?.pages[0]?.items[0]?.read_at).toBeNull();
+  expect(rolledBack?.pages[0]?.unread_count).toBe(3);
+});
+
+it("SECURITY REGRESSION: does NOT resurrect wiped notifications after access revocation or scope change", async () => {
+  const api = new ApiClient("https://server.example");
+  setApiInstance(api);
+  const scope = collaborationScope(id);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  clients.push(client);
+  const allOptions = collaborationNotificationsOptions(client, scope, "all");
+  const unreadItem = {
+    id,
+    issue_id: issueId,
+    event_seq: "1",
+    kind: "comment",
+    is_mention: false,
+    source_kind: "issue" as const,
+    source_id: null,
+    issue_title: "Revoked notification title",
+    can_open: true,
+    created_at: timestamp,
+    read_at: null,
+    archived_at: null,
+  };
+  client.setQueryData<InfiniteData<CollaborationNotifications>>(allOptions.queryKey, {
+    pages: [{ items: [unreadItem], unread_count: 2, next_cursor: null, view: "all" }],
+    pageParams: [undefined],
+  });
+  let finish!: (res: Response) => void;
+  vi.stubGlobal("fetch", withHumanDeliveryContract(vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; }))));
+  const hook = renderHook(() => useUpdateCollaborationNotification(scope), {
+    wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+
+  let pending!: Promise<unknown>;
+  await act(async () => {
+    pending = hook.result.current.mutateAsync({ id, action: "read" }).catch((err) => err);
+  });
+
+  // Revoke issue access while the read mutation is in flight.
+  act(() => {
+    clearCollaborationAccess(client, scope, issueId);
+  });
+
+  await act(async () => {
+    finish(response({ code: "unavailable" }, 503));
+    await pending;
+  });
+
+  // Rollback must NOT restore the wiped notification cache.
+  expect(client.getQueryData(allOptions.queryKey)).toBeUndefined();
+});
+
+it("does NOT resurrect notifications if session scope changes during an in-flight read", async () => {
+  const api = new ApiClient("https://server.example");
+  setApiInstance(api);
+  const scope = collaborationScope(id);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  clients.push(client);
+  const allOptions = collaborationNotificationsOptions(client, scope, "all");
+  const unreadItem = {
+    id,
+    issue_id: issueId,
+    event_seq: "1",
+    kind: "comment",
+    is_mention: false,
+    source_kind: "issue" as const,
+    source_id: null,
+    issue_title: "Old session notification",
+    can_open: true,
+    created_at: timestamp,
+    read_at: null,
+    archived_at: null,
+  };
+  client.setQueryData<InfiniteData<CollaborationNotifications>>(allOptions.queryKey, {
+    pages: [{ items: [unreadItem], unread_count: 1, next_cursor: null, view: "all" }],
+    pageParams: [undefined],
+  });
+  let finish!: (res: Response) => void;
+  vi.stubGlobal("fetch", withHumanDeliveryContract(vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; }))));
+  const hook = renderHook(() => useUpdateCollaborationNotification(scope), {
+    wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+
+  let pending!: Promise<unknown>;
+  await act(async () => {
+    pending = hook.result.current.mutateAsync({ id, action: "read" }).catch((err) => err);
+  });
+
+  act(() => {
+    client.removeQueries({ queryKey: allOptions.queryKey });
+    api.setToken("rotated-session");
+  });
+
+  await act(async () => {
+    finish(response({ code: "unavailable" }, 503));
+    await pending;
+  });
+
+  expect(client.getQueryData(allOptions.queryKey)).toBeUndefined();
 });
