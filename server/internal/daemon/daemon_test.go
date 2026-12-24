@@ -4937,32 +4937,31 @@ func TestHandleTask_UntrackedRuntimeFailsBackForRetry(t *testing.T) {
 // even when the server marks the task as cancelled during the post-run status
 // check. Regression test for the ordering bug where the cancel check ran before
 // usage was reported, silently discarding accumulated tokens.
+// TestHandleTask_ReportsUsageBeforeCancel verifies that ReportTaskUsage is
+// still delivered even when the server already cancelled the task before
+// /complete arrived (returned as status="cancelled" on POST /complete).
 func TestHandleTask_ReportsUsageBeforeCancel(t *testing.T) {
 	t.Parallel()
 
-	var callOrder []string
-	var mu sync.Mutex
-	recordCall := func(name string) {
-		mu.Lock()
-		callOrder = append(callOrder, name)
-		mu.Unlock()
-	}
+	var (
+		usageCalls    atomic.Int64
+		completeCalls atomic.Int64
+		ackCalls      atomic.Int64
+	)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case strings.HasSuffix(r.URL.Path, "/start"):
-			recordCall("start")
-			w.WriteHeader(http.StatusOK)
-		case strings.HasSuffix(r.URL.Path, "/progress"):
-			w.WriteHeader(http.StatusOK)
 		case strings.HasSuffix(r.URL.Path, "/usage"):
-			recordCall("usage")
+			usageCalls.Add(1)
 			w.WriteHeader(http.StatusOK)
-		case strings.HasSuffix(r.URL.Path, "/status"):
-			recordCall("status")
+		case strings.HasSuffix(r.URL.Path, "/complete"):
+			completeCalls.Add(1)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"status":"cancelled"}`))
+		case strings.HasSuffix(r.URL.Path, "/cancel-ack"):
+			ackCalls.Add(1)
+			w.WriteHeader(http.StatusOK)
 		default:
 			w.WriteHeader(http.StatusOK)
 		}
@@ -4974,7 +4973,7 @@ func TestHandleTask_ReportsUsageBeforeCancel(t *testing.T) {
 		logger:             slog.New(slog.NewTextHandler(io.Discard, nil)),
 		workspaces:         make(map[string]*workspaceState),
 		runtimeIndex:       map[string]Runtime{"rt-1": {ID: "rt-1", Provider: "claude"}},
-		cancelPollInterval: time.Hour, // effectively disable poll-cancel path; we want the post-run status check
+		cancelPollInterval: time.Hour, // disable poll-cancel path; exercise /complete returning cancelled
 	}
 
 	// Inject a fake runner that returns a result with usage tokens, bypassing
@@ -4996,31 +4995,16 @@ func TestHandleTask_ReportsUsageBeforeCancel(t *testing.T) {
 	}
 
 	d.handleTask(context.Background(), task, 0)
+	d.drainUsageReports(2 * time.Second)
 
-	mu.Lock()
-	order := make([]string, len(callOrder))
-	copy(order, callOrder)
-	mu.Unlock()
-
-	// usage must appear before status in the call order.
-	usageIdx, statusIdx := -1, -1
-	for i, name := range order {
-		switch name {
-		case "usage":
-			usageIdx = i
-		case "status":
-			statusIdx = i
-		}
+	if got := usageCalls.Load(); got != 1 {
+		t.Fatalf("ReportTaskUsage calls = %d, want 1 — usage is lost for cancelled tasks", got)
 	}
-
-	if usageIdx == -1 {
-		t.Fatal("ReportTaskUsage was never called — usage is lost for cancelled tasks")
+	if got := completeCalls.Load(); got != 1 {
+		t.Fatalf("CompleteTask calls = %d, want 1", got)
 	}
-	if statusIdx == -1 {
-		t.Fatal("GetTaskStatus was never called")
-	}
-	if usageIdx > statusIdx {
-		t.Fatalf("usage was reported AFTER status check (order: %v) — regression", order)
+	if got := ackCalls.Load(); got != 1 {
+		t.Fatalf("AckTaskCancelled calls = %d, want 1", got)
 	}
 }
 
@@ -5787,8 +5771,9 @@ func TestHandleTask_AcksCancelAfterPollCancelled(t *testing.T) {
 }
 
 // TestHandleTask_AcksCancelOnPostRunStatusCheck verifies cancel-ack is also
-// posted when the cancellation is only discovered by the pre-completion
-// status check (the run finished before the poll noticed).
+// posted when the cancellation is only discovered from POST /complete returning
+// the server's already-cancelled task status (the run finished before the poll
+// noticed, and CompleteTask is an idempotent no-op for already-cancelled rows).
 func TestHandleTask_AcksCancelOnPostRunStatusCheck(t *testing.T) {
 	t.Parallel()
 
@@ -5799,13 +5784,15 @@ func TestHandleTask_AcksCancelOnPostRunStatusCheck(t *testing.T) {
 		case strings.HasSuffix(r.URL.Path, "/cancel-ack"):
 			ackCalls.Add(1)
 			w.WriteHeader(http.StatusOK)
-		case strings.HasSuffix(r.URL.Path, "/fail"), strings.HasSuffix(r.URL.Path, "/complete"):
-			t.Errorf("must not overwrite server cancellation: %s", r.URL.Path)
-			w.WriteHeader(http.StatusBadRequest)
-		case strings.HasSuffix(r.URL.Path, "/status"):
+		case strings.HasSuffix(r.URL.Path, "/complete"):
+			// Server CompleteTask is idempotent for already-terminal tasks and
+			// returns the existing row with status="cancelled".
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"status":"cancelled"}`))
+		case strings.HasSuffix(r.URL.Path, "/fail"):
+			t.Errorf("must not fall back to /fail for server cancellation: %s", r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
 		default:
 			w.WriteHeader(http.StatusOK)
 		}
@@ -5817,7 +5804,7 @@ func TestHandleTask_AcksCancelOnPostRunStatusCheck(t *testing.T) {
 		logger:             slog.New(slog.NewTextHandler(io.Discard, nil)),
 		workspaces:         make(map[string]*workspaceState),
 		runtimeIndex:       map[string]Runtime{"rt-1": {ID: "rt-1", Provider: "claude"}},
-		cancelPollInterval: time.Hour, // disable the poll path; exercise the post-run check
+		cancelPollInterval: time.Hour, // disable the poll path; exercise the post-run /complete status check
 	}
 
 	d.runner = taskRunnerFunc(func(_ context.Context, _ Task, _ string, _ int, _ *slog.Logger) (TaskResult, error) {
@@ -6142,5 +6129,193 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
 				t.Fatalf("task branch lost its first commit: %q", got)
 			}
 		})
+	}
+}
+
+func TestHandleTask_HappyPathSkipsFinishingProgressAndPreCompleteStatusAndDecouplesUsage(t *testing.T) {
+	t.Parallel()
+
+	var (
+		progressCalls atomic.Int64
+		statusCalls   atomic.Int64
+		completeCalls atomic.Int64
+		usageCalls    atomic.Int64
+	)
+	usageStarted := make(chan struct{})
+	releaseUsage := make(chan struct{})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/progress"):
+			progressCalls.Add(1)
+			w.WriteHeader(http.StatusOK)
+		case strings.HasSuffix(r.URL.Path, "/status"):
+			statusCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"running"}`))
+		case strings.HasSuffix(r.URL.Path, "/usage"):
+			select {
+			case <-usageStarted:
+			default:
+				close(usageStarted)
+			}
+			<-releaseUsage
+			usageCalls.Add(1)
+			w.WriteHeader(http.StatusOK)
+		case strings.HasSuffix(r.URL.Path, "/complete"):
+			completeCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"completed"}`))
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	t.Cleanup(func() {
+		select {
+		case <-releaseUsage:
+		default:
+			close(releaseUsage)
+		}
+		srv.Close()
+	})
+
+	d := &Daemon{
+		client:             NewClient(srv.URL),
+		logger:             slog.New(slog.NewTextHandler(io.Discard, nil)),
+		workspaces:         make(map[string]*workspaceState),
+		runtimeIndex:       map[string]Runtime{"rt-1": {ID: "rt-1", Provider: "claude"}},
+		cancelPollInterval: time.Hour,
+	}
+	d.runner = taskRunnerFunc(func(_ context.Context, _ Task, _ string, _ int, _ *slog.Logger) (TaskResult, error) {
+		return TaskResult{
+			Status:  "completed",
+			Comment: "all done",
+			Usage: []TaskUsageEntry{
+				{Provider: "claude", Model: "claude-opus-4-6", InputTokens: 50, OutputTokens: 20},
+			},
+		}, nil
+	})
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		d.handleTask(context.Background(), Task{
+			ID:        "task-fast-complete",
+			RuntimeID: "rt-1",
+			IssueID:   "issue-1",
+			Agent:     &AgentData{Name: "worker"},
+		}, 0)
+	}()
+
+	// handleTask must finish and submit /complete even while /usage is still blocked.
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("handleTask blocked on ReportTaskUsage instead of decoupling it from CompleteTask")
+	}
+
+	if got := progressCalls.Load(); got != 0 {
+		t.Fatalf("ReportProgress calls = %d, want 0", got)
+	}
+	if got := statusCalls.Load(); got != 0 {
+		t.Fatalf("pre-complete GetTaskState calls = %d, want 0", got)
+	}
+	if got := completeCalls.Load(); got != 1 {
+		t.Fatalf("CompleteTask calls = %d, want 1", got)
+	}
+
+	// Unblock /usage and drain via daemon shutdown waitgroup.
+	close(releaseUsage)
+	d.drainUsageReports(2 * time.Second)
+	if got := usageCalls.Load(); got != 1 {
+		t.Fatalf("ReportTaskUsage calls = %d, want 1 (must not drop usage)", got)
+	}
+}
+
+func TestHandleTask_AcksCancelWhenCompleteReturnsCancelledStatus(t *testing.T) {
+	t.Parallel()
+
+	var (
+		statusCalls atomic.Int64
+		ackCalls    atomic.Int64
+		mu          sync.Mutex
+		ackBody     map[string]any
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/status"):
+			statusCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"cancelled"}`))
+		case strings.HasSuffix(r.URL.Path, "/complete"):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"cancelled"}`))
+		case strings.HasSuffix(r.URL.Path, "/cancel-ack"):
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			ackBody = body
+			mu.Unlock()
+			ackCalls.Add(1)
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	d := &Daemon{
+		client:             NewClient(srv.URL),
+		logger:             slog.New(slog.NewTextHandler(io.Discard, nil)),
+		workspaces:         make(map[string]*workspaceState),
+		runtimeIndex:       map[string]Runtime{"rt-1": {ID: "rt-1", Provider: "claude"}},
+		cancelPollInterval: time.Hour,
+	}
+	d.runner = taskRunnerFunc(func(_ context.Context, _ Task, _ string, _ int, _ *slog.Logger) (TaskResult, error) {
+		return TaskResult{
+			Status:         "completed",
+			BranchName:     "agent/cancelled-race",
+			DurableWorkDir: "/tmp/durable-wd",
+		}, nil
+	})
+
+	d.handleTask(context.Background(), Task{
+		ID:        "task-cancel-race",
+		RuntimeID: "rt-1",
+		IssueID:   "issue-1",
+		Agent:     &AgentData{Name: "worker"},
+	}, 0)
+
+	if got := statusCalls.Load(); got != 0 {
+		t.Fatalf("unexpected pre-complete GetTaskState calls = %d, want 0", got)
+	}
+	if got := ackCalls.Load(); got != 1 {
+		t.Fatalf("cancel-ack calls = %d, want 1", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if ackBody["branch_name"] != "agent/cancelled-race" {
+		t.Fatalf("cancel-ack branch_name = %v, want agent/cancelled-race", ackBody["branch_name"])
+	}
+	if ackBody["durable_work_dir"] != "/tmp/durable-wd" {
+		t.Fatalf("cancel-ack durable_work_dir = %v, want /tmp/durable-wd", ackBody["durable_work_dir"])
+	}
+}
+
+func TestCodexRolloutWaitDuration(t *testing.T) {
+	t.Parallel()
+
+	if got := codexRolloutWaitDuration(true, false); got != 0 {
+		t.Fatalf("rolloutObserved=true, processExited=false: got %v, want 0", got)
+	}
+	if got := codexRolloutWaitDuration(true, true); got != 0 {
+		t.Fatalf("rolloutObserved=true, processExited=true: got %v, want 0", got)
+	}
+	if got := codexRolloutWaitDuration(false, true); got != codexExitedRolloutFlushWait {
+		t.Fatalf("rolloutObserved=false, processExited=true: got %v, want %v", got, codexExitedRolloutFlushWait)
+	}
+	if got := codexRolloutWaitDuration(false, false); got != codexRolloutFlushWait {
+		t.Fatalf("rolloutObserved=false, processExited=false: got %v, want %v", got, codexRolloutFlushWait)
 	}
 }

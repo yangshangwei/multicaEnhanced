@@ -48,6 +48,7 @@ type pluginHookMCPServer struct {
 type pluginHookMCPSet struct {
 	server   *http.Server
 	listener net.Listener
+	unbind   func()
 	once     sync.Once
 }
 
@@ -56,6 +57,12 @@ func (set *pluginHookMCPSet) Close() {
 		return
 	}
 	set.once.Do(func() {
+		if set.unbind != nil {
+			set.unbind()
+		}
+		if set.server == nil && set.listener == nil {
+			return
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		if set.server != nil {
@@ -72,6 +79,10 @@ func (set *pluginHookMCPSet) Close() {
 // Returns the MCP config fragment to merge into the agent's, exactly like the
 // Remote MCP broker, so the two arrive at the agent through one path.
 func startTaskPluginHookMCP(lifetimeCtx context.Context, taskID string, tools []PluginHookTool, invoke pluginHookInvoker, logger *slog.Logger) (json.RawMessage, *pluginHookMCPSet, error) {
+	return startTaskPluginHookMCPWithMux(lifetimeCtx, nil, mcpBrokerSlotKey{}, taskID, tools, invoke, logger)
+}
+
+func startTaskPluginHookMCPWithMux(lifetimeCtx context.Context, mux *mcpBrokerMux, slot mcpBrokerSlotKey, taskID string, tools []PluginHookTool, invoke pluginHookInvoker, logger *slog.Logger) (json.RawMessage, *pluginHookMCPSet, error) {
 	if len(tools) == 0 || invoke == nil {
 		return nil, nil, nil
 	}
@@ -89,28 +100,63 @@ func startTaskPluginHookMCP(lifetimeCtx context.Context, taskID string, tools []
 		byName[tool.Name] = tool
 	}
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return nil, nil, fmt.Errorf("listen for plugin hook MCP server: %w", err)
-	}
-	pathToken, err := randomBrokerToken()
-	if err != nil {
-		_ = listener.Close()
-		return nil, nil, err
-	}
-
-	handler := &pluginHookMCPServer{
-		taskID: taskID, tools: tools, byName: byName,
-		invoke: invoke, path: "/" + pathToken, logger: logger,
-	}
-	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
-	set := &pluginHookMCPSet{server: server, listener: listener}
-
-	go func() {
-		if serveErr := server.Serve(listener); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) && logger != nil {
-			logger.Warn("plugin hook MCP server stopped unexpectedly", "task_id", taskID, "error", serveErr)
+	var (
+		urlStr string
+		set    *pluginHookMCPSet
+	)
+	if mux != nil {
+		slotTok, err := mux.slotToken(slot)
+		if err != nil {
+			return nil, nil, err
 		}
-	}()
+		routePath := "/phook/" + slotTok
+		handler := &pluginHookMCPServer{
+			taskID: taskID, tools: tools, byName: byName,
+			invoke: invoke, path: routePath, logger: logger,
+		}
+		leaseToken, err := mux.Bind(routePath, handler, slot.Valid())
+		if errors.Is(err, errMCPMuxSlotBusy) {
+			ephemeralTok, tokErr := randomBrokerToken()
+			if tokErr != nil {
+				return nil, nil, tokErr
+			}
+			routePath = "/phook/" + ephemeralTok
+			handler.path = routePath
+			leaseToken, err = mux.Bind(routePath, handler, false)
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		boundPath := routePath
+		boundLease := leaseToken
+		set = &pluginHookMCPSet{unbind: func() { mux.Unbind(boundPath, boundLease) }}
+		urlStr = "http://" + mux.Addr() + routePath
+	} else {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return nil, nil, fmt.Errorf("listen for plugin hook MCP server: %w", err)
+		}
+		pathToken, err := randomBrokerToken()
+		if err != nil {
+			_ = listener.Close()
+			return nil, nil, err
+		}
+
+		handler := &pluginHookMCPServer{
+			taskID: taskID, tools: tools, byName: byName,
+			invoke: invoke, path: "/" + pathToken, logger: logger,
+		}
+		server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
+		set = &pluginHookMCPSet{server: server, listener: listener}
+
+		go func() {
+			if serveErr := server.Serve(listener); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) && logger != nil {
+				logger.Warn("plugin hook MCP server stopped unexpectedly", "task_id", taskID, "error", serveErr)
+			}
+		}()
+		urlStr = "http://" + listener.Addr().String() + handler.path
+	}
+
 	go func() {
 		<-lifetimeCtx.Done()
 		set.Close()
@@ -119,7 +165,7 @@ func startTaskPluginHookMCP(lifetimeCtx context.Context, taskID string, tools []
 	raw, err := json.Marshal(map[string]any{"mcpServers": map[string]any{
 		"multica-plugins": map[string]any{
 			"type": "http",
-			"url":  "http://" + listener.Addr().String() + handler.path,
+			"url":  urlStr,
 		},
 	}})
 	if err != nil {

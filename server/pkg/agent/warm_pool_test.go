@@ -90,3 +90,92 @@ func TestWarmPoolDisabledClosesImmediately(t *testing.T) {
 		t.Fatalf("disabled pool must close released handle immediately, got closed=%d", h.closed.Load())
 	}
 }
+
+func TestWarmPoolDefaultHoldsSixSquadSlotsWithoutEvictingLeader(t *testing.T) {
+	t.Setenv(warmPoolMaxSlotsEnv, "")
+	t.Setenv(warmPoolIdleTTLEnv, "")
+
+	pool := NewWarmPoolFromEnv(slog.Default())
+	defer pool.Shutdown()
+
+	if DefaultWarmPoolMaxSlots != 6 {
+		t.Fatalf("DefaultWarmPoolMaxSlots = %d, want 6", DefaultWarmPoolMaxSlots)
+	}
+
+	leaderKey := WarmPoolKey{Provider: "claude", AgentID: "leader", SessionScopeKey: "issue:1", WorkDir: "/w/leader", LaunchFingerprint: "fp-leader"}
+	leaderHandle := newFakeWarmHandle("sess-leader")
+	pool.Release(leaderKey, leaderHandle)
+
+	// Park 5 distinct worker processes (6 total including leader): leader must stay warm.
+	workerHandles := make([]*fakeWarmHandle, 5)
+	for i := 0; i < 5; i++ {
+		k := WarmPoolKey{
+			Provider:          "claude",
+			AgentID:           "worker-" + string(rune('a'+i)),
+			SessionScopeKey:   "issue:1",
+			WorkDir:           "/w/worker-" + string(rune('a'+i)),
+			LaunchFingerprint: "fp-w",
+		}
+		h := newFakeWarmHandle("sess-w-" + string(rune('a'+i)))
+		workerHandles[i] = h
+		pool.Release(k, h)
+	}
+
+	if pool.Len() != 6 {
+		t.Fatalf("pool.Len() = %d, want 6", pool.Len())
+	}
+	if leaderHandle.closed.Load() != 0 {
+		t.Fatalf("leader handle was evicted during 5-worker squad cycle (closed=%d)", leaderHandle.closed.Load())
+	}
+	if got := pool.Acquire(leaderKey); got != leaderHandle {
+		t.Fatalf("Acquire(leaderKey) = %v, want leaderHandle", got)
+	}
+	leaderHandle.Close()
+}
+
+func TestWarmLaunchFingerprintIncludesMcpSchemaDigest(t *testing.T) {
+	t.Parallel()
+
+	claudeRaw, err := New("claude", Config{RuntimeID: "rt-1"})
+	if err != nil {
+		t.Fatalf("New claude: %v", err)
+	}
+	codexRaw, err := New("codex", Config{RuntimeID: "rt-1"})
+	if err != nil {
+		t.Fatalf("New codex: %v", err)
+	}
+	claude := claudeRaw.(*claudeBackend)
+	codex := codexRaw.(*codexBackend)
+
+	baseOpts := ExecOptions{
+		Cwd:              "/w/1",
+		Model:            "sonnet",
+		McpConfig:        []byte(`{"mcpServers":{"multica-plugins":{"type":"http","url":"http://127.0.0.1:9999/phook/stable-token"}}}`),
+		WarmAgentID:      "agent-1",
+		WarmSessionScope: "issue:1",
+		McpSchemaDigest:  "digest-v1",
+	}
+	sameOpts := baseOpts
+	changedOpts := baseOpts
+	changedOpts.McpSchemaDigest = "digest-v2"
+
+	kClaude1 := claude.buildWarmPoolKey("/bin/claude", baseOpts)
+	kClaude2 := claude.buildWarmPoolKey("/bin/claude", sameOpts)
+	kClaudeChanged := claude.buildWarmPoolKey("/bin/claude", changedOpts)
+	if kClaude1.LaunchFingerprint != kClaude2.LaunchFingerprint {
+		t.Fatalf("claude fingerprint drifted for identical MCP config+digest: %q vs %q", kClaude1.LaunchFingerprint, kClaude2.LaunchFingerprint)
+	}
+	if kClaude1.LaunchFingerprint == kClaudeChanged.LaunchFingerprint {
+		t.Fatalf("claude fingerprint did not invalidate when McpSchemaDigest changed")
+	}
+
+	kCodex1 := codex.buildWarmPoolKey("/bin/codex", baseOpts)
+	kCodex2 := codex.buildWarmPoolKey("/bin/codex", sameOpts)
+	kCodexChanged := codex.buildWarmPoolKey("/bin/codex", changedOpts)
+	if kCodex1.LaunchFingerprint != kCodex2.LaunchFingerprint {
+		t.Fatalf("codex fingerprint drifted for identical MCP config+digest: %q vs %q", kCodex1.LaunchFingerprint, kCodex2.LaunchFingerprint)
+	}
+	if kCodex1.LaunchFingerprint == kCodexChanged.LaunchFingerprint {
+		t.Fatalf("codex fingerprint did not invalidate when McpSchemaDigest changed")
+	}
+}

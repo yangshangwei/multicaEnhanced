@@ -15,9 +15,10 @@ import (
 
 const (
 	// DefaultWarmPoolMaxSlots bounds how many warm CLI subprocesses a daemon
-	// keeps alive simultaneously. Two slots cover back-to-back active chats
-	// without growing idle memory unboundedly.
-	DefaultWarmPoolMaxSlots = 2
+	// keeps alive simultaneously. Six slots accommodate a full AI squad
+	// (leader + up to 5 concurrent/rotating worker roles) without evicting the
+	// parked leader process between coordination turns.
+	DefaultWarmPoolMaxSlots = 6
 
 	// DefaultWarmPoolIdleTTL is how long an idle warm CLI subprocess stays in
 	// the pool before being terminated automatically.
@@ -79,7 +80,7 @@ func NewWarmPool(maxSlots int, idleTTL time.Duration, logger *slog.Logger) *Warm
 }
 
 // NewWarmPoolFromEnv creates a warm process pool configured from
-// MULTICA_WARM_POOL_MAX_SLOTS (default 2, 0 disables) and
+// MULTICA_WARM_POOL_MAX_SLOTS (default 6, 0 disables) and
 // MULTICA_WARM_POOL_IDLE_TTL (default 10m).
 func NewWarmPoolFromEnv(logger *slog.Logger) *WarmPool {
 	maxSlots := DefaultWarmPoolMaxSlots

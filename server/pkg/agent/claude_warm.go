@@ -135,6 +135,7 @@ func (b *claudeBackend) buildWarmPoolKey(execPath string, opts ExecOptions) Warm
 		ExtraArgs            []string        `json:"extra_args"`
 		CustomArgs           []string        `json:"custom_args"`
 		McpConfig            json.RawMessage `json:"mcp_config"`
+		McpSchemaDigest      string          `json:"mcp_schema_digest,omitempty"`
 		ThinkingLevel        string          `json:"thinking_level"`
 		ClaudeSettingsPath   string          `json:"claude_settings_path"`
 		IsolateLocalSettings bool            `json:"isolate_local_settings"`
@@ -145,6 +146,7 @@ func (b *claudeBackend) buildWarmPoolKey(execPath string, opts ExecOptions) Warm
 		ExtraArgs:            opts.ExtraArgs,
 		CustomArgs:           opts.CustomArgs,
 		McpConfig:            opts.McpConfig,
+		McpSchemaDigest:      opts.McpSchemaDigest,
 		ThinkingLevel:        opts.ThinkingLevel,
 		ClaudeSettingsPath:   opts.ClaudeSettingsPath,
 		IsolateLocalSettings: opts.IsolateLocalSettings,

@@ -381,7 +381,12 @@ type Daemon struct {
 	repoCache     repoCacheBackend
 	skillCache    *SkillBundleCache
 	warmPool      *agent.WarmPool
+	mcpMuxMu      sync.Mutex
+	mcpMux        *mcpBrokerMux
 	timingHistory taskTimingHistory
+	usageReportMu sync.Mutex
+	usageDraining bool
+	usageReportWG sync.WaitGroup
 	logger        *slog.Logger
 
 	mu           sync.Mutex
@@ -1982,6 +1987,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if d.warmPool != nil {
 		defer d.warmPool.Shutdown()
 	}
+	defer d.closeMCPMux()
 	d.cancelFunc = cancel
 	d.rootCtx = ctx
 
@@ -2080,6 +2086,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 
 	// Deregister runtimes on shutdown (uses a fresh context since ctx will be cancelled).
 	defer d.deregisterRuntimes()
+	// Drain any async task usage reports launched on happy-path completions
+	// before exiting so billing is never dropped on graceful shutdown.
+	defer d.drainUsageReports(5 * time.Second)
 
 	// Start workspace sync loop to discover newly created workspaces.
 	go d.workspaceSyncLoop(ctx)
@@ -5369,20 +5378,25 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot int) {
 	result, err := d.runner.run(withBudgetUsageAttempt(runCtx, budgetAttempt), task, provider, slot, taskLog)
 	d.finishBudgetUsageAttempt(ctx, budgetAttempt)
 
-	// Report usage before any early return — the agent accumulates tokens
-	// whether the task completes, errors, or is cancelled mid-run by the poll
-	// goroutine. Both claude.go and codex.go populate result.Usage even when
-	// runCtx is cancelled, so dropping this on the cancelled path silently
-	// under-reports billing.
-	if len(result.Usage) > 0 {
-		if usageErr := d.client.ReportTaskUsage(ctx, task.ID, result.Usage); usageErr != nil {
-			taskLog.Warn("report task usage failed", "error", usageErr)
+	// Check if we were cancelled by the polling goroutine (or if the watcher
+	// already persisted a managed cancellation observation just before
+	// close(cancelledByPoll) ran).
+	cancelledByWatcher := cancellationObserved(ctx)
+	if !cancelledByWatcher {
+		select {
+		case <-cancelledByPoll:
+			cancelledByWatcher = true
+		default:
 		}
 	}
-
-	// Check if we were cancelled by the polling goroutine.
-	select {
-	case <-cancelledByPoll:
+	if cancelledByWatcher {
+		// Report usage synchronously on early-exit cancelled path so billing
+		// isn't lost on short-circuit returns.
+		if len(result.Usage) > 0 {
+			if usageErr := d.client.ReportTaskUsage(ctx, task.ID, result.Usage); usageErr != nil {
+				taskLog.Warn("report task usage failed", "error", usageErr)
+			}
+		}
 		taskLog.Info("task cancelled during execution, discarding result",
 			"branch_name", result.BranchName, "error", err)
 		// runner.run has returned, so the transcript flush is complete —
@@ -5405,10 +5419,15 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot int) {
 			taskLog.Warn("cancel ack failed; server sweeper will finalize", "error", ackErr)
 		}
 		return
-	default:
 	}
 
 	if err != nil {
+		// Report usage synchronously on failure path so billing isn't lost.
+		if len(result.Usage) > 0 {
+			if usageErr := d.client.ReportTaskUsage(ctx, task.ID, result.Usage); usageErr != nil {
+				taskLog.Warn("report task usage failed", "error", usageErr)
+			}
+		}
 		taskLog.Error("task failed", "error", err)
 		// runTask may have reached worktree finalization before returning the
 		// error. Preserve any delivery metadata that defer attached to the named
@@ -5432,39 +5451,16 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot int) {
 		return
 	}
 
-	_ = d.client.ReportProgress(ctx, task.ID, "Finishing task", 2, 2)
-
-	// Final pre-completion check: if the server already moved the task to a
-	// terminal state (completed/failed/cancelled) or deleted the row
-	// outright, skip reporting — the complete/fail callbacks would fail
-	// anyway. Reuse shouldInterruptAgent so this guard honors the same
-	// signals as the in-flight watcher.
-	if state, err := d.client.GetTaskState(ctx, task.ID); shouldInterruptAgent(state.Status, err) {
-		status := state.Status
-		if err == nil {
-			d.observeTaskCancellation(ctx, state)
-		}
-		taskLog.Info("task cancelled during execution, discarding result",
-			"status", status, "error", err, "branch_name", result.BranchName)
-		// Same contract as the poll-cancelled path above: the transcript is
-		// flushed, so let the server settle its deferred chat finalization, and
-		// carry the finalized branch so cancelled work stays discoverable. No
-		// error to carry here — this branch is only reached with err == nil.
-		// This fires for ANY observed terminal status; the server applies the
-		// payload only to a cancelled row (status CAS), because for
-		// completed/failed rows the complete/fail callback is the
-		// authoritative channel and a stale run's late ack must not touch
-		// them.
-		if ackErr := d.acknowledgeCancellation(ctx, task.ID, TaskCancelAck{BranchName: result.BranchName, DurableWorkDir: result.DurableWorkDir}); ackErr != nil {
-			taskLog.Warn("cancel ack failed; server sweeper will finalize", "error", ackErr)
-		}
-		return
-	}
+	// Decouple usage reporting from blocking CompleteTask / next-agent wakeup:
+	// run POST /usage concurrently, tracked by d.usageReportWG so daemon
+	// shutdown drains it cleanly without dropping billing.
+	d.reportTaskUsageAsync(ctx, task.ID, result.Usage, taskLog)
 
 	// The daemon's parent context proves the service is stopping, but not
 	// whether shutdown preceded the cancellation or followed its result.
 	// runCtx can also be cancelled by the server watcher, whose authoritative
-	// terminal state is preserved by the checks above.
+	// terminal state is preserved by the checks above and by /complete's
+	// returned status below.
 	if result.Status == "cancelled" && errors.Is(ctx.Err(), context.Canceled) {
 		result.Comment = "Task execution was interrupted. The execution service is stopping or has stopped. Start the service and run the task again."
 	}
@@ -5742,6 +5738,76 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 	return release, false
 }
 
+const asyncUsageReportTimeout = 15 * time.Second
+
+func (d *Daemon) reportTaskUsageAsync(parentCtx context.Context, taskID string, usage []TaskUsageEntry, taskLog *slog.Logger) {
+	if len(usage) == 0 {
+		return
+	}
+	entries := append([]TaskUsageEntry(nil), usage...)
+	d.usageReportMu.Lock()
+	if d.usageDraining {
+		d.usageReportMu.Unlock()
+		usageCtx, cancel := context.WithTimeout(context.WithoutCancel(parentCtx), 5*time.Second)
+		defer cancel()
+		if err := d.client.ReportTaskUsage(usageCtx, taskID, entries); err != nil {
+			taskLog.Warn("report task usage failed", "error", err)
+		}
+		return
+	}
+	d.usageReportWG.Add(1)
+	d.usageReportMu.Unlock()
+	go func() {
+		defer d.usageReportWG.Done()
+		usageCtx, cancel := context.WithTimeout(context.WithoutCancel(parentCtx), asyncUsageReportTimeout)
+		defer cancel()
+		if err := d.client.ReportTaskUsage(usageCtx, taskID, entries); err != nil {
+			taskLog.Warn("report task usage failed", "error", err)
+		}
+	}()
+}
+
+func (d *Daemon) drainUsageReports(timeout time.Duration) {
+	d.usageReportMu.Lock()
+	d.usageDraining = true
+	d.usageReportMu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		d.usageReportWG.Wait()
+		close(done)
+	}()
+	if timeout <= 0 {
+		<-done
+		return
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		if d.logger != nil {
+			d.logger.Warn("timed out waiting for async usage reports during shutdown")
+		}
+	}
+}
+
+func (d *Daemon) handleServerCancelledAfterRun(ctx context.Context, taskID string, result TaskResult, taskLog *slog.Logger) {
+	if cancellationExecutionFrom(ctx) != nil {
+		if state, err := d.client.GetTaskState(ctx, taskID); err == nil {
+			d.observeTaskCancellation(ctx, state)
+		}
+	}
+	taskLog.Info("task cancelled on server before terminal callback, acknowledging cancellation",
+		"branch_name", result.BranchName)
+	if ackErr := d.acknowledgeCancellation(ctx, taskID, TaskCancelAck{
+		BranchName:     result.BranchName,
+		DurableWorkDir: result.DurableWorkDir,
+	}); ackErr != nil {
+		taskLog.Warn("cancel ack failed; server sweeper will finalize", "error", ackErr)
+	}
+}
+
 // reportTaskResult writes the final task disposition back to the server.
 //
 // Fail closed: only an explicit "completed" status is reported as success.
@@ -5759,7 +5825,7 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 	switch result.Status {
 	case "completed":
 		taskLog.Info("task completed", "status", result.Status)
-		err := d.reportTerminalTask(ctx, terminalTaskReport{
+		serverStatus, err := d.reportTerminalTaskWithStatus(ctx, terminalTaskReport{
 			kind:                  terminalTaskReportComplete,
 			candidate:             result.LocalWorktreeCandidate,
 			candidateResourceID:   result.LocalWorktreeResourceID,
@@ -5774,6 +5840,9 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			retiredSessionID:      result.RetiredSessionID,
 		})
 		if err == nil {
+			if serverStatus == "cancelled" {
+				d.handleServerCancelledAfterRun(ctx, taskID, result, taskLog)
+			}
 			return
 		}
 		// CompleteTask retries transient errors internally. A transient
@@ -5841,7 +5910,7 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			}
 		}
 		taskLog.Info("task did not complete, reporting failure", "status", result.Status, "failure_reason", failureReason)
-		if err := d.reportTerminalTask(ctx, terminalTaskReport{
+		serverStatus, err := d.reportTerminalTaskWithStatus(ctx, terminalTaskReport{
 			kind:              terminalTaskReportFail,
 			taskID:            taskID,
 			errorMessage:      result.Comment,
@@ -5857,8 +5926,11 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			failureReason:         failureReason,
 			sessionRolloutMissing: result.SessionRolloutMissing,
 			retiredSessionID:      result.RetiredSessionID,
-		}); err != nil {
+		})
+		if err != nil {
 			taskLog.Error("report failed task failed", "error", err)
+		} else if serverStatus == "cancelled" {
+			d.handleServerCancelledAfterRun(ctx, taskID, result, taskLog)
 		}
 	}
 }
@@ -5869,6 +5941,11 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 // 30-second drain, but terminal callbacks must still use that remaining window.
 // The explicit timeout keeps this detached work bounded during normal runs.
 func (d *Daemon) reportTerminalTask(parentCtx context.Context, report terminalTaskReport) error {
+	_, err := d.reportTerminalTaskWithStatus(parentCtx, report)
+	return err
+}
+
+func (d *Daemon) reportTerminalTaskWithStatus(parentCtx context.Context, report terminalTaskReport) (string, error) {
 	if report.knowledgeFence == nil {
 		report.knowledgeFence, _ = parentCtx.Value(knowledgeFenceContextKey{}).(*protocol.TaskKnowledgeFence)
 	}
@@ -5879,9 +5956,9 @@ func (d *Daemon) reportTerminalTask(parentCtx context.Context, report terminalTa
 	case terminalTaskReportComplete:
 		return d.client.completeTaskReport(ctx, report)
 	case terminalTaskReportFail:
-		return d.client.FailTaskWithDiagnostic(ctx, report.taskID, report.errorMessage, report.sessionID, report.workDir, report.branchName, report.failureReason, report.sessionRolloutMissing, report.retiredSessionID, report.durableWorkDir, report.failureDiagnostic, report.knowledgeFence)
+		return d.client.failTaskWithDiagnosticStatus(ctx, report.taskID, report.errorMessage, report.sessionID, report.workDir, report.branchName, report.failureReason, report.sessionRolloutMissing, report.retiredSessionID, report.durableWorkDir, report.failureDiagnostic, report.knowledgeFence)
 	default:
-		return fmt.Errorf("unsupported terminal task report kind %d", report.kind)
+		return "", fmt.Errorf("unsupported terminal task report kind %d", report.kind)
 	}
 }
 
@@ -6236,15 +6313,63 @@ func gateCodexResumeToRolloutPresence(task *Task, taskCtx *execenv.TaskContextFo
 }
 
 const (
-	// codexRolloutFlushWait bounds how long the daemon waits for Codex to finish
-	// writing a session's rollout into the per-task store before treating that
-	// session as unrecoverable. Codex streams the rollout as the thread runs, so
-	// in the common case the file already exists and the check returns at once;
-	// the wait only adds latency on the rare path where the rollout never lands
-	// (an early crash/error) — which is exactly the pointer we must not persist.
-	codexRolloutFlushWait    = 2 * time.Second
-	codexRolloutPollInterval = 50 * time.Millisecond
+	// codexRolloutFlushWait bounds how long the daemon waits for a still-live
+	// Codex app-server process to finish flushing a session rollout to disk.
+	codexRolloutFlushWait = 2 * time.Second
+	// codexExitedRolloutFlushWait is the shorter bounded grace used when the
+	// Codex process has already exited (OS file buffers are already visible on
+	// disk, so waiting 2s on an absent rollout only stalls completion).
+	codexExitedRolloutFlushWait = 150 * time.Millisecond
+	codexRolloutPollInterval    = 50 * time.Millisecond
 )
+
+type codexRolloutObserverKey struct{}
+
+type codexRolloutObserver struct {
+	mu       sync.Mutex
+	observed map[string]struct{}
+}
+
+func withCodexRolloutObserver(ctx context.Context, obs *codexRolloutObserver) context.Context {
+	return context.WithValue(ctx, codexRolloutObserverKey{}, obs)
+}
+
+func codexRolloutObserverFrom(ctx context.Context) *codexRolloutObserver {
+	obs, _ := ctx.Value(codexRolloutObserverKey{}).(*codexRolloutObserver)
+	return obs
+}
+
+func (o *codexRolloutObserver) markObserved(sessionID string) {
+	if o == nil || sessionID == "" {
+		return
+	}
+	o.mu.Lock()
+	if o.observed == nil {
+		o.observed = make(map[string]struct{}, 1)
+	}
+	o.observed[sessionID] = struct{}{}
+	o.mu.Unlock()
+}
+
+func (o *codexRolloutObserver) wasObserved(sessionID string) bool {
+	if o == nil || sessionID == "" {
+		return false
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	_, ok := o.observed[sessionID]
+	return ok
+}
+
+func codexRolloutWaitDuration(rolloutObserved, processExited bool) time.Duration {
+	if rolloutObserved {
+		return 0
+	}
+	if processExited {
+		return codexExitedRolloutFlushWait
+	}
+	return codexRolloutFlushWait
+}
 
 // codexSessionResumable reports whether a Codex session's rollout is present in
 // the task's per-issue session store, so the daemon never records a session
@@ -7152,12 +7277,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	taskCtx := execenv.TaskContextForEnv{
 		IssueID:                    task.IssueID,
 		IsolateLocalClaudeSettings: !inheritLocalConfig && provider == "claude",
-		TriggerCommentID:    task.TriggerCommentID,
-		TriggerThreadID:     task.TriggerThreadID,
-		CommentReplyTargets: commentReplyThreads(task),
-		NewCommentCount:     task.NewCommentCount,
-		NewCommentsSince:    task.NewCommentsSince,
-		PriorSessionResumed: task.PriorSessionID != "",
+		TriggerCommentID:           task.TriggerCommentID,
+		TriggerThreadID:            task.TriggerThreadID,
+		CommentReplyTargets:        commentReplyThreads(task),
+		NewCommentCount:            task.NewCommentCount,
+		NewCommentsSince:           task.NewCommentsSince,
+		PriorSessionResumed:        task.PriorSessionID != "",
 		// MUL-5305: the server sets this when a more recent Codex session was
 		// withheld (rollout missing) and PriorSessionID is an older fallback (or
 		// absent). Seed the brief's continuity disclosure from it; the local
@@ -7269,8 +7394,39 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	var agentMcpConfig json.RawMessage
 	var effectiveMcpConfig json.RawMessage
 	var cursorMcpAuthSource string
-	remoteMCPConfig, remoteMCPDiagnostics, remoteMCPBrokers, remoteMCPErr := startTaskRemoteMCPBrokers(
-		prepareCtx, ctx, task.ID, provider, task.RemoteMCPConnections,
+
+	// Warm-eligible Claude/Codex tasks bind their per-turn Remote MCP / Plugin
+	// Hook MCP handlers onto the daemon-owned persistent localhost mux under a
+	// stable per-slot secret token so LaunchFingerprint stays invariant across
+	// turns when tool definitions do not change (while failing closed with 503
+	// whenever no turn is bound).
+	var mcpMux *mcpBrokerMux
+	var mcpSlot mcpBrokerSlotKey
+	if len(task.RemoteMCPConnections) > 0 || len(task.PluginHookTools) > 0 {
+		if mux, muxErr := d.ensureMCPMux(); muxErr != nil {
+			taskLog.Warn("local MCP mux initialization failed; falling back to ephemeral broker listeners", "error", muxErr)
+		} else {
+			mcpMux = mux
+			if d.warmPool != nil &&
+				(localAssignment == nil || localAssignment.UsesWorktree()) &&
+				!forkSession &&
+				task.ForkedFromTaskID == "" &&
+				task.KnowledgeContext == nil &&
+				(provider == "claude" || provider == "codex") {
+				if scope := warmSessionScope(task); scope != "" {
+					mcpSlot = mcpBrokerSlotKey{
+						Provider:        provider,
+						RuntimeID:       task.RuntimeID,
+						AgentID:         task.AgentID,
+						SessionScopeKey: scope,
+					}
+				}
+			}
+		}
+	}
+
+	remoteMCPConfig, remoteMCPDiagnostics, remoteMCPBrokers, remoteMCPErr := startTaskRemoteMCPBrokersWithMux(
+		prepareCtx, ctx, mcpMux, mcpSlot, task.ID, provider, task.RemoteMCPConnections,
 		func(resolveCtx context.Context, contributionID string) (http.Header, error) {
 			return d.client.ResolveRemoteMCPCredential(resolveCtx, task.RemoteMCPDaemonToken, task.ID, contributionID)
 		},
@@ -7291,8 +7447,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// failing the task: an agent that cannot reach a plugin should still work
 	// on the issue, which is the same rule that makes a failing tool call a
 	// tool error rather than a task error.
-	pluginHookConfig, pluginHookServer, pluginHookErr := startTaskPluginHookMCP(
-		ctx, task.ID, task.PluginHookTools,
+	pluginHookConfig, pluginHookServer, pluginHookErr := startTaskPluginHookMCPWithMux(
+		ctx, mcpMux, mcpSlot, task.ID, task.PluginHookTools,
 		func(callCtx context.Context, taskID, installationID, hookKey string, input json.RawMessage) (json.RawMessage, error) {
 			return d.client.InvokeAgentPluginHook(callCtx, task.RemoteMCPDaemonToken, taskID, installationID, hookKey, input)
 		},
@@ -8164,6 +8320,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		ExtraArgs:              extraArgs,
 		CustomArgs:             customArgs,
 		McpConfig:              mcpConfig,
+		McpSchemaDigest:        computeTaskMCPSchemaDigest(task.RemoteMCPConnections, task.PluginHookTools),
 		ThinkingLevel:          thinkingLevel,
 		ServiceTier:            serviceTier,
 		OpenclawMode:           openclawMode,
@@ -8259,8 +8416,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// Shared across the resume-retry below so the retry's transcript rows
 	// keep ascending seq values for the same task.
 	var msgSeq atomic.Int32
+	rolloutObs := &codexRolloutObserver{}
+	execCtx := withCodexRolloutObserver(ctx, rolloutObs)
 	diagnosticStage = "launch"
-	result, tools, err := d.executeAndDrainRecorded(ctx, backend, prompt, execOpts, taskLog, task.ID, env.CodexHome, &msgSeq)
+	result, tools, err := d.executeAndDrainRecorded(execCtx, backend, prompt, execOpts, taskLog, task.ID, env.CodexHome, &msgSeq)
 	if err != nil {
 		return TaskResult{}, err
 	}
@@ -8321,7 +8480,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}
 		freshPrompt := BuildPrompt(task, provider, promptOptions...)
 
-		retryResult, retryTools, retryErr := d.executeAndDrainRecorded(ctx, backend, freshPrompt, execOpts, taskLog, task.ID, env.CodexHome, &msgSeq)
+		retryResult, retryTools, retryErr := d.executeAndDrainRecorded(execCtx, backend, freshPrompt, execOpts, taskLog, task.ID, env.CodexHome, &msgSeq)
 		if retryErr != nil {
 			taskLog.Error("fresh session also failed to start; keeping the original poisoned result", "error", retryErr)
 		} else if retryResult.Status != "completed" && retryResult.SessionID == "" {
@@ -8385,7 +8544,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// resuming that older good session. No-op for non-Codex providers
 	// (env.CodexHome == "") and when there is no session.
 	var sessionRolloutMissing bool
-	if result.SessionID != "" && !codexSessionResumable(env.CodexHome, result.SessionID, codexRolloutFlushWait) {
+	rolloutWait := codexRolloutWaitDuration(rolloutObs.wasObserved(result.SessionID), result.ProcessExited)
+	if result.SessionID != "" && !codexSessionResumable(env.CodexHome, result.SessionID, rolloutWait) {
 		taskLog.Warn("codex session rollout not present in task CODEX_HOME; withholding resume pointer and flagging continuity gap",
 			"session_id", result.SessionID, "codex_home", env.CodexHome, "status", result.Status)
 		result.SessionID = ""
@@ -9105,6 +9265,9 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 								taskLog.Debug("skip pinning codex session: rollout not present before run ended",
 									"session_id", sid, "codex_home", codexHome)
 								return
+							}
+							if codexHome != "" {
+								codexRolloutObserverFrom(ctx).markObserved(sid)
 							}
 							pinCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 							defer cancel()

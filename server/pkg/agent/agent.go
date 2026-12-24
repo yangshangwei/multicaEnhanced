@@ -147,6 +147,12 @@ type ExecOptions struct {
 	WarmPool         *WarmPool
 	WarmSessionScope string
 	WarmAgentID      string
+	// McpSchemaDigest is a deterministic hash of dynamic MCP tool schemas
+	// (Remote MCP approved tools and Plugin Hook tools) served behind a stable
+	// daemon-owned local MCP mux URL. Including it in LaunchFingerprint ensures
+	// warm processes are reused when tools are unchanged and cleanly replaced
+	// whenever tool definitions or connections change.
+	McpSchemaDigest string
 }
 
 // runContext derives the execution context for an agent subprocess from the
@@ -245,9 +251,9 @@ type Result struct {
 	DurationMs      int64
 	// WarmReused reports whether this execution reused a warm subprocess from
 	// WarmPool instead of spawning a fresh process.
-	WarmReused      bool                  `json:"-"`
-	SessionID       string
-	Usage           map[string]TokenUsage // keyed by model name
+	WarmReused bool `json:"-"`
+	SessionID  string
+	Usage      map[string]TokenUsage // keyed by model name
 	// ResumeRejected is positive evidence that this run's requested resume
 	// was permanently refused — the transcript is gone, the session belongs to
 	// another provider account, OR the session still exists but its history

@@ -31,6 +31,7 @@ const (
 type remoteMCPBrokerSet struct {
 	servers   []*http.Server
 	listeners []net.Listener
+	unbinds   []func()
 	once      sync.Once
 }
 
@@ -41,6 +42,12 @@ func (set *remoteMCPBrokerSet) Close() {
 		return
 	}
 	set.once.Do(func() {
+		for _, unbind := range set.unbinds {
+			unbind()
+		}
+		if len(set.servers) == 0 && len(set.listeners) == 0 {
+			return
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		for _, server := range set.servers {
@@ -53,21 +60,34 @@ func (set *remoteMCPBrokerSet) Close() {
 }
 
 func startTaskRemoteMCPBrokers(setupCtx, lifetimeCtx context.Context, taskID, provider string, connections []remotemcp.Connection, resolveCredential remoteMCPCredentialResolver, logger *slog.Logger) (json.RawMessage, []string, *remoteMCPBrokerSet, error) {
+	return startTaskRemoteMCPBrokersWithMux(setupCtx, lifetimeCtx, nil, mcpBrokerSlotKey{}, taskID, provider, connections, resolveCredential, logger)
+}
+
+func startTaskRemoteMCPBrokersWithMux(setupCtx, lifetimeCtx context.Context, mux *mcpBrokerMux, slot mcpBrokerSlotKey, taskID, provider string, connections []remotemcp.Connection, resolveCredential remoteMCPCredentialResolver, logger *slog.Logger) (json.RawMessage, []string, *remoteMCPBrokerSet, error) {
 	if len(connections) == 0 {
 		return nil, nil, nil, nil
 	}
-	set := &remoteMCPBrokerSet{}
-	servers := map[string]any{}
-	diagnostics := make([]string, 0)
-	for _, connection := range connections {
+
+	type preparedConnection struct {
+		connection remotemcp.Connection
+		headers    http.Header
+		endpoint   *url.URL
+		diagnostic string
+		err        error
+	}
+
+	prepared := make([]preparedConnection, len(connections))
+	prepareOne := func(idx int, connection remotemcp.Connection) {
+		res := preparedConnection{connection: connection}
 		if !providerSupportsRemoteMCPBroker(provider) {
 			message := fmt.Sprintf("Remote MCP %s is incompatible with provider %s", connection.ContributionKey, provider)
 			if connection.FailurePolicy == "optional" {
-				diagnostics = append(diagnostics, message)
-				continue
+				res.diagnostic = message
+			} else {
+				res.err = errors.New(message)
 			}
-			set.Close()
-			return nil, diagnostics, nil, errors.New(message)
+			prepared[idx] = res
+			return
 		}
 		headers := make(http.Header)
 		if connection.CredentialHeader != "" && resolveCredential != nil {
@@ -75,21 +95,23 @@ func startTaskRemoteMCPBrokers(setupCtx, lifetimeCtx context.Context, taskID, pr
 			if resolveErr != nil {
 				message := fmt.Sprintf("Remote MCP %s credential is unavailable", connection.ContributionKey)
 				if connection.FailurePolicy == "optional" {
-					diagnostics = append(diagnostics, message)
-					continue
+					res.diagnostic = message
+				} else {
+					res.err = fmt.Errorf("%s: %w", message, resolveErr)
 				}
-				set.Close()
-				return nil, diagnostics, nil, fmt.Errorf("%s: %w", message, resolveErr)
+				prepared[idx] = res
+				return
 			}
 			headers = resolvedHeaders
 		} else if connection.CredentialHeader != "" {
 			message := fmt.Sprintf("Remote MCP %s credential resolver is unavailable", connection.ContributionKey)
 			if connection.FailurePolicy == "optional" {
-				diagnostics = append(diagnostics, message)
-				continue
+				res.diagnostic = message
+			} else {
+				res.err = errors.New(message)
 			}
-			set.Close()
-			return nil, diagnostics, nil, errors.New(message)
+			prepared[idx] = res
+			return
 		}
 		discovered, _, err := remotemcp.Discover(setupCtx, connection.Endpoint, connection.EndpointAllowedHosts, connection.ProtocolVersions, headers)
 		if err == nil {
@@ -98,17 +120,106 @@ func startTaskRemoteMCPBrokers(setupCtx, lifetimeCtx context.Context, taskID, pr
 		if err != nil {
 			message := fmt.Sprintf("Remote MCP %s failed startup validation", connection.ContributionKey)
 			if connection.FailurePolicy == "optional" {
-				diagnostics = append(diagnostics, message)
-				continue
+				res.diagnostic = message
+			} else {
+				res.err = fmt.Errorf("%s: %w", message, err)
 			}
-			set.Close()
-			return nil, diagnostics, nil, fmt.Errorf("%s: %w", message, err)
+			prepared[idx] = res
+			return
 		}
 		endpoint, err := remotemcp.ValidatePublicHTTPSEndpoint(setupCtx, connection.Endpoint, connection.EndpointAllowedHosts, nil)
 		if err != nil {
-			set.Close()
-			return nil, diagnostics, nil, err
+			res.err = err
+			prepared[idx] = res
+			return
 		}
+		res.headers = headers
+		res.endpoint = endpoint
+		prepared[idx] = res
+	}
+
+	// Parallelize independent Remote MCP credential resolution + Discover +
+	// pin validation when a task has multiple connections, preserving
+	// deterministic error/diagnostic ordering in connection slice order.
+	if len(connections) == 1 {
+		prepareOne(0, connections[0])
+	} else {
+		const maxParallelSetup = 4
+		sem := make(chan struct{}, maxParallelSetup)
+		var wg sync.WaitGroup
+		for i, conn := range connections {
+			wg.Add(1)
+			go func(idx int, c remotemcp.Connection) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				prepareOne(idx, c)
+			}(i, conn)
+		}
+		wg.Wait()
+	}
+
+	set := &remoteMCPBrokerSet{}
+	servers := map[string]any{}
+	diagnostics := make([]string, 0)
+
+	var slotTok string
+	if mux != nil {
+		var err error
+		slotTok, err = mux.slotToken(slot)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	}
+
+	for _, item := range prepared {
+		if item.diagnostic != "" {
+			diagnostics = append(diagnostics, item.diagnostic)
+			continue
+		}
+		if item.err != nil {
+			set.Close()
+			return nil, diagnostics, nil, item.err
+		}
+		connection := item.connection
+		name := remoteMCPServerName(connection)
+
+		if mux != nil {
+			routePath := "/rmcp/" + slotTok + "/" + name
+			proxy := &remoteMCPProxy{
+				taskID: taskID, connection: connection, endpoint: item.endpoint,
+				client: remotemcp.NewSecureHTTPClient(item.endpoint), credentialHeaders: item.headers,
+				resolveCredential: resolveCredential, path: routePath,
+				semaphore: make(chan struct{}, remoteMCPMaxConcurrency), logger: logger,
+			}
+			leaseToken, err := mux.Bind(routePath, proxy, slot.Valid())
+			if errors.Is(err, errMCPMuxSlotBusy) {
+				// Another overlapping turn still holds this persistent slot;
+				// fall back to an isolated ephemeral route on the same mux so
+				// neither turn can observe the other's credentials or taskID.
+				ephemeralTok, tokErr := randomBrokerToken()
+				if tokErr != nil {
+					set.Close()
+					return nil, diagnostics, nil, tokErr
+				}
+				routePath = "/rmcp/" + ephemeralTok + "/" + name
+				proxy.path = routePath
+				leaseToken, err = mux.Bind(routePath, proxy, false)
+			}
+			if err != nil {
+				set.Close()
+				return nil, diagnostics, nil, err
+			}
+			boundPath := routePath
+			boundLease := leaseToken
+			set.unbinds = append(set.unbinds, func() { mux.Unbind(boundPath, boundLease) })
+			servers[name] = map[string]any{
+				"type": "http",
+				"url":  "http://" + mux.Addr() + routePath,
+			}
+			continue
+		}
+
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			set.Close()
@@ -121,8 +232,8 @@ func startTaskRemoteMCPBrokers(setupCtx, lifetimeCtx context.Context, taskID, pr
 			return nil, diagnostics, nil, err
 		}
 		proxy := &remoteMCPProxy{
-			taskID: taskID, connection: connection, endpoint: endpoint,
-			client: remotemcp.NewSecureHTTPClient(endpoint), credentialHeaders: headers,
+			taskID: taskID, connection: connection, endpoint: item.endpoint,
+			client: remotemcp.NewSecureHTTPClient(item.endpoint), credentialHeaders: item.headers,
 			resolveCredential: resolveCredential, path: "/" + pathToken,
 			semaphore: make(chan struct{}, remoteMCPMaxConcurrency), logger: logger,
 		}
@@ -134,7 +245,6 @@ func startTaskRemoteMCPBrokers(setupCtx, lifetimeCtx context.Context, taskID, pr
 				logger.Warn("Remote MCP broker stopped unexpectedly", "task_id", taskID, "contribution", connection.ContributionKey, "error", serveErr)
 			}
 		}()
-		name := remoteMCPServerName(connection)
 		servers[name] = map[string]any{
 			"type": "http",
 			"url":  "http://" + listener.Addr().String() + proxy.path,

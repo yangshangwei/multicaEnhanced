@@ -152,23 +152,25 @@ func (b *codexBackend) canUseWarmPool(opts ExecOptions) bool {
 
 func (b *codexBackend) buildWarmPoolKey(execPath string, opts ExecOptions) WarmPoolKey {
 	cfg := struct {
-		ExecPath      string          `json:"exec_path"`
-		LaunchPrefix  []string        `json:"launch_prefix"`
-		Model         string          `json:"model"`
-		ExtraArgs     []string        `json:"extra_args"`
-		CustomArgs    []string        `json:"custom_args"`
-		McpConfig     json.RawMessage `json:"mcp_config"`
-		ThinkingLevel string          `json:"thinking_level"`
-		ServiceTier   string          `json:"service_tier"`
+		ExecPath        string          `json:"exec_path"`
+		LaunchPrefix    []string        `json:"launch_prefix"`
+		Model           string          `json:"model"`
+		ExtraArgs       []string        `json:"extra_args"`
+		CustomArgs      []string        `json:"custom_args"`
+		McpConfig       json.RawMessage `json:"mcp_config"`
+		McpSchemaDigest string          `json:"mcp_schema_digest,omitempty"`
+		ThinkingLevel   string          `json:"thinking_level"`
+		ServiceTier     string          `json:"service_tier"`
 	}{
-		ExecPath:      execPath,
-		LaunchPrefix:  b.cfg.LaunchPrefix,
-		Model:         opts.Model,
-		ExtraArgs:     opts.ExtraArgs,
-		CustomArgs:    opts.CustomArgs,
-		McpConfig:     opts.McpConfig,
-		ThinkingLevel: opts.ThinkingLevel,
-		ServiceTier:   opts.ServiceTier,
+		ExecPath:        execPath,
+		LaunchPrefix:    b.cfg.LaunchPrefix,
+		Model:           opts.Model,
+		ExtraArgs:       opts.ExtraArgs,
+		CustomArgs:      opts.CustomArgs,
+		McpConfig:       opts.McpConfig,
+		McpSchemaDigest: opts.McpSchemaDigest,
+		ThinkingLevel:   opts.ThinkingLevel,
+		ServiceTier:     opts.ServiceTier,
 	}
 	return WarmPoolKey{
 		Provider:          "codex",

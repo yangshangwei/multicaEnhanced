@@ -541,16 +541,43 @@ func (c *Client) ReportTaskCheckpoint(ctx context.Context, taskID string, report
 	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/checkpoints", taskID), report, nil)
 }
 
+// optionalBodyDecoder allows endpoints whose JSON response body is optional
+// (e.g. POST /complete where older servers or minimal test stubs may return an
+// empty 200 OK body) to decode fields when present without failing on EOF.
+type optionalBodyDecoder interface {
+	decodeOptionalBody(r io.Reader) error
+}
+
+type terminalTaskResponse struct {
+	Status string `json:"status"`
+}
+
+func (t *terminalTaskResponse) decodeOptionalBody(r io.Reader) error {
+	data, err := io.ReadAll(io.LimitReader(r, 1<<20))
+	_, _ = io.Copy(io.Discard, r)
+	if err != nil {
+		return err
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil
+	}
+	// Optional-field compatible: ignore malformed or non-matching payloads
+	// rather than turning a 200 OK terminal callback into a retryable failure.
+	_ = json.Unmarshal(data, t)
+	return nil
+}
+
 func (c *Client) CompleteTask(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, fence ...*protocol.TaskKnowledgeFence) error {
 	report := terminalTaskReport{taskID: taskID, output: output, branchName: branchName, sessionID: sessionID, workDir: workDir,
 		sessionRolloutMissing: sessionRolloutMissing, retiredSessionID: retiredSessionID, durableWorkDir: durableWorkDir}
 	if len(fence) > 0 {
 		report.knowledgeFence = fence[0]
 	}
-	return c.completeTaskReport(ctx, report)
+	_, err := c.completeTaskReport(ctx, report)
+	return err
 }
 
-func (c *Client) completeTaskReport(ctx context.Context, report terminalTaskReport) error {
+func (c *Client) completeTaskReport(ctx context.Context, report terminalTaskReport) (string, error) {
 	body := map[string]any{"output": report.output}
 	if report.knowledgeFence != nil {
 		body["knowledge_fence"] = report.knowledgeFence
@@ -581,7 +608,9 @@ func (c *Client) completeTaskReport(ctx context.Context, report terminalTaskRepo
 	if report.retiredSessionID != "" {
 		body["retired_session_id"] = report.retiredSessionID
 	}
-	return c.postJSONWithRetry(ctx, fmt.Sprintf("/api/daemon/tasks/%s/complete", report.taskID), body, nil, defaultTerminalRetrySchedule)
+	var resp terminalTaskResponse
+	err := c.postJSONWithRetry(ctx, fmt.Sprintf("/api/daemon/tasks/%s/complete", report.taskID), body, &resp, defaultTerminalRetrySchedule)
+	return resp.Status, err
 }
 
 func (c *Client) ReportTaskUsage(ctx context.Context, taskID string, usage []TaskUsageEntry) error {
@@ -598,6 +627,11 @@ func (c *Client) FailTask(ctx context.Context, taskID, errMsg, sessionID, workDi
 }
 
 func (c *Client) FailTaskWithDiagnostic(ctx context.Context, taskID, errMsg, sessionID, workDir, branchName, failureReason string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, diagnostic *protocol.FailureDiagnostic, fence ...*protocol.TaskKnowledgeFence) error {
+	_, err := c.failTaskWithDiagnosticStatus(ctx, taskID, errMsg, sessionID, workDir, branchName, failureReason, sessionRolloutMissing, retiredSessionID, durableWorkDir, diagnostic, fence...)
+	return err
+}
+
+func (c *Client) failTaskWithDiagnosticStatus(ctx context.Context, taskID, errMsg, sessionID, workDir, branchName, failureReason string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, diagnostic *protocol.FailureDiagnostic, fence ...*protocol.TaskKnowledgeFence) (string, error) {
 	body := map[string]any{"error": errMsg}
 	if d := taskfailure.NormalizeDiagnostic(diagnostic, len(fence) > 0 && fence[0] != nil); d != nil && failureReason != "cancelled" {
 		body["failure_diagnostic"] = d
@@ -627,7 +661,9 @@ func (c *Client) FailTaskWithDiagnostic(ctx context.Context, taskID, errMsg, ses
 	if retiredSessionID != "" {
 		body["retired_session_id"] = retiredSessionID
 	}
-	return c.postJSONWithRetry(ctx, fmt.Sprintf("/api/daemon/tasks/%s/fail", taskID), body, nil, defaultTerminalRetrySchedule)
+	var resp terminalTaskResponse
+	err := c.postJSONWithRetry(ctx, fmt.Sprintf("/api/daemon/tasks/%s/fail", taskID), body, &resp, defaultTerminalRetrySchedule)
+	return resp.Status, err
 }
 
 // PinTaskSession persists the agent's session_id and work_dir on the task
@@ -1304,6 +1340,9 @@ func (c *Client) postJSONViaObserved(ctx context.Context, httpClient *http.Clien
 	if respBody == nil {
 		io.Copy(io.Discard, respReader)
 		return nil
+	}
+	if dec, ok := respBody.(optionalBodyDecoder); ok {
+		return dec.decodeOptionalBody(respReader)
 	}
 	return json.NewDecoder(respReader).Decode(respBody)
 }

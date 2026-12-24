@@ -273,6 +273,15 @@ func beginCancellationProcess(ctx context.Context) func(bool) {
 		})
 	}
 }
+func cancellationObserved(ctx context.Context) bool {
+	execution := cancellationExecutionFrom(ctx)
+	if execution == nil {
+		return false
+	}
+	execution.mu.Lock()
+	defer execution.mu.Unlock()
+	return execution.metadata != nil
+}
 func (d *Daemon) observeTaskCancellation(ctx context.Context, state TaskStatus) {
 	execution := cancellationExecutionFrom(ctx)
 	if execution == nil || state.Status != "cancelled" || state.Cancellation == nil {

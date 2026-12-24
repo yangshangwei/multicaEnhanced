@@ -1044,6 +1044,7 @@ func TestBudgetUsageHandleTaskWithoutAttemptOrJournal(t *testing.T) {
 			return inner(ctx, task, provider, slot, log)
 		})
 		d.handleTask(context.Background(), budgetUsageTestTask(attemptID), 0)
+		d.drainUsageReports(2 * time.Second)
 		out.requests = server.seen()
 		out.logged = sink.String()
 		return out
@@ -1058,18 +1059,24 @@ func TestBudgetUsageHandleTaskWithoutAttemptOrJournal(t *testing.T) {
 	if strings.Contains(baseline.logged, "budget usage") {
 		t.Errorf("the daemon without the protocol logged about it:\n%s", baseline.logged)
 	}
-	wantPaths := []string{
-		"POST /api/daemon/tasks/" + budgetUsageTestTaskID + "/usage",
-		"POST /api/daemon/tasks/" + budgetUsageTestTaskID + "/progress",
-		"GET /api/daemon/tasks/" + budgetUsageTestTaskID + "/status",
-		"POST /api/daemon/tasks/" + budgetUsageTestTaskID + "/complete",
+	wantPaths := map[string]int{
+		"POST /api/daemon/tasks/" + budgetUsageTestTaskID + "/usage":    1,
+		"POST /api/daemon/tasks/" + budgetUsageTestTaskID + "/complete": 1,
 	}
-	var gotPaths []string
+	gotPathCounts := make(map[string]int, len(baseline.requests))
 	for _, request := range baseline.requests {
-		gotPaths = append(gotPaths, request.Method+" "+request.Path)
+		gotPathCounts[request.Method+" "+request.Path]++
 	}
-	if !reflect.DeepEqual(gotPaths, wantPaths) {
-		t.Fatalf("requests of the baseline run = %v, want %v", gotPaths, wantPaths)
+	if !reflect.DeepEqual(gotPathCounts, wantPaths) {
+		t.Fatalf("requests of the baseline run = %v, want %v", gotPathCounts, wantPaths)
+	}
+
+	requestSet := func(reqs []budgetUsageTestRequest) map[string]budgetUsageTestRequest {
+		m := make(map[string]budgetUsageTestRequest, len(reqs))
+		for _, r := range reqs {
+			m[r.Method+" "+r.Path] = r
+		}
+		return m
 	}
 
 	cases := []struct {
@@ -1089,7 +1096,7 @@ func TestBudgetUsageHandleTaskWithoutAttemptOrJournal(t *testing.T) {
 			if got.sawAttempt != tc.wantAttempt {
 				t.Errorf("the run carried a record: %v, want %v", got.sawAttempt, tc.wantAttempt)
 			}
-			if legacy := budgetUsageTestLegacyRequests(got.requests); !reflect.DeepEqual(legacy, baseline.requests) {
+			if legacy := budgetUsageTestLegacyRequests(got.requests); !reflect.DeepEqual(requestSet(legacy), requestSet(baseline.requests)) {
 				t.Errorf("legacy requests differ from the daemon without the protocol\n got:  %+v\n want: %+v", legacy, baseline.requests)
 			}
 			if !tc.wantAttempt {
