@@ -3,10 +3,19 @@
 import {
   ArrowDown,
   ArrowUp,
+  Check,
   ChevronDown,
+  CircleDot,
+  Cpu,
   Filter,
+  Globe,
+  Lock,
   Search,
+  Server,
+  Shield,
   SlidersHorizontal,
+  User,
+  Users,
   X,
 } from "lucide-react";
 import {
@@ -14,7 +23,7 @@ import {
   effectiveAccessScope,
   type AgentAvailability,
 } from "@multica/core/agents";
-import type { MemberWithUser } from "@multica/core/types";
+import type { MemberWithUser, Squad } from "@multica/core/types";
 import { runtimeDisplayLabel } from "@multica/core/runtimes";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import {
@@ -32,8 +41,10 @@ import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
@@ -51,6 +62,8 @@ import {
   TooltipTrigger,
 } from "@multica/ui/components/ui/tooltip";
 import { ActorAvatar } from "@multica/ui/components/common/actor-avatar";
+import { SquadAvatar } from "../../common/squad-avatar";
+import { ProviderLogo } from "../../runtimes/components/provider-logo";
 import { FILTER_ITEM_CLASS, HoverCheck } from "../../common/hover-check";
 import { availabilityConfig } from "../presence";
 import { useT } from "../../i18n";
@@ -117,6 +130,7 @@ export function AgentListToolbar({
   onToggleColumn,
   allRows,
   members,
+  squads = [],
   visibleCount,
 }: {
   scope: AgentsScope;
@@ -140,6 +154,7 @@ export function AgentListToolbar({
    *  counts derive from this set. */
   allRows: AgentListRow[];
   members: MemberWithUser[];
+  squads?: Squad[];
   /** Rows surviving the filters — shown as "n / total" when narrowed. */
   visibleCount: number;
 }) {
@@ -150,11 +165,22 @@ export function AgentListToolbar({
   const hasMoreFilters = moreFilterCount > 0;
   const hasActiveFilters = activeCount > 0;
   const hasSearch = search.trim().length > 0;
+  const selectedSquads = filters.squads ?? [];
+  const activeSquads = squads.filter((squad) => !squad.archived_at);
+  const selectedSquad = selectedSquads.length === 1
+    ? activeSquads.find((squad) => squad.id === selectedSquads[0]) ?? null
+    : null;
+  const squadCounts = new Map<string, number>();
+  for (const row of allRows) {
+    for (const s of row.squads ?? []) {
+      squadCounts.set(s.squadId, (squadCounts.get(s.squadId) ?? 0) + 1);
+    }
+  }
 
   // Option lists with counts, derived from the scope's unfiltered rows so
   // toggling one dimension doesn't make the others' options vanish.
   const availabilityCounts = new Map<string, number>();
-  const runtimeOptions = new Map<string, { name: string; count: number }>();
+  const runtimeOptions = new Map<string, { name: string; provider: string; count: number }>();
   const accessCounts = new Map<string, number>();
   for (const row of allRows) {
     if (row.presence) {
@@ -167,7 +193,7 @@ export function AgentListToolbar({
     if (rt) {
       const entry = runtimeOptions.get(rt.id);
       if (entry) entry.count += 1;
-      else runtimeOptions.set(rt.id, { name: runtimeDisplayLabel(rt), count: 1 });
+      else runtimeOptions.set(rt.id, { name: runtimeDisplayLabel(rt), provider: rt.provider, count: 1 });
     }
     const a = effectiveAccessScope(row.agent.permission_mode, row.agent.invocation_targets);
     accessCounts.set(a, (accessCounts.get(a) ?? 0) + 1);
@@ -232,17 +258,18 @@ export function AgentListToolbar({
           />
         </div>
 
-        <div className="hidden shrink-0 items-center gap-1 md:flex">
+        <div className="hidden shrink-0 items-center rounded-lg bg-muted/70 p-0.5 ring-1 ring-inset ring-border dark:bg-surface md:flex">
           {AGENT_SCOPES.map((s) => (
             <Button
               key={s}
-              variant="outline"
+              variant="ghost"
               size="sm"
               aria-pressed={scope === s}
               className={cn(
-                "gap-1.5",
-                s === "archived" && "ml-2",
-                scope === s ? "bg-accent text-accent-foreground hover:bg-accent/80" : "text-muted-foreground",
+                "h-7 gap-1.5 rounded-md px-2.5",
+                scope === s
+                  ? "bg-surface font-medium text-foreground shadow-surface hover:bg-surface hover:text-foreground dark:bg-surface-selected dark:hover:bg-surface-selected"
+                  : "text-muted-foreground hover:bg-transparent hover:text-foreground",
               )}
               onClick={() => onScopeChange(s)}
             >
@@ -295,26 +322,124 @@ export function AgentListToolbar({
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
+        {/* Squad filter — sits alongside More filters so all list filters live in one quiet row. */}
+        {(activeSquads.length > 0 || selectedSquads.length > 0) && (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  size="sm"
+                  variant={selectedSquads.length > 0 ? "brandSubtle" : "ghost"}
+                  aria-label={t(($) => $.discovery.squads)}
+                  className={cn(
+                    "h-8 max-w-full gap-1.5 px-2.5",
+                    selectedSquads.length === 0 && "text-muted-foreground",
+                  )}
+                >
+                  {selectedSquad ? (
+                    <span aria-hidden="true" className="shrink-0">
+                      <SquadAvatar
+                        name={selectedSquad.name}
+                        initials={selectedSquad.name.slice(0, 2).toUpperCase()}
+                        avatarUrl={selectedSquad.avatar_url ? resolvePublicFileUrl(selectedSquad.avatar_url) : null}
+                        templateKey={selectedSquad.template_key}
+                        size="xs"
+                      />
+                    </span>
+                  ) : (
+                    <Users className="size-3.5 shrink-0" aria-hidden="true" />
+                  )}
+                  <span className="hidden max-w-44 truncate md:inline">
+                    {selectedSquad?.name ?? t(($) => $.discovery.squads)}
+                  </span>
+                  {selectedSquads.length > 1 && (
+                    <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-brand px-1 text-micro font-semibold tabular-nums text-brand-foreground">
+                      {selectedSquads.length}
+                    </span>
+                  )}
+                  <ChevronDown className="hidden size-3 shrink-0 text-faint-foreground md:inline" aria-hidden="true" />
+                </Button>
+              }
+            />
+            <DropdownMenuContent align="end" className="w-64 p-1.5">
+              <DropdownMenuItem
+                className="gap-2 rounded-md px-2 py-1.5"
+                onClick={() => selectedSquads.forEach((id) => onToggleFilter("squads", id))}
+              >
+                <span
+                  aria-hidden="true"
+                  className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"
+                >
+                  <Users className="size-3" />
+                </span>
+                <span className={cn("min-w-0 flex-1 truncate text-body", selectedSquads.length === 0 && "font-medium text-foreground")}>
+                  {t(($) => $.discovery.all_squads)}
+                </span>
+                {selectedSquads.length === 0 && (
+                  <Check aria-hidden="true" className="size-3.5 shrink-0 text-brand" />
+                )}
+              </DropdownMenuItem>
+              {activeSquads.length > 0 && <DropdownMenuSeparator className="my-1" />}
+              <div className="max-h-64 overflow-y-auto">
+                {activeSquads.map((squad) => {
+                  const checked = selectedSquads.includes(squad.id);
+                  const count = squadCounts.get(squad.id) ?? 0;
+                  return (
+                    <DropdownMenuCheckboxItem
+                      key={squad.id}
+                      checked={checked}
+                      onCheckedChange={() => onToggleFilter("squads", squad.id)}
+                      className={cn(FILTER_ITEM_CLASS, "gap-2 rounded-md px-2 py-1.5")}
+                    >
+                      <HoverCheck checked={checked} />
+                      <span aria-hidden="true" className="shrink-0">
+                        <SquadAvatar
+                          name={squad.name}
+                          initials={squad.name.slice(0, 2).toUpperCase()}
+                          avatarUrl={squad.avatar_url ? resolvePublicFileUrl(squad.avatar_url) : null}
+                          templateKey={squad.template_key}
+                          size="sm"
+                        />
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">{squad.name}</span>
+                      {count > 0 && (
+                        <span aria-hidden="true" className="ml-auto pl-2 text-caption tabular-nums text-muted-foreground">
+                          {count}
+                        </span>
+                      )}
+                    </DropdownMenuCheckboxItem>
+                  );
+                })}
+              </div>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+
         {/* Filter */}
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
               <Button
-                variant="outline"
+                variant={hasMoreFilters ? "brandSubtle" : "ghost"}
                 aria-label={t(($) => $.toolbar.more_filters)}
                 size="sm"
-                className={cn("h-8 gap-1.5 px-2.5", hasMoreFilters ? "border-primary/40 bg-accent text-accent-foreground" : "text-muted-foreground")}
+                className={cn("h-8 gap-1.5 px-2.5", !hasMoreFilters && "text-muted-foreground")}
               >
                 <Filter className="size-3.5" aria-hidden="true" />
                 <span className="hidden md:inline">{t(($) => $.toolbar.more_filters)}</span>
-                {hasMoreFilters && <span className="tabular-nums">{moreFilterCount}</span>}
+                {hasMoreFilters && (
+                  <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-brand px-1 text-micro font-semibold tabular-nums text-brand-foreground">
+                    {moreFilterCount}
+                  </span>
+                )}
               </Button>
             }
           />
-          <DropdownMenuContent align="end" className="w-auto">
+          <DropdownMenuContent align="end" className="w-auto min-w-40">
             {/* Availability */}
             <DropdownMenuSub>
-              <DropdownMenuSubTrigger>
+              <DropdownMenuSubTrigger className="gap-2">
+                <CircleDot className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <span className="flex-1">
                   {t(($) => $.toolbar.section_availability)}
                 </span>
@@ -353,7 +478,8 @@ export function AgentListToolbar({
             {/* Access — effective access scope (workspace / specific-people / owner-only).
                 Mirrors Availability's keyboard/ARIA pattern. */}
             <DropdownMenuSub>
-              <DropdownMenuSubTrigger>
+              <DropdownMenuSubTrigger className="gap-2">
+                <Shield className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <span className="flex-1">
                   {t(($) => $.toolbar.section_access)}
                 </span>
@@ -363,33 +489,42 @@ export function AgentListToolbar({
                   </span>
                 )}
               </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="w-auto min-w-44">
-                {ACCESS_SCOPES.map((value) => (
-                  <DropdownMenuCheckboxItem
-                    key={value}
-                    checked={filters.access.includes(value)}
-                    onCheckedChange={() => onToggleFilter("access", value)}
-                    className={FILTER_ITEM_CLASS}
-                  >
-                    <HoverCheck checked={filters.access.includes(value)} />
-                    <span className="min-w-0 truncate">
-                      {t(($) =>
-                        value === "workspace"
-                          ? $.access.scope_labels.workspace
-                          : value === "specific-people"
-                            ? $.access.scope_labels.specific_people
-                            : $.access.scope_labels.owner_only,
-                      )}
-                    </span>
-                    {countBadge(accessCounts.get(value) ?? 0)}
-                  </DropdownMenuCheckboxItem>
-                ))}
+              <DropdownMenuSubContent className="w-auto min-w-48">
+                {ACCESS_SCOPES.map((value) => {
+                  const AccessIcon = value === "workspace"
+                    ? Globe
+                    : value === "specific-people"
+                      ? Users
+                      : Lock;
+                  return (
+                    <DropdownMenuCheckboxItem
+                      key={value}
+                      checked={filters.access.includes(value)}
+                      onCheckedChange={() => onToggleFilter("access", value)}
+                      className={cn(FILTER_ITEM_CLASS, "gap-2")}
+                    >
+                      <HoverCheck checked={filters.access.includes(value)} />
+                      <AccessIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      <span className="min-w-0 truncate">
+                        {t(($) =>
+                          value === "workspace"
+                            ? $.access.scope_labels.workspace
+                            : value === "specific-people"
+                              ? $.access.scope_labels.specific_people
+                              : $.access.scope_labels.owner_only,
+                        )}
+                      </span>
+                      {countBadge(accessCounts.get(value) ?? 0)}
+                    </DropdownMenuCheckboxItem>
+                  );
+                })}
               </DropdownMenuSubContent>
             </DropdownMenuSub>
 
             {/* Runtime */}
             <DropdownMenuSub>
-              <DropdownMenuSubTrigger>
+              <DropdownMenuSubTrigger className="gap-2">
+                <Server className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <span className="flex-1">
                   {t(($) => $.toolbar.section_runtime)}
                 </span>
@@ -399,15 +534,16 @@ export function AgentListToolbar({
                   </span>
                 )}
               </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="max-h-72 w-auto min-w-48 overflow-y-auto">
-                {[...runtimeOptions.entries()].map(([id, { name, count }]) => (
+              <DropdownMenuSubContent className="max-h-72 w-auto min-w-52 overflow-y-auto">
+                {[...runtimeOptions.entries()].map(([id, { name, provider, count }]) => (
                   <DropdownMenuCheckboxItem
                     key={id}
                     checked={filters.runtimes.includes(id)}
                     onCheckedChange={() => onToggleFilter("runtimes", id)}
-                    className={FILTER_ITEM_CLASS}
+                    className={cn(FILTER_ITEM_CLASS, "gap-2")}
                   >
                     <HoverCheck checked={filters.runtimes.includes(id)} />
+                    <ProviderLogo provider={provider} className="size-3.5 shrink-0" />
                     <span className="min-w-0 truncate">{name}</span>
                     {countBadge(count)}
                   </DropdownMenuCheckboxItem>
@@ -417,7 +553,8 @@ export function AgentListToolbar({
 
             {/* Owner composes with the selected scope, like other filters. */}
             <DropdownMenuSub>
-              <DropdownMenuSubTrigger>
+              <DropdownMenuSubTrigger className="gap-2">
+                <User className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <span className="flex-1">
                   {t(($) => $.toolbar.section_owner)}
                 </span>
@@ -457,7 +594,8 @@ export function AgentListToolbar({
             {/* Model — runtime-native model id (categorical column → filter) */}
             {modelCounts.size > 0 && (
               <DropdownMenuSub>
-                <DropdownMenuSubTrigger>
+                <DropdownMenuSubTrigger className="gap-2">
+                  <Cpu className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                   <span className="flex-1">
                     {t(($) => $.toolbar.section_model)}
                   </span>
@@ -497,6 +635,8 @@ export function AgentListToolbar({
           </Button>
         )}
 
+        <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-surface-border" />
+
         {/* Display settings */}
         <Popover>
           <Tooltip>
@@ -505,9 +645,9 @@ export function AgentListToolbar({
                 <TooltipTrigger
                   render={
                     <Button
-                      variant="outline"
+                      variant="ghost"
                       size="sm"
-                      className="h-8 w-8 gap-1 px-0 text-muted-foreground md:w-auto md:px-2.5"
+                      className="h-8 w-8 gap-1.5 px-0 text-muted-foreground md:w-auto md:px-2.5"
                       aria-label={t(($) => $.toolbar.display_label)}
                     >
                       <SlidersHorizontal className="size-3.5" aria-hidden="true" />

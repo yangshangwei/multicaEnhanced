@@ -121,7 +121,7 @@
     "last_active": "最近活跃",
     "model": "模型",
     "created": "创建时间",
-    "owner": "owner",
+    "owner": "所有者",
     "access": "访问权限",
     "squads": "所属小队"
   },
@@ -1116,7 +1116,7 @@
     "direction_asc": "升序",
     "direction_desc": "降序",
     "section_columns": "列",
-    "section_owner": "owner",
+    "section_owner": "所有者",
     "section_model": "模型",
     "display_label": "显示",
     "more_filters": "更多筛选",

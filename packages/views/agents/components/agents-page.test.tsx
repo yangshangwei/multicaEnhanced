@@ -199,9 +199,22 @@ vi.mock("@multica/core/runtimes", () => ({
 vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
 vi.mock("./agent-row-actions", () => ({ AgentRowActions: () => null }));
 vi.mock("./agent-list-toolbar", () => ({
-  AgentListToolbar: ({ search, onSearchChange }: { search: string; onSearchChange: (value: string) => void }) => (
+  AgentListToolbar: ({
+    search,
+    onSearchChange,
+    squads = [],
+    filters,
+  }: {
+    search: string;
+    onSearchChange: (value: string) => void;
+    squads?: Squad[];
+    filters?: { squads?: string[] };
+  }) => (
     <div data-testid="agent-list-toolbar">
       <input aria-label="Search agents" value={search} onChange={(event) => onSearchChange(event.target.value)} />
+      {(squads.some((s) => !s.archived_at) || (filters?.squads?.length ?? 0) > 0) && (
+        <button type="button" aria-label="AI squads">AI squads</button>
+      )}
     </div>
   ),
   countActiveFilterDimensions: () => 0,

@@ -12,6 +12,9 @@ import { AgentDiscoveryToolbar } from "./agent-discovery-toolbar";
 import { AgentListToolbar } from "./agent-list-toolbar";
 import type { AgentListRow } from "./agents-page";
 
+vi.mock("@multica/core/api", () => ({
+  api: { getBaseUrl: () => "http://127.0.0.1:8080" },
+}));
 vi.mock("@multica/core/paths", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/paths")>();
   return { ...actual, useWorkspacePaths: () => actual.paths.workspace("test-workspace") };
@@ -81,5 +84,73 @@ describe("agent directory toolbar controls", () => {
     await userEvent.keyboard("{Enter}");
     expect(clear).toHaveBeenCalledOnce();
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
+  it("hides the category dropdown when only preset categories exist and shows it for custom categories", () => {
+    const presetRow: AgentListRow = { agent: BASE_AGENT, category: { key: "preset:specialist", name: "Specialists", preset: "specialist" }, runtime: null, presence: null, activity: null, runCount: 0, lastActiveDays: null, owner: null, isOwnedByMe: true, canManage: true };
+    const { rerender } = wrap(<AgentDiscoveryToolbar rows={[presetRow]} squads={[]} filters={filters} onToggleFilter={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "Category" })).not.toBeInTheDocument();
+
+    const customRow: AgentListRow = { ...presetRow, category: { key: "custom:Research", name: "Research", preset: null } };
+    rerender(
+      <I18nProvider locale="en" resources={{ en: { agents: enAgents, common: enCommon } }}>
+        <NavigationProvider value={adapter}>
+          <AgentDiscoveryToolbar rows={[presetRow, customRow]} squads={[]} filters={filters} onToggleFilter={vi.fn()} />
+        </NavigationProvider>
+      </I18nProvider>,
+    );
+    expect(screen.getByRole("button", { name: "Category" })).toBeInTheDocument();
+  });
+
+  it("renders the squad filter dropdown with icons and counts while keeping exact accessible names", async () => {
+    const toggle = vi.fn();
+    const squad = {
+      id: "squad-1",
+      workspace_id: "workspace-1",
+      name: "Release squad",
+      description: "",
+      instructions: "",
+      avatar_url: null,
+      template_key: "release",
+      leader_id: "agent-base",
+      creator_id: "user-1",
+      created_at: "2026-06-01T00:00:00Z",
+      updated_at: "2026-06-01T00:00:00Z",
+      archived_at: null,
+      archived_by: null,
+      member_count: 1,
+      member_preview: [],
+    };
+    const row: AgentListRow = {
+      agent: BASE_AGENT,
+      category: { key: "preset:specialist", name: "Specialists", preset: "specialist" },
+      squads: [{ squadId: "squad-1", name: "Release squad", isLeader: false }],
+      runtime: null,
+      presence: null,
+      activity: null,
+      runCount: 0,
+      lastActiveDays: null,
+      owner: null,
+      isOwnedByMe: true,
+      canManage: true,
+    };
+    const { rerender } = wrap(<AgentListToolbar scope="mine" onScopeChange={vi.fn()} scopeCounts={{ mine: 1, all: 1, archived: 0 }} search="" onSearchChange={vi.fn()} filters={filters} onToggleFilter={toggle} onClearFilters={vi.fn()} sortField="name" sortDirection="asc" onSortFieldChange={vi.fn()} onSortDirectionChange={vi.fn()} hiddenColumns={[]} groupBy="none" onGroupByChange={vi.fn()} onToggleColumn={vi.fn()} allRows={[row]} members={[]} squads={[squad]} visibleCount={1} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "AI squads" }));
+    expect(await screen.findByRole("menuitem", { name: "All squads" })).toBeInTheDocument();
+    const item = await screen.findByRole("menuitemcheckbox", { name: "Release squad" });
+    expect(item.querySelector("[data-slot='avatar']")).not.toBeNull();
+    expect(item).toHaveTextContent("1");
+    await user.click(item);
+    expect(toggle).toHaveBeenCalledWith("squads", "squad-1");
+
+    rerender(
+      <I18nProvider locale="en" resources={{ en: { agents: enAgents, common: enCommon } }}>
+        <NavigationProvider value={adapter}>
+          <AgentListToolbar scope="mine" onScopeChange={vi.fn()} scopeCounts={{ mine: 1, all: 1, archived: 0 }} search="" onSearchChange={vi.fn()} filters={{ ...filters, squads: ["squad-1"] }} onToggleFilter={toggle} onClearFilters={vi.fn()} sortField="name" sortDirection="asc" onSortFieldChange={vi.fn()} onSortDirectionChange={vi.fn()} hiddenColumns={[]} groupBy="none" onGroupByChange={vi.fn()} onToggleColumn={vi.fn()} allRows={[row]} members={[]} squads={[squad]} visibleCount={1} />
+        </NavigationProvider>
+      </I18nProvider>,
+    );
+    expect(screen.getByRole("button", { name: "AI squads" }).querySelector("[data-slot='avatar']")).not.toBeNull();
   });
 });
