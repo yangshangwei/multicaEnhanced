@@ -27,6 +27,10 @@ ORDER BY created_at ASC;
 SELECT * FROM agent
 WHERE id = $1;
 
+-- name: GetAgentsByIDs :many
+SELECT * FROM agent
+WHERE id = ANY(@ids::uuid[]);
+
 -- name: GetAgentForUpdate :one
 -- Serializes read-modify-write updates to disabled_runtime_skills so two
 -- concurrent per-skill toggles cannot overwrite each other.

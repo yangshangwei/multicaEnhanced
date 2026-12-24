@@ -230,33 +230,79 @@ func buildSquadRoster(ctx context.Context, q *db.Queries, squad db.Squad) string
 	var sb strings.Builder
 	sb.WriteString("## Squad Roster\n\n")
 
-	// Leader self-row. Leaders are always agents (FK enforced in schema).
-	leaderName := "Leader"
-	if leader, err := q.GetAgent(ctx, squad.LeaderID); err == nil {
-		leaderName = leader.Name
-	}
-	sb.WriteString("Leader (you):\n")
-	sb.WriteString("- ")
-	sb.WriteString(leaderName)
-	sb.WriteString(" — agent — `")
-	sb.WriteString(formatMention(leaderName, "agent", util.UUIDToString(squad.LeaderID)))
-	sb.WriteString("`\n")
+	leaderIDStr := util.UUIDToString(squad.LeaderID)
 
 	members, err := q.ListSquadMembers(ctx, squad.ID)
 	if err != nil {
 		members = nil
 	}
 
-	skillNamesByAgentID, skillsLoaded := loadSquadMemberSkillNames(ctx, q, members, util.UUIDToString(squad.LeaderID))
+	// Batch-load the leader + all member agents and human users in O(1) queries
+	// so leader claim never suffers per-member N+1 DB round-trips.
+	agentIDs := make([]pgtype.UUID, 0, len(members)+1)
+	seenAgents := make(map[string]struct{}, len(members)+1)
+	if squad.LeaderID.Valid {
+		agentIDs = append(agentIDs, squad.LeaderID)
+		seenAgents[leaderIDStr] = struct{}{}
+	}
+	userIDs := make([]pgtype.UUID, 0)
+	seenUsers := make(map[string]struct{})
+	for _, m := range members {
+		id := util.UUIDToString(m.MemberID)
+		switch m.MemberType {
+		case "agent":
+			if _, ok := seenAgents[id]; !ok {
+				seenAgents[id] = struct{}{}
+				agentIDs = append(agentIDs, m.MemberID)
+			}
+		case "member":
+			if _, ok := seenUsers[id]; !ok {
+				seenUsers[id] = struct{}{}
+				userIDs = append(userIDs, m.MemberID)
+			}
+		}
+	}
+
+	agentsByID := make(map[string]db.Agent, len(agentIDs))
+	if len(agentIDs) > 0 {
+		if agents, err := q.GetAgentsByIDs(ctx, agentIDs); err == nil {
+			for _, ag := range agents {
+				agentsByID[util.UUIDToString(ag.ID)] = ag
+			}
+		}
+	}
+
+	usersByID := make(map[string]db.GetUsersByIDsRow, len(userIDs))
+	if len(userIDs) > 0 {
+		if users, err := q.GetUsersByIDs(ctx, userIDs); err == nil {
+			for _, u := range users {
+				usersByID[util.UUIDToString(u.ID)] = u
+			}
+		}
+	}
+
+	// Leader self-row. Leaders are always agents.
+	leaderName := "Leader"
+	if leader, ok := agentsByID[leaderIDStr]; ok {
+		leaderName = leader.Name
+	}
+	sb.WriteString("Leader (you):\n")
+	sb.WriteString("- ")
+	sb.WriteString(leaderName)
+	sb.WriteString(" — agent — `")
+	sb.WriteString(formatMention(leaderName, "agent", leaderIDStr))
+	sb.WriteString("`\n")
+
+	skillNamesByAgentID, skillsLoaded := loadSquadMemberSkillNames(ctx, q, members, leaderIDStr)
 
 	rows := make([]string, 0, len(members))
 	for _, m := range members {
 		// Skip the leader if they happen to also be in the member list —
 		// they're already shown above and we don't want self-delegation.
-		if m.MemberType == "agent" && util.UUIDToString(m.MemberID) == util.UUIDToString(squad.LeaderID) {
+		if m.MemberType == "agent" && util.UUIDToString(m.MemberID) == leaderIDStr {
 			continue
 		}
-		row := renderMemberRow(ctx, q, m, skillNamesByAgentID, skillsLoaded)
+		row := renderMemberRow(m, agentsByID, usersByID, skillNamesByAgentID, skillsLoaded)
 		if row != "" {
 			rows = append(rows, row)
 		}
@@ -308,13 +354,13 @@ func loadSquadMemberSkillNames(ctx context.Context, q *db.Queries, members []db.
 
 // renderMemberRow renders a single roster row, returning "" if the member
 // can't be resolved or should be skipped (e.g. archived agent).
-func renderMemberRow(ctx context.Context, q *db.Queries, m db.SquadMember, skillNamesByAgentID map[string][]string, skillsLoaded bool) string {
+func renderMemberRow(m db.SquadMember, agentsByID map[string]db.Agent, usersByID map[string]db.GetUsersByIDsRow, skillNamesByAgentID map[string][]string, skillsLoaded bool) string {
 	id := util.UUIDToString(m.MemberID)
 	role := strings.TrimSpace(m.Role)
 	switch m.MemberType {
 	case "agent":
-		ag, err := q.GetAgent(ctx, m.MemberID)
-		if err != nil {
+		ag, ok := agentsByID[id]
+		if !ok {
 			return ""
 		}
 		if ag.ArchivedAt.Valid {
@@ -324,15 +370,14 @@ func renderMemberRow(ctx context.Context, q *db.Queries, m db.SquadMember, skill
 		// capability instead of guessing from the free-text role label.
 		return formatRosterRow(ag.Name, "agent", role, agentSkillsRosterSegment(skillNamesByAgentID, skillsLoaded, id), formatMention(ag.Name, "agent", id))
 	case "member":
-		user, err := q.GetUser(ctx, m.MemberID)
-		if err != nil {
+		user, ok := usersByID[id]
+		if !ok {
 			return ""
 		}
 		// Mention syntax for humans uses the user_id (matches the rest of
 		// the product — see util.MentionRe and frontend mention payloads).
 		// Humans have no Multica skills, so no skills segment is rendered.
-		userID := util.UUIDToString(m.MemberID)
-		return formatRosterRow(user.Name, "member (human)", role, "", formatMention(user.Name, "member", userID))
+		return formatRosterRow(user.Name, "member (human)", role, "", formatMention(user.Name, "member", id))
 	default:
 		return ""
 	}

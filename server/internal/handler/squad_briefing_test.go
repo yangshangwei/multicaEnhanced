@@ -6,8 +6,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -566,5 +569,86 @@ func TestSquadOperatingProtocolNeverSubstitutesLeaderForMissingMember(t *testing
 		if strings.Contains(body, "unless the squad has no") || !strings.Contains(body, "Do NOT do the implementation work yourself") || !strings.Contains(body, "request human help") {
 			t.Errorf("owns_status=%v: unavailable members must not authorize leader implementation", ownsStatus)
 		}
+	}
+}
+
+type queryCountingDBTX struct {
+	inner db.DBTX
+	count atomic.Int64
+}
+
+func (c *queryCountingDBTX) Exec(ctx context.Context, sql string, args ...interface{}) (pgconn.CommandTag, error) {
+	c.count.Add(1)
+	return c.inner.Exec(ctx, sql, args...)
+}
+
+func (c *queryCountingDBTX) Query(ctx context.Context, sql string, args ...interface{}) (pgx.Rows, error) {
+	c.count.Add(1)
+	return c.inner.Query(ctx, sql, args...)
+}
+
+func (c *queryCountingDBTX) QueryRow(ctx context.Context, sql string, args ...interface{}) pgx.Row {
+	c.count.Add(1)
+	return c.inner.QueryRow(ctx, sql, args...)
+}
+
+func (c *queryCountingDBTX) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults {
+	c.count.Add(1)
+	return c.inner.SendBatch(ctx, b)
+}
+
+func TestBuildSquadRoster_UsesBatchQueriesInsteadOfNPlusOne(t *testing.T) {
+	ctx := context.Background()
+	leaderID, leaderName := seededLeaderAgent(t)
+	squad := seedSquadForBriefing(t, leaderID, "Batch Roster Squad", "")
+
+	// Seed 5 agent members (including 1 archived) + 1 human member.
+	// With N+1 queries this would issue 1 (leader) + 1 (members) + 1 (skills) + 6 (per-member) = 9 queries.
+	// With batched queries it must stay O(1) <= 4 queries regardless of squad size.
+	a1 := createHandlerTestAgent(t, "Batch Dev One", []byte("[]"))
+	a2 := createHandlerTestAgent(t, "Batch Dev Two", []byte("[]"))
+	a3 := createHandlerTestAgent(t, "Batch QA", []byte("[]"))
+	a4 := createHandlerTestAgent(t, "Batch Security", []byte("[]"))
+	archived := createHandlerTestAgent(t, "Batch Archived", []byte("[]"))
+	if _, err := testPool.Exec(ctx,
+		`UPDATE agent SET archived_at = now(), archived_by = $1 WHERE id = $2`,
+		testUserID, archived,
+	); err != nil {
+		t.Fatalf("archive agent: %v", err)
+	}
+	assignSkillToAgent(t, a1, "golang")
+	assignSkillToAgent(t, a3, "playwright")
+
+	addAgentMember(t, squad.ID, a1, "backend")
+	addAgentMember(t, squad.ID, a2, "")
+	addAgentMember(t, squad.ID, a3, "qa")
+	addAgentMember(t, squad.ID, a4, "security")
+	addAgentMember(t, squad.ID, archived, "legacy")
+
+	_, humanUserID, humanName := seededHumanMember(t)
+	addHumanMember(t, squad.ID, humanUserID, "reviewer")
+
+	counter := &queryCountingDBTX{inner: testPool}
+	countingQ := db.New(counter)
+
+	out := buildSquadRoster(ctx, countingQ, squad)
+	if got := counter.count.Load(); got > 4 {
+		t.Fatalf("buildSquadRoster issued %d DB queries (expected <= 4 batched queries, no N+1)", got)
+	}
+
+	for _, want := range []string{
+		"Leader (you):\n- " + leaderName,
+		"Batch Dev One — agent, role: \"backend\" — skills: golang",
+		"Batch Dev Two — agent — no skills assigned",
+		"Batch QA — agent, role: \"qa\" — skills: playwright",
+		"Batch Security — agent, role: \"security\" — no skills assigned",
+		humanName + " — member (human), role: \"reviewer\"",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("expected roster to contain %q\n--- roster ---\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "Batch Archived") {
+		t.Errorf("archived agent must be omitted from roster:\n%s", out)
 	}
 }
