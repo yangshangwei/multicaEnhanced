@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Agent, AgentRuntime, AgentTask, Squad, SquadMember } from "@multica/core/types";
 import { renderWithI18n } from "../../../test/i18n";
@@ -135,7 +135,10 @@ const mockRuntime: AgentRuntime = {
   updated_at: "2026-12-15T00:00:00Z",
 };
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 describe("ExecutionTracePanel & IssueExecutionBanner", () => {
   it("renders single-agent semantic stages and drills down with initialSeq", () => {
@@ -364,6 +367,8 @@ describe("ExecutionTracePanel & IssueExecutionBanner", () => {
       { seq: 42, type: "tool_use", tool: "Bash", input: { command: "go test ./..." }, created_at: "2026-12-15T00:03:30Z" },
     ];
     const nowMs = Date.parse("2026-12-15T00:06:30Z");
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    vi.setSystemTime(nowMs);
     const comments = [
       {
         type: "comment" as const,
@@ -422,6 +427,25 @@ describe("ExecutionTracePanel & IssueExecutionBanner", () => {
 
     // Stall warning + last log drill-down
     expect(screen.getByText(/No new events for 3m 00s/)).toBeTruthy();
+    expect(screen.getByText(/Quiet 3m 00s/)).toBeTruthy();
+
+    // Advance wall clock without any new logs/events: both stall silence counters
+    // and squad active durations must keep ticking (regression for frozen 2m 00s).
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(screen.getByText(/No new events for 3m 05s/)).toBeTruthy();
+    expect(screen.getByText(/Quiet 3m 05s/)).toBeTruthy();
+    expect(screen.getAllByText("3m 35s").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("4m 35s").length).toBeGreaterThanOrEqual(3);
+
+    // Advance 3 hours: silence duration rolls into hours cleanly without new events.
+    act(() => {
+      vi.advanceTimersByTime(3 * 60 * 60 * 1000);
+    });
+    expect(screen.getByText(/No new events for 3h 03m/)).toBeTruthy();
+    expect(screen.getByText(/Quiet 3h 03m/)).toBeTruthy();
+
     fireEvent.click(screen.getByRole("button", { name: /Last log/i }));
     expect(screen.getByTestId("mock-transcript").getAttribute("data-initial-seq")).toBe("42");
 

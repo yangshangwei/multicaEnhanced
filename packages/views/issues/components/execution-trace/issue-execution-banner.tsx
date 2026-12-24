@@ -7,6 +7,7 @@ import { formatDuration } from "../../../agents/components/agent-activity-hover-
 import { useT } from "../../../i18n";
 import { LiveElapsedTimer } from "../../../common/live-elapsed-timer";
 import type { LiveExecutionTraceState } from "./use-live-execution-trace";
+import { LiveDurationText } from "./live-duration-text";
 import {
   isActiveTaskStatus,
   type SemanticStage,
@@ -18,16 +19,6 @@ interface IssueExecutionBannerProps {
   onOpenTrace: () => void;
   /** True when the live trace sidebar is already visible so the banner can collapse duplicate chrome. */
   tracePanelOpen?: boolean;
-}
-
-function formatMsShort(ms: number): string {
-  const secs = Math.max(0, Math.floor(ms / 1000));
-  if (secs < 60) return `${secs}s`;
-  const mins = Math.floor(secs / 60);
-  const rem = secs % 60;
-  if (mins < 60) return `${mins}m ${String(rem).padStart(2, "0")}s`;
-  const hours = Math.floor(mins / 60);
-  return `${hours}h ${String(mins % 60).padStart(2, "0")}m`;
 }
 
 function roleDotClass(status: SquadRoleNodeStatus): string {
@@ -111,7 +102,6 @@ export function IssueExecutionBanner({
   if (squadRelay) {
     const activeTurn = squadRelay.activeTurn;
     const isWarning = squadRelay.needsHumanAttention || !!stall;
-    const elapsedText = formatMsShort(squadRelay.totalDurationMs);
 
     return (
       <div className="shrink-0 border-b border-border/70 bg-background/80 px-4 py-2 md:px-8">
@@ -140,9 +130,17 @@ export function IssueExecutionBanner({
             </span>
             {stall ? (
               <span className="shrink-0 rounded-full border border-warning/40 bg-warning/15 px-1.5 py-0.5 text-micro font-medium text-warning-foreground">
-                {t(($) => $.execution_trace.stall_badge, {
-                  duration: formatMsShort(stall.silentMs),
-                })}
+                <LiveDurationText
+                  activeStartedAtMs={
+                    stall.lastActivityMs !== undefined
+                      ? [stall.lastActivityMs]
+                      : undefined
+                  }
+                  fallbackMs={stall.silentMs}
+                  render={(duration) =>
+                    t(($) => $.execution_trace.stall_badge, { duration })
+                  }
+                />
               </span>
             ) : (
               activeTurn?.isRework && (
@@ -185,9 +183,12 @@ export function IssueExecutionBanner({
                 ))}
               </div>
             )}
-            <span className="font-mono text-micro font-medium tabular-nums text-info">
-              {elapsedText}
-            </span>
+            <LiveDurationText
+              completedMs={squadRelay.completedDurationMs}
+              activeStartedAtMs={squadRelay.activeStartedAtMs}
+              fallbackMs={squadRelay.totalDurationMs}
+              className="font-mono text-micro font-medium tabular-nums text-info"
+            />
             <span className="hidden items-center gap-0.5 text-micro font-medium text-foreground md:inline-flex">
               {t(($) => $.execution_trace.banner_view_trace)}
               <ChevronRight className="size-3" />
@@ -251,9 +252,17 @@ export function IssueExecutionBanner({
             <>
               <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-warning/40 bg-warning/15 px-2 py-0.5 text-micro font-medium text-warning-foreground">
                 <Clock className="size-3" />
-                {t(($) => $.execution_trace.stall_badge, {
-                  duration: formatMsShort(stall.silentMs),
-                })}
+                <LiveDurationText
+                  activeStartedAtMs={
+                    stall.lastActivityMs !== undefined
+                      ? [stall.lastActivityMs]
+                      : undefined
+                  }
+                  fallbackMs={stall.silentMs}
+                  render={(duration) =>
+                    t(($) => $.execution_trace.stall_badge, { duration })
+                  }
+                />
               </span>
               <span className="min-w-0 truncate text-micro text-warning-foreground">
                 {t(($) => $.execution_trace.stall_hint_short)}

@@ -126,7 +126,9 @@ function useExecutionStall(
     setStallTriggerMs(null);
     const remaining = Math.max(0, thresholdMs - elapsed);
     const timer = setTimeout(() => {
-      setStallTriggerMs(Date.now());
+      // Guard against 1ms OS timer jitter firing just shy of thresholdMs,
+      // which would otherwise leave detectExecutionStall returning null forever.
+      setStallTriggerMs(Math.max(Date.now(), lastActivityMs + thresholdMs));
     }, remaining);
     return () => clearTimeout(timer);
   }, [enabled, task, lastActivityMs, thresholdMs]);

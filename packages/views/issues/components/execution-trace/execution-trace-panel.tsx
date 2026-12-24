@@ -45,7 +45,7 @@ import type { AgentTask, TaskCheckpoint } from "@multica/core/types";
 import { ActorAvatar } from "../../../common/actor-avatar";
 import { TranscriptButton } from "../../../common/task-transcript";
 import { CodeReviewButton } from "../../../code-review";
-import { LiveElapsedTimer } from "../../../common/live-elapsed-timer";
+import { LiveElapsedTimer, useSharedSecondNow } from "../../../common/live-elapsed-timer";
 import { RunTimeline } from "../../../common/task-transcript/run-timeline";
 import { useFailureLabel } from "../../../common/task-failure";
 import {
@@ -79,6 +79,11 @@ import {
   ForkRetryDrawer,
   type ForkCheckpointMeta,
 } from "./fork-retry-drawer";
+import {
+  computeLiveDurationMs,
+  formatCompactDuration,
+  LiveDurationText,
+} from "./live-duration-text";
 import type { LiveExecutionTraceState } from "./use-live-execution-trace";
 
 interface ExecutionTracePanelProps {
@@ -104,16 +109,6 @@ const ROLE_SLICE_BG = [
   "bg-skill-quality",
   "bg-skill-other",
 ] as const;
-
-function formatCompactDuration(ms: number): string {
-  const secs = Math.max(0, Math.floor(ms / 1000));
-  if (secs < 60) return `${secs}s`;
-  const mins = Math.floor(secs / 60);
-  const rem = secs % 60;
-  if (mins < 60) return `${mins}m ${String(rem).padStart(2, "0")}s`;
-  const hours = Math.floor(mins / 60);
-  return `${hours}h ${String(mins % 60).padStart(2, "0")}m`;
-}
 
 function StepItemRow({
   item,
@@ -461,9 +456,17 @@ function StallWarningCard({
         <Clock className="mt-0.5 size-3.5 shrink-0" />
         <div className="min-w-0">
           <div className="font-semibold">
-            {t(($) => $.execution_trace.stall_title, {
-              duration: formatCompactDuration(stall.silentMs),
-            })}
+            <LiveDurationText
+              activeStartedAtMs={
+                stall.lastActivityMs !== undefined
+                  ? [stall.lastActivityMs]
+                  : undefined
+              }
+              fallbackMs={stall.silentMs}
+              render={(duration) =>
+                t(($) => $.execution_trace.stall_title, { duration })
+              }
+            />
           </div>
           <div className="mt-0.5 leading-snug text-warning-foreground">
             {t(($) => $.execution_trace.stall_description)}
@@ -608,9 +611,13 @@ function SquadTurnRow({
           {turn.status === "active" ? (
             <span className="inline-flex items-center gap-1 font-medium text-info">
               <span className="size-1.5 rounded-full bg-info animate-pulse" />
-              <span className="font-mono tabular-nums">
-                {formatCompactDuration(turn.durationMs)}
-              </span>
+              <LiveDurationText
+                activeStartedAtMs={
+                  turn.startedAtMs !== undefined ? [turn.startedAtMs] : undefined
+                }
+                fallbackMs={turn.durationMs}
+                className="font-mono tabular-nums"
+              />
             </span>
           ) : turn.status === "returned" ? (
             <span className="inline-flex items-center gap-0.5 font-medium text-warning-foreground">
@@ -732,20 +739,45 @@ function SquadTimeBreakdown({
   onSelectTask: (taskId: string) => void;
 }) {
   const { t } = useT("issues");
-  if (relay.roleTimeSlices.length === 0 || relay.totalDurationMs <= 0) {
+  const hasActive = relay.activeStartedAtMs.length > 0;
+  const liveNowMs = useSharedSecondNow(hasActive);
+  const totalDurationMs = computeLiveDurationMs(
+    relay.completedDurationMs,
+    relay.activeStartedAtMs,
+    liveNowMs,
+    relay.totalDurationMs,
+  );
+  if (relay.roleTimeSlices.length === 0 || totalDurationMs <= 0) {
     return null;
   }
+
+  const denominator = totalDurationMs > 0 ? totalDurationMs : 1;
+  const slices = hasActive
+    ? relay.roleTimeSlices.map((slice) => {
+        const durationMs = computeLiveDurationMs(
+          slice.completedDurationMs,
+          slice.activeStartedAtMs,
+          liveNowMs,
+          slice.durationMs,
+        );
+        return {
+          ...slice,
+          durationMs,
+          percentage: Math.max(4, Math.round((durationMs / denominator) * 100)),
+        };
+      })
+    : relay.roleTimeSlices;
 
   return (
     <div className="rounded-xl border border-border bg-card p-2.5">
       <div className="flex items-center justify-between text-micro font-medium text-muted-foreground">
         <span>{t(($) => $.execution_trace.squad_time_breakdown)}</span>
         <span className="font-mono tabular-nums">
-          {formatCompactDuration(relay.totalDurationMs)}
+          {formatCompactDuration(totalDurationMs)}
         </span>
       </div>
       <div className="mt-2 flex h-2.5 w-full gap-0.5 overflow-hidden rounded-full bg-muted">
-        {relay.roleTimeSlices.map((slice) => (
+        {slices.map((slice) => (
           <button
             key={slice.id}
             type="button"
@@ -762,7 +794,7 @@ function SquadTimeBreakdown({
         ))}
       </div>
       <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-micro text-muted-foreground">
-        {relay.roleTimeSlices.map((slice) => (
+        {slices.map((slice) => (
           <span key={slice.id} className="inline-flex min-w-0 items-center gap-1">
             <span
               className={cn(
@@ -1151,18 +1183,20 @@ export function ExecutionTracePanel({
             </button>
           )}
           <span className="font-mono text-micro tabular-nums text-muted-foreground">
-            {!squadRelay && focusIsActive ? (
+            {squadRelay ? (
+              <LiveDurationText
+                completedMs={squadRelay.completedDurationMs}
+                activeStartedAtMs={squadRelay.activeStartedAtMs}
+                fallbackMs={squadRelay.totalDurationMs}
+              />
+            ) : focusIsActive ? (
               <LiveElapsedTimer
                 startedAt={focusTask.started_at ?? focusTask.dispatched_at ?? focusTask.created_at}
                 completedAt={focusTask.completed_at}
                 active
               />
             ) : (
-              formatCompactDuration(
-                squadRelay
-                  ? squadRelay.totalDurationMs
-                  : taskDurationMs(focusTask, nowMs),
-              )
+              formatCompactDuration(taskDurationMs(focusTask, nowMs))
             )}
           </span>
         </div>

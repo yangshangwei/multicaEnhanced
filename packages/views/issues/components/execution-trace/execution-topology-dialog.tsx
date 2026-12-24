@@ -50,7 +50,7 @@ import {
 } from "@multica/core/workspace/queries";
 import type { AgentTask, Issue, TaskCheckpoint } from "@multica/core/types";
 import { ActorAvatar } from "../../../common/actor-avatar";
-import { LiveElapsedTimer } from "../../../common/live-elapsed-timer";
+import { LiveElapsedTimer, useSharedSecondNow } from "../../../common/live-elapsed-timer";
 import { TranscriptButton } from "../../../common/task-transcript";
 import { AppLink } from "../../../navigation";
 import { useT } from "../../../i18n";
@@ -74,6 +74,8 @@ import {
   type TopologyStagePill,
   type TopologyTaskNode,
 } from "./build-execution-topology";
+import { DEFAULT_STALL_THRESHOLD_MS } from "./build-execution-trace";
+import { computeLiveDurationMs } from "./live-duration-text";
 import { BranchComparePanel } from "./branch-compare-panel";
 import {
   ForkRetryDrawer,
@@ -173,6 +175,62 @@ function taskSpineBorderClass(node: TopologyTaskNode): string {
   }
 }
 
+function StalledTopologyBadge({
+  node,
+  t,
+}: {
+  node: TopologyTaskNode;
+  t: IssuesT;
+}) {
+  const hasLiveAnchor = node.lastActivityMs !== undefined;
+  const nowMs = useSharedSecondNow(hasLiveAnchor);
+  const silentMs = computeLiveDurationMs(
+    0,
+    hasLiveAnchor ? [node.lastActivityMs!] : undefined,
+    nowMs,
+    node.silentMs,
+  );
+  return (
+    <span
+      title={t(($) => $.execution_trace.stall_badge, {
+        duration: formatTopologyDuration(silentMs),
+      })}
+      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-warning/40 bg-warning/15 px-1.5 py-0.5 text-micro font-medium text-warning-foreground"
+    >
+      <Clock className="size-3 shrink-0" aria-hidden="true" />
+      <span>{t(($) => $.execution_trace.topology_status_stalled)}</span>
+    </span>
+  );
+}
+
+function StalledTopologyStatusText({
+  node,
+  t,
+}: {
+  node: TopologyTaskNode;
+  t: IssuesT;
+}) {
+  const hasLiveAnchor = node.lastActivityMs !== undefined;
+  const nowMs = useSharedSecondNow(hasLiveAnchor);
+  const silentMs = computeLiveDurationMs(
+    0,
+    hasLiveAnchor ? [node.lastActivityMs!] : undefined,
+    nowMs,
+    node.silentMs,
+  );
+  const label = t(($) => $.execution_trace.stall_badge, {
+    duration: formatTopologyDuration(silentMs),
+  });
+  return (
+    <span
+      title={label}
+      className="truncate font-medium text-warning-foreground"
+    >
+      {label}
+    </span>
+  );
+}
+
 function TaskStatusBadge({
   node,
   t,
@@ -181,17 +239,7 @@ function TaskStatusBadge({
   t: IssuesT;
 }) {
   if (node.isStalled) {
-    return (
-      <span
-        title={t(($) => $.execution_trace.stall_badge, {
-          duration: formatTopologyDuration(node.silentMs),
-        })}
-        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-warning/40 bg-warning/15 px-1.5 py-0.5 text-micro font-medium text-warning-foreground"
-      >
-        <Clock className="size-3 shrink-0" aria-hidden="true" />
-        <span>{t(($) => $.execution_trace.topology_status_stalled)}</span>
-      </span>
-    );
+    return <StalledTopologyBadge node={node} t={t} />;
   }
 
   switch (node.status) {
@@ -494,21 +542,25 @@ function WorkbenchTaskCard({
         <div className="flex items-center justify-between gap-2 text-micro">
           <div className="flex min-w-0 items-center gap-1.5">
             <MiniStageBars node={node} t={t} />
-            <span
-              title={statusLine}
-              className={cn(
-                "truncate",
-                node.isStalled || node.status === "waiting_local_directory"
-                  ? "font-medium text-warning-foreground"
-                  : node.status === "failed"
-                    ? "font-medium text-destructive"
-                    : node.status === "cancelled"
-                      ? "text-muted-foreground"
-                      : "text-foreground",
-              )}
-            >
-              {statusLine}
-            </span>
+            {node.isStalled ? (
+              <StalledTopologyStatusText node={node} t={t} />
+            ) : (
+              <span
+                title={statusLine}
+                className={cn(
+                  "truncate",
+                  node.status === "waiting_local_directory"
+                    ? "font-medium text-warning-foreground"
+                    : node.status === "failed"
+                      ? "font-medium text-destructive"
+                      : node.status === "cancelled"
+                        ? "text-muted-foreground"
+                        : "text-foreground",
+                )}
+              >
+                {statusLine}
+              </span>
+            )}
           </div>
           {showReworkLimitAlert && (
             <span
@@ -741,12 +793,17 @@ export function ExecutionTopologyDialog({
     return [...effectiveIssueTasks, ...childSnapshotTasks];
   }, [scope, snapshotTasks, issue, effectiveChildIssues, effectiveIssueTasks]);
 
-  // Snapshot timestamp once per data refresh; active task timers render inside
-  // leaf <LiveElapsedTimer /> components with zero parent re-renders.
+  // Snapshot timestamp once per data refresh; active task timers and stalled
+  // silence counters render inside leaf components with zero parent re-renders.
+  // One-shot stallRefreshNowMs flips once when a running node crosses the stall
+  // threshold while the dialog stays open.
+  const [stallRefreshNowMs, setStallRefreshNowMs] = useState<number | null>(
+    null,
+  );
   const snapshotNowMs = useMemo(
-    () => Date.now(),
+    () => Math.max(Date.now(), stallRefreshNowMs ?? 0),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [open, scopedTasks, summaries],
+    [open, scopedTasks, summaries, stallRefreshNowMs],
   );
 
   const graph = useMemo(
@@ -775,6 +832,30 @@ export function ExecutionTopologyDialog({
       snapshotNowMs,
     ],
   );
+
+  useEffect(() => {
+    if (!open) {
+      setStallRefreshNowMs(null);
+      return;
+    }
+    let nextThresholdAt = Infinity;
+    for (const node of graph.tasks) {
+      if (
+        node.status === "running" &&
+        !node.isStalled &&
+        node.lastActivityMs !== undefined
+      ) {
+        const at = node.lastActivityMs + DEFAULT_STALL_THRESHOLD_MS;
+        if (at < nextThresholdAt) nextThresholdAt = at;
+      }
+    }
+    if (!Number.isFinite(nextThresholdAt)) return;
+    const remaining = Math.max(0, nextThresholdAt - Date.now());
+    const timer = setTimeout(() => {
+      setStallRefreshNowMs(Math.max(Date.now(), nextThresholdAt));
+    }, remaining);
+    return () => clearTimeout(timer);
+  }, [open, graph.tasks]);
 
   // Single batched request for all visible task checkpoints (eliminates N+1).
   const visibleTaskIdsForCheckpoints = useMemo(
