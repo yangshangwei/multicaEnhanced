@@ -109,6 +109,22 @@ describe("ActiveTaskRow", () => {
       "[@media(hover:hover)]:group-hover/execution-log-row:opacity-100",
     );
   });
+
+  it("renders uniform icon-only row actions without inline knowledge button", () => {
+    renderWithI18n(<ActiveTaskRow task={makeTask()} issueId="issue-1" />);
+
+    expect(screen.queryByRole("button", { name: "Task knowledge" })).not.toBeInTheDocument();
+
+    const changesButton = screen.getByRole("button", { name: "Changes" });
+    const cancelButton = screen.getByRole("button", { name: "Cancel task" });
+
+    // Code review renders as an icon-only ghost trigger matching its sibling row actions
+    expect(changesButton.textContent).toBe("");
+    for (const btn of [changesButton, cancelButton]) {
+      expect(btn.className).toContain("size-6");
+      expect(btn.className).not.toContain("border-input");
+    }
+  });
 });
 
 describe("TaskCommentCoverage", () => {

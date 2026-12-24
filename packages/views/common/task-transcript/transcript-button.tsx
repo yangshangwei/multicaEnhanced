@@ -164,19 +164,25 @@ export function TranscriptButton({
       {renderButton ? (
         <Tooltip>
           <TooltipTrigger
-            render={<button type="button" />}
-            onClick={handleClick}
-            disabled={loading}
-            aria-label={title}
-            className={cn(
-              "flex items-center justify-center rounded p-1 text-muted-foreground hover:text-foreground hover:bg-accent/50 transition-colors disabled:opacity-50",
-              className,
-            )}
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                onClick={handleClick}
+                disabled={loading}
+                aria-label={title}
+                className={cn(
+                  "text-muted-foreground hover:text-foreground",
+                  className,
+                )}
+              />
+            }
           >
             {loading ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="size-3.5 animate-spin" />
             ) : (
-              <ScrollText className="h-3.5 w-3.5" />
+              <ScrollText className="size-3.5" />
             )}
           </TooltipTrigger>
           <TooltipContent>{title}</TooltipContent>

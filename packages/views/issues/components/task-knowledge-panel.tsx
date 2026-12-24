@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { AlertTriangle, BookOpen } from "lucide-react";
+import { AlertTriangle, BookMarked } from "lucide-react";
 import { useCollaborationScope } from "@multica/core/collaboration";
 import {
   useTaskKnowledgePreparation,
@@ -362,21 +362,23 @@ export function TaskKnowledgeTrigger({
         <Tooltip>
           <TooltipTrigger
             render={
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon-xs"
                 onClick={(event) => {
                   event.stopPropagation();
                   setOpen(true);
                 }}
                 aria-label={t(($) => $.taskKnowledge.triggerLabel)}
+                className={cn(
+                  "text-muted-foreground hover:text-foreground",
+                  className,
+                )}
               />
             }
-            className={cn(
-              "flex items-center justify-center rounded p-1 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground",
-              className,
-            )}
           >
-            <BookOpen className="h-3.5 w-3.5" />
+            <BookMarked className="size-3.5" />
           </TooltipTrigger>
           <TooltipContent>{t(($) => $.taskKnowledge.triggerTooltip)}</TooltipContent>
         </Tooltip>
@@ -392,7 +394,7 @@ export function TaskKnowledgeTrigger({
           title={t(($) => $.taskKnowledge.triggerTooltip)}
           className={cn("h-7 gap-1 px-2 text-micro", className)}
         >
-          <BookOpen className="size-3" />
+          <BookMarked className="size-3" />
           {t(($) => $.taskKnowledge.triggerLabel)}
         </Button>
       )}

@@ -3,7 +3,7 @@
 import { useOptionalWorkspaceId } from "@multica/core/hooks";
 
 import { useFailureLabel } from "../../common/task-failure";
-import { TaskKnowledgePanel, TaskKnowledgeTrigger } from "./task-knowledge-panel";
+import { TaskKnowledgePanel } from "./task-knowledge-panel";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, Loader2, RotateCcw, Square } from "lucide-react";
@@ -13,6 +13,7 @@ import { issueKeys } from "@multica/core/issues/queries";
 import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-store";
 import type { AgentTask } from "@multica/core/types";
 import { useTimeAgo } from "../../i18n";
+import { Button } from "@multica/ui/components/ui/button";
 import {
   Tooltip,
   TooltipContent,
@@ -405,16 +406,8 @@ export function ActiveTaskRow({
           )}
         </RowStatus>
         <RowActions>
-          {workspaceId && (
-            <TaskKnowledgeTrigger
-              workspaceId={workspaceId}
-              issueId={issueId}
-              taskId={task.id}
-              compact
-            />
-          )}
           {showTranscript && (
-            <CodeReviewButton task={task} workspaceId={workspaceId} compact />
+            <CodeReviewButton task={task} workspaceId={workspaceId} iconOnly />
           )}
           {showTranscript && (
             <TranscriptButton
@@ -429,19 +422,21 @@ export function ActiveTaskRow({
           <Tooltip>
             <TooltipTrigger
               render={
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="icon-xs"
                   onClick={requestCancel}
                   disabled={cancelling}
                   aria-label={t(($) => $.execution_log.cancel_task_aria)}
+                  className="text-destructive-foreground hover:bg-destructive/10 hover:text-destructive-foreground"
                 />
               }
-              className="flex items-center justify-center rounded p-1 text-destructive-foreground transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {cancelling ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <Loader2 className="size-3.5 animate-spin" />
               ) : (
-                <Square className="h-3.5 w-3.5" />
+                <Square className="size-3.5" />
               )}
             </TooltipTrigger>
             <TooltipContent>{t(($) => $.execution_log.cancel_task_tooltip)}</TooltipContent>
@@ -560,33 +555,27 @@ function PastRow({ task, issueId, workspaceId }: { task: AgentTask; issueId: str
           )}
         </RowStatus>
         <RowActions>
-          {workspaceId && (
-            <TaskKnowledgeTrigger
-              workspaceId={workspaceId}
-              issueId={issueId}
-              taskId={task.id}
-              compact
-            />
-          )}
-          <CodeReviewButton task={task} workspaceId={workspaceId} compact />
+          <CodeReviewButton task={task} workspaceId={workspaceId} iconOnly />
           <TranscriptButton task={task} headerSlot={workspaceId ? <TaskKnowledgePanel workspaceId={workspaceId} issueId={issueId} taskId={task.id} /> : undefined} agentName="" title={t(($) => $.execution_log.transcript_tooltip)} />
           {canRetry && (
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost"
+                    size="icon-xs"
                     onClick={handleRetry}
                     disabled={retrying}
                     aria-label={t(($) => $.execution_log.retry_task_aria)}
+                    className="text-muted-foreground hover:text-foreground"
                   />
                 }
-                className="flex items-center justify-center rounded p-1 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {retrying ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <Loader2 className="size-3.5 animate-spin" />
                 ) : (
-                  <RotateCcw className="h-3.5 w-3.5" />
+                  <RotateCcw className="size-3.5" />
                 )}
               </TooltipTrigger>
               <TooltipContent>{t(($) => $.execution_log.retry_task_tooltip)}</TooltipContent>
