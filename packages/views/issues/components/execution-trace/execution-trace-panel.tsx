@@ -4,6 +4,7 @@ import { useCallback, useMemo, useState } from "react";
 import {
   ArrowRight,
   ArrowUpRight,
+  BookMarked,
   Check,
   ChevronDown,
   ChevronRight,
@@ -12,6 +13,7 @@ import {
   Clock,
   Cloud,
   ExternalLink,
+  Folder,
   GitBranch,
   GitCommitHorizontal,
   GitFork,
@@ -22,7 +24,6 @@ import {
   MoreHorizontal,
   Network,
   RotateCcw,
-  ScrollText,
   SkipForward,
   Square,
   Undo2,
@@ -31,6 +32,13 @@ import {
 import { toast } from "sonner";
 import { cn } from "@multica/ui/lib/utils";
 import { Button } from "@multica/ui/components/ui/button";
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@multica/ui/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -59,7 +67,7 @@ import {
 } from "../../../runtimes/utils";
 import { useT } from "../../../i18n";
 import { IssueUsageDialog } from "../issue-usage-dialog";
-import { TaskKnowledgePanel, TaskKnowledgeTrigger } from "../task-knowledge-panel";
+import { TaskKnowledgePanel } from "../task-knowledge-panel";
 import { TerminateTaskConfirmDialog } from "../terminate-task-confirm-dialog";
 import { useTriggerText } from "../task-run-labels";
 import {
@@ -874,6 +882,7 @@ export function ExecutionTracePanel({
   const [transcriptOpen, setTranscriptOpen] = useState(false);
   const [transcriptSeq, setTranscriptSeq] = useState<number | null>(null);
   const [usageDialogOpen, setUsageDialogOpen] = useState(false);
+  const [knowledgeDialogOpen, setKnowledgeDialogOpen] = useState(false);
   const [confirmStopOpen, setConfirmStopOpen] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [retryingTaskId, setRetryingTaskId] = useState<string | null>(null);
@@ -1144,32 +1153,7 @@ export function ExecutionTracePanel({
           </div>
         )}
 
-        <div className="flex shrink-0 items-center gap-1">
-          {focusCanRetry && (
-            <button
-              type="button"
-              disabled={retryingTaskId === focusTask.id}
-              onClick={() => void handleRetryTask(focusTask.id)}
-              aria-label={t(($) => $.execution_log.retry_task_aria)}
-              title={t(($) => $.execution_log.retry_task_tooltip)}
-              className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
-            >
-              {retryingTaskId === focusTask.id ? (
-                <Loader2 className="size-3 animate-spin" />
-              ) : (
-                <RotateCcw className="size-3" />
-              )}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => handleOpenTranscript(null)}
-            aria-label={t(($) => $.execution_log.transcript_tooltip)}
-            title={t(($) => $.execution_log.transcript_tooltip)}
-            className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            <ScrollText className="size-3" />
-          </button>
+        <div className="flex shrink-0 items-center gap-1.5">
           {usageSummary && (
             <button
               type="button"
@@ -1453,75 +1437,89 @@ export function ExecutionTracePanel({
         </>
       )}
 
-      {/* Privacy-safe branch / workdir metadata + streamlined 1-primary + 1-secondary + more footer */}
-      <div className="space-y-2 border-t border-border/80 pt-2.5">
+      {/* Privacy-safe branch / workdir metadata + state-driven primary action & overflow menu */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/80 pt-2.5">
         {(focusTask.branch_name || focusTask.relative_work_dir) && (
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-micro text-muted-foreground">
-            {focusTask.branch_name && (
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-micro text-muted-foreground">
+            {focusTask.relative_work_dir && (
               <span className="inline-flex items-center gap-1">
-                <GitBranch className="size-3 shrink-0" />
-                <span>{focusTask.branch_name}</span>
+                <Folder className="size-3 shrink-0 text-faint-foreground" />
+                <span>{focusTask.relative_work_dir}</span>
               </span>
             )}
-            {focusTask.relative_work_dir && (
-              <span className="text-muted-foreground">
-                {focusTask.relative_work_dir}
+            {focusTask.branch_name && (
+              <span className="inline-flex items-center gap-1">
+                <GitBranch className="size-3 shrink-0 text-faint-foreground" />
+                <span>{focusTask.branch_name}</span>
               </span>
             )}
           </div>
         )}
 
-        <div className="flex items-center gap-1.5">
-          {/* Primary action: open full transcript / workbench */}
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={() => handleOpenTranscript(null)}
-            className="h-7 flex-1 gap-1 px-2.5 text-micro font-medium"
-          >
-            {t(($) => $.execution_trace.open_full_log)}
-            <ExternalLink className="size-3" />
-          </Button>
-
-          {/* Secondary contextual action: Stop (running) / Retry (failed/cancelled) / Review (completed) */}
-          {focusIsActive ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={stopping}
-              onClick={() => setConfirmStopOpen(true)}
-              className="h-7 gap-1 border-destructive/30 px-2.5 text-micro text-destructive-foreground hover:bg-destructive/10 hover:text-destructive-foreground"
-            >
-              {stopping ? (
-                <Loader2 className="size-3 animate-spin" />
-              ) : (
-                <Square className="size-3" />
-              )}
-              {t(($) => $.execution_trace.stop_run)}
-            </Button>
-          ) : focusCanRetry ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={retryingTaskId === focusTask.id}
-              onClick={() => void handleRetryTask(focusTask.id)}
-              className="h-7 gap-1 px-2.5 text-micro"
-            >
-              {retryingTaskId === focusTask.id ? (
-                <Loader2 className="size-3 animate-spin" />
-              ) : (
-                <RotateCcw className="size-3" />
-              )}
-              {t(($) => $.execution_trace.retry_turn)}
-            </Button>
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          {focusCanRetry ? (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => handleOpenTranscript(null)}
+                className="h-7 gap-1 px-2.5 text-micro text-muted-foreground hover:text-foreground"
+              >
+                {t(($) => $.execution_trace.open_full_log)}
+                <ExternalLink className="size-3" />
+              </Button>
+              <Button
+                type="button"
+                variant="default"
+                size="sm"
+                disabled={retryingTaskId === focusTask.id}
+                onClick={() => void handleRetryTask(focusTask.id)}
+                className="h-7 gap-1 px-2.5 text-micro font-medium"
+              >
+                {retryingTaskId === focusTask.id ? (
+                  <Loader2 className="size-3 animate-spin" />
+                ) : (
+                  <RotateCcw className="size-3" />
+                )}
+                {t(($) => $.execution_trace.retry_turn)}
+              </Button>
+            </>
           ) : (
-            <CodeReviewButton task={focusTask} workspaceId={workspaceId} compact />
+            <>
+              {focusIsActive ? (
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  disabled={stopping}
+                  onClick={() => setConfirmStopOpen(true)}
+                  className="h-7 gap-1 px-2.5 text-micro"
+                >
+                  {stopping ? (
+                    <Loader2 className="size-3 animate-spin" />
+                  ) : (
+                    <Square className="size-3" />
+                  )}
+                  {t(($) => $.execution_trace.stop_run)}
+                </Button>
+              ) : (
+                <CodeReviewButton task={focusTask} workspaceId={workspaceId} compact />
+              )}
+              <Button
+                type="button"
+                variant="default"
+                size="sm"
+                onClick={() => handleOpenTranscript(null)}
+                className="h-7 gap-1 px-2.5 text-micro font-medium"
+              >
+                {t(($) => $.execution_trace.open_full_log)}
+                <ExternalLink className="size-3" />
+              </Button>
+            </>
           )}
 
-          {/* Overflow menu for secondary power actions (fork, workbench, guide, knowledge, review) */}
+          {/* Overflow menu always anchored rightmost: secondary & infrequent actions */}
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
@@ -1537,12 +1535,6 @@ export function ExecutionTracePanel({
               <MoreHorizontal className="size-3.5" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-48">
-              {onOpenTopology && (
-                <DropdownMenuItem onClick={onOpenTopology} className="gap-2 text-caption">
-                  <Network className="size-3.5" />
-                  <span>{t(($) => $.execution_trace.topology_open_button)}</span>
-                </DropdownMenuItem>
-              )}
               <DropdownMenuItem
                 onClick={() => {
                   setForkCheckpoint(null);
@@ -1563,33 +1555,45 @@ export function ExecutionTracePanel({
                   </span>
                 </DropdownMenuItem>
               )}
-              {usageSummary && (
+              {workspaceId && (
                 <>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
-                    onClick={() => setUsageDialogOpen(true)}
+                    onClick={() => setKnowledgeDialogOpen(true)}
                     className="gap-2 text-caption"
                   >
-                    <Clock className="size-3.5" />
-                    <span>
-                      {formatTokens(usageSummary.tokens)}
-                      {usageSummary.cost > 0 ? ` · ${formatUsd(usageSummary.cost)}` : ""}
-                    </span>
+                    <BookMarked className="size-3.5" />
+                    <span>{t(($) => $.taskKnowledge.triggerLabel)}</span>
                   </DropdownMenuItem>
                 </>
               )}
             </DropdownMenuContent>
           </DropdownMenu>
-
-          {workspaceId && (
-            <TaskKnowledgeTrigger
-              workspaceId={workspaceId}
-              issueId={issueId}
-              taskId={focusTask.id}
-            />
-          )}
         </div>
       </div>
+
+      {workspaceId && knowledgeDialogOpen && (
+        <Dialog open={knowledgeDialogOpen} onOpenChange={setKnowledgeDialogOpen}>
+          <DialogContent
+            className="sm:max-w-lg"
+            showMaximizeButton={false}
+            closeLabel={t(($) => $.taskKnowledge.closeDialog)}
+          >
+            <DialogHeader>
+              <DialogTitle>{t(($) => $.taskKnowledge.title)}</DialogTitle>
+            </DialogHeader>
+            <DialogBody>
+              <TaskKnowledgePanel
+                workspaceId={workspaceId}
+                issueId={issueId}
+                taskId={focusTask.id}
+                variant="embedded"
+                defaultOpen
+              />
+            </DialogBody>
+          </DialogContent>
+        </Dialog>
+      )}
 
       {usageDialogOpen && (
         <IssueUsageDialog

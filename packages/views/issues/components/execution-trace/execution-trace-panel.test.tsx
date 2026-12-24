@@ -506,6 +506,14 @@ describe("ExecutionTracePanel & IssueExecutionBanner", () => {
     expect(rerunIssueMock).toHaveBeenCalledWith("issue-1", "t-failed-single", {
       workspaceId: "ws-1",
     });
+    // Top bar no longer duplicates Retry / Transcript icon buttons, and Task knowledge is folded into overflow menu.
+    expect(screen.queryByRole("button", { name: "Task knowledge" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "View transcript" })).toBeNull();
+    // Primary action promotes Retry on failed runs (Carbon Ink primary fill), demoting Full log to outline.
+    const footerRetry = retryButtons[retryButtons.length - 1]!;
+    expect(footerRetry.className).toContain("bg-primary");
+    const fullLogBtn = screen.getByRole("button", { name: /Full log/i });
+    expect(fullLogBtn.className).toContain("border-input");
   });
 
   it("hides IssueExecutionBanner while tracePanelOpen is true for healthy runs, but keeps stall warnings visible", () => {
