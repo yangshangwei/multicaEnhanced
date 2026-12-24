@@ -356,6 +356,15 @@ func TestControlledArtifactRouterPrivateSpecStaysOutOfWorkspaceQueue(t *testing.
 	outsider := f.fx.User(t, "Artifact ordinary member", "artifact-reader-"+uuid.NewString()+"@example.test")
 	f.fx.Member(t, testWorkspaceID, outsider, "member")
 	token := controlledArtifactJWT(t, outsider, 0, time.Now().Add(time.Hour))
+	// While the agent stays private, an ordinary member cannot see its approval in the queue.
+	privateQueue := f.call(t, token, "GET", "/api/agent-approvals/", nil).Want(200)
+	if strings.Contains(privateQueue.Text(), out.Approval.ID) || strings.Contains(privateQueue.Text(), "candidate.txt") || strings.Contains(privateQueue.Text(), f.request.StagingID) || strings.Contains(privateQueue.Text(), f.output) {
+		t.Fatal("private agent approval or private specification leaked to ordinary member")
+	}
+	// Once shared with the workspace, the member sees the safe approval summary in the queue
+	// but still cannot read the restricted artifact specification.
+	f.fx.Exec(t, `UPDATE agent SET visibility='workspace', permission_mode='public_to' WHERE id=$1`, f.request.AgentID)
+	f.fx.Insert(t, "agent_invocation_target", testutil.Cols{"agent_id": f.request.AgentID, "target_type": "workspace", "target_id": testWorkspaceID})
 	queue := f.call(t, token, "GET", "/api/agent-approvals/", nil).Want(200)
 	if !strings.Contains(queue.Text(), out.Approval.ID) || strings.Contains(queue.Text(), "candidate.txt") || strings.Contains(queue.Text(), f.request.StagingID) || strings.Contains(queue.Text(), f.output) {
 		t.Fatal("queue omitted safe approval or leaked private specification")
