@@ -850,7 +850,7 @@
     "micro_waiting_dir": "等待本地目录释放",
     "micro_squad_ready_review": "全棒完成 · 待验收",
     "micro_squad_rework": "{{role}} · 返修 #{{round}}",
-    "topology_open_button": "拓扑大图",
+    "topology_open_button": "执行拓扑",
     "topology_open_global": "全局执行拓扑",
     "topology_open_subissues": "查看子任务执行拓扑",
     "topology_workspace_title": "工作空间全局执行拓扑",
