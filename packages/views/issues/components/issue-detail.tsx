@@ -1774,7 +1774,6 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
   const resolvedIssueIdForTrace = issue?.id ?? id;
   const {
     hasTasks: hasExecutionTasks,
-    hasActiveTask: hasActiveExecutionTask,
   } = useIssueExecutionPresence(resolvedIssueIdForTrace, wsId, executionAllowed && !!issue);
   const resolvedAssigneeType = issue?.assignee_type ?? null;
   const resolvedAssigneeId = issue?.assignee_id ?? null;
@@ -1815,7 +1814,7 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
 
   const showTraceTab = executionAllowed && hasExecutionTasks;
   const activeSidebarTab: "trace" | "properties" = showTraceTab
-    ? (sidebarTabChoice ?? (hasActiveExecutionTask ? "trace" : "properties"))
+    ? (sidebarTabChoice ?? "trace")
     : "properties";
   const sidebarWidth = useIssueSidebarWidth({
     layoutId, tab: sourceOpen ? "source" : activeSidebarTab, panelRef: sidebarRef,

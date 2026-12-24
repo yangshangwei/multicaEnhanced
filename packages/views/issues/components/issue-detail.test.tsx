@@ -1522,7 +1522,9 @@ describe("IssueDetail (shared)", () => {
 
     renderIssueDetail();
 
-    await screen.findByRole("tab", { name: "Live trace" });
+    const traceTab = await screen.findByRole("tab", { name: "Live trace" });
+    expect(traceTab).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByRole("tab", { name: "Properties" }));
     const properties = screen.getByText("Properties", { selector: "button" });
     const details = screen.getByText("Details");
 

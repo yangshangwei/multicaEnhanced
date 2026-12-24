@@ -253,7 +253,15 @@ function StageCard({
         <button
           type="button"
           disabled={!hasDetail}
-          onClick={() => setManualOpen(!expanded)}
+          aria-expanded={hasDetail ? expanded : undefined}
+          onClick={(e) => {
+            if (e.detail > 1) return;
+            setManualOpen((prev) => !(prev ?? defaultExpanded));
+          }}
+          onDoubleClick={(e) => {
+            if (e.detail > 1) return;
+            setManualOpen((prev) => !(prev ?? defaultExpanded));
+          }}
           className={cn(
             "flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-1 text-left",
             hasDetail ? "cursor-pointer" : "cursor-default",
@@ -516,6 +524,7 @@ function StallWarningCard({
 function SquadTurnRow({
   turn,
   isFocused,
+  isExpanded,
   traceModel,
   loadingMessages,
   runtimeLabel,
@@ -527,6 +536,7 @@ function SquadTurnRow({
 }: {
   turn: SquadTurn;
   isFocused: boolean;
+  isExpanded: boolean;
   traceModel: SingleRunTraceModel | null;
   loadingMessages: boolean;
   runtimeLabel: string | null;
@@ -570,7 +580,15 @@ function SquadTurnRow({
     >
       <button
         type="button"
-        onClick={onSelect}
+        aria-expanded={isExpanded}
+        onClick={(e) => {
+          if (e.detail > 1) return;
+          onSelect();
+        }}
+        onDoubleClick={(e) => {
+          if (e.detail > 1) return;
+          onSelect();
+        }}
         className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left"
       >
         <div className="flex min-w-0 items-center gap-2">
@@ -607,7 +625,7 @@ function SquadTurnRow({
                 </span>
               )}
             </div>
-            {(terminalReason || turn.summaryText) && !isFocused && (
+            {(terminalReason || turn.summaryText) && !isExpanded && (
               <div className="mt-0.5 text-micro text-muted-foreground">
                 {terminalReason ?? turn.summaryText}
               </div>
@@ -654,13 +672,13 @@ function SquadTurnRow({
           <ChevronRight
             className={cn(
               "size-3 text-muted-foreground transition-transform",
-              isFocused && "rotate-90",
+              isExpanded && "rotate-90",
             )}
           />
         </div>
       </button>
 
-      {isFocused && (
+      {isExpanded && (
         <div className="space-y-2 border-t border-border/60 px-2.5 py-2">
           <div className="flex flex-wrap items-center justify-between gap-2 text-micro text-muted-foreground">
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -889,6 +907,29 @@ export function ExecutionTracePanel({
   const [forkSourceTask, setForkSourceTask] = useState<AgentTask | null>(null);
   const [forkCheckpoint, setForkCheckpoint] =
     useState<ForkCheckpointMeta | null>(null);
+  const [collapsedTurnTaskId, setCollapsedTurnTaskId] = useState<string | null>(
+    null,
+  );
+
+  const handleSelectTaskAndExpand = useCallback(
+    (taskId: string) => {
+      setCollapsedTurnTaskId(null);
+      onSelectTask(taskId);
+    },
+    [onSelectTask],
+  );
+
+  const handleToggleSquadTurn = useCallback(
+    (taskId: string) => {
+      if (focusTask?.id === taskId) {
+        setCollapsedTurnTaskId((prev) => (prev === taskId ? null : taskId));
+        return;
+      }
+      setCollapsedTurnTaskId(null);
+      onSelectTask(taskId);
+    },
+    [focusTask?.id, onSelectTask],
+  );
 
   const triggerText = useTriggerText(
     focusTask ??
@@ -1099,7 +1140,7 @@ export function ExecutionTracePanel({
                 return (
                   <DropdownMenuItem
                     key={run.id}
-                    onClick={() => onSelectTask(run.id)}
+                    onClick={() => handleSelectTaskAndExpand(run.id)}
                     className={cn(
                       "flex items-center justify-between gap-2 text-caption",
                       isSelected && "bg-accent/60 font-medium",
@@ -1192,7 +1233,7 @@ export function ExecutionTracePanel({
             relay={squadRelay}
             runtime={focusRuntime}
             selectedTaskId={focusTask.id}
-            onSelectTask={(taskId) => onSelectTask(taskId)}
+            onSelectTask={handleSelectTaskAndExpand}
             onForkTask={(taskId) => {
               const target = tasks.find((item) => item.id === taskId) ?? focusTask;
               setForkCheckpoint(null);
@@ -1251,16 +1292,18 @@ export function ExecutionTracePanel({
 
             {squadRelay.turns.map((turn) => {
               const isFocused = turn.task.id === focusTask.id;
+              const isExpanded = isFocused && collapsedTurnTaskId !== turn.task.id;
               return (
                 <SquadTurnRow
                   key={turn.task.id}
                   turn={turn}
                   isFocused={isFocused}
+                  isExpanded={isExpanded}
                   traceModel={isFocused ? singleRunTrace : null}
                   loadingMessages={isFocused ? loadingFocusMessages : false}
                   runtimeLabel={isFocused ? runtimeLabel : null}
                   retrying={retryingTaskId === turn.task.id}
-                  onSelect={() => onSelectTask(turn.task.id)}
+                  onSelect={() => handleToggleSquadTurn(turn.task.id)}
                   onDrillDown={(seq) => handleOpenTranscript(seq)}
                   onRetry={(taskId) => void handleRetryTask(taskId)}
                   onJumpToComment={onJumpToComment}
@@ -1282,7 +1325,7 @@ export function ExecutionTracePanel({
 
           <SquadTimeBreakdown
             relay={squadRelay}
-            onSelectTask={(taskId) => onSelectTask(taskId)}
+            onSelectTask={handleSelectTaskAndExpand}
           />
         </>
       ) : (

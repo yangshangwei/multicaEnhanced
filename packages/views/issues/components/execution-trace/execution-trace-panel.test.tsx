@@ -555,4 +555,133 @@ describe("ExecutionTracePanel & IssueExecutionBanner", () => {
     );
     expect(screen.getByText(/Quiet 3m 00s/)).toBeTruthy();
   });
+
+  it("toggles SquadTurnRow and StageCard expansion on click and double-click", () => {
+    // 1) Squad trace: focused turn starts expanded, can be collapsed and re-expanded
+    const squad: Squad = {
+      id: "sq-toggle",
+      workspace_id: "ws-1",
+      name: "Security Squad",
+      description: "",
+      instructions: "",
+      avatar_url: null,
+      leader_id: "a-lead",
+      creator_id: "user-1",
+      created_at: "2026-12-15T00:00:00Z",
+      updated_at: "2026-12-15T00:00:00Z",
+      archived_at: null,
+      archived_by: null,
+    };
+    const agents = [
+      makeAgent({ id: "a-lead", name: "Lead" }),
+      makeAgent({ id: "a-dev", name: "Implementer" }),
+    ];
+    const members: SquadMember[] = [
+      { id: "m0", squad_id: "sq-toggle", member_type: "agent", member_id: "a-lead", role: "Lead", created_at: "2026-12-15T00:00:00Z" },
+      { id: "m1", squad_id: "sq-toggle", member_type: "agent", member_id: "a-dev", role: "Implementer", created_at: "2026-12-15T00:00:00Z" },
+    ];
+    const t1 = makeTask({
+      id: "t-sq-1",
+      agent_id: "a-dev",
+      status: "completed",
+      created_at: "2026-12-15T00:01:00Z",
+      started_at: "2026-12-15T00:01:00Z",
+      completed_at: "2026-12-15T00:02:00Z",
+    });
+    const nowMs = Date.parse("2026-12-15T00:03:00Z");
+    const squadRelay = buildSquadRelayModel({
+      squad,
+      members,
+      tasks: [t1],
+      agents,
+      nowMs,
+    });
+    const squadTrace: LiveExecutionTraceState = {
+      tasks: [t1],
+      activeTasks: [],
+      hasTasks: true,
+      hasActiveTask: false,
+      focusTask: t1,
+      focusAgent: agents[1]!,
+      focusRuntime: mockRuntime,
+      focusItems: [],
+      singleRunTrace: buildSemanticStages([], t1, nowMs),
+      squadRelay,
+      stall: null,
+      agents,
+      runtimes: [mockRuntime],
+      nowMs,
+      loadingFocusMessages: false,
+    };
+
+    const { rerender } = renderWithI18n(
+      <ExecutionTracePanel
+        issueId="issue-1"
+        workspaceId="ws-1"
+        trace={squadTrace}
+        onSelectTask={vi.fn()}
+      />,
+    );
+
+    const turnButton = screen.getByRole("button", { name: /#1 · Implementer/ });
+    expect(turnButton).toHaveAttribute("aria-expanded", "true");
+
+    // Click collapses the focused squad turn
+    fireEvent.click(turnButton);
+    expect(turnButton).toHaveAttribute("aria-expanded", "false");
+
+    // Double-click expands it back
+    fireEvent.doubleClick(turnButton);
+    expect(turnButton).toHaveAttribute("aria-expanded", "true");
+
+    // Browser double-click sequence (detail 1 -> detail 2 -> dblclick detail 2) toggles cleanly once
+    fireEvent.click(turnButton, { detail: 1 });
+    fireEvent.click(turnButton, { detail: 2 });
+    fireEvent.doubleClick(turnButton, { detail: 2 });
+    expect(turnButton).toHaveAttribute("aria-expanded", "false");
+
+    // 2) Single-agent live trace: StageCard toggles on click and double-click
+    const singleItems: TimelineItem[] = [
+      {
+        seq: 10,
+        type: "tool_use",
+        tool: "Edit",
+        input: { file_path: "server/pkg/quota.go", old_string: "a" },
+        created_at: "2026-12-15T00:01:10Z",
+      },
+    ];
+    const singleTrace: LiveExecutionTraceState = {
+      tasks: [t1],
+      activeTasks: [],
+      hasTasks: true,
+      hasActiveTask: false,
+      focusTask: t1,
+      focusAgent: agents[1]!,
+      focusRuntime: mockRuntime,
+      focusItems: singleItems,
+      singleRunTrace: buildSemanticStages(singleItems, t1, nowMs),
+      squadRelay: null,
+      stall: null,
+      agents,
+      runtimes: [mockRuntime],
+      nowMs,
+      loadingFocusMessages: false,
+    };
+
+    rerender(
+      <ExecutionTracePanel
+        issueId="issue-1"
+        workspaceId="ws-1"
+        trace={singleTrace}
+        onSelectTask={vi.fn()}
+      />,
+    );
+
+    const stageButton = screen.getByRole("button", { name: /Plan & implement changes/i });
+    expect(stageButton).toHaveAttribute("aria-expanded", "false");
+    fireEvent.doubleClick(stageButton);
+    expect(stageButton).toHaveAttribute("aria-expanded", "true");
+    fireEvent.doubleClick(stageButton);
+    expect(stageButton).toHaveAttribute("aria-expanded", "false");
+  });
 });
