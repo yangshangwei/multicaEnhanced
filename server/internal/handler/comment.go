@@ -1535,6 +1535,7 @@ type CreateCommentRequest struct {
 
 type CommentTriggerPreviewRequest struct {
 	Content          string  `json:"content"`
+	Type             string  `json:"type,omitempty"`
 	ParentID         *string `json:"parent_id"`
 	EditingCommentID *string `json:"editing_comment_id"`
 }
@@ -1608,6 +1609,9 @@ type commentTriggerComputeOptions struct {
 	// by the originator, not the immediate agent principal. Members are their
 	// own originator so this may be empty for member-authored triggers.
 	OriginatorUserID string
+	// CommentType is the persisted or previewed comment type (e.g. "comment" or
+	// "progress_update"). Empty defaults to "comment".
+	CommentType string
 }
 
 func commentAgentTriggerReason(trigger commentAgentTrigger) string {
@@ -1713,6 +1717,10 @@ func (h *Handler) PreviewCommentTriggers(w http.ResponseWriter, r *http.Request)
 
 	actorType, actorID := h.resolveActor(r, userID, uuidToString(issue.WorkspaceID))
 	opts.OriginatorUserID = h.invokeOriginatorFromRequest(r, actorType, actorID)
+	opts.CommentType = strings.TrimSpace(req.Type)
+	if opts.CommentType == "" && editingComment != nil {
+		opts.CommentType = editingComment.Type
+	}
 	triggers, targets := h.computeCommentAgentTriggers(r.Context(), issue, content, parentComment, actorType, actorID, opts)
 	resp := CommentTriggerPreviewResponse{
 		Agents:  make([]CommentTriggerAgentResponse, 0, len(triggers)),
@@ -2073,6 +2081,7 @@ func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, co
 	triggers, targets := h.computeCommentAgentTriggers(ctx, issue, comment.Content, parentComment, actorType, actorID, commentTriggerComputeOptions{
 		ExcludeTriggerCommentID: comment.ID,
 		OriginatorUserID:        originatorUserID,
+		CommentType:             comment.Type,
 	})
 	triggers = filterSuppressedCommentAgentTriggers(triggers, suppressAgentIDs)
 	h.noteBlockedRuntimeTargets(ctx, issue, targets)
@@ -2831,6 +2840,14 @@ func (h *Handler) computeCommentAgentTriggers(ctx context.Context, issue db.Issu
 	}
 
 	if actorType != "member" {
+		// Intermediate worker progress updates without explicit @agent/@squad
+		// mentions (handled above) must not wake the assigned squad leader
+		// mid-run only for it to emit a no_action turn. System-authored
+		// delegated-failure / review return comments use a separate path in
+		// service/task.go and are unaffected.
+		if opts.CommentType == "progress_update" {
+			return nil, nil
+		}
 		// Agent-authored comments do not participate in the member-driven
 		// conversation routing (parent-author / thread-root continuation) or
 		// the member assignee fallback. They retain one narrow path restored
@@ -3838,6 +3855,7 @@ func (h *Handler) retriggerCancelledTaskSurvivors(ctx context.Context, issue db.
 		triggers, _ := h.computeCommentAgentTriggers(ctx, issue, comment.Content, parentComment, actorType, actorID, commentTriggerComputeOptions{
 			ExcludeTriggerCommentID: comment.ID,
 			OriginatorUserID:        originatorUserID,
+			CommentType:             comment.Type,
 		})
 		targets := targetsByComment[uuidToString(comment.ID)]
 		scoped := make([]commentAgentTrigger, 0, len(targets))

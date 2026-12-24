@@ -857,3 +857,139 @@ func TestCreateComment_SquadMentionTriggersLeader(t *testing.T) {
 		t.Fatalf("after @squad mention: expected 1 leader task, got %d", got)
 	}
 }
+
+// TestCreateComment_WorkerProgressUpdateSuppressesImplicitLeaderWakeup locks R3:
+//   - A worker agent posting type="progress_update" without explicit @mentions
+//     must NOT wake the assigned squad leader (and trigger preview agrees).
+//   - Explicit @agent / @squad mentions on type="progress_update" STILL enqueue
+//     the mentioned target.
+//   - Ordinary worker result comments (type="comment") without mentions STILL
+//     wake the assigned squad leader.
+func TestCreateComment_WorkerProgressUpdateSuppressesImplicitLeaderWakeup(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	fx := newSquadCommentTriggerFixture(t)
+	issueID := uuidToString(fx.Issue.ID)
+
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
+	})
+
+	var workerRuntimeID string
+	if err := testPool.QueryRow(ctx, `SELECT runtime_id FROM agent WHERE id = $1`, fx.OtherID).Scan(&workerRuntimeID); err != nil {
+		t.Fatalf("load worker runtime: %v", err)
+	}
+	var workerTaskID string
+	if err := testPool.QueryRow(ctx, `
+		INSERT INTO agent_task_queue (agent_id, runtime_id, issue_id, status, is_leader_task, squad_id)
+		VALUES ($1, $2, $3, 'running', FALSE, $4)
+		RETURNING id
+	`, fx.OtherID, workerRuntimeID, issueID, fx.SquadID).Scan(&workerTaskID); err != nil {
+		t.Fatalf("seed worker task: %v", err)
+	}
+
+	postWorkerComment := func(body map[string]any) CommentResponse {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r := newRequest("POST", "/api/issues/"+issueID+"/comments", body)
+		r.Header.Set("X-Agent-ID", fx.OtherID)
+		r.Header.Set("X-Task-ID", workerTaskID)
+		r = withURLParam(r, "id", issueID)
+		testHandler.CreateComment(w, r)
+		if w.Code != http.StatusCreated {
+			t.Fatalf("CreateComment(worker): expected 201, got %d: %s", w.Code, w.Body.String())
+		}
+		var resp CommentResponse
+		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+			t.Fatalf("decode comment: %v", err)
+		}
+		return resp
+	}
+
+	previewWorkerComment := func(body map[string]any) CommentTriggerPreviewResponse {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r := newRequest("POST", "/api/issues/"+issueID+"/comments/trigger-preview", body)
+		r.Header.Set("X-Agent-ID", fx.OtherID)
+		r.Header.Set("X-Task-ID", workerTaskID)
+		r = withURLParam(r, "id", issueID)
+		testHandler.PreviewCommentTriggers(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("PreviewCommentTriggers(worker): expected 200, got %d: %s", w.Code, w.Body.String())
+		}
+		var resp CommentTriggerPreviewResponse
+		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+			t.Fatalf("decode preview: %v", err)
+		}
+		return resp
+	}
+
+	countQueuedLeader := func() int {
+		t.Helper()
+		var n int
+		if err := testPool.QueryRow(ctx, `
+			SELECT count(*) FROM agent_task_queue
+			WHERE issue_id = $1 AND agent_id = $2 AND status = 'queued'
+		`, issueID, fx.LeaderID).Scan(&n); err != nil {
+			t.Fatalf("count leader tasks: %v", err)
+		}
+		return n
+	}
+
+	clearLeaderTasks := func() {
+		t.Helper()
+		if _, err := testPool.Exec(ctx, `
+			DELETE FROM agent_task_queue WHERE issue_id = $1 AND agent_id = $2
+		`, issueID, fx.LeaderID); err != nil {
+			t.Fatalf("clear leader tasks: %v", err)
+		}
+	}
+
+	// 1. Worker progress_update without mentions must NOT wake the squad leader,
+	//    and preview must match.
+	preview := previewWorkerComment(map[string]any{
+		"content": "Running test suite (step 2/4)...",
+		"type":    "progress_update",
+	})
+	if len(preview.Agents) != 0 {
+		t.Fatalf("preview for worker progress_update without mentions returned %d agents, want 0: %+v", len(preview.Agents), preview.Agents)
+	}
+
+	postWorkerComment(map[string]any{
+		"content": "Running test suite (step 2/4)...",
+		"type":    "progress_update",
+	})
+	if got := countQueuedLeader(); got != 0 {
+		t.Fatalf("worker progress_update without mentions queued %d leader tasks, want 0", got)
+	}
+
+	// 2. Worker progress_update WITH explicit @squad mention STILL wakes the squad leader.
+	clearLeaderTasks()
+	postWorkerComment(map[string]any{
+		"content": "Blocked on env config — [@Squad](mention://squad/" + fx.SquadID + ") please advise",
+		"type":    "progress_update",
+	})
+	if got := countQueuedLeader(); got != 1 {
+		t.Fatalf("worker progress_update with explicit @squad mention queued %d leader tasks, want 1", got)
+	}
+
+	// 3. Worker final result comment (type="comment") without mentions STILL wakes the squad leader.
+	clearLeaderTasks()
+	commentPreview := previewWorkerComment(map[string]any{
+		"content": "Implementation complete and tests pass.",
+		"type":    "comment",
+	})
+	if len(commentPreview.Agents) != 1 || commentPreview.Agents[0].ID != fx.LeaderID {
+		t.Fatalf("preview for worker result comment = %+v, want leader %s", commentPreview.Agents, fx.LeaderID)
+	}
+	postWorkerComment(map[string]any{
+		"content": "Implementation complete and tests pass.",
+		"type":    "comment",
+	})
+	if got := countQueuedLeader(); got != 1 {
+		t.Fatalf("worker result comment without mentions queued %d leader tasks, want 1", got)
+	}
+}
