@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Agent, AgentRuntime, AgentTask, Squad, SquadMember } from "@multica/core/types";
 import { renderWithI18n } from "../../../test/i18n";
@@ -311,10 +311,16 @@ describe("ExecutionTracePanel & IssueExecutionBanner", () => {
       expect(label).not.toHaveClass("truncate");
     }
     const role = screen.getByRole("button", { name: "Reviewer Returned" });
-    expect(role.parentElement).toHaveClass("grid", "grid-cols-1");
-    expect(role.parentElement).not.toHaveClass("overflow-x-auto");
-    expect(role.parentElement?.className).toMatch(/@\S+:grid-cols-3/);
-    expect(role.parentElement?.className).toMatch(/@\S+:grid-cols-5/);
+    const chain = screen.getByTestId("squad-relay-chain");
+    expect(chain).toContainElement(role);
+    expect(chain).toHaveClass("flex", "flex-col");
+    expect(chain).not.toHaveClass("overflow-x-auto");
+    expect(chain.className).toMatch(/@\S+:flex-row/);
+    expect(chain.className).toMatch(/@\S+:flex-wrap/);
+    // Single-focus spectral beam applies only to the active role node.
+    const activeRole = within(chain).getByRole("button", { name: "Builder Rework #2" });
+    expect(activeRole).toHaveClass("squad-relay-beam");
+    expect(role).not.toHaveClass("squad-relay-beam");
     fireEvent.click(role);
     expect(onSelectTask).toHaveBeenCalledWith("t2");
     onSelectTask.mockClear();

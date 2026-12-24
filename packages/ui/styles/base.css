@@ -351,6 +351,150 @@
   }
 }
 
+/* Squad relay track motion: single-focus spectral beam on the active role node,
+ * sliding light baton along active handoff connectors, subtle sheen on the
+ * dynamic-order badge, and live beacon pulse. All motion pauses cleanly under
+ * prefers-reduced-motion. */
+@keyframes squad-relay-baton-slide {
+  0% { transform: translateX(-120%); opacity: 0; }
+  20% { opacity: 1; }
+  80% { opacity: 1; }
+  100% { transform: translateX(240%); opacity: 0; }
+}
+
+@keyframes squad-relay-pulse-ring {
+  0% { transform: scale(0.95); opacity: 0.75; }
+  70% { transform: scale(1.75); opacity: 0; }
+  100% { transform: scale(1.75); opacity: 0; }
+}
+
+@keyframes squad-relay-badge-sweep {
+  0% { transform: translateX(-140%) skewX(-20deg); }
+  28%, 100% { transform: translateX(260%) skewX(-20deg); }
+}
+
+.squad-relay-beam {
+  position: relative;
+}
+
+.squad-relay-beam::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: conic-gradient(
+    from var(--border-beam-angle),
+    transparent 0deg,
+    transparent 205deg,
+    #ffbe7b 238deg,
+    #ff777f 265deg,
+    #ff8ab4 292deg,
+    #a07cfe 320deg,
+    #5b9dff 346deg,
+    transparent 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+          mask-composite: exclude;
+  animation: border-beam-rotate 3s linear infinite;
+  pointer-events: none;
+}
+
+.squad-relay-badge-sheen {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.squad-relay-badge-sheen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 55%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in oklab, var(--info) 14%, transparent) 30%,
+    color-mix(in oklab, var(--surface-raised) 85%, transparent) 50%,
+    color-mix(in oklab, var(--info) 14%, transparent) 70%,
+    transparent
+  );
+  transform: translateX(-140%) skewX(-20deg);
+  animation: squad-relay-badge-sweep 4.4s cubic-bezier(0.4, 0, 0.2, 1) 0.8s infinite;
+  pointer-events: none;
+}
+
+.dark .squad-relay-badge-sheen::after {
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in oklab, var(--info) 18%, transparent) 30%,
+    color-mix(in oklab, var(--foreground) 16%, transparent) 50%,
+    color-mix(in oklab, var(--info) 18%, transparent) 70%,
+    transparent
+  );
+}
+
+.squad-relay-baton {
+  position: relative;
+  overflow: hidden;
+}
+
+.squad-relay-baton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 48%;
+  background: linear-gradient(90deg, transparent, var(--info), transparent);
+  animation: squad-relay-baton-slide 1.5s linear infinite;
+  pointer-events: none;
+}
+
+.squad-relay-live-dot {
+  position: relative;
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--info);
+  flex-shrink: 0;
+}
+
+.squad-relay-live-dot::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  border: 1.5px solid var(--info);
+  animation: squad-relay-pulse-ring 1.8s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .squad-relay-beam::before {
+    animation: none;
+    background: linear-gradient(
+      90deg,
+      #ffbe7b,
+      #ff777f,
+      #ff8ab4,
+      #a07cfe,
+      #5b9dff
+    );
+  }
+
+  .squad-relay-badge-sheen::after,
+  .squad-relay-baton::after,
+  .squad-relay-live-dot::after {
+    animation: none;
+    opacity: 0;
+  }
+}
+
 /* Sidebar: open triggers (dropdown/popover) get active background */
 [data-sidebar="menu-button"][data-popup-open] {
   background-color: var(--sidebar-accent);
