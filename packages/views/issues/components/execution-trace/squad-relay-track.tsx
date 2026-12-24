@@ -461,7 +461,7 @@ export function SquadRelayTrack({
                   count: mainRoleSteps.length,
                 })}
               </span>
-              <span className="text-micro text-faint-foreground">
+              <span className="text-micro text-muted-foreground">
                 {t(($) => $.execution_trace.relay_dynamic_order_hint)}
               </span>
             </div>
@@ -506,8 +506,8 @@ export function SquadRelayTrack({
               data-testid="squad-relay-standby"
               className="flex flex-wrap items-center gap-1.5 rounded-lg border border-dashed border-border bg-background/60 px-2.5 py-1.5"
             >
-              <span className="mr-0.5 inline-flex items-center gap-1 text-micro font-medium text-faint-foreground">
-                <CircleDashed className="size-3 shrink-0" aria-hidden="true" />
+              <span className="mr-0.5 inline-flex items-center gap-1 text-micro font-medium text-muted-foreground">
+                <CircleDashed className="size-3 shrink-0 text-faint-foreground" aria-hidden="true" />
                 <span>
                   {t(($) => $.execution_trace.relay_standby_pool, {
                     count: standbyRoles.length,
