@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DaemonDiagnosticError } from "./daemon-diagnostics";
 import { managementResponseMAC, MANAGEMENT_RESPONSE } from "./managed-control";
 import { prepareManagedInstallationSession, type ManagedInstallationSession } from "./managed-session";
 
@@ -23,10 +24,13 @@ let bindingHints: unknown[] | undefined;
 let bindingHintsTruncated: boolean;
 let lookupBinding: unknown;
 let serverAuthVersion: string;
+let serverNowMs: (() => number) | null;
+let includeDateHeader: boolean;
 let localHandoffs: string[];
 let fetchMock: ReturnType<typeof vi.fn<(raw: string, init: RequestInit) => Promise<Response>>>;
 
 function issueChallenge(input: Record<string, unknown>) {
+  const nowMs = serverNowMs ? serverNowMs() : Date.now();
   const enroll = input.purpose === "enroll";
   const body = enroll ? { public_key: input.public_key, desktop_version: input.desktop_version, os: input.os }
     : { installation_id: input.installation_id, workspace_id: input.workspace_id, daemon_id: input.daemon_id, public_key: input.public_key, expected_binding_epoch: input.expected_binding_epoch };
@@ -34,12 +38,12 @@ function issueChallenge(input: Record<string, unknown>) {
   const payload = { protocol_version: "1", purpose: input.purpose, challenge_id: "55555555-5555-4555-8555-555555555555", deployment_id: deploymentId, organization_id: organizationId, user_id: userId, auth_version: serverAuthVersion,
     installation_id: enroll ? null : installationId, workspace_id: enroll ? null : workspaceId, daemon_id: enroll ? null : input.daemon_id,
     public_key_fingerprint: createHash("sha256").update(Buffer.from(String(input.public_key), "base64url")).digest("hex"), expected_binding_epoch: enroll ? null : input.expected_binding_epoch,
-    nonce: Buffer.alloc(32, 1).toString("base64url"), expires_at: String(Math.floor(Date.now() / 1000) + 120), method: "POST", path: enroll ? "/api/installations/enroll" : "/api/daemon/installation-bindings", body_sha256: createHash("sha256").update(bytes).digest("hex") };
+    nonce: Buffer.alloc(32, 1).toString("base64url"), expires_at: String(Math.floor(nowMs / 1000) + 120), method: "POST", path: enroll ? "/api/installations/enroll" : "/api/daemon/installation-bindings", body_sha256: createHash("sha256").update(bytes).digest("hex") };
   return { challenge_id: payload.challenge_id, nonce: payload.nonce, deployment_id: deploymentId, expires_at: payload.expires_at, signature_payload: Buffer.from(JSON.stringify(payload)).toString("base64url"), body_payload: bytes.toString("base64url") };
 }
 
 beforeEach(async () => {
-  home = await mkdtemp(join(tmpdir(), "managed-session-")); session = null; mismatch = false; supported = true; busy = false; localHandoffs = []; heartbeatProof = null; bindingHints = undefined; bindingHintsTruncated = false; lookupBinding = undefined; serverAuthVersion = "1";
+  home = await mkdtemp(join(tmpdir(), "managed-session-")); session = null; mismatch = false; supported = true; busy = false; localHandoffs = []; heartbeatProof = null; bindingHints = undefined; bindingHintsTruncated = false; lookupBinding = undefined; serverAuthVersion = "1"; serverNowMs = null; includeDateHeader = false;
   fetchMock = vi.fn(async (raw: string, init: RequestInit) => {
     const url = new URL(raw); const headers = new Headers(init.headers); const input = typeof init.body === "string" ? JSON.parse(init.body) : null;
     let result: unknown;
@@ -65,6 +69,7 @@ beforeEach(async () => {
     else throw new Error(`Unexpected test endpoint ${url.pathname}`);
     const body = Buffer.from(JSON.stringify(result));
     const responseHeaders = new Headers({ "Content-Type": "application/json" });
+    if (includeDateHeader) responseHeaders.set("Date", new Date(serverNowMs ? serverNowMs() : Date.now()).toUTCString());
     if (url.hostname === "127.0.0.1") responseHeaders.set(MANAGEMENT_RESPONSE, managementResponseMAC("A".repeat(43), init.method ?? "GET", url.pathname as "/management/session" | "/management/handoff", headers, 200, body));
     return new Response(body, { headers: responseHeaders });
   });
@@ -218,4 +223,125 @@ it.each(["registration", "binding"] as const)("classifies malformed challenge JS
   fetchMock.mockImplementation((raw: string, init: RequestInit) => new URL(raw).pathname === "/api/installations/challenges"
     ? Promise.resolve(new Response("{private-fixture-body")) : originalFetch(raw, init));
   await expect(stage === "binding" ? session!.createHandoff() : prepareManagedInstallationSession(options())).rejects.toMatchObject({ code: "challenge_invalid", stage });
+});
+
+it.each([
+  ["+15m fast", 900_000],
+  ["-15m slow", -900_000],
+])("handles %s client clock skew with Date header for enroll, bind, replay, and expiry", async (_label, skewMs) => {
+  let currentServerMs = 2_000_000_000_000;
+  serverNowMs = () => currentServerMs;
+  includeDateHeader = true;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => currentServerMs + skewMs);
+  try {
+    session = await prepareManagedInstallationSession(options());
+    expect(session).not.toBeNull();
+    const bindChallengeCount = () => fetchMock.mock.calls.filter(([url, init]) => String(url).endsWith("/challenges") && String(init.body).includes('"purpose":"bind"')).length;
+    const first = await session!.createHandoff();
+    expect(bindChallengeCount()).toBe(1);
+
+    currentServerMs += 60_000;
+    expect(await session!.createHandoff()).toBe(first);
+    expect(bindChallengeCount()).toBe(1);
+
+    currentServerMs += 61_000;
+    const next = await session!.createHandoff();
+    expect(next).not.toBe(first);
+    expect(bindChallengeCount()).toBe(2);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("bounds pending handoff cache lifetime to 5m when client is -15m slow and Date header is absent", async () => {
+  let currentServerMs = 2_000_000_000_000;
+  serverNowMs = () => currentServerMs;
+  includeDateHeader = false;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => currentServerMs - 900_000);
+  try {
+    session = await prepareManagedInstallationSession(options());
+    expect(session).not.toBeNull();
+    const bindChallengeCount = () => fetchMock.mock.calls.filter(([url, init]) => String(url).endsWith("/challenges") && String(init.body).includes('"purpose":"bind"')).length;
+    const first = await session!.createHandoff();
+    expect(bindChallengeCount()).toBe(1);
+
+    currentServerMs += 298_000;
+    expect(await session!.createHandoff()).toBe(first);
+    expect(bindChallengeCount()).toBe(1);
+
+    currentServerMs += 3_000;
+    const next = await session!.createHandoff();
+    expect(next).not.toBe(first);
+    expect(bindChallengeCount()).toBe(2);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("classifies HTTP 410 on /api/installations/enroll as challenge_expired without leaking body", async () => {
+  const originalFetch = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation((raw: string, init: RequestInit) => new URL(raw).pathname === "/api/installations/enroll"
+    ? Promise.resolve(new Response('{"error":"installation_challenge_expired","secret":"do-not-leak"}', { status: 410 }))
+    : originalFetch(raw, init));
+  const error = await prepareManagedInstallationSession(options()).catch((caught: unknown) => caught);
+  expect(error).toBeInstanceOf(DaemonDiagnosticError);
+  expect(error).toMatchObject({ code: "challenge_expired", stage: "registration" });
+  expect(String(error)).not.toContain("do-not-leak");
+});
+
+it("does not misclassify HTTP 410 on non-enroll endpoints as challenge_expired", async () => {
+  session = await prepareManagedInstallationSession(options());
+  const originalFetch = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation((raw: string, init: RequestInit) => new URL(raw).pathname === "/api/workspaces"
+    ? Promise.resolve(new Response('{"error":"gone"}', { status: 410 }))
+    : originalFetch(raw, init));
+  const error = await session!.createHandoff().catch((caught: unknown) => caught);
+  expect(error).not.toBeInstanceOf(DaemonDiagnosticError);
+  expect(error).toMatchObject({ status: 410 });
+});
+
+it("handles invalid and skewed Date headers safely for pending handoff expiry", async () => {
+  let currentServerMs = 2_000_000_000_000;
+  serverNowMs = () => currentServerMs;
+  let customDateHeader = "not-a-valid-date";
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => currentServerMs - 900_000);
+  try {
+    session = await prepareManagedInstallationSession(options());
+    const originalFetch = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (raw: string, init: RequestInit) => {
+      const res = await originalFetch(raw, init);
+      const headers = new Headers(res.headers);
+      headers.set("Date", customDateHeader);
+      return new Response(res.body, { status: res.status, headers });
+    });
+    const bindChallengeCount = () => fetchMock.mock.calls.filter(([url, init]) => String(url).endsWith("/challenges") && String(init.body).includes('"purpose":"bind"')).length;
+
+    // Invalid Date falls back to bounded 5m local cache window.
+    const invalidFirst = await session!.createHandoff();
+    expect(bindChallengeCount()).toBe(1);
+    currentServerMs += 298_000;
+    expect(await session!.createHandoff()).toBe(invalidFirst);
+    expect(bindChallengeCount()).toBe(1);
+
+    // Past-skewed Date (1h behind server) still clamps cache window to 5m.
+    currentServerMs += 3_000;
+    customDateHeader = new Date(currentServerMs - 3_600_000).toUTCString();
+    const pastFirst = await session!.createHandoff();
+    expect(pastFirst).not.toBe(invalidFirst);
+    expect(bindChallengeCount()).toBe(2);
+    currentServerMs += 298_000;
+    expect(await session!.createHandoff()).toBe(pastFirst);
+    expect(bindChallengeCount()).toBe(2);
+
+    // Future-skewed Date (1h ahead of server) clamps remaining TTL to 0 so retry mints fresh immediately.
+    currentServerMs += 3_000;
+    customDateHeader = new Date(currentServerMs + 3_600_000).toUTCString();
+    const futureFirst = await session!.createHandoff();
+    expect(futureFirst).not.toBe(pastFirst);
+    expect(bindChallengeCount()).toBe(3);
+    await session!.createHandoff();
+    expect(bindChallengeCount()).toBe(4);
+  } finally {
+    clock.mockRestore();
+  }
 });

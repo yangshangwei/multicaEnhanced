@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -115,8 +116,60 @@ func TestManagedIdentitySignsOriginalScope(t *testing.T) {
 		t.Fatal("wrong account version accepted")
 	}
 	scope.AuthVersion = "1"
-	if _, err = id.SignChallenge(challenge, scope, time.Unix(2_000_000_061, 0)); err == nil {
-		t.Fatal("expired proof accepted")
+	if _, err = id.SignChallenge(challenge, scope, time.Unix(2_000_000_060+managedChallengeClockSkewSeconds, 0)); err == nil {
+		t.Fatal("expired proof outside skew window accepted")
+	}
+}
+
+func TestManagedIdentityChallengeTimeWindowBoundaries(t *testing.T) {
+	id, err := LoadManagedInstallation(t.TempDir(), managedDeployment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const nowUnix int64 = 2_000_000_000
+	body := []byte(fmt.Sprintf(`{"public_key":%q,"desktop_version":"test","os":"linux"}`, id.PublicKeyBase64()))
+	digest := sha256.Sum256(body)
+	buildChallenge := func(expiresUnix int64) (InstallationChallenge, ManagedChallengeScope) {
+		expiresAt := strconv.FormatInt(expiresUnix, 10)
+		payload := managedSignaturePayload{
+			ProtocolVersion: "1", Purpose: "enroll", ChallengeID: "55555555-5555-4555-8555-555555555555", DeploymentID: managedDeployment,
+			OrganizationID: "44444444-4444-4444-8444-444444444444", UserID: "33333333-3333-4333-8333-333333333333", AuthVersion: "1",
+			PublicKeyFingerprint: id.Fingerprint(), Nonce: base64.RawURLEncoding.EncodeToString(make([]byte, 32)), ExpiresAt: expiresAt, Method: "POST", Path: "/api/installations/enroll", BodySHA256: hex.EncodeToString(digest[:]),
+		}
+		raw, _ := json.Marshal(payload)
+		ch := InstallationChallenge{
+			ChallengeID: payload.ChallengeID, Nonce: payload.Nonce, DeploymentID: managedDeployment,
+			ExpiresAt: payload.ExpiresAt, SignaturePayload: base64.RawURLEncoding.EncodeToString(raw),
+			BodyPayload: base64.RawURLEncoding.EncodeToString(body),
+		}
+		scope := ManagedChallengeScope{
+			Purpose: "enroll", DeploymentID: managedDeployment, OrganizationID: payload.OrganizationID,
+			UserID: payload.UserID, AuthVersion: "1", Method: "POST", Path: payload.Path, BodyPayload: ch.BodyPayload,
+		}
+		return ch, scope
+	}
+
+	cases := []struct {
+		name        string
+		expiresUnix int64
+		wantOK      bool
+	}{
+		{name: "lower bound rejected at now-900", expiresUnix: nowUnix - 900, wantOK: false},
+		{name: "lower bound accepted at now-899", expiresUnix: nowUnix - 899, wantOK: true},
+		{name: "upper bound accepted at now+1200", expiresUnix: nowUnix + 1200, wantOK: true},
+		{name: "upper bound rejected at now+1201", expiresUnix: nowUnix + 1201, wantOK: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ch, scope := buildChallenge(tc.expiresUnix)
+			_, err := id.SignChallenge(ch, scope, time.Unix(nowUnix, 0))
+			if tc.wantOK && err != nil {
+				t.Fatalf("expected acceptance for %s, got error: %v", tc.name, err)
+			}
+			if !tc.wantOK && err == nil {
+				t.Fatalf("expected rejection for %s, got nil error", tc.name)
+			}
+		})
 	}
 }
 

@@ -22,6 +22,11 @@ import (
 	"github.com/google/uuid"
 )
 
+const (
+	managedChallengeClockSkewSeconds = 900
+	managedChallengeMaxTTLSeconds    = 300
+)
+
 var managedUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 var managedDecimal = regexp.MustCompile(`^[1-9][0-9]*$`)
 
@@ -422,7 +427,7 @@ func (m *ManagedInstallation) SignChallenge(response InstallationChallenge, expe
 		!managedNullableMatches(payload.InstallationID, expected.InstallationID) || !managedNullableMatches(payload.WorkspaceID, expected.WorkspaceID) || !managedNullableMatches(payload.DaemonID, expected.DaemonID) || !managedNullableMatches(payload.ExpectedBindingEpoch, expected.ExpectedBindingEpoch) ||
 		payload.PublicKeyFingerprint != m.Fingerprint() || payload.Method != "POST" || expected.Method != "POST" || payload.Path != purposePath || expected.Path != purposePath ||
 		payload.BodySHA256 != hex.EncodeToString(bodyHash[:]) || response.BodyPayload != expected.BodyPayload || payload.ChallengeID != response.ChallengeID || payload.Nonce != response.Nonce || payload.DeploymentID != response.DeploymentID || payload.ExpiresAt != response.ExpiresAt ||
-		expires <= now.Unix() || expires > now.Unix()+300 {
+		expires <= now.Unix()-managedChallengeClockSkewSeconds || expires > now.Unix()+managedChallengeClockSkewSeconds+managedChallengeMaxTTLSeconds {
 		return empty, errors.New("installation challenge does not match the current scope")
 	}
 	if expected.Purpose == "enroll" {

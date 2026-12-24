@@ -14,6 +14,12 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
+const (
+	installationHeartbeatClockSkew   = 15 * time.Minute
+	installationHeartbeatPastGrace   = 3 * time.Minute
+	installationHeartbeatFutureGrace = 30 * time.Second
+)
+
 type InstallationHeartbeatResult struct {
 	ServerTime      string `json:"server_time"`
 	NextReportAfter int    `json:"next_report_after"`
@@ -46,7 +52,8 @@ func (s *ManagedInstallationService) Heartbeat(ctx context.Context, installation
 	reported, _ := strconv.ParseInt(p.ReportedAt, 10, 64)
 	reportedAt := time.Unix(reported, 0)
 	now := s.Now().UTC()
-	if reportedAt.Before(now.Add(-180*time.Second)) || reportedAt.After(now.Add(30*time.Second)) {
+	if reportedAt.Before(now.Add(-(installationHeartbeatClockSkew + installationHeartbeatPastGrace))) ||
+		reportedAt.After(now.Add(installationHeartbeatClockSkew+installationHeartbeatFutureGrace)) {
 		return result, installationError(400, "installation_report_stale")
 	}
 	sequence, _ := strconv.ParseInt(p.Sequence, 10, 64)

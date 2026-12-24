@@ -4,7 +4,7 @@ import { ManagedControlConnection, ManagementControlError, UntrustedManagementPe
 import { managementAuthVersion, type InstallationMetadataProof } from "../shared/managed-installation";
 import { DaemonDiagnosticError } from "./daemon-diagnostics";
 import {
-  loadManagedInstallation, readManagementPrivateFile, type InstallationChallenge,
+  CHALLENGE_MAX_TTL_SECONDS, loadManagedInstallation, readManagementPrivateFile, type InstallationChallenge,
   type ManagedInstallation, type InstallationProof,
 } from "./managed-installation";
 
@@ -38,15 +38,22 @@ async function boundedJSON(response: Response): Promise<unknown> {
   try { return JSON.parse(Buffer.concat(parts).toString("utf8")); } catch { throw new Error("Invalid management response JSON"); }
 }
 
-async function requestJSON(baseUrl: string, path: string, token: string, signal: AbortSignal, body?: unknown, metadataProof?: string): Promise<unknown> {
+async function requestJSONWithMeta(baseUrl: string, path: string, token: string, signal: AbortSignal, body?: unknown, metadataProof?: string): Promise<{ data: unknown; serverDateMs: number }> {
   const response = await fetch(`${baseUrl}${path}`, {
     method: body === undefined ? "GET" : "POST", credentials: "omit", redirect: "error",
     signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
     headers: { "Content-Type": "application/json", "X-Client-Platform": "desktop", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(metadataProof ? { "X-Installation-Proof": metadataProof } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!response.ok) throw Object.assign(new Error(`Management request failed (${response.status})`), { status: response.status });
-  try { return await boundedJSON(response); }
+  if (!response.ok) {
+    if (path === "/api/installations/enroll" && response.status === 410) {
+      throw new DaemonDiagnosticError("challenge_expired", "registration");
+    }
+    throw Object.assign(new Error(`Management request failed (${response.status})`), { status: response.status });
+  }
+  const rawDate = response.headers.get("date");
+  const serverDateMs = rawDate ? Date.parse(rawDate) : Number.NaN;
+  try { return { data: await boundedJSON(response), serverDateMs }; }
   catch (error) {
     if (path === "/api/installations/challenges") {
       const purpose = body && typeof body === "object" && "purpose" in body ? body.purpose : undefined;
@@ -54,6 +61,10 @@ async function requestJSON(baseUrl: string, path: string, token: string, signal:
     }
     throw error;
   }
+}
+
+async function requestJSON(baseUrl: string, path: string, token: string, signal: AbortSignal, body?: unknown, metadataProof?: string): Promise<unknown> {
+  return (await requestJSONWithMeta(baseUrl, path, token, signal, body, metadataProof)).data;
 }
 
 export interface ManagedSessionOptions {
@@ -178,6 +189,7 @@ export class ManagedInstallationSession {
     if (!Array.isArray(workspaces) || workspaces.length > 100) throw new Error("Invalid managed workspace list");
     const stored = await this.#storedBindings();
     const bindings: BindingHandoff[] = [];
+    const localExpiries: number[] = [];
     const fingerprints = new Map<string, string | null>();
     const seen = new Set<string>();
     for (const value of workspaces) {
@@ -202,18 +214,26 @@ export class ManagedInstallationSession {
       if (local?.reusable && matchesHint && (!knownWorkspaceIds || knownWorkspaceIds.has(workspace.id))) continue;
       const epoch = this.#bindingEpochHints === null ? local?.epoch ?? null : hint?.epoch ?? null;
       const body = { installation_id: this.installationId, workspace_id: workspace.id, daemon_id: this.managedDaemonId, public_key: this.#identity.publicInfo.publicKey, expected_binding_epoch: epoch };
-      const response = challenge(await requestJSON(options.apiBaseUrl, "/api/installations/challenges", options.userToken, this.#controller.signal, { purpose: "bind", ...body }), "binding");
+      const { data: rawChallenge, serverDateMs } = await requestJSONWithMeta(options.apiBaseUrl, "/api/installations/challenges", options.userToken, this.#controller.signal, { purpose: "bind", ...body });
+      const receivedAtMs = Date.now();
+      const response = challenge(rawChallenge, "binding");
       this.#controller.signal.throwIfAborted();
       const proof = this.#identity.signChallenge(response, { purpose: "bind", deploymentId: this.deploymentId, organizationId: this.#organizationId, userId: this.userId, authVersion: this.authVersion,
         installationId: this.installationId, workspaceId: workspace.id, daemonId: this.managedDaemonId, expectedBindingEpoch: epoch, method: "POST", path: "/api/daemon/installation-bindings", bodyPayload: Buffer.from(JSON.stringify(body)).toString("base64url") });
+      const challengeExpiryMs = Number(response.expires_at) * 1000;
+      const maxTtlMs = CHALLENGE_MAX_TTL_SECONDS * 1000;
+      const localExpiryMs = Number.isFinite(serverDateMs)
+        ? receivedAtMs + Math.min(Math.max(0, challengeExpiryMs - serverDateMs), maxTtlMs)
+        : Math.min(challengeExpiryMs, receivedAtMs + maxTtlMs);
       bindings.push({ workspace_id: workspace.id, challenge: response, proof });
+      localExpiries.push(localExpiryMs);
       fingerprints.set(workspace.id, local?.tokenFingerprint ?? null);
     }
     const handoff: StartupHandoff = { version: "1", server_url: options.apiBaseUrl, deployment_id: this.deploymentId, organization_id: this.#organizationId, user_id: this.userId,
       auth_version: this.authVersion, installation_id: this.installationId, managed_daemon_id: this.managedDaemonId, bindings };
     const serialized = JSON.stringify(handoff);
     if (Buffer.byteLength(serialized) > MAX_HANDOFF_BYTES) throw new Error("Managed handoff exceeds its size limit");
-    if (bindings.length > 0) this.#pendingHandoff = { value: serialized, fingerprints, expiresAt: Math.min(...bindings.map((binding) => Number(binding.challenge.expires_at) * 1000)) };
+    if (bindings.length > 0) this.#pendingHandoff = { value: serialized, fingerprints, expiresAt: Math.min(...localExpiries) };
     return serialized;
   }
 
