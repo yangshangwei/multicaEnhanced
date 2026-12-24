@@ -1262,6 +1262,49 @@ describe("KnowledgePage Batch 2 (distillation jobs, markdown import/export)", ()
     );
   });
 
+  it("shows filtered empty state with reset action when a status filter has no jobs", async () => {
+    mockApi.listKnowledgeDistillationJobs.mockImplementation(async (params) => {
+      if (params?.status === "queued") {
+        return [];
+      }
+      return [
+        {
+          id: "job-failed-1",
+          source_type: "chat",
+          source_workspace_id: WS_1_ID,
+          source_ref_id: CHAT_1_ID,
+          source_message_count: 6,
+          trigger_mode: "auto",
+          status: "failed",
+          result_document_id: null,
+          error_code: "llm_unconfigured",
+          created_at: "2026-12-22T08:00:00Z",
+          updated_at: "2026-12-22T08:01:00Z",
+          completed_at: "2026-12-22T08:01:00Z",
+        },
+      ];
+    });
+
+    const adapter = makeAdapter();
+    renderWithProviders(
+      <KnowledgePage destination={makeDestination({ knowledgeTab: "drafts" })} />,
+      adapter,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Distillation jobs" }));
+    expect(
+      await screen.findByText("Server LLM is not configured (MULTICA_LLM_*)."),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Queued" }));
+    expect(await screen.findByText("No Queued distillation jobs")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "View all jobs" }));
+    expect(
+      await screen.findByText("Server LLM is not configured (MULTICA_LLM_*)."),
+    ).toBeInTheDocument();
+  });
+
   it("imports a local Markdown file with frontmatter and navigates to the new note", async () => {
     const createdDoc = makeDoc({
       id: DOC_2_ID,
