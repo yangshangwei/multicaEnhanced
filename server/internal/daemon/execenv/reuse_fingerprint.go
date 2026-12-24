@@ -11,21 +11,25 @@ import (
 	"time"
 )
 
-const reuseFingerprintFile = ".multica_reuse_fingerprint.json"
+const (
+	reuseFingerprintFile          = ".multica_reuse_fingerprint.json"
+	reuseFingerprintSchemaVersion = 2
+)
 
 type reuseFingerprintRecord struct {
 	Fingerprint        string `json:"fingerprint"`
+	IssueContextHash   string `json:"issue_context_hash,omitempty"`
 	ClaudeSettingsPath string `json:"claude_settings_path,omitempty"`
 	CodexHome          string `json:"codex_home,omitempty"`
 }
 
 type reuseFingerprintInput struct {
+	SchemaVersion              int                     `json:"schema_version"`
 	Provider                   string                  `json:"provider"`
 	Profile                    string                  `json:"profile,omitempty"`
 	AgentID                    string                  `json:"agent_id"`
 	IssueID                    string                  `json:"issue_id"`
 	ChatSessionID              string                  `json:"chat_session_id"`
-	IssueContext               string                  `json:"issue_context"`
 	AgentSkills                []SkillContextForEnv    `json:"agent_skills"`
 	DisabledRuntimeSkills      []RuntimeSkillRefForEnv `json:"disabled_runtime_skills"`
 	IsolateLocalClaudeSettings bool                    `json:"isolate_local_claude_settings"`
@@ -73,14 +77,19 @@ func claudeSourceSettingsSignature() string {
 	return fileStatSignature(filepath.Join(home, ".claude", "settings.json"))
 }
 
+func computeIssueContextHash(content string) string {
+	sum := sha256.Sum256([]byte(content))
+	return hex.EncodeToString(sum[:])
+}
+
 func computeReuseFingerprint(provider, profile, codexVersion string, codexCustomArgs []string, task TaskContextForEnv) (string, error) {
 	input := reuseFingerprintInput{
+		SchemaVersion:              reuseFingerprintSchemaVersion,
 		Provider:                   provider,
 		Profile:                    profile,
 		AgentID:                    task.AgentID,
 		IssueID:                    task.IssueID,
 		ChatSessionID:              task.ChatSessionID,
-		IssueContext:               renderIssueContext(provider, task),
 		AgentSkills:                task.AgentSkills,
 		DisabledRuntimeSkills:      task.DisabledRuntimeSkills,
 		IsolateLocalClaudeSettings: task.IsolateLocalClaudeSettings,
@@ -106,6 +115,61 @@ func computeReuseFingerprint(provider, profile, codexVersion string, codexCustom
 	return hex.EncodeToString(sum[:]), nil
 }
 
+func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".multica-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Chmod(tmpPath, perm); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
+}
+
+func writeReuseFingerprintRecord(rootDir string, rec reuseFingerprintRecord) error {
+	data, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	return atomicWriteFile(filepath.Join(rootDir, reuseFingerprintFile), data, 0o600)
+}
+
+func isManagedSidecarFile(rootDir, targetPath string) bool {
+	m, err := readSidecarManifest(filepath.Join(rootDir, sidecarManifestFile))
+	if err != nil || m == nil {
+		return false
+	}
+	cleanTarget := filepath.Clean(targetPath)
+	targetInfo, targetErr := os.Lstat(cleanTarget)
+	for _, f := range m.Files {
+		cleanEntry := filepath.Clean(f)
+		if cleanEntry == cleanTarget {
+			return true
+		}
+		if targetErr == nil {
+			if entryInfo, err := os.Lstat(cleanEntry); err == nil && os.SameFile(entryInfo, targetInfo) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func writeReuseFingerprint(env *Environment, provider, profile, codexVersion string, codexCustomArgs []string, task TaskContextForEnv, logger *slog.Logger) {
 	if env == nil || env.RootDir == "" || !supportsFastReuse(provider, env.LocalDirectory) {
 		return
@@ -119,24 +183,21 @@ func writeReuseFingerprint(env *Environment, provider, profile, codexVersion str
 	}
 	rec := reuseFingerprintRecord{
 		Fingerprint:        fp,
+		IssueContextHash:   computeIssueContextHash(renderIssueContext(provider, task)),
 		ClaudeSettingsPath: env.ClaudeSettingsPath,
 		CodexHome:          env.CodexHome,
 	}
-	data, err := json.Marshal(rec)
-	if err != nil {
-		return
+	if err := writeReuseFingerprintRecord(env.RootDir, rec); err != nil && logger != nil {
+		logger.Debug("execenv: write reuse fingerprint failed", "error", err)
 	}
-	path := filepath.Join(env.RootDir, reuseFingerprintFile)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return
-	}
-	_ = os.Rename(tmp, path)
 }
 
 // TryFastReuse attempts an in-process zero-rewrite reuse for controlled
-// daemon-managed Claude/Codex environments whose skills, context files,
-// settings, and Codex home inputs are byte-identical to the prior run.
+// daemon-managed Claude/Codex environments whose heavy inputs (skills,
+// settings, project resources, repos, and Codex home) match the prior run.
+// When only per-turn issue_context.md content changed (e.g. TriggerCommentID
+// or HandoffNote), it atomically refreshes .agent_context/issue_context.md
+// in-process while honoring the sidecar manifest's user-file protection.
 // Returns nil on any mismatch or missing artifact so callers fall back to the
 // full isolated Reuse path.
 func TryFastReuse(params ReuseParams, logger *slog.Logger) *Environment {
@@ -183,6 +244,33 @@ func TryFastReuse(params ReuseParams, logger *slog.Logger) *Environment {
 		sessionsInfo, err := os.Lstat(filepath.Join(rec.CodexHome, "sessions"))
 		if err != nil || sessionsInfo.Mode()&os.ModeSymlink != 0 || !sessionsInfo.IsDir() {
 			return nil
+		}
+	}
+	ctxDirInfo, err := os.Lstat(filepath.Join(params.WorkDir, ".agent_context"))
+	if err != nil || ctxDirInfo.Mode()&os.ModeSymlink != 0 || !ctxDirInfo.IsDir() {
+		return nil
+	}
+	issueCtxPath := filepath.Join(params.WorkDir, ".agent_context", "issue_context.md")
+	if info, err := os.Lstat(issueCtxPath); err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	desiredIssueCtx := renderIssueContext(params.Provider, params.Task)
+	desiredIssueCtxHash := computeIssueContextHash(desiredIssueCtx)
+	if desiredIssueCtxHash != rec.IssueContextHash {
+		// Honor sidecar manifest ownership: never overwrite an unmanaged
+		// (user-owned) .agent_context/issue_context.md.
+		if !isManagedSidecarFile(rootDir, issueCtxPath) {
+			return nil
+		}
+		if err := atomicWriteFile(issueCtxPath, []byte(desiredIssueCtx), 0o644); err != nil {
+			if logger != nil {
+				logger.Debug("execenv: fast-reuse issue_context.md refresh failed", "error", err)
+			}
+			return nil
+		}
+		rec.IssueContextHash = desiredIssueCtxHash
+		if err := writeReuseFingerprintRecord(rootDir, rec); err != nil && logger != nil {
+			logger.Debug("execenv: fast-reuse fingerprint record update failed", "error", err)
 		}
 	}
 	if params.WorkspacesRoot != "" {
