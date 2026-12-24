@@ -199,7 +199,7 @@ export function DiffDetailSurface({ lines, path }: { lines: TraceDiffLine[]; pat
   }, [lines, path]);
 
   return (
-    <div className="relative">
+    <div className="relative rounded-md bg-surface">
       <div className="flex items-center gap-2 px-3 pt-2 font-mono text-micro text-muted-foreground">
         {added > 0 && <span className="text-success">+{added}</span>}
         {removed > 0 && <span className="text-destructive">-{removed}</span>}
@@ -213,13 +213,13 @@ export function DiffDetailSurface({ lines, path }: { lines: TraceDiffLine[]; pat
         {renderDiffRows(lines, highlighted)}
       </pre>
       {isLong && !showAll && (
-        <div className="absolute inset-x-0 bottom-0 flex h-12 items-end justify-center rounded-b-md bg-gradient-to-b from-transparent to-background">
+        <div className="absolute inset-x-0 bottom-0 flex h-12 items-end justify-center rounded-b-md bg-gradient-to-b from-transparent to-surface">
           <button
             type="button"
             onClick={() => setShowAll(true)}
             // Opaque: the gradient alone does not clear the clipped line, so a
             // transparent label lands on top of it and both become unreadable.
-            className="mb-1.5 rounded border bg-background px-2 py-0.5 text-micro text-muted-foreground shadow-sm transition-colors hover:bg-accent hover:text-foreground"
+            className="mb-1.5 rounded border bg-surface px-2 py-0.5 text-micro text-muted-foreground shadow-sm transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-11"
           >
             {t(($) => $.transcript.show_all)}
           </button>
@@ -237,7 +237,7 @@ export function ToolDetailSurface({ text, language }: { text: string; language?:
   const html = useMemo(() => (language ? highlightBlock(text, language) : null), [text, language]);
 
   return (
-    <div className="relative">
+    <div className="relative rounded-md bg-surface">
       <pre
         className={cn(
           "transcript-code p-3 font-mono text-micro text-muted-foreground whitespace-pre-wrap break-all",
@@ -253,13 +253,13 @@ export function ToolDetailSurface({ text, language }: { text: string; language?:
         )}
       </pre>
       {isLong && !showAll && (
-        <div className="absolute inset-x-0 bottom-0 flex h-12 items-end justify-center rounded-b-md bg-gradient-to-b from-transparent to-background">
+        <div className="absolute inset-x-0 bottom-0 flex h-12 items-end justify-center rounded-b-md bg-gradient-to-b from-transparent to-surface">
           <button
             type="button"
             onClick={() => setShowAll(true)}
             // Opaque: the gradient alone does not clear the clipped line, so a
             // transparent label lands on top of it and both become unreadable.
-            className="mb-1.5 rounded border bg-background px-2 py-0.5 text-micro text-muted-foreground shadow-sm transition-colors hover:bg-accent hover:text-foreground"
+            className="mb-1.5 rounded border bg-surface px-2 py-0.5 text-micro text-muted-foreground shadow-sm transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-11"
           >
             {t(($) => $.transcript.show_all)}
           </button>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useFailureLabel, FailureDetails } from "../task-failure";
-import { useState, useRef, useCallback, useContext, useEffect, useLayoutEffect, useMemo, forwardRef } from "react";
+import { memo, useState, useRef, useCallback, useContext, useEffect, useLayoutEffect, useMemo, forwardRef, type RefObject } from "react";
 import { QueryClientContext } from "@tanstack/react-query";
 import { Virtuoso, type VirtuosoHandle, type Components } from "react-virtuoso";
 import {
@@ -92,6 +92,7 @@ import { RunTimeline } from "./run-timeline";
 import {
   base64ByteLength,
   readImageResult,
+  stripInlineMarkdownSummary,
   traceEventCopyText,
   traceEventDetail,
   traceEventLabel,
@@ -106,7 +107,7 @@ import {
   ToolDetailSurface,
 } from "./detail-surfaces";
 import { languageForPath } from "./diff-highlight";
-import { useT } from "../../i18n";
+import { useLocale, useT } from "../../i18n";
 import {
   formatTokens,
   formatUsd,
@@ -146,13 +147,20 @@ interface AgentTranscriptDialogProps {
 const FAILURE_OUTPUT_RE =
   /(?:^|\n)\s*(?:error:|fatal:|panic:|traceback|command failed|exit (?:status|code) [1-9]\d*|FAIL\b)/i;
 
+const errorLikeResultCache = new WeakMap<TimelineItem, { output: string; matched: boolean }>();
+
 /** Returns true when a step represents an error or a failed tool output. */
 export function isErrorLikeStep(step: TraceStep): boolean {
   if (step.kind === "error") return true;
   if (step.kind !== "call") return false;
-  const output = step.result?.output;
-  if (!output) return false;
-  return FAILURE_OUTPUT_RE.test(output.slice(0, 4000));
+  const result = step.result;
+  const output = result?.output;
+  if (!result || !output) return false;
+  const cached = errorLikeResultCache.get(result);
+  if (cached && cached.output === output) return cached.matched;
+  const matched = FAILURE_OUTPUT_RE.test(output.slice(0, 4000));
+  errorLikeResultCache.set(result, { output, matched });
+  return matched;
 }
 
 /**
@@ -197,6 +205,7 @@ function formatElapsedMs(ms: number): string {
 
 /** A step's own duration, in the compact form the right column carries. */
 function formatStepDuration(ms: number): string {
+  if (ms < 100) return "<0.1s";
   if (ms < 1000) return `${(ms / 1000).toFixed(1)}s`;
   if (ms < 60_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)}s`;
   const minutes = Math.floor(ms / 60_000);
@@ -214,8 +223,8 @@ function formatOffset(ms: number): string {
   return `+${hours}:${String(minutes % 60).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 }
 
-function formatRunTime(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
+function formatRunTime(iso: string, locale: string): string {
+  return new Date(iso).toLocaleString(locale, {
     month: "short",
     day: "numeric",
     hour: "2-digit",
@@ -352,6 +361,8 @@ function useCopyFeedback() {
   return [copied, showCopied] as const;
 }
 
+type OutcomeFilter = "write" | "command" | null;
+
 export function AgentTranscriptDialog({
   open,
   onOpenChange,
@@ -367,12 +378,15 @@ export function AgentTranscriptDialog({
 }: AgentTranscriptDialogProps) {
   const workspaceId = useOptionalWorkspaceId();
   const { t } = useT("agents");
+  const locale = useLocale();
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<Set<number>>(() => new Set());
   const [query, setQuery] = useState("");
   const [focusChangesOnly, setFocusChangesOnly] = useState(false);
+  const [outcomeFilter, setOutcomeFilter] = useState<OutcomeFilter>(null);
   const [followPaused, setFollowPaused] = useState(false);
   const pausedBaselineCountRef = useRef(0);
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [copied, showCopied] = useCopyFeedback();
   const [copiedWorkdir, showCopiedWorkdir] = useCopyFeedback();
@@ -510,9 +524,23 @@ export function AgentTranscriptDialog({
   useEffect(() => {
     setSelectedSeq(null);
     setExpandedGroups(new Set());
+    setOutcomeFilter(null);
     setFollowPaused(false);
     pausedBaselineCountRef.current = 0;
   }, [task.id]);
+
+  const handleToggleFocusChanges = useCallback(() => {
+    setFocusChangesOnly((prev) => {
+      const next = !prev;
+      if (next) setOutcomeFilter(null);
+      return next;
+    });
+  }, []);
+
+  const handleToggleOutcomeFilter = useCallback((kind: "write" | "command") => {
+    setFocusChangesOnly(false);
+    setOutcomeFilter((prev) => (prev === kind ? null : kind));
+  }, []);
 
   // ── Derived model ────────────────────────────────────────────────────────
 
@@ -533,7 +561,13 @@ export function AgentTranscriptDialog({
         label:
           step.kind === "call"
             ? step.tool || t(($) => $.transcript.kind_tool)
-            : traceEventLabel({ type: step.item.type, tool: step.item.tool }),
+            : step.kind === "thinking"
+              ? t(($) => $.transcript.kind_thinking)
+              : step.kind === "text"
+                ? t(($) => $.transcript.kind_agent)
+                : step.kind === "error"
+                  ? t(($) => $.transcript.kind_error)
+                  : traceEventLabel({ type: step.item.type, tool: step.item.tool }),
         step,
       });
     }
@@ -553,18 +587,27 @@ export function AgentTranscriptDialog({
   const activeFilterSet = useMemo(() => new Set(activeFilterKeys), [activeFilterKeys]);
 
   const trimmedQuery = query.trim().toLowerCase();
+  const hasActiveNarrowing =
+    activeFilterSet.size > 0 ||
+    trimmedQuery.length > 0 ||
+    focusChangesOnly ||
+    outcomeFilter !== null;
 
   const filteredSteps = useMemo(() => {
-    if (activeFilterSet.size === 0 && trimmedQuery.length === 0 && !focusChangesOnly) {
+    if (!hasActiveNarrowing) {
       return steps;
     }
     return steps.filter((step) => {
       if (focusChangesOnly && !isChangeOrCommandStep(step)) return false;
+      if (outcomeFilter !== null) {
+        if (step.kind !== "call") return false;
+        if (classifyTool(step.tool, step.call?.input) !== outcomeFilter) return false;
+      }
       if (activeFilterSet.size > 0 && !activeFilterSet.has(stepFilterKey(step))) return false;
       if (trimmedQuery.length > 0 && !stepHaystack(step).includes(trimmedQuery)) return false;
       return true;
     });
-  }, [steps, activeFilterSet, trimmedQuery, focusChangesOnly]);
+  }, [steps, hasActiveNarrowing, activeFilterSet, trimmedQuery, focusChangesOnly, outcomeFilter]);
 
   // Grouping runs on what the reader is looking at: filtering breaks adjacency,
   // and a group that spans a hidden step would be a lie about what ran.
@@ -621,7 +664,7 @@ export function AgentTranscriptDialog({
   // instance (fresh at top) instead of letting firstItemIndex climb.
   const firstItemIndex =
     sortDirection === "newest_first" ? 1_000_000 - displayRows.length : 0;
-  const listEpoch = `${task.id}:${sortDirection}:${activeFilterKeys.join(",")}:${trimmedQuery}:${focusChangesOnly ? "1" : "0"}`;
+  const listEpoch = `${task.id}:${sortDirection}:${activeFilterKeys.join(",")}:${trimmedQuery}:${focusChangesOnly ? "1" : "0"}:${outcomeFilter ?? ""}`;
 
   const handleSortDirectionChange = useCallback(
     (dir: TranscriptSortDirection) => {
@@ -810,11 +853,61 @@ export function AgentTranscriptDialog({
 
   // Developer keyboard navigation: j/k step navigation, e next error, / search,
   // f toggle changes & commands only, Esc closes inspector before dialog.
+  // Scoped to this transcript surface so nested menus/popovers/dialogs and
+  // adjacent panes in embedded mode are never hijacked (WCAG 2.1.4).
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      const target = e.target as HTMLElement | null;
+      const rawTarget = e.target;
+      const targetEl = rawTarget instanceof Element ? rawTarget : null;
+      const activeEl = document.activeElement instanceof Element ? document.activeElement : null;
+
+      // Never intercept keys directed at an open menu, listbox, or menubar.
+      if (
+        targetEl?.closest('[role="menu"], [role="listbox"], [role="menubar"]') ||
+        activeEl?.closest('[role="menu"], [role="listbox"], [role="menubar"]')
+      ) {
+        return;
+      }
+
+      const container = containerRef.current;
+      // In modal dialog mode Base UI focuses the `[role="dialog"]` popup element
+      // that wraps `containerRef`, so scope to that dialog root rather than only
+      // its inner flex child.
+      const rootEl = embedded
+        ? container
+        : (container?.closest('[role="dialog"]') ?? container);
+      const insideRoot =
+        rawTarget instanceof Node && rootEl !== null && rootEl.contains(rawTarget);
+      if (embedded) {
+        if (!insideRoot) return;
+      } else if (!insideRoot) {
+        // In modal dialog mode, allow top-level window/body events only when this
+        // dialog is the topmost open dialog and focus is not inside an external
+        // popover/portal.
+        const isTopLevelTarget =
+          rawTarget === e.currentTarget ||
+          rawTarget === window ||
+          rawTarget === document.defaultView ||
+          rawTarget === document ||
+          rawTarget === document.body ||
+          rawTarget === document.documentElement;
+        if (!isTopLevelTarget) return;
+        const openDialogs = document.querySelectorAll('[role="dialog"]');
+        if (openDialogs.length > 0 && openDialogs[openDialogs.length - 1] !== rootEl) return;
+        if (
+          activeEl &&
+          activeEl !== document.body &&
+          activeEl !== document.documentElement &&
+          rootEl &&
+          !rootEl.contains(activeEl)
+        ) {
+          return;
+        }
+      }
+
+      const target = rawTarget as HTMLElement | null;
       const isEditable =
         target instanceof HTMLInputElement ||
         target instanceof HTMLTextAreaElement ||
@@ -847,7 +940,7 @@ export function AgentTranscriptDialog({
 
       if (e.key === "f") {
         e.preventDefault();
-        setFocusChangesOnly((prev) => !prev);
+        handleToggleFocusChanges();
         return;
       }
 
@@ -883,7 +976,15 @@ export function AgentTranscriptDialog({
     };
     window.addEventListener("keydown", onKeyDown, { capture: true });
     return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
-  }, [open, selectedSeq, navigableSteps, errorStepSeqs, selectAndRevealSeq]);
+  }, [
+    open,
+    embedded,
+    selectedSeq,
+    navigableSteps,
+    errorStepSeqs,
+    selectAndRevealSeq,
+    handleToggleFocusChanges,
+  ]);
 
   const handleLiveEdgeChange = useCallback(
     (atLiveEdge: boolean) => {
@@ -920,7 +1021,8 @@ export function AgentTranscriptDialog({
     ? Math.max(0, steps.length - pausedBaselineCountRef.current)
     : 0;
 
-  // Clicking the timeline lands on the first step at or after that offset.
+  // Clicking the timeline lands on the first step at or after that offset,
+  // expanding any collapsed group that encloses it.
   const handleSeek = useCallback(
     (offsetMs: number) => {
       if (runStartMs === undefined) return;
@@ -932,10 +1034,9 @@ export function AgentTranscriptDialog({
         if (!best || at < (timeMs(best.startedAt) ?? Infinity)) best = step;
       }
       if (!best) return;
-      setSelectedSeq(best.seq);
-      scrollToStep(best.seq);
+      selectAndRevealSeq(best.seq);
     },
-    [steps, runStartMs, scrollToStep],
+    [steps, runStartMs, selectAndRevealSeq],
   );
 
   const handleCopyWorkdir = useCallback(() => {
@@ -1000,7 +1101,7 @@ export function AgentTranscriptDialog({
 
   const copyTranscriptLabel = copied
     ? t(($) => $.transcript.copied)
-    : activeFilterKeys.length > 0 || trimmedQuery.length > 0 || focusChangesOnly
+    : hasActiveNarrowing
       ? t(($) => $.transcript.copy_filtered)
       : t(($) => $.transcript.copy_all);
 
@@ -1031,24 +1132,13 @@ export function AgentTranscriptDialog({
             {t(($) => $.transcript.status_failed)}
           </span>
         );
-      case "cancelled": {
-        // A server-cancelled run (worktree claim gate, preserved-work
-        // delivery) carries a persisted reason the user must act on; surface
-        // it on the badge instead of a bare "Cancelled". User-initiated
-        // cancels have no reason and keep the plain label. The badge carries
-        // no `title`: the raw `task.error` behind it is untranslated
-        // operator prose (#7411) and belongs in Run details, not in hover
-        // text on a status pill.
-        const cancelReason = cancelReasonLabel(task, t);
+      case "cancelled":
         return (
           <span className={cn(base, "bg-muted text-muted-foreground")}>
             <XCircle className="h-3 w-3" />
-            {cancelReason
-              ? `${t(($) => $.transcript.status_cancelled)} · ${cancelReason}`
-              : t(($) => $.transcript.status_cancelled)}
+            {t(($) => $.transcript.status_cancelled)}
           </span>
         );
-      }
       case "queued":
         return (
           <span className={cn(base, "bg-muted text-muted-foreground")}>
@@ -1057,7 +1147,7 @@ export function AgentTranscriptDialog({
         );
       case "dispatched":
         return (
-          <span className={cn(base, "bg-info/15 text-info")}>
+          <span className={cn(base, "bg-info/15 text-info-foreground")}>
             {t(($) => $.transcript.status_dispatched)}
           </span>
         );
@@ -1095,9 +1185,9 @@ export function AgentTranscriptDialog({
   // Diagnostic detail for the ⓘ popover: everything a reader needs only when
   // debugging this specific run, kept off the always-visible surface.
   const providerLabel = runtimeInfo?.provider ? transcriptProviderLabel(runtimeInfo.provider) : null;
-  const createdLabel = task.created_at ? formatRunTime(task.created_at) : null;
-  const startedLabel = task.started_at ? formatRunTime(task.started_at) : null;
-  const completedLabel = task.completed_at ? formatRunTime(task.completed_at) : null;
+  const createdLabel = task.created_at ? formatRunTime(task.created_at, locale) : null;
+  const startedLabel = task.started_at ? formatRunTime(task.started_at, locale) : null;
+  const completedLabel = task.completed_at ? formatRunTime(task.completed_at, locale) : null;
   const hasTriggeredBy = !!task.attribution?.initiator;
   // This run's own spend. Present on transcripts opened from the issue
   // execution log (the endpoint that hydrates usage); absent elsewhere, where
@@ -1139,14 +1229,14 @@ export function AgentTranscriptDialog({
             it, why it exists, how long it took and what it cost. Diagnostics
             stay in the ⓘ popover. */}
         <div className="border-b px-4 py-3 shrink-0">
-          <div className="flex min-w-0 items-center gap-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 sm:flex-nowrap">
             {embedded && onBack && (
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
                 onClick={onBack}
-                className="-ml-1.5 h-7 gap-1 px-2 text-caption text-muted-foreground hover:text-foreground"
+                className="-ml-1.5 h-7 gap-1 px-2 text-caption text-muted-foreground hover:text-foreground pointer-coarse:min-h-11"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
                 <span>{t(($) => $.transcript.back_to_workbench)}</span>
@@ -1171,7 +1261,7 @@ export function AgentTranscriptDialog({
                 who triggered the run and how — reads as "<person> · <how>",
                 not three peer entities. The person's avatar is dropped here so
                 two same-size faces don't read as two agents. */}
-            <div className="flex min-w-0 flex-1 items-center gap-x-1.5 overflow-hidden text-caption text-muted-foreground">
+            <div className="order-last flex min-w-0 basis-full flex-wrap items-center gap-x-1.5 gap-y-0.5 text-caption text-muted-foreground sm:order-none sm:basis-auto sm:flex-1 sm:flex-nowrap sm:overflow-hidden">
               {hasTriggeredBy && (
                 <>
                   <AttributionBadge
@@ -1219,7 +1309,7 @@ export function AgentTranscriptDialog({
               </span>
             )}
 
-            <div className="flex shrink-0 items-center gap-0.5">
+            <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:ml-0">
               <CodeReviewButton task={task} compact className="mr-1" />
               {hasRunDetails && (
                 <Popover>
@@ -1230,7 +1320,7 @@ export function AgentTranscriptDialog({
                         size="icon-sm"
                         aria-label={t(($) => $.transcript.run_info)}
                         title={t(($) => $.transcript.run_info)}
-                        className="text-muted-foreground"
+                        className="text-muted-foreground pointer-coarse:size-11"
                       />
                     }
                   >
@@ -1364,7 +1454,7 @@ export function AgentTranscriptDialog({
                   size="icon-sm"
                   onClick={() => onOpenChange(false)}
                   aria-label={t(($) => $.transcript.close)}
-                  className="text-muted-foreground"
+                  className="text-muted-foreground pointer-coarse:size-11"
                 >
                   <X className="h-4 w-4" />
                 </Button>
@@ -1374,9 +1464,24 @@ export function AgentTranscriptDialog({
         </div>
 
         {/* ── What the run produced ──────────────────────────────────── */}
-        <RunOutcomeRow outcome={outcome} branch={task.branch_name} />
+        <RunOutcomeRow
+          outcome={outcome}
+          branch={task.branch_name}
+          outcomeFilter={outcomeFilter}
+          onToggleFilter={handleToggleOutcomeFilter}
+        />
 
         {task.status === "failed" && <div className="shrink-0 px-4 py-2"><FailureDetails taskId={task.id} summary={task.failure_diagnostic_summary} legacyReason={task.failure_reason} /></div>}
+
+        {task.status === "cancelled" && reasonLabel && (
+          <div
+            role="status"
+            className="flex shrink-0 items-center gap-2 border-b bg-muted/30 px-4 py-1.5 text-caption text-muted-foreground"
+          >
+            <XCircle aria-hidden className="h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0 truncate">{reasonLabel}</span>
+          </div>
+        )}
 
         {/* ── Where the time went ────────────────────────────────────── */}
         {showTimeline && lanes && (
@@ -1388,16 +1493,16 @@ export function AgentTranscriptDialog({
           />
         )}
 
-        {/* ── Optional header slot (e.g. webhook payload preview) ── */}
+        {/* ── Optional header slot (e.g. webhook payload preview or inline knowledge) ── */}
         {headerSlot && (
-          <div className="border-b px-4 py-3 shrink-0 bg-muted/20">
+          <div className="border-b px-4 py-3 shrink-0 bg-muted/20 has-[>[data-inline-slot]]:bg-transparent has-[>[data-inline-slot]]:p-0">
             {headerSlot}
           </div>
         )}
 
         {/* ── List toolbar: search left, focus toggle & menus right ── */}
         <div className="flex items-center gap-2 border-b px-4 py-1.5 shrink-0">
-          <label className="flex h-7 min-w-0 max-w-xs flex-1 items-center gap-1.5 rounded-md bg-muted px-2 text-caption">
+          <label className="flex min-h-7 min-w-0 max-w-xs flex-1 items-center gap-1.5 rounded-md border border-transparent bg-muted px-2 py-1 text-caption transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 pointer-coarse:min-h-11">
             <Search aria-hidden className="h-3 w-3 shrink-0 text-faint-foreground" />
             <input
               ref={searchInputRef}
@@ -1405,7 +1510,7 @@ export function AgentTranscriptDialog({
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t(($) => $.transcript.search_placeholder)}
               aria-label={t(($) => $.transcript.search_placeholder)}
-              className="min-w-0 flex-1 bg-transparent text-caption outline-none placeholder:text-muted-foreground"
+              className="min-w-0 flex-1 bg-transparent text-title-sm sm:text-caption outline-none placeholder:text-muted-foreground"
             />
           </label>
           <Button
@@ -1413,10 +1518,11 @@ export function AgentTranscriptDialog({
             variant={focusChangesOnly ? "brand" : "ghost"}
             size="sm"
             aria-pressed={focusChangesOnly}
+            aria-label={t(($) => $.transcript.focus_changes)}
             title={t(($) => $.transcript.focus_changes_hint)}
-            onClick={() => setFocusChangesOnly((prev) => !prev)}
+            onClick={handleToggleFocusChanges}
             className={cn(
-              "h-7 shrink-0 gap-1 px-2 text-micro",
+              "h-7 shrink-0 gap-1 px-2 text-micro pointer-coarse:min-h-11 pointer-coarse:min-w-11",
               !focusChangesOnly && "text-muted-foreground",
             )}
           >
@@ -1424,7 +1530,7 @@ export function AgentTranscriptDialog({
             <span className="hidden md:inline">{t(($) => $.transcript.focus_changes)}</span>
           </Button>
           <span className="ml-auto shrink-0 whitespace-nowrap text-caption text-muted-foreground">
-            {activeFilterKeys.length > 0 || trimmedQuery.length > 0 || focusChangesOnly
+            {hasActiveNarrowing
               ? t(($) => $.transcript.steps_filtered, {
                   shown: filteredSteps.length,
                   total: steps.length,
@@ -1439,7 +1545,10 @@ export function AgentTranscriptDialog({
                     variant={activeFilterKeys.length > 0 ? "brand" : "ghost"}
                     size="sm"
                     aria-label={t(($) => $.transcript.filter)}
-                    className={activeFilterKeys.length > 0 ? undefined : "text-muted-foreground"}
+                    className={cn(
+                      "pointer-coarse:min-h-11 pointer-coarse:min-w-11",
+                      activeFilterKeys.length === 0 && "text-muted-foreground",
+                    )}
                   />
                 }
               >
@@ -1488,7 +1597,7 @@ export function AgentTranscriptDialog({
                   variant="ghost"
                   size="icon-sm"
                   aria-label={t(($) => $.transcript.more_actions)}
-                  className="text-muted-foreground"
+                  className="text-muted-foreground pointer-coarse:size-11"
                 />
               }
             >
@@ -1520,7 +1629,7 @@ export function AgentTranscriptDialog({
         </div>
 
         {/* ── Steps, and the inspector when one is selected ───────────── */}
-        <div className="flex min-h-0 flex-1">
+        <div className="relative flex min-h-0 flex-1">
           <div className="relative flex min-w-0 flex-1 flex-col">
             {readState ? readState : displayRows.length === 0 ? (
               <div className="flex h-full items-center justify-center text-body text-muted-foreground">
@@ -1572,27 +1681,35 @@ export function AgentTranscriptDialog({
                 scrollerRef={handleScrollerRef}
                 computeItemKey={(_, row) => row.seq}
                 components={LIST_COMPONENTS}
-                itemContent={(_, row) => (
-                  <TranscriptRow
-                    row={row}
-                    runStartMs={runStartMs}
-                    isLive={isLive}
-                    selectedSeq={selectedSeq}
-                    expanded={row.kind === "group" && expandedGroups.has(row.seq)}
-                    onToggleGroup={handleToggleGroup}
-                    onSelect={setSelectedSeq}
-                  />
-                )}
+                itemContent={(_, row) => {
+                  const isGroup = isGroupRow(row);
+                  const selectedChildSeq =
+                    isGroup && selectedSeq !== null && row.steps.some((s) => s.seq === selectedSeq)
+                      ? selectedSeq
+                      : null;
+                  return (
+                    <TranscriptRow
+                      row={row}
+                      runStartMs={runStartMs}
+                      isLive={isLive}
+                      selected={!isGroup && selectedSeq === row.seq}
+                      selectedChildSeq={selectedChildSeq}
+                      expanded={isGroup && expandedGroups.has(row.seq)}
+                      onToggleGroup={handleToggleGroup}
+                      onSelect={setSelectedSeq}
+                    />
+                  );
+                }}
               />
             )}
 
             {/* Explicit live-follow recovery capsule when scrolled away from live edge */}
             {isLive && followPaused && displayRows.length > 0 && (
-              <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center">
+              <div className="pointer-events-none absolute inset-x-0 bottom-3 z-header flex justify-center">
                 <button
                   type="button"
                   onClick={handleJumpToLatest}
-                  className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-info/40 bg-background/95 px-3 py-1 text-micro font-medium text-info shadow-md backdrop-blur-xs transition-colors hover:bg-info hover:text-background"
+                  className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-info/40 bg-background/95 px-3 py-1 text-micro font-medium text-info shadow-md backdrop-blur-xs transition-colors hover:bg-info hover:text-background focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-11"
                 >
                   {sortDirection === "newest_first" ? (
                     <ArrowUp className="h-3 w-3" />
@@ -1616,14 +1733,20 @@ export function AgentTranscriptDialog({
               taskId={task.id}
               workspaceId={workspaceId}
               runStartMs={runStartMs}
+              containerRef={containerRef}
+              embedded={embedded}
               onClose={() => setSelectedSeq(null)}
             />
           )}
         </div>
 
         {/* Subtle keyboard shortcuts footer */}
-        <div className="hidden shrink-0 items-center justify-end border-t bg-muted/20 px-4 py-1 text-micro text-faint-foreground sm:flex">
-          <span>{t(($) => $.transcript.shortcuts_hint)}</span>
+        <div className="hidden shrink-0 items-center justify-end border-t bg-muted/20 px-4 py-1 text-micro text-muted-foreground sm:flex">
+          <span>
+            {errorStepSeqs.length > 0
+              ? t(($) => $.transcript.shortcuts_hint)
+              : t(($) => $.transcript.shortcuts_hint_no_errors)}
+          </span>
         </div>
     </>
   );
@@ -1631,7 +1754,11 @@ export function AgentTranscriptDialog({
   if (embedded) {
     if (!open) return null;
     return (
-      <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background">
+      <div
+        ref={containerRef}
+        tabIndex={-1}
+        className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background outline-none"
+      >
         {surfaceContent}
       </div>
     );
@@ -1640,12 +1767,14 @@ export function AgentTranscriptDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="!max-w-5xl !w-[calc(100vw-4rem)] !max-h-[calc(100vh-4rem)] !h-[calc(100vh-4rem)] flex flex-col !p-0 !gap-0 overflow-hidden"
+        className="!max-w-5xl !w-[calc(100vw-2rem)] sm:!w-[calc(100vw-4rem)] !max-h-[calc(100dvh-2rem)] sm:!max-h-[calc(100dvh-4rem)] !h-[calc(100dvh-2rem)] sm:!h-[calc(100dvh-4rem)] flex flex-col !p-0 !gap-0 overflow-hidden"
         showCloseButton={false}
         showMaximizeButton={false}
       >
         <DialogTitle className="sr-only">{t(($) => $.transcript.dialog_title)}</DialogTitle>
-        {surfaceContent}
+        <div ref={containerRef} tabIndex={-1} className="flex min-h-0 flex-1 flex-col overflow-hidden outline-none">
+          {surfaceContent}
+        </div>
       </DialogContent>
     </Dialog>
   );
@@ -1690,43 +1819,74 @@ function FactDot() {
 function RunOutcomeRow({
   outcome,
   branch,
+  outcomeFilter,
+  onToggleFilter,
 }: {
   outcome: ReturnType<typeof buildRunOutcome>;
   branch?: string | null;
+  outcomeFilter: OutcomeFilter;
+  onToggleFilter: (kind: "write" | "command") => void;
 }) {
   const { t } = useT("agents");
   if (!outcome) return null;
 
-  const chip = "inline-flex shrink-0 items-center gap-1.5 rounded-md border bg-surface px-2 py-1 text-caption";
+  const chipBase =
+    "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-caption transition-colors";
+  const interactiveChip = (active: boolean) =>
+    cn(
+      chipBase,
+      "cursor-pointer focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-11",
+      active
+        ? "border-brand/28 bg-brand/7 text-brand-active hover:bg-brand/12 dark:border-brand/45 dark:bg-brand/12 dark:hover:bg-brand/18"
+        : "bg-surface text-foreground hover:bg-surface-hover",
+    );
+
+  const filesChipTitle = [
+    t(($) => $.transcript.outcome_files_filter_hint),
+    ...outcome.paths,
+  ].join("\n");
+
   return (
-    <div className="flex shrink-0 items-center gap-2 overflow-hidden border-b bg-muted/40 px-4 py-1.5">
+    <div className="flex shrink-0 flex-wrap items-center gap-2 border-b bg-muted/40 px-4 py-1.5">
       <span className="shrink-0 text-micro text-muted-foreground">
         {t(($) => $.transcript.outcome_label)}
       </span>
       {outcome.paths.length > 0 && (
-        <span className={chip} title={outcome.paths.join("\n")}>
+        <button
+          type="button"
+          aria-pressed={outcomeFilter === "write"}
+          onClick={() => onToggleFilter("write")}
+          title={filesChipTitle}
+          className={interactiveChip(outcomeFilter === "write")}
+        >
           <FilePen aria-hidden className="h-3 w-3 text-muted-foreground" />
           <span className="font-medium">
             {t(($) => $.transcript.outcome_files, { count: outcome.paths.length })}
           </span>
           {outcome.addedLines > 0 && (
-            <span className="tabular-nums text-success">+{outcome.addedLines}</span>
+            <span className="tabular-nums text-success-foreground">+{outcome.addedLines}</span>
           )}
           {outcome.removedLines > 0 && (
-            <span className="tabular-nums text-destructive">−{outcome.removedLines}</span>
+            <span className="tabular-nums text-destructive-foreground">−{outcome.removedLines}</span>
           )}
-        </span>
+        </button>
       )}
       {outcome.commandCount > 0 && (
-        <span className={chip}>
+        <button
+          type="button"
+          aria-pressed={outcomeFilter === "command"}
+          onClick={() => onToggleFilter("command")}
+          title={t(($) => $.transcript.outcome_commands_filter_hint)}
+          className={interactiveChip(outcomeFilter === "command")}
+        >
           <Terminal aria-hidden className="h-3 w-3 text-muted-foreground" />
           <span className="font-medium">
             {t(($) => $.transcript.outcome_commands, { count: outcome.commandCount })}
           </span>
-        </span>
+        </button>
       )}
       {branch && (
-        <span className={cn(chip, "min-w-0")}>
+        <span className={cn(chipBase, "min-w-0 bg-surface")}>
           <GitBranch aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground" />
           <span className="truncate font-mono text-micro">{branch}</span>
         </span>
@@ -1741,27 +1901,29 @@ interface TranscriptRowProps {
   row: TraceRow;
   runStartMs?: number;
   isLive: boolean;
-  selectedSeq: number | null;
+  selected: boolean;
+  selectedChildSeq: number | null;
   expanded: boolean;
   onToggleGroup: (seq: number) => void;
   onSelect: (seq: number) => void;
 }
 
-function TranscriptRow(props: TranscriptRowProps) {
+const TranscriptRow = memo(function TranscriptRow(props: TranscriptRowProps) {
   const { row } = props;
   if (isGroupRow(row)) return <GroupRow {...props} row={row} />;
   if (!isCallStep(row) && row.kind === "text") return <ProseRow {...props} row={row} />;
   return <StepRow {...props} row={row} />;
-}
+});
 
 /** The offset column: where in the run this happened. */
 function OffsetCell({ startedAt, runStartMs }: { startedAt?: string; runStartMs?: number }) {
+  const locale = useLocale();
   const at = timeMs(startedAt);
   const label = at !== undefined && runStartMs !== undefined ? formatOffset(at - runStartMs) : "";
   return (
     <span
       className="w-11 shrink-0 pt-0.5 text-right font-mono text-micro tabular-nums text-muted-foreground"
-      title={startedAt ? new Date(startedAt).toLocaleString() : undefined}
+      title={startedAt ? new Date(startedAt).toLocaleString(locale) : undefined}
     >
       {label}
     </span>
@@ -1828,7 +1990,7 @@ function StepRow({
   row,
   runStartMs,
   isLive,
-  selectedSeq,
+  selected,
   onSelect,
 }: TranscriptRowProps & { row: TraceStep }) {
   const { t } = useT("agents");
@@ -1848,9 +2010,10 @@ function StepRow({
       : t(($) => $.transcript.kind_error);
   const summary = call
     ? callSummary(call, summaryLabels)
-    : firstLineOf((row as TraceMessageStep).item.content);
+    : row.kind === "thinking"
+      ? stripInlineMarkdownSummary(firstLineOf((row as TraceMessageStep).item.content))
+      : firstLineOf((row as TraceMessageStep).item.content);
   const pending = call !== null && isLive && !call.result;
-  const selected = selectedSeq === row.seq;
 
   return (
     <button
@@ -1858,9 +2021,12 @@ function StepRow({
       onClick={() => onSelect(row.seq)}
       aria-current={selected ? "true" : undefined}
       className={cn(
-        "group flex w-full items-start gap-2 px-4 py-1.5 text-left transition-colors",
-        selected ? "bg-brand/8" : "hover:bg-accent/40",
-        row.kind === "error" && "bg-destructive/5",
+        "group flex w-full items-start gap-2 px-4 py-1.5 text-left transition-colors pointer-coarse:min-h-11 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/50",
+        selected
+          ? "bg-brand/8 hover:bg-brand/10"
+          : row.kind === "error"
+            ? "bg-destructive/5 hover:bg-destructive/10"
+            : "hover:bg-surface-hover",
       )}
     >
       <OffsetCell startedAt={row.startedAt} runStartMs={runStartMs} />
@@ -1875,14 +2041,14 @@ function StepRow({
         step={row}
         className={cn(
           "mt-1 h-3 w-3 shrink-0",
-          row.kind === "error" ? "text-destructive" : "text-muted-foreground",
+          row.kind === "error" ? "text-destructive-foreground" : "text-muted-foreground",
         )}
       />
       <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
         <span
           className={cn(
             "shrink-0 text-caption font-medium",
-            row.kind === "error" ? "text-destructive" : "text-foreground",
+            row.kind === "error" ? "text-destructive-foreground" : "text-foreground",
           )}
         >
           {label}
@@ -1897,6 +2063,15 @@ function StepRow({
         </span>
       </span>
       <DurationCell ms={call?.durationMs} pending={pending} />
+      <ChevronRight
+        aria-hidden
+        className={cn(
+          "mt-1 h-3 w-3 shrink-0 transition-opacity",
+          selected
+            ? "text-brand-active opacity-100"
+            : "text-faint-foreground opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100",
+        )}
+      />
     </button>
   );
 }
@@ -1905,7 +2080,7 @@ function StepRow({
 function GroupRow({
   row,
   runStartMs,
-  selectedSeq,
+  selectedChildSeq,
   expanded,
   onToggleGroup,
   onSelect,
@@ -1920,12 +2095,12 @@ function GroupRow({
   );
 
   return (
-    <div className={cn(selectedSeq !== null && row.steps.some((s) => s.seq === selectedSeq) && "bg-brand/5")}>
+    <div className={cn(selectedChildSeq !== null && "bg-brand/5")}>
       <button
         type="button"
         onClick={() => onToggleGroup(row.seq)}
         aria-expanded={expanded}
-        className="group flex w-full items-start gap-2 px-4 py-1.5 text-left transition-colors hover:bg-accent/40"
+        className="group flex w-full items-start gap-2 px-4 py-1.5 text-left transition-colors hover:bg-surface-hover pointer-coarse:min-h-11 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/50"
       >
         <OffsetCell startedAt={row.startedAt} runStartMs={runStartMs} />
         <span aria-hidden className="mt-0.5 w-0.5 self-stretch rounded-full bg-border" />
@@ -1948,6 +2123,7 @@ function GroupRow({
           </span>
         </span>
         <DurationCell ms={row.durationMs} />
+        <span aria-hidden className="w-3 shrink-0" />
       </button>
       {expanded && (
         <div className="ml-[4.4rem] border-l pl-3">
@@ -1955,10 +2131,13 @@ function GroupRow({
             <button
               key={step.seq}
               type="button"
+              aria-current={selectedChildSeq === step.seq ? "true" : undefined}
               onClick={() => onSelect(step.seq)}
               className={cn(
-                "flex w-full items-baseline gap-2 rounded px-2 py-1 text-left text-micro transition-colors",
-                selectedSeq === step.seq ? "bg-brand/10" : "hover:bg-accent/40",
+                "flex min-h-6 w-full items-center gap-2 rounded px-2 py-1 text-left text-micro transition-colors pointer-coarse:min-h-11 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/50",
+                selectedChildSeq === step.seq
+                  ? "bg-brand/10 hover:bg-brand/12"
+                  : "hover:bg-surface-hover",
               )}
             >
               <span className="truncate font-mono text-muted-foreground">
@@ -1998,6 +2177,14 @@ function firstLineOf(value: string | undefined): string {
 
 // ─── Inspector ──────────────────────────────────────────────────────────────
 
+function isMobileInspectorOverlay(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(max-width: 767px)").matches
+  );
+}
+
 /**
  * The evidence for one step, opened on demand.
  *
@@ -2009,16 +2196,88 @@ function StepInspector({
   taskId,
   workspaceId,
   runStartMs,
+  containerRef,
+  embedded,
   onClose,
 }: {
   step: TraceStep;
   taskId: string;
   workspaceId?: string;
   runStartMs?: number;
+  containerRef: RefObject<HTMLDivElement | null>;
+  embedded: boolean;
   onClose: () => void;
 }) {
   const { t } = useT("agents");
   const [copied, showCopied] = useCopyFeedback();
+  const asideRef = useRef<HTMLElement | null>(null);
+  const backButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  // In narrow/mobile overlay mode the inspector covers the step list, so move
+  // keyboard focus into the overlay on open and restore it to the invoking
+  // control on close. Desktop split-pane keeps focus untouched for j/k flows.
+  useEffect(() => {
+    if (!isMobileInspectorOverlay()) return;
+
+    const container = containerRef.current;
+    const dialogRoot = embedded
+      ? container
+      : (container?.closest('[role="dialog"]') ?? container);
+    const asideEl = asideRef.current;
+    const active = document.activeElement;
+    const previousFocus =
+      active instanceof HTMLElement &&
+      dialogRoot !== null &&
+      dialogRoot.contains(active) &&
+      !asideEl?.contains(active)
+        ? active
+        : null;
+
+    const backBtn = backButtonRef.current;
+    if (backBtn) {
+      backBtn.focus();
+    }
+    if (document.activeElement !== backBtn) {
+      asideEl?.focus();
+    }
+
+    return () => {
+      // Only restore focus when focus stayed inside the unmounting inspector
+      // or fell back to the document root as a result of unmount; if the user
+      // deliberately moved focus elsewhere (e.g. clicking another task in
+      // embedded mode), never steal focus back.
+      const currentActive = document.activeElement;
+      const shouldRestore =
+        !currentActive ||
+        currentActive === document.body ||
+        currentActive === document.documentElement ||
+        !currentActive.isConnected ||
+        Boolean(asideEl?.contains(currentActive));
+      if (!shouldRestore) return;
+
+      const root =
+        dialogRoot && dialogRoot.isConnected
+          ? dialogRoot
+          : container && container.isConnected
+            ? container
+            : null;
+      if (!root) return;
+
+      if (previousFocus && previousFocus.isConnected && root.contains(previousFocus)) {
+        previousFocus.focus();
+        return;
+      }
+
+      // Original opener row was virtualized out or absent: land focus safely
+      // on the dialog/transcript container rather than leaving it on body.
+      if (root instanceof HTMLElement) {
+        root.focus();
+        if (document.activeElement !== root && container && container.isConnected) {
+          container.focus();
+        }
+      }
+    };
+  }, [containerRef, embedded]);
 
   const at = timeMs(step.startedAt);
   const offset = at !== undefined && runStartMs !== undefined ? formatOffset(at - runStartMs) : null;
@@ -2048,8 +2307,24 @@ function StepInspector({
         : t(($) => $.transcript.kind_error);
 
   return (
-    <aside className="flex w-[26rem] shrink-0 flex-col border-l bg-muted/25">
+    <aside
+      ref={asideRef}
+      tabIndex={-1}
+      aria-label={t(($) => $.transcript.step_inspector_label)}
+      className="absolute inset-0 z-sidebar flex w-full flex-col bg-surface-raised outline-none focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/50 md:static md:z-auto md:w-[26rem] md:shrink-0 md:border-l md:bg-muted/25"
+    >
       <div className="flex items-center gap-2 border-b px-3 py-2">
+        <Button
+          ref={backButtonRef}
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={onClose}
+          className="-ml-1 h-7 shrink-0 gap-1 px-1.5 text-caption text-muted-foreground hover:text-foreground md:hidden pointer-coarse:min-h-11"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          <span>{t(($) => $.transcript.back_to_steps)}</span>
+        </Button>
         <StepIcon step={step} className="h-4 w-4 shrink-0 text-muted-foreground" />
         <span className="shrink-0 text-label font-semibold">{title}</span>
         <span className="flex min-w-0 flex-1 items-center gap-1.5 text-micro text-muted-foreground">
@@ -2067,7 +2342,7 @@ function StepInspector({
           onClick={handleCopy}
           aria-label={t(($) => $.transcript.copy_step)}
           title={t(($) => $.transcript.copy_step)}
-          className="shrink-0 text-muted-foreground"
+          className="shrink-0 text-muted-foreground pointer-coarse:size-11"
         >
           {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
         </Button>
@@ -2076,7 +2351,7 @@ function StepInspector({
           size="icon-sm"
           onClick={onClose}
           aria-label={t(($) => $.transcript.close_step)}
-          className="shrink-0 text-muted-foreground"
+          className="shrink-0 text-muted-foreground pointer-coarse:size-11"
         >
           <X className="h-3.5 w-3.5" />
         </Button>
@@ -2095,6 +2370,14 @@ function StepInspector({
               </InspectorSection>
             )}
           </>
+        ) : step.kind === "thinking" ? (
+          <InspectorSection label={title}>
+            <RichContent
+              content={redactSecrets(message?.item.content ?? "")}
+              density="compact"
+              className="transcript-prose px-2 py-1"
+            />
+          </InspectorSection>
         ) : (
           <InspectorSection label={title}>
             <ToolDetailSurface text={redactSecrets(message?.item.content ?? "")} />
@@ -2191,7 +2474,9 @@ function StepBody({
     default: {
       const text = detail.text;
       const clipped =
-        text.length > 8000 ? `${redactSecrets(text.slice(0, 8000))}\n... (truncated)` : redactSecrets(text);
+        text.length > 8000
+          ? `${redactSecrets(text.slice(0, 8000))}\n${t(($) => $.transcript.patch_truncated)}`
+          : redactSecrets(text);
       const path = effectiveItem.type === "tool_use" ? readPathFromInput(effectiveItem.input) : undefined;
       return (
         <div>

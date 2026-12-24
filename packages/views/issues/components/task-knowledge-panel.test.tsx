@@ -392,3 +392,49 @@ it("compact TaskKnowledgeTrigger stays idle until clicked", () => {
   expect(state.calls).toBeGreaterThan(0);
   expect(state.enabled).toBe(true);
 });
+
+it("inline variant renders flush disclosure, stays lazy until expanded, and preserves restricted privacy", () => {
+  state.value = {
+    projection_version: 1,
+    task_id: TASK_ID,
+    projection_checked_at: "2026-12-07T00:00:00Z",
+    valid_until: "2026-12-07T00:00:30Z",
+    next_expiry_at: "2026-12-08T12:34:56Z",
+    record_state: "recorded",
+    preparations: [
+      {
+        claim_generation: "1",
+        state: "prepared",
+        prepared_at: "2026-12-06T00:00:00Z",
+        entries_access: "restricted",
+        entries: [],
+        attempts: [],
+      },
+    ],
+  };
+
+  renderWithI18n(
+    <TaskKnowledgePanel
+      workspaceId="ws"
+      issueId={ISSUE_ID}
+      taskId={TASK_ID}
+      variant="inline"
+    />,
+  );
+
+  const details = screen
+    .getByText("Knowledge prepared for this run")
+    .closest("details")!;
+  expect(details.hasAttribute("data-inline-slot")).toBe(true);
+  expect(state.enabled).toBe(false);
+  expect(screen.queryByText(/2026-12-08/)).toBeNull();
+
+  openDisclosure();
+  expect(state.enabled).toBe(true);
+  expect(screen.getByText("Reference material cannot currently be viewed.")).toBeTruthy();
+  expect(screen.queryByText(/2026-12-08/)).toBeNull();
+
+  details.open = false;
+  fireEvent(details, new Event("toggle"));
+  expect(state.enabled).toBe(false);
+});

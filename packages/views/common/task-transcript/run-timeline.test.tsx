@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderWithI18n } from "../../test/i18n";
 import { timelineTicks, type LaneSegment, type TraceLanes } from "./build-steps";
@@ -32,6 +32,19 @@ describe("aggregateLaneSegments", () => {
     const aggregated = aggregateLaneSegments(segments, 10_000, 10);
     // Bucket 0 covers 0..1000ms and must keep error priority even though it is brief.
     expect(aggregated[0]?.kind).toBe("error");
+  });
+
+  it("renders 0ms pulse segments in empty buckets without overriding real bars", () => {
+    const segments: LaneSegment[] = [
+      { startMs: 1000, durationMs: 0, kind: "tool", pulse: true },
+      { startMs: 5000, durationMs: 2000, kind: "tool" },
+      { startMs: 5500, durationMs: 0, kind: "tool", pulse: true },
+    ];
+    const aggregated = aggregateLaneSegments(segments, 10_000, 10);
+    expect(aggregated).toEqual([
+      { startBucket: 1, spanBuckets: 1, kind: "tool", startMs: 1000, durationMs: 0, isPulse: true },
+      { startBucket: 5, spanBuckets: 2, kind: "tool", startMs: 5000, durationMs: 2000 },
+    ]);
   });
 });
 
@@ -88,6 +101,75 @@ describe("RunTimeline", () => {
     ).map((el) => el.textContent);
     expect(tickTexts).toEqual(["0s", "2m", "4m 14s"]);
     expect(tickTexts).not.toContain("3m");
+  });
+
+  it("increases SVG bucket resolution when zooming in from 1x to 2x and 4x", () => {
+    const toolSegments: LaneSegment[] = Array.from({ length: 180 }, (_, i) => ({
+      startMs: i * 1000,
+      durationMs: 200,
+      kind: "tool",
+    }));
+    const lanes: TraceLanes = {
+      model: [{ startMs: 0, durationMs: 180_000, kind: "think" }],
+      tool: toolSegments,
+      totalMs: 180_000,
+      modelMs: 144_000,
+      toolMs: 36_000,
+    };
+
+    const { container } = renderWithI18n(<RunTimeline lanes={lanes} onSeek={vi.fn()} />);
+    const toolSvg = () => container.querySelectorAll('svg[preserveAspectRatio="none"]')[1]!;
+    expect(toolSvg().getAttribute("viewBox")).toBe("0 0 120 14");
+
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(toolSvg().getAttribute("viewBox")).toBe("0 0 240 14");
+
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(toolSvg().getAttribute("viewBox")).toBe("0 0 480 14");
+  });
+
+  it("exposes lane-specific durations on slider aria-labels and supports keyboard seeking", () => {
+    const onSeek = vi.fn();
+    const lanes: TraceLanes = {
+      model: [
+        { startMs: 0, durationMs: 40_000, kind: "think" },
+        { startMs: 60_000, durationMs: 40_000, kind: "report" },
+      ],
+      tool: [
+        { startMs: 40_000, durationMs: 20_000, kind: "tool" },
+        { startMs: 90_000, durationMs: 0, kind: "tool", pulse: true },
+      ],
+      totalMs: 100_000,
+      modelMs: 80_000,
+      toolMs: 20_000,
+    };
+
+    renderWithI18n(
+      <RunTimeline lanes={lanes} selectedOffsetMs={40_000} onSeek={onSeek} />,
+    );
+
+    const modelSlider = screen.getByRole("slider", { name: "Model 1m 20s" });
+    const toolSlider = screen.getByRole("slider", { name: "Tools 20s" });
+    expect(modelSlider).toHaveAttribute("aria-valuemax", "100000");
+    expect(toolSlider).toHaveAttribute("aria-valuenow", "40000");
+
+    fireEvent.keyDown(toolSlider, { key: "ArrowRight" });
+    expect(onSeek).toHaveBeenCalledWith(90_000);
+
+    fireEvent.keyDown(toolSlider, { key: "Home" });
+    expect(onSeek).toHaveBeenCalledWith(40_000);
+
+    fireEvent.keyDown(toolSlider, { key: "End" });
+    expect(onSeek).toHaveBeenCalledWith(90_000);
+
+    // Hover updates the DOM title imperatively without state churn.
+    Object.defineProperty(toolSlider, "getBoundingClientRect", {
+      value: () => ({ left: 0, width: 200, top: 0, height: 24, right: 200, bottom: 24 }),
+    });
+    fireEvent.mouseMove(toolSlider, { clientX: 100 });
+    expect(toolSlider.getAttribute("title")).toBe("Tools · 50s");
+    fireEvent.mouseLeave(toolSlider);
+    expect(toolSlider.getAttribute("title")).toBe("Tools · 20s");
   });
 });
 

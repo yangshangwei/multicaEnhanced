@@ -1224,6 +1224,7 @@ export function ExecutionTopologyDialog({
                       workspaceId={workspaceId}
                       issueId={activeEvidenceTask.issue_id}
                       taskId={activeEvidenceTask.id}
+                      variant="inline"
                     />
                   ) : undefined
                 }

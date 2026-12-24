@@ -1660,6 +1660,7 @@ export function ExecutionTracePanel({
                 workspaceId={workspaceId}
                 issueId={issueId}
                 taskId={focusTask.id}
+                variant="inline"
               />
             ) : undefined
           }

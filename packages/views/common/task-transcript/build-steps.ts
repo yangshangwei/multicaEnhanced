@@ -331,6 +331,8 @@ export interface LaneSegment {
   startMs: number;
   durationMs: number;
   kind: LaneSegmentKind;
+  /** Point-in-time marker for a 0ms / same-batch tool call so fast bursts remain visible. */
+  pulse?: boolean;
 }
 
 export interface TraceLanes {
@@ -399,6 +401,7 @@ export function buildLanes(
   let hasStamp = false;
 
   const rawCalls: Interval[] = [];
+  const zeroMsCalls: number[] = [];
   const messages: TimedMessage[] = [];
   let messagesSorted = true;
   let prevMsgMs = -Infinity;
@@ -418,8 +421,12 @@ export function buildLanes(
         if (eMs < minStamp) minStamp = eMs;
         if (eMs > maxStamp) maxStamp = eMs;
       }
-      if (sMs !== undefined && eMs !== undefined && eMs > sMs) {
-        rawCalls.push({ start: sMs, end: eMs });
+      if (sMs !== undefined && eMs !== undefined) {
+        if (eMs > sMs) {
+          rawCalls.push({ start: sMs, end: eMs });
+        } else {
+          zeroMsCalls.push(sMs);
+        }
       }
     } else if (sMs !== undefined) {
       if (sMs < prevMsgMs) messagesSorted = false;
@@ -455,6 +462,31 @@ export function buildLanes(
       kind: "tool",
     };
   });
+
+  if (zeroMsCalls.length > 0) {
+    const uniqueZeroStamps = Array.from(
+      new Set(zeroMsCalls.map((ts) => Math.max(startMs, Math.min(endMs, ts)))),
+    ).sort((a, b) => a - b);
+    let mIdx = 0;
+    let addedPulse = false;
+    for (const ts of uniqueZeroStamps) {
+      while (mIdx < merged.length && merged[mIdx]!.end < ts) {
+        mIdx += 1;
+      }
+      const enclosing = merged[mIdx];
+      if (enclosing && ts >= enclosing.start && ts <= enclosing.end) continue;
+      tool.push({
+        startMs: ts - startMs,
+        durationMs: 0,
+        kind: "tool",
+        pulse: true,
+      });
+      addedPulse = true;
+    }
+    if (addedPulse && merged.length > 0) {
+      tool.sort((a, b) => a.startMs - b.startMs);
+    }
+  }
 
   if (!messagesSorted && messages.length > 1) {
     messages.sort((a, b) => a.ms - b.ms);

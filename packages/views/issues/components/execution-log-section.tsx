@@ -412,7 +412,7 @@ export function ActiveTaskRow({
           {showTranscript && (
             <TranscriptButton
               task={task}
-              headerSlot={workspaceId ? <TaskKnowledgePanel workspaceId={workspaceId} issueId={issueId} taskId={task.id} /> : undefined}
+              headerSlot={workspaceId ? <TaskKnowledgePanel workspaceId={workspaceId} issueId={issueId} taskId={task.id} variant="inline" /> : undefined}
               agentName=""
               isLive={task.status === "running"}
               title={t(($) => $.execution_log.transcript_tooltip)}
@@ -556,7 +556,7 @@ function PastRow({ task, issueId, workspaceId }: { task: AgentTask; issueId: str
         </RowStatus>
         <RowActions>
           <CodeReviewButton task={task} workspaceId={workspaceId} iconOnly />
-          <TranscriptButton task={task} headerSlot={workspaceId ? <TaskKnowledgePanel workspaceId={workspaceId} issueId={issueId} taskId={task.id} /> : undefined} agentName="" title={t(($) => $.execution_log.transcript_tooltip)} />
+          <TranscriptButton task={task} headerSlot={workspaceId ? <TaskKnowledgePanel workspaceId={workspaceId} issueId={issueId} taskId={task.id} variant="inline" /> : undefined} agentName="" title={t(($) => $.execution_log.transcript_tooltip)} />
           {canRetry && (
             <Tooltip>
               <TooltipTrigger
