@@ -18,15 +18,18 @@ import (
 )
 
 const (
-	AuthCookieName      = "multica_auth"
-	CSRFCookieName      = "multica_csrf"
-	defaultAuthTokenTTL = 30 * 24 * time.Hour // 30 days
+	AuthCookieName           = "multica_auth"
+	CSRFCookieName           = "multica_csrf"
+	defaultAuthTokenTTL      = 30 * 24 * time.Hour // 30 days
+	defaultShortAuthTokenTTL = 24 * time.Hour      // 24 hours
 )
 
 var (
-	ipCookieDomainWarnOnce sync.Once
-	authTokenTTLOnce       sync.Once
-	authTokenTTLCached     time.Duration
+	ipCookieDomainWarnOnce  sync.Once
+	authTokenTTLOnce        sync.Once
+	authTokenTTLCached      time.Duration
+	shortAuthTokenTTLOnce   sync.Once
+	shortAuthTokenTTLCached time.Duration
 )
 
 // parseAuthTokenTTL parses a raw AUTH_TOKEN_TTL value into a duration.
@@ -88,6 +91,38 @@ func AuthTokenTTL() time.Duration {
 	return authTokenTTLCached
 }
 
+func resolveShortAuthTokenTTL(raw string, maxTTL time.Duration) time.Duration {
+	ttl := defaultShortAuthTokenTTL
+	if parsed, ok := parseAuthTokenTTL(raw); ok {
+		ttl = parsed
+		slog.Info("short auth token TTL configured", "seconds", int(ttl.Seconds()))
+	} else if strings.TrimSpace(raw) != "" {
+		slog.Warn("AUTH_SHORT_TOKEN_TTL is not a valid duration or positive integer; using default",
+			"value", raw, "default_seconds", int(defaultShortAuthTokenTTL.Seconds()))
+	}
+	if maxTTL > 0 && ttl > maxTTL {
+		slog.Warn("AUTH_SHORT_TOKEN_TTL exceeds AUTH_TOKEN_TTL; capping at AUTH_TOKEN_TTL",
+			"short_seconds", int(ttl.Seconds()), "max_seconds", int(maxTTL.Seconds()))
+		return maxTTL
+	}
+	return ttl
+}
+
+// ShortAuthTokenTTL returns the configured short-lived auth token lifetime
+// used when a user signs in without requesting a persistent session
+// (remember_me=false). It reads AUTH_SHORT_TOKEN_TTL (Go duration string or
+// integer seconds) on first call and caches the result, defaulting to 24 hours
+// and never exceeding AuthTokenTTL().
+func ShortAuthTokenTTL() time.Duration {
+	shortAuthTokenTTLOnce.Do(func() {
+		shortAuthTokenTTLCached = resolveShortAuthTokenTTL(os.Getenv("AUTH_SHORT_TOKEN_TTL"), AuthTokenTTL())
+	})
+	if full := AuthTokenTTL(); shortAuthTokenTTLCached > full {
+		return full
+	}
+	return shortAuthTokenTTLCached
+}
+
 // cookieDomain returns the trimmed COOKIE_DOMAIN env value, or "" if it looks
 // like an IP address. RFC 6265 §4.1.2.3 forbids IP literals in the cookie
 // Domain attribute, so browsers silently drop Set-Cookie headers that carry
@@ -145,41 +180,55 @@ func generateCSRFToken(authToken string) (string, error) {
 	return nonceHex + "." + sig, nil
 }
 
-// SetAuthCookies sets the HttpOnly auth cookie and the readable CSRF cookie on the response.
+// SetAuthCookies sets the persistent HttpOnly auth cookie and readable CSRF cookie on the response.
 func SetAuthCookies(w http.ResponseWriter, token string) error {
+	return SetAuthCookiesWithOptions(w, token, AuthTokenTTL(), true)
+}
+
+// SetAuthCookiesWithOptions sets the HttpOnly auth cookie and readable CSRF cookie.
+// When persistent is true, MaxAge and Expires are set using ttl.
+// When persistent is false, MaxAge and Expires are omitted so browsers treat
+// them as session cookies cleared on browser close while the JWT enforces ttl.
+func SetAuthCookiesWithOptions(w http.ResponseWriter, token string, ttl time.Duration, persistent bool) error {
 	secure := isSecureCookie()
 	domain := cookieDomain()
-	ttl := AuthTokenTTL()
-	now := time.Now()
-
-	http.SetCookie(w, &http.Cookie{
-		Name:     AuthCookieName,
-		Value:    token,
-		Path:     "/",
-		Domain:   domain,
-		MaxAge:   int(ttl.Seconds()),
-		Expires:  now.Add(ttl),
-		HttpOnly: true,
-		Secure:   secure,
-		SameSite: http.SameSiteStrictMode,
-	})
 
 	csrfToken, err := generateCSRFToken(token)
 	if err != nil {
 		return err
 	}
 
-	http.SetCookie(w, &http.Cookie{
+	authCookie := &http.Cookie{
+		Name:     AuthCookieName,
+		Value:    token,
+		Path:     "/",
+		Domain:   domain,
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: http.SameSiteStrictMode,
+	}
+	csrfCookie := &http.Cookie{
 		Name:     CSRFCookieName,
 		Value:    csrfToken,
 		Path:     "/",
 		Domain:   domain,
-		MaxAge:   int(ttl.Seconds()),
-		Expires:  now.Add(ttl),
 		HttpOnly: false,
 		Secure:   secure,
 		SameSite: http.SameSiteStrictMode,
-	})
+	}
+
+	if persistent {
+		now := time.Now()
+		maxAge := int(ttl.Seconds())
+		expires := now.Add(ttl)
+		authCookie.MaxAge = maxAge
+		authCookie.Expires = expires
+		csrfCookie.MaxAge = maxAge
+		csrfCookie.Expires = expires
+	}
+
+	http.SetCookie(w, authCookie)
+	http.SetCookie(w, csrfCookie)
 
 	return nil
 }

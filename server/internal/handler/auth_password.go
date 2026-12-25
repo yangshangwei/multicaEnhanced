@@ -82,13 +82,29 @@ func passwordDBError(w http.ResponseWriter, err error) {
 }
 
 func (h *Handler) passwordSessionResponse(w http.ResponseWriter, r *http.Request, status int, user db.User, c db.UserPasswordCredential) {
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"sub": uuidToString(user.ID), "email": user.Email.String, "name": user.Name, "auth_version": c.SessionVersion, "iat": time.Now().Unix(), "exp": time.Now().Add(auth.AuthTokenTTL()).Unix()})
+	h.passwordSessionResponseWithOptions(w, r, status, user, c, true)
+}
+
+func (h *Handler) passwordSessionResponseWithOptions(w http.ResponseWriter, r *http.Request, status int, user db.User, c db.UserPasswordCredential, persistent bool) {
+	ttl := auth.AuthTokenTTL()
+	if !persistent {
+		ttl = auth.ShortAuthTokenTTL()
+	}
+	now := time.Now()
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"sub":          uuidToString(user.ID),
+		"email":        user.Email.String,
+		"name":         user.Name,
+		"auth_version": c.SessionVersion,
+		"iat":          now.Unix(),
+		"exp":          now.Add(ttl).Unix(),
+	})
 	signed, err := token.SignedString(auth.JWTSecret())
 	if err != nil {
 		passwordDBError(w, err)
 		return
 	}
-	if err = auth.SetAuthCookies(w, signed); err != nil {
+	if err = auth.SetAuthCookiesWithOptions(w, signed, ttl, persistent); err != nil {
 		passwordDBError(w, err)
 		return
 	}
@@ -177,8 +193,9 @@ func (h *Handler) PasswordLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
+		Username   string `json:"username"`
+		Password   string `json:"password"`
+		RememberMe *bool  `json:"remember_me,omitempty"`
 	}
 	if !passwordDecode(w, r, &req) {
 		return
@@ -246,7 +263,8 @@ func (h *Handler) PasswordLogin(w http.ResponseWriter, r *http.Request) {
 		passwordDBError(w, err)
 		return
 	}
-	h.passwordSessionResponse(w, r, 200, user, current)
+	persistent := req.RememberMe == nil || *req.RememberMe
+	h.passwordSessionResponseWithOptions(w, r, 200, user, current, persistent)
 }
 
 func (h *Handler) passwordEditSession(w http.ResponseWriter, r *http.Request) (auth.PasswordSession, bool) {

@@ -1,7 +1,10 @@
 package auth
 
 import (
+	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -130,4 +133,178 @@ func TestSetAuthCookies_HTTPSProduction(t *testing.T) {
 			t.Errorf("cookie %q Domain = %q, want %q", c.Name, c.Domain, "app.example.com")
 		}
 	}
+}
+
+func resetAuthTokenTTLsForTest(t *testing.T) {
+	t.Helper()
+	prevAuth := authTokenTTLCached
+	prevShort := shortAuthTokenTTLCached
+	authTokenTTLOnce = sync.Once{}
+	authTokenTTLCached = 0
+	shortAuthTokenTTLOnce = sync.Once{}
+	shortAuthTokenTTLCached = 0
+	t.Cleanup(func() {
+		authTokenTTLOnce = sync.Once{}
+		authTokenTTLCached = prevAuth
+		shortAuthTokenTTLOnce = sync.Once{}
+		shortAuthTokenTTLCached = prevShort
+	})
+}
+
+func TestShortAuthTokenTTL(t *testing.T) {
+	cases := []struct {
+		name     string
+		fullEnv  string
+		shortEnv string
+		want     time.Duration
+	}{
+		{name: "default 24h", fullEnv: "", shortEnv: "", want: 24 * time.Hour},
+		{name: "custom duration", fullEnv: "", shortEnv: "12h", want: 12 * time.Hour},
+		{name: "custom integer seconds", fullEnv: "", shortEnv: "3600", want: time.Hour},
+		{name: "invalid env falls back to default", fullEnv: "", shortEnv: "not-a-duration", want: 24 * time.Hour},
+		{name: "capped at AUTH_TOKEN_TTL when custom short exceeds full", fullEnv: "8h", shortEnv: "48h", want: 8 * time.Hour},
+		{name: "default 24h capped when AUTH_TOKEN_TTL is shorter", fullEnv: "6h", shortEnv: "", want: 6 * time.Hour},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resetAuthTokenTTLsForTest(t)
+			t.Setenv("AUTH_TOKEN_TTL", tc.fullEnv)
+			t.Setenv("AUTH_SHORT_TOKEN_TTL", tc.shortEnv)
+
+			if got := ShortAuthTokenTTL(); got != tc.want {
+				t.Fatalf("ShortAuthTokenTTL() = %v, want %v (AUTH_TOKEN_TTL=%q, AUTH_SHORT_TOKEN_TTL=%q)", got, tc.want, tc.fullEnv, tc.shortEnv)
+			}
+		})
+	}
+}
+
+func TestSetAuthCookiesWithOptions(t *testing.T) {
+	t.Setenv("FRONTEND_ORIGIN", "https://app.example.com")
+	t.Setenv("COOKIE_DOMAIN", "app.example.com")
+
+	t.Run("persistent", func(t *testing.T) {
+		ttl := 12 * time.Hour
+		before := time.Now()
+		rec := httptest.NewRecorder()
+		if err := SetAuthCookiesWithOptions(rec, "test-token", ttl, true); err != nil {
+			t.Fatalf("SetAuthCookiesWithOptions: %v", err)
+		}
+		after := time.Now()
+
+		cookies := rec.Result().Cookies()
+		if len(cookies) != 2 {
+			t.Fatalf("expected 2 cookies, got %d", len(cookies))
+		}
+		var csrfToken string
+		for _, c := range cookies {
+			if c.Path != "/" {
+				t.Errorf("cookie %q Path = %q, want /", c.Name, c.Path)
+			}
+			if c.Domain != "app.example.com" {
+				t.Errorf("cookie %q Domain = %q, want app.example.com", c.Name, c.Domain)
+			}
+			if !c.Secure {
+				t.Errorf("cookie %q missing Secure flag", c.Name)
+			}
+			if c.SameSite != http.SameSiteStrictMode {
+				t.Errorf("cookie %q SameSite = %v, want Strict", c.Name, c.SameSite)
+			}
+			if c.MaxAge != int(ttl.Seconds()) {
+				t.Errorf("cookie %q MaxAge = %d, want %d", c.Name, c.MaxAge, int(ttl.Seconds()))
+			}
+			if c.Expires.IsZero() {
+				t.Errorf("cookie %q missing Expires", c.Name)
+			} else if c.Expires.Before(before.Add(ttl).Add(-2*time.Second)) || c.Expires.After(after.Add(ttl).Add(2*time.Second)) {
+				t.Errorf("cookie %q Expires = %v, outside expected window around +%v", c.Name, c.Expires, ttl)
+			}
+			switch c.Name {
+			case AuthCookieName:
+				if !c.HttpOnly {
+					t.Errorf("auth cookie must be HttpOnly")
+				}
+			case CSRFCookieName:
+				if c.HttpOnly {
+					t.Errorf("csrf cookie must not be HttpOnly")
+				}
+				csrfToken = c.Value
+			default:
+				t.Errorf("unexpected cookie %q", c.Name)
+			}
+		}
+
+		req := httptest.NewRequest(http.MethodPost, "/api/test", nil)
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		req.Header.Set("X-CSRF-Token", csrfToken)
+		if !ValidateCSRF(req) {
+			t.Fatal("ValidateCSRF failed for persistent cookies")
+		}
+	})
+
+	t.Run("session", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		if err := SetAuthCookiesWithOptions(rec, "test-token", 24*time.Hour, false); err != nil {
+			t.Fatalf("SetAuthCookiesWithOptions: %v", err)
+		}
+
+		for _, raw := range rec.Header().Values("Set-Cookie") {
+			lower := strings.ToLower(raw)
+			if strings.Contains(lower, "max-age=") {
+				t.Errorf("session cookie unexpectedly contains Max-Age: %q", raw)
+			}
+			if strings.Contains(lower, "expires=") {
+				t.Errorf("session cookie unexpectedly contains Expires: %q", raw)
+			}
+		}
+
+		cookies := rec.Result().Cookies()
+		if len(cookies) != 2 {
+			t.Fatalf("expected 2 cookies, got %d", len(cookies))
+		}
+		var csrfToken string
+		for _, c := range cookies {
+			if c.Path != "/" {
+				t.Errorf("cookie %q Path = %q, want /", c.Name, c.Path)
+			}
+			if c.Domain != "app.example.com" {
+				t.Errorf("cookie %q Domain = %q, want app.example.com", c.Name, c.Domain)
+			}
+			if !c.Secure {
+				t.Errorf("cookie %q missing Secure flag", c.Name)
+			}
+			if c.SameSite != http.SameSiteStrictMode {
+				t.Errorf("cookie %q SameSite = %v, want Strict", c.Name, c.SameSite)
+			}
+			if c.MaxAge != 0 {
+				t.Errorf("session cookie %q MaxAge = %d, want 0", c.Name, c.MaxAge)
+			}
+			if !c.Expires.IsZero() {
+				t.Errorf("session cookie %q Expires = %v, want zero", c.Name, c.Expires)
+			}
+			switch c.Name {
+			case AuthCookieName:
+				if !c.HttpOnly {
+					t.Errorf("auth cookie must be HttpOnly")
+				}
+			case CSRFCookieName:
+				if c.HttpOnly {
+					t.Errorf("csrf cookie must not be HttpOnly")
+				}
+				csrfToken = c.Value
+			default:
+				t.Errorf("unexpected cookie %q", c.Name)
+			}
+		}
+
+		req := httptest.NewRequest(http.MethodPost, "/api/test", nil)
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		req.Header.Set("X-CSRF-Token", csrfToken)
+		if !ValidateCSRF(req) {
+			t.Fatal("ValidateCSRF failed for session cookies")
+		}
+	})
 }
