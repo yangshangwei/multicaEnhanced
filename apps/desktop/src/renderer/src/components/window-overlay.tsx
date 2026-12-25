@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useMemo } from "react";
 import { DragStrip } from "@multica/views/platform";
 import { PageLoading } from "@multica/views/common/page-loading";
 import { useQuery } from "@tanstack/react-query";
@@ -6,6 +6,7 @@ import { useNavigation } from "@multica/views/navigation";
 import { paths } from "@multica/core/paths";
 import { workspaceListOptions } from "@multica/core/workspace/queries";
 import { useWindowOverlayStore } from "@/stores/window-overlay-store";
+import { createDesktopLoginCredentialAdapter } from "../platform/login-credentials";
 import { useLocalRuntimesPending } from "../platform/use-local-runtimes-pending";
 
 const PasswordForm = lazy(() =>
@@ -41,6 +42,13 @@ const OnboardingFlow = lazy(() =>
  */
 export function WindowOverlay() {
   const overlay = useWindowOverlayStore((s) => s.overlay);
+  const apiUrl = window.desktopAPI?.runtimeConfig?.ok
+    ? window.desktopAPI.runtimeConfig.config.apiUrl
+    : "";
+  const credentialAdapter = useMemo(
+    () => createDesktopLoginCredentialAdapter(apiUrl),
+    [apiUrl],
+  );
   if (!overlay) return null;
   if (overlay.type === "account-setup" || overlay.type === "password-change") {
     return (
@@ -49,6 +57,7 @@ export function WindowOverlay() {
         <Suspense fallback={<PageLoading desktop />}>
           <PasswordForm
             mode={overlay.type === "account-setup" ? "setup" : "change"}
+            credentialAdapter={credentialAdapter}
             onSuccess={() => useWindowOverlayStore.getState().close()}
           />
         </Suspense>

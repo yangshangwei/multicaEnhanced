@@ -41,6 +41,7 @@ import type {
   CloseBehaviorPromptResult,
   CloseBehaviorSetResult,
 } from "../shared/close-behavior";
+import type { DesktopLoginCredentialsAPI } from "../shared/login-credentials";
 
 interface DesktopAPI {
   appearance: AppearanceAPI;
@@ -188,6 +189,8 @@ interface DesktopAPI {
   openIssueWindow: (
     request: IssueWindowRequest,
   ) => Promise<{ ok: true } | { ok: false; reason: "invalid_request" }>;
+  /** OS-encrypted per-server login credential storage (plaintext never sent on load). */
+  loginCredentials: DesktopLoginCredentialsAPI;
 }
 
 interface DaemonAPI {

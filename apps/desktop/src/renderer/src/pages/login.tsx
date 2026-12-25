@@ -17,6 +17,7 @@ import { useAuthStore } from "@multica/core/auth";
 import { useConfigStore } from "@multica/core/config";
 import { api } from "@multica/core/api";
 import { workspaceKeys } from "@multica/core/workspace/queries";
+import { createDesktopLoginCredentialAdapter } from "../platform/login-credentials";
 import { DesktopEndpointSetupPage } from "./endpoint-setup";
 import styles from "./login.module.css";
 
@@ -159,6 +160,13 @@ export function DesktopLoginPage() {
 
   const host = useMemo(() => hostLabel(config.apiUrl), [config.apiUrl]);
   const device = window.desktopAPI.deviceIdentity;
+
+  // Scoped to the active deployment URL so switching servers always yields a
+  // fresh adapter identity and reloads credentials for that endpoint only.
+  const credentialAdapter = useMemo(
+    () => createDesktopLoginCredentialAdapter(config.apiUrl),
+    [config.apiUrl],
+  );
 
   // Advisory only: the probe is the same manual `/health` check the endpoint
   // editor offers, and it reports failure for a deployment behind a redirecting
@@ -332,6 +340,7 @@ export function DesktopLoginPage() {
         // a deployment with no GOOGLE_CLIENT_ID would send the user to an
         // external browser with nowhere to land.
         onGoogleLogin={googleClientId ? handleGoogleLogin : undefined}
+        credentialAdapter={credentialAdapter}
         footer={serverIdentity}
       />
     </div>

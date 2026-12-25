@@ -14,6 +14,7 @@ export {
 export type {
   ApiClientOptions,
   ApiRequestOptions,
+  PasswordLoginOptions,
   ConfirmedWriteRequestOptions,
   CommentWriteRequestOptions,
   SkillRequestOptions,

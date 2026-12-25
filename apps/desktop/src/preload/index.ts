@@ -55,6 +55,10 @@ import {
   type CloseBehaviorPromptResult,
   type CloseBehaviorSetResult,
 } from "../shared/close-behavior";
+import {
+  LOGIN_CREDENTIALS_CHANNELS,
+  type DesktopLoginCredentialsAPI,
+} from "../shared/login-credentials";
 
 // Synchronously fetch app metadata from main at preload time so the renderer
 // can pass it into CoreProvider during the initial render — the alternative
@@ -382,6 +386,19 @@ const desktopAPI = {
   /** Open a validated issue-detail route in a dedicated native window. */
   openIssueWindow: (request: IssueWindowRequest) =>
     ipcRenderer.invoke("window:open-issue", request),
+  /** OS-encrypted per-server login credential storage (plaintext never sent on load). */
+  loginCredentials: {
+    load: (apiUrl: string) =>
+      ipcRenderer.invoke(LOGIN_CREDENTIALS_CHANNELS.load, apiUrl),
+    resolvePassword: (apiUrl: string, username: string) =>
+      ipcRenderer.invoke(LOGIN_CREDENTIALS_CHANNELS.resolvePassword, { apiUrl, username }),
+    save: (input) =>
+      ipcRenderer.invoke(LOGIN_CREDENTIALS_CHANNELS.save, input),
+    clear: (apiUrl: string) =>
+      ipcRenderer.invoke(LOGIN_CREDENTIALS_CHANNELS.clear, apiUrl),
+    syncPassword: (input) =>
+      ipcRenderer.invoke(LOGIN_CREDENTIALS_CHANNELS.syncPassword, input),
+  } satisfies DesktopLoginCredentialsAPI,
 };
 
 const daemonAPI = {

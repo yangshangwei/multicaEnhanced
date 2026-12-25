@@ -87,6 +87,7 @@ export function AuthInitializer({
           passwordAuthAvailable: cfg.password_auth_available,
           passwordSignupAvailable: cfg.password_signup_available,
           accountBindingAvailable: cfg.account_binding_available,
+          passwordRememberMeSupported: cfg.password_remember_me_supported === true,
           googleClientId: cfg.google_client_id,
           // Old servers omit this field — treat that as "creation allowed"
           // (the managed-cloud default) rather than blocking the UI.

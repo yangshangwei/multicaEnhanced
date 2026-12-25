@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -10,7 +10,12 @@ import type { User } from "@multica/core/types";
 const EMPTY_USER = {onboarded_at:null} as User;
 import en from "../locales/en/auth.json";
 import zh from "../locales/zh-Hans/auth.json";
+import type { LoginCredentialAdapter, LoginCredentialLoadResult } from "./login-credential-adapter";
 import { PasswordForm } from "./password-form";
+
+afterEach(() => {
+  configStore.setState(configStore.getInitialState());
+});
 
 describe('password form', () => {
   it('keeps the restricted session and displays a failed sign-out without an unhandled rejection', async () => {
@@ -317,5 +322,483 @@ describe('password form', () => {
     await user.click(screen.getByRole('button', {name: '注册并开始使用'}));
     expect(await screen.findByRole('alert')).toHaveTextContent('密码至少需要 6 个字符，当前为 5 个。');
     expect(screen.getByLabelText('密码')).toHaveValue('short');
+  });
+
+  describe('remember credentials and session persistence', () => {
+    function setupAuth(options?: { rememberMeSupported?: boolean }) {
+      const api = new ApiClient('http://localhost');
+      const login = vi
+        .spyOn(api, 'passwordLogin')
+        .mockResolvedValue({ token: 'session', user: { ...EMPTY_USER, id: 'u1', username: 'alice' } });
+      const change = vi
+        .spyOn(api, 'changePassword')
+        .mockResolvedValue({ token: 'session-2', user: { ...EMPTY_USER, id: 'u1', username: 'alice' } });
+      vi.spyOn(api, 'listWorkspaces').mockResolvedValue([]);
+      setApiInstance(api);
+      const store = createAuthStore({
+        api,
+        storage: { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() },
+      });
+      registerAuthStore(store);
+      configStore.getState().setAuthConfig({
+        allowSignup: true,
+        authMode: 'password',
+        passwordAuthAvailable: true,
+        passwordSignupAvailable: true,
+        passwordRememberMeSupported: options?.rememberMeSupported ?? true,
+      });
+      return { api, login, change, store };
+    }
+
+    it('prefills desktop saved credentials with sentinel, locks visibility toggle, and resolves password only on submit', async () => {
+      const { login } = setupAuth({ rememberMeSupported: true });
+      const resolveSavedPassword = vi.fn().mockResolvedValue('decrypted-secret');
+      const saveOnLogin = vi.fn().mockResolvedValue(undefined);
+      const adapter: LoginCredentialAdapter = {
+        kind: 'desktop_password',
+        load: vi.fn().mockResolvedValue({
+          canRememberPassword: true,
+          saved: { username: 'alice', hasSavedPassword: true, remembered: true },
+        }),
+        resolveSavedPassword,
+        saveOnLogin,
+        clear: vi.fn().mockResolvedValue(undefined),
+      };
+      const done = vi.fn();
+      const onTokenObtained = vi.fn();
+      render(
+        <I18nProvider locale="en" resources={{ en: { auth: en } }}>
+          <QueryClientProvider client={new QueryClient()}>
+            <PasswordForm onSuccess={done} onTokenObtained={onTokenObtained} credentialAdapter={adapter} />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+
+      await waitFor(() => expect(screen.getByLabelText('Username')).toHaveValue('alice'));
+      const passwordInput = screen.getByLabelText('Password') as HTMLInputElement;
+      expect(passwordInput.value).toBe('\u2022'.repeat(12));
+      expect(passwordInput.value).not.toContain('decrypted-secret');
+      expect(resolveSavedPassword).not.toHaveBeenCalled();
+      expect(screen.getByText(en.password.saved_badge)).toBeInTheDocument();
+      const eyeToggle = screen.getByRole('button', { name: en.password.saved_password_hidden });
+      expect(eyeToggle).toBeDisabled();
+      expect(screen.getByRole('checkbox', { name: en.password.remember_password })).toBeChecked();
+
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: en.password.login }));
+
+      await waitFor(() => expect(done).toHaveBeenCalledOnce());
+      expect(resolveSavedPassword).toHaveBeenCalledExactlyOnceWith('alice');
+      expect(login).toHaveBeenCalledExactlyOnceWith('alice', 'decrypted-secret', { rememberMe: true });
+      expect(saveOnLogin).toHaveBeenCalledExactlyOnceWith({
+        username: 'alice',
+        password: 'decrypted-secret',
+        remember: true,
+      });
+      expect(onTokenObtained).toHaveBeenCalledExactlyOnceWith({ rememberMe: true });
+    });
+
+    it('omits rememberMe option when the connected server does not advertise password_remember_me_supported', async () => {
+      const { login } = setupAuth({ rememberMeSupported: false });
+      const adapter: LoginCredentialAdapter = {
+        kind: 'web_session',
+        load: vi.fn().mockResolvedValue({ canRememberPassword: false, saved: null }),
+        saveOnLogin: vi.fn().mockResolvedValue(undefined),
+        clear: vi.fn().mockResolvedValue(undefined),
+      };
+      const done = vi.fn();
+      render(
+        <I18nProvider locale="en" resources={{ en: { auth: en } }}>
+          <QueryClientProvider client={new QueryClient()}>
+            <PasswordForm onSuccess={done} credentialAdapter={adapter} />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+
+      const user = userEvent.setup();
+      await user.type(screen.getByLabelText('Username'), 'alice');
+      await user.type(screen.getByLabelText('Password'), 'secret123');
+      await user.click(screen.getByRole('button', { name: en.password.login }));
+
+      await waitFor(() => expect(done).toHaveBeenCalledOnce());
+      expect(login).toHaveBeenCalledExactlyOnceWith('alice', 'secret123');
+      expect(login.mock.calls[0]).toHaveLength(2);
+    });
+
+    it('exits sentinel mode and unlocks eye toggle when password is edited or username changes', async () => {
+      const { login } = setupAuth({ rememberMeSupported: true });
+      const resolveSavedPassword = vi.fn().mockResolvedValue('old-secret');
+      const adapter: LoginCredentialAdapter = {
+        kind: 'desktop_password',
+        load: vi.fn().mockResolvedValue({
+          canRememberPassword: true,
+          saved: { username: 'alice', hasSavedPassword: true, remembered: true },
+        }),
+        resolveSavedPassword,
+        saveOnLogin: vi.fn().mockResolvedValue(undefined),
+        clear: vi.fn().mockResolvedValue(undefined),
+      };
+      const done = vi.fn();
+      render(
+        <I18nProvider locale="en" resources={{ en: { auth: en } }}>
+          <QueryClientProvider client={new QueryClient()}>
+            <PasswordForm onSuccess={done} credentialAdapter={adapter} />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+
+      await waitFor(() => expect(screen.getByText(en.password.saved_badge)).toBeInTheDocument());
+      const user = userEvent.setup();
+
+      // Changing username clears the sentinel password so credentials cannot mix across accounts.
+      await user.type(screen.getByLabelText('Username'), '2');
+      expect(screen.queryByText(en.password.saved_badge)).not.toBeInTheDocument();
+      expect(screen.getByLabelText('Password')).toHaveValue('');
+      const unlockedEye = screen.getByRole('button', { name: en.password.show, description: 'Password' });
+      expect(unlockedEye).toBeEnabled();
+
+      await user.type(screen.getByLabelText('Password'), 'manual999');
+      await user.click(unlockedEye);
+      expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'text');
+      await user.click(screen.getByRole('button', { name: en.password.login }));
+
+      await waitFor(() => expect(done).toHaveBeenCalledOnce());
+      expect(resolveSavedPassword).not.toHaveBeenCalled();
+      expect(login).toHaveBeenCalledExactlyOnceWith('alice2', 'manual999', { rememberMe: true });
+    });
+
+    it('exits sentinel mode and strips bullets when the password field is edited directly, and never overwrites early typing', async () => {
+      const { login } = setupAuth({ rememberMeSupported: true });
+      let resolveLoad!: (value: LoginCredentialLoadResult) => void;
+      const adapter: LoginCredentialAdapter = {
+        kind: 'desktop_password',
+        load: vi.fn(() => new Promise<LoginCredentialLoadResult>((resolve) => { resolveLoad = resolve; })),
+        resolveSavedPassword: vi.fn().mockResolvedValue('should-not-resolve'),
+        saveOnLogin: vi.fn().mockResolvedValue(undefined),
+        clear: vi.fn().mockResolvedValue(undefined),
+      };
+      const done = vi.fn();
+      render(
+        <I18nProvider locale="en" resources={{ en: { auth: en } }}>
+          <QueryClientProvider client={new QueryClient()}>
+            <PasswordForm onSuccess={done} credentialAdapter={adapter} />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+
+      const user = userEvent.setup();
+      await user.type(screen.getByLabelText('Username'), 'typed_first');
+      resolveLoad({
+        canRememberPassword: true,
+        saved: { username: 'saved_late', hasSavedPassword: true, remembered: true },
+      });
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: en.password.clear_saved })).toBeInTheDocument(),
+      );
+      expect(screen.getByLabelText('Username')).toHaveValue('typed_first');
+      expect(screen.getByLabelText('Password')).toHaveValue('');
+      expect(screen.queryByText(en.password.saved_badge)).not.toBeInTheDocument();
+
+      await user.type(screen.getByLabelText('Password'), 'fresh_pw');
+      await user.click(screen.getByRole('button', { name: en.password.login }));
+      await waitFor(() => expect(done).toHaveBeenCalledOnce());
+      expect(login).toHaveBeenCalledExactlyOnceWith('typed_first', 'fresh_pw', { rememberMe: true });
+    });
+
+    it('clears saved credentials via Clear saved button and handles unchecking Remember password', async () => {
+      const { login } = setupAuth({ rememberMeSupported: true });
+      const clear = vi.fn().mockResolvedValue(undefined);
+      const saveOnLogin = vi.fn().mockResolvedValue(undefined);
+      const adapter: LoginCredentialAdapter = {
+        kind: 'desktop_password',
+        load: vi.fn().mockResolvedValue({
+          canRememberPassword: true,
+          saved: { username: 'alice', hasSavedPassword: true, remembered: true },
+        }),
+        resolveSavedPassword: vi.fn().mockResolvedValue('saved-secret'),
+        saveOnLogin,
+        clear,
+      };
+      const done = vi.fn();
+      render(
+        <I18nProvider locale="en" resources={{ en: { auth: en } }}>
+          <QueryClientProvider client={new QueryClient()}>
+            <PasswordForm onSuccess={done} credentialAdapter={adapter} />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+
+      await waitFor(() => expect(screen.getByText(en.password.saved_badge)).toBeInTheDocument());
+      const user = userEvent.setup();
+
+      // Unchecking first displays the clear-on-login hint.
+      const checkbox = screen.getByRole('checkbox', { name: en.password.remember_password });
+      await user.click(checkbox);
+      expect(checkbox).not.toBeChecked();
+      expect(screen.getByText(en.password.clear_on_login_hint)).toBeInTheDocument();
+
+      // Clicking Clear saved removes persisted credentials immediately.
+      await user.click(screen.getByRole('button', { name: en.password.clear_saved }));
+      await waitFor(() => expect(clear).toHaveBeenCalledOnce());
+      expect(screen.getByRole('status')).toHaveTextContent(en.password.saved_cleared);
+      expect(screen.getByLabelText('Password')).toHaveValue('');
+      expect(screen.queryByRole('button', { name: en.password.clear_saved })).not.toBeInTheDocument();
+
+      await user.type(screen.getByLabelText('Password'), 'fresh123');
+      await user.click(screen.getByRole('button', { name: en.password.login }));
+      await waitFor(() => expect(done).toHaveBeenCalledOnce());
+      expect(login).toHaveBeenCalledExactlyOnceWith('alice', 'fresh123', { rememberMe: false });
+      expect(saveOnLogin).toHaveBeenCalledExactlyOnceWith({
+        username: 'alice',
+        password: 'fresh123',
+        remember: false,
+      });
+    });
+
+    it('falls back to Remember username with warning when safeStorage is unavailable', async () => {
+      setupAuth({ rememberMeSupported: true });
+      const adapter: LoginCredentialAdapter = {
+        kind: 'desktop_password',
+        load: vi.fn().mockResolvedValue({
+          canRememberPassword: false,
+          saved: { username: 'alice', hasSavedPassword: false, remembered: true },
+        }),
+        saveOnLogin: vi.fn().mockResolvedValue(undefined),
+        clear: vi.fn().mockResolvedValue(undefined),
+      };
+      render(
+        <I18nProvider locale="en" resources={{ en: { auth: en } }}>
+          <QueryClientProvider client={new QueryClient()}>
+            <PasswordForm onSuccess={vi.fn()} credentialAdapter={adapter} />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+
+      await waitFor(() =>
+        expect(screen.getByRole('checkbox', { name: en.password.remember_username })).toBeChecked(),
+      );
+      expect(screen.getByText(en.password.safe_storage_unavailable_hint)).toBeInTheDocument();
+      expect(screen.getByLabelText('Username')).toHaveValue('alice');
+      expect(screen.getByLabelText('Password')).toHaveValue('');
+      expect(screen.queryByText(en.password.saved_badge)).not.toBeInTheDocument();
+    });
+
+    it('recovers cleanly when resolveSavedPassword returns null at submit time', async () => {
+      const { login } = setupAuth({ rememberMeSupported: true });
+      const adapter: LoginCredentialAdapter = {
+        kind: 'desktop_password',
+        load: vi.fn().mockResolvedValue({
+          canRememberPassword: true,
+          saved: { username: 'alice', hasSavedPassword: true, remembered: true },
+        }),
+        resolveSavedPassword: vi.fn().mockResolvedValue(null),
+        saveOnLogin: vi.fn().mockResolvedValue(undefined),
+        clear: vi.fn().mockResolvedValue(undefined),
+      };
+      render(
+        <I18nProvider locale="en" resources={{ en: { auth: en } }}>
+          <QueryClientProvider client={new QueryClient()}>
+            <PasswordForm onSuccess={vi.fn()} credentialAdapter={adapter} />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+
+      await waitFor(() => expect(screen.getByText(en.password.saved_badge)).toBeInTheDocument());
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: en.password.login }));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(en.password.saved_password_unavailable);
+      expect(screen.getByLabelText('Password')).toHaveValue('');
+      expect(screen.queryByText(en.password.saved_badge)).not.toBeInTheDocument();
+      expect(login).not.toHaveBeenCalled();
+    });
+
+    it('resets and reloads credentials when the adapter identity changes (server switch)', async () => {
+      setupAuth({ rememberMeSupported: true });
+      const adapterA: LoginCredentialAdapter = {
+        kind: 'desktop_password',
+        load: vi.fn().mockResolvedValue({
+          canRememberPassword: true,
+          saved: { username: 'alice_a', hasSavedPassword: true, remembered: true },
+        }),
+        resolveSavedPassword: vi.fn().mockResolvedValue('secret-a'),
+        saveOnLogin: vi.fn().mockResolvedValue(undefined),
+        clear: vi.fn().mockResolvedValue(undefined),
+      };
+      const adapterB: LoginCredentialAdapter = {
+        kind: 'desktop_password',
+        load: vi.fn().mockResolvedValue({
+          canRememberPassword: true,
+          saved: null,
+        }),
+        resolveSavedPassword: vi.fn().mockResolvedValue(null),
+        saveOnLogin: vi.fn().mockResolvedValue(undefined),
+        clear: vi.fn().mockResolvedValue(undefined),
+      };
+
+      const qc = new QueryClient();
+      const { rerender } = render(
+        <I18nProvider locale="en" resources={{ en: { auth: en } }}>
+          <QueryClientProvider client={qc}>
+            <PasswordForm onSuccess={vi.fn()} credentialAdapter={adapterA} />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+
+      await waitFor(() => expect(screen.getByLabelText('Username')).toHaveValue('alice_a'));
+      expect(screen.getByText(en.password.saved_badge)).toBeInTheDocument();
+
+      rerender(
+        <I18nProvider locale="en" resources={{ en: { auth: en } }}>
+          <QueryClientProvider client={qc}>
+            <PasswordForm onSuccess={vi.fn()} credentialAdapter={adapterB} />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+
+      await waitFor(() => expect(adapterB.load).toHaveBeenCalledOnce());
+      expect(screen.getByLabelText('Username')).toHaveValue('');
+      expect(screen.getByLabelText('Password')).toHaveValue('');
+      expect(screen.queryByText(en.password.saved_badge)).not.toBeInTheDocument();
+      expect(screen.getByRole('checkbox', { name: en.password.remember_password })).not.toBeChecked();
+    });
+
+    it('renders Keep signed in on Web, defaults checked, and sends rememberMe: false when unchecked', async () => {
+      const { login } = setupAuth({ rememberMeSupported: true });
+      const saveOnLogin = vi.fn().mockResolvedValue(undefined);
+      const onTokenObtained = vi.fn();
+      const adapter: LoginCredentialAdapter = {
+        kind: 'web_session',
+        load: vi.fn().mockResolvedValue({ canRememberPassword: false, saved: null }),
+        saveOnLogin,
+        clear: vi.fn().mockResolvedValue(undefined),
+      };
+      const done = vi.fn();
+      render(
+        <I18nProvider locale="en" resources={{ en: { auth: en } }}>
+          <QueryClientProvider client={new QueryClient()}>
+            <PasswordForm onSuccess={done} onTokenObtained={onTokenObtained} credentialAdapter={adapter} />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+
+      const checkbox = screen.getByRole('checkbox', { name: en.password.keep_signed_in });
+      expect(checkbox).toBeChecked();
+      expect(screen.getByText(en.password.web_remember_hint)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: en.password.clear_saved })).not.toBeInTheDocument();
+
+      const user = userEvent.setup();
+      await user.click(checkbox);
+      expect(checkbox).not.toBeChecked();
+      await user.type(screen.getByLabelText('Username'), 'alice');
+      await user.type(screen.getByLabelText('Password'), 'secret123');
+      await user.click(screen.getByRole('button', { name: en.password.login }));
+
+      await waitFor(() => expect(done).toHaveBeenCalledOnce());
+      expect(login).toHaveBeenCalledExactlyOnceWith('alice', 'secret123', { rememberMe: false });
+      expect(saveOnLogin).toHaveBeenCalledExactlyOnceWith({
+        username: 'alice',
+        password: 'secret123',
+        remember: false,
+      });
+      expect(onTokenObtained).toHaveBeenCalledExactlyOnceWith({ rememberMe: false });
+    });
+
+    it('hides the remember row in register, setup, and change modes, and syncs updated password on change', async () => {
+      const { change, store } = setupAuth({ rememberMeSupported: true });
+      const syncPasswordIfSaved = vi.fn().mockResolvedValue(undefined);
+      const adapter: LoginCredentialAdapter = {
+        kind: 'desktop_password',
+        load: vi.fn().mockResolvedValue({ canRememberPassword: true, saved: null }),
+        saveOnLogin: vi.fn().mockResolvedValue(undefined),
+        clear: vi.fn().mockResolvedValue(undefined),
+        syncPasswordIfSaved,
+      };
+      const user = userEvent.setup();
+
+      const qc = new QueryClient();
+      const { rerender } = render(
+        <I18nProvider locale="en" resources={{ en: { auth: en } }}>
+          <QueryClientProvider client={qc}>
+            <PasswordForm onSuccess={vi.fn()} credentialAdapter={adapter} />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+      await waitFor(() => expect(adapter.load).toHaveBeenCalledOnce());
+      expect(screen.getByRole('checkbox', { name: en.password.remember_password })).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: en.password.register_title }));
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+
+      rerender(
+        <I18nProvider locale="en" resources={{ en: { auth: en } }}>
+          <QueryClientProvider client={qc}>
+            <PasswordForm mode="setup" onSuccess={vi.fn()} credentialAdapter={adapter} />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+
+      store.setState({ user: { ...EMPTY_USER, id: 'u1', username: 'alice', requires_password_change: true }, status: 'password_change_required' });
+      const changeDone = vi.fn();
+      rerender(
+        <I18nProvider locale="en" resources={{ en: { auth: en } }}>
+          <QueryClientProvider client={qc}>
+            <PasswordForm mode="change" onSuccess={changeDone} credentialAdapter={adapter} />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+      await user.type(screen.getByLabelText(en.password.current), 'temp123');
+      await user.type(screen.getByLabelText(en.password.new_password), 'newpass456');
+      await user.click(screen.getByRole('button', { name: en.password.change_title }));
+
+      await waitFor(() => expect(changeDone).toHaveBeenCalledOnce());
+      expect(change).toHaveBeenCalledExactlyOnceWith('temp123', 'newpass456');
+      expect(syncPasswordIfSaved).toHaveBeenCalledExactlyOnceWith({
+        username: 'alice',
+        password: 'newpass456',
+      });
+    });
+
+    it('strips sentinel bullets when editing password directly and never blocks login when saveOnLogin fails', async () => {
+      const { login } = setupAuth({ rememberMeSupported: true });
+      const resolveSavedPassword = vi.fn().mockResolvedValue('should-not-be-used');
+      const saveOnLogin = vi.fn().mockRejectedValue(new Error('keychain locked'));
+      const adapter: LoginCredentialAdapter = {
+        kind: 'desktop_password',
+        load: vi.fn().mockResolvedValue({
+          canRememberPassword: true,
+          saved: { username: 'alice', hasSavedPassword: true, remembered: true },
+        }),
+        resolveSavedPassword,
+        saveOnLogin,
+        clear: vi.fn().mockResolvedValue(undefined),
+      };
+      const done = vi.fn();
+      render(
+        <I18nProvider locale="en" resources={{ en: { auth: en } }}>
+          <QueryClientProvider client={new QueryClient()}>
+            <PasswordForm onSuccess={done} credentialAdapter={adapter} />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+
+      await waitFor(() => expect(screen.getByText(en.password.saved_badge)).toBeInTheDocument());
+      const user = userEvent.setup();
+      const passwordInput = screen.getByLabelText('Password');
+
+      // Typing directly into the sentinel exits sentinel mode and strips sentinel bullets.
+      await user.type(passwordInput, 'new-secret');
+      expect(screen.queryByText(en.password.saved_badge)).not.toBeInTheDocument();
+      expect(passwordInput).toHaveValue('new-secret');
+      const eye = screen.getByRole('button', { name: en.password.show, description: 'Password' });
+      expect(eye).toBeEnabled();
+
+      await user.click(screen.getByRole('button', { name: en.password.login }));
+      await waitFor(() => expect(done).toHaveBeenCalledOnce());
+      expect(resolveSavedPassword).not.toHaveBeenCalled();
+      expect(login).toHaveBeenCalledExactlyOnceWith('alice', 'new-secret', { rememberMe: true });
+      expect(saveOnLogin).toHaveBeenCalledOnce();
+    });
   });
 });

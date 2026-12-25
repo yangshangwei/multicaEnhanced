@@ -1,6 +1,7 @@
 import { registerAppearanceController, resolveSkinIconPath } from "./appearance";
 import type { AppearanceSnapshot } from "../shared/appearance";
 import { registerAIAssistController } from "./ai-assist/controller";
+import { registerLoginCredentialHandlers } from "./login-credentials";
 import { parseAccountDeepLink, parseDesktopAccountPath } from "../shared/account-navigation";
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, Notification, screen } from "electron";
 import { join } from "path";
@@ -1090,6 +1091,8 @@ if (!gotTheLock) {
     app.once("will-quit", () => appearance.dispose());
     aiAssist = await registerAIAssistController(app.getPath("userData"));
     app.once("will-quit", () => aiAssist?.dispose());
+    const loginCredentials = registerLoginCredentialHandlers(app.getPath("userData"));
+    app.once("will-quit", () => loginCredentials.dispose());
     desktopInitialized = true;
     createWindow();
 

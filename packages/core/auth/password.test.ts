@@ -86,3 +86,40 @@ it('exposes the server retry interval without retrying a password automatically'
   expect(fetch).toHaveBeenCalledOnce();
   vi.unstubAllGlobals();
 });
+
+it('omits remember_me when unspecified and forwards boolean values when provided', async () => {
+  const fetch = vi.fn().mockImplementation(() =>
+    Promise.resolve(new Response(JSON.stringify({token:'tok',user:{id:'u1'}}))),
+  );
+  vi.stubGlobal('fetch', fetch);
+  try {
+    const api = new ApiClient('http://localhost');
+    await api.passwordLogin('alice', 'secret');
+    expect(JSON.parse(fetch.mock.calls[0]?.[1].body)).toEqual({username:'alice',password:'secret'});
+
+    await api.passwordLogin('alice', 'secret', {});
+    expect(JSON.parse(fetch.mock.calls[1]?.[1].body)).toEqual({username:'alice',password:'secret'});
+
+    await api.passwordLogin('alice', 'secret', {rememberMe: false});
+    expect(JSON.parse(fetch.mock.calls[2]?.[1].body)).toEqual({username:'alice',password:'secret',remember_me:false});
+
+    await api.passwordLogin('alice', 'secret', {rememberMe: true});
+    expect(JSON.parse(fetch.mock.calls[3]?.[1].body)).toEqual({username:'alice',password:'secret',remember_me:true});
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('forwards passwordLogin options from auth store only when defined', async () => {
+  const storage = {getItem:()=>null,setItem:vi.fn(),removeItem:vi.fn()};
+  const api = new ApiClient('http://localhost');
+  const spy = vi.spyOn(api, 'passwordLogin').mockResolvedValue({token:'tok',user:{...EMPTY_USER,id:'u1'}});
+  const store = createAuthStore({api, storage});
+
+  await store.getState().loginWithPassword('alice', 'secret');
+  expect(spy).toHaveBeenLastCalledWith('alice', 'secret');
+  expect(spy.mock.calls[0]).toHaveLength(2);
+
+  await store.getState().loginWithPassword('alice', 'secret', {rememberMe: false});
+  expect(spy).toHaveBeenLastCalledWith('alice', 'secret', {rememberMe: false});
+});

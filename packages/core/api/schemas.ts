@@ -756,6 +756,10 @@ export interface AppConfigResponse {
   password_auth_available?: boolean;
   password_signup_available?: boolean;
   account_binding_available?: boolean;
+  /** Whether POST /auth/login accepts the optional `remember_me` boolean.
+   * Older servers run DisallowUnknownFields and return 400 on unknown fields,
+   * so clients must omit `remember_me` unless this flag is true. */
+  password_remember_me_supported?: boolean;
   cdn_domain: string;
   // True when the CDN domain serves private content via time-bounded signed
   // URLs (CloudFront signing) — raw storage URLs on that domain are NOT
@@ -1017,6 +1021,7 @@ export const AppConfigSchema = z.object({
   password_auth_available: BooleanWithDefaultSchema(false),
   password_signup_available: BooleanWithDefaultSchema(false),
   account_binding_available: BooleanWithDefaultSchema(false),
+  password_remember_me_supported: BooleanWithDefaultSchema(false),
   cdn_domain: z.string().default(""),
   cdn_signed: BooleanWithDefaultSchema(false),
   allow_signup: BooleanWithDefaultSchema(true),
@@ -1043,6 +1048,7 @@ export const AppConfigSchema = z.object({
 
 export const EMPTY_APP_CONFIG: AppConfigResponse = {
   auth_mode: "invalid",
+  password_remember_me_supported: false,
   cdn_domain: "",
   cdn_signed: false,
   allow_signup: true,

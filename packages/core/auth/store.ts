@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { User, StorageAdapter } from "../types";
 import { identify as identifyAnalytics, resetAnalytics } from "../analytics";
-import type { ApiClient, ApiRequestOptions } from "../api/client";
+import type { ApiClient, ApiRequestOptions, PasswordLoginOptions } from "../api/client";
 import type { AuthRecoveryState } from "./recovery";
 import { setCurrentWorkspace } from "../platform/workspace-storage";
 
@@ -54,7 +54,11 @@ export interface AuthState {
   loginWithGoogle: (code: string, redirectUri: string) => Promise<User>;
   loginWithToken: (token: string) => Promise<User>;
   loginWithDevice: (deviceId: string, deviceName?: string, options?: ApiRequestOptions) => Promise<User>;
-  loginWithPassword: (username: string, password: string) => Promise<User>;
+  loginWithPassword: (
+    username: string,
+    password: string,
+    options?: PasswordLoginOptions,
+  ) => Promise<User>;
   registerPassword: (username: string, password: string, name: string) => Promise<User>;
   setupPassword: (username: string, password: string, name: string) => Promise<User>;
   changePassword: (current: string, next: string) => Promise<User>;
@@ -167,7 +171,12 @@ export function createAuthStore(options: AuthStoreOptions) {
       return user;
     },
 
-    loginWithPassword: (username, password) => accept(api.passwordLogin(username, password)),
+    loginWithPassword: (username, password, loginOptions) =>
+      accept(
+        loginOptions !== undefined
+          ? api.passwordLogin(username, password, loginOptions)
+          : api.passwordLogin(username, password),
+      ),
     registerPassword: (username, password, name) => accept(api.registerPassword(username, password, name)),
     setupPassword: (username, password, name) => accept(api.setupPassword(username, password, name)),
     changePassword: (current, next) => accept(api.changePassword(current, next)),

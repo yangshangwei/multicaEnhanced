@@ -105,6 +105,9 @@ import { RECOVERY_REQUEST_TIMEOUT_MS, withRequestDeadline, type ApiRequestOption
 import { collaborationStageErrorCode, hasCollaborationStageRefusalData } from "../collaboration/stage-schema";
 export type { ApiRequestOptions } from "./request-lifecycle";
 export type CompletionRequestOptions = ApiRequestOptions & { workspaceId: string };
+export interface PasswordLoginOptions {
+  rememberMe?: boolean;
+}
 import type { ProjectUpdateDraft, ProjectUpdateWriteInput, ProjectRiskSignal } from "../types/project-p1";
 import { parseProjectP1, ProjectCapabilitiesSchema, ProjectPlanningTimezoneSchema, ProjectOverviewSchema,
   ProjectRiskPageSchema, ProjectUpdatesPageSchema, ProjectUpdateRevisionsPageSchema, ProjectUpdatePreviewSchema,
@@ -2935,7 +2938,7 @@ export class ApiClient {
     return withRequestDeadline(options, this.endpointController.signal, signal => this.fetch<T>(path, { ...init, signal }));
   }
 
-  private async passwordSession(path: string, body: Record<string, string>): Promise<LoginResponse> {
+  private async passwordSession(path: string, body: Record<string, string | boolean>): Promise<LoginResponse> {
     const epoch = this.authEpoch;
     const raw = await this.fetch<unknown>(path, {
       method: "POST", body: JSON.stringify(body), redirect: "error",
@@ -2948,8 +2951,12 @@ export class ApiClient {
     return response;
   }
 
-  passwordLogin(username: string, password: string) {
-    return this.passwordSession("/auth/login", { username, password });
+  passwordLogin(username: string, password: string, options?: PasswordLoginOptions) {
+    const body: Record<string, string | boolean> = { username, password };
+    if (typeof options?.rememberMe === "boolean") {
+      body.remember_me = options.rememberMe;
+    }
+    return this.passwordSession("/auth/login", body);
   }
   registerPassword(username: string, password: string, name: string) {
     return this.passwordSession("/auth/register", { username, password, name });

@@ -2228,3 +2228,21 @@ describe("AppConfigSchema platform administration capability", () => {
     expect(AppConfigSchema.parse({ platform_admin_available: true }).platform_admin_available).toBe(true);
   });
 });
+
+describe("AppConfigSchema password_remember_me_supported drift", () => {
+  it.each([undefined, null, "true", 1, {}, false])(
+    "defaults absent or malformed values to false: %s",
+    (value) => {
+      expect(
+        AppConfigSchema.parse({ password_remember_me_supported: value })
+          .password_remember_me_supported,
+      ).toBe(false);
+    },
+  );
+  it("accepts an explicit true capability", () => {
+    expect(
+      AppConfigSchema.parse({ password_remember_me_supported: true })
+        .password_remember_me_supported,
+    ).toBe(true);
+  });
+});
