@@ -60,6 +60,6 @@
     "changelog": "See changelog",
     "restart": "Restart now",
     "dismiss": "Dismiss update notification",
-    "workspace_required": "Open a workspace to read release notes."
+    "sign_in_required": "Sign in or finish setup to read release notes."
   }
 }

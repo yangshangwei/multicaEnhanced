@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { RefreshCw, X } from "lucide-react";
 import { Button } from "@multica/ui/components/ui/button";
 import type { SupportedLocale } from "@multica/core/i18n";
@@ -21,14 +21,39 @@ export function UpdateNotificationNavigationProvider({ children }: { children: R
   return <NotificationNavigation.Provider value={value}>{children}</NotificationNavigation.Provider>;
 }
 
-/** Mount only within the desktop navigation provider, using its resolved workspace. */
+function buildChangelogPath(workspaceSlug: string | null, version: string): string {
+  const trimmed = version.trim();
+  if (workspaceSlug) {
+    return paths.workspace(workspaceSlug).changelog(trimmed ? { version: trimmed } : undefined);
+  }
+  try {
+    return paths.account({
+      help: "changelog",
+      ...(trimmed ? { helpVersion: trimmed } : {}),
+    });
+  } catch {
+    return paths.account({ help: "changelog" });
+  }
+}
+
+/**
+ * Mount only within the active desktop shell (outside blocking window overlays).
+ * Uses the active workspace changelog route when inside a workspace, and falls
+ * back to the workspace-independent account changelog route otherwise.
+ */
 export function UpdateNotificationNavigationBridge({ workspaceSlug }: { workspaceSlug: string | null }) {
-  const navigation = useNavigation();
+  const { push } = useNavigation();
   const register = useContext(NotificationNavigation)?.register;
+  // The navigation adapter identity changes with every location update; keep
+  // a ref so routine navigations do not re-trigger root provider state updates.
+  const pushRef = useRef(push);
   useEffect(() => {
-    register?.(workspaceSlug ? (version) => navigation.push(paths.workspace(workspaceSlug).changelog({ version })) : null);
+    pushRef.current = push;
+  }, [push]);
+  useEffect(() => {
+    register?.((version) => pushRef.current(buildChangelogPath(workspaceSlug, version)));
     return () => register?.(null);
-  }, [workspaceSlug, navigation, register]);
+  }, [workspaceSlug, register]);
   return null;
 }
 
@@ -80,7 +105,7 @@ export function UpdateNotification({ locale }: { locale: SupportedLocale }) {
           <p className="text-caption text-muted-foreground mt-0.5 break-words">
             {copy.description.replace("{{version}}", state.version.startsWith("v") ? state.version : `v${state.version}`)}
           </p>
-          {!openChangelog ? <p className="mt-1 text-caption text-muted-foreground">{copy.workspace_required}</p> : null}
+          {!openChangelog ? <p className="mt-1 text-caption text-muted-foreground">{copy.sign_in_required}</p> : null}
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <Button
               type="button"
