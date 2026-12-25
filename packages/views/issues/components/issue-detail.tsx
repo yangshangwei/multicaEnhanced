@@ -1,6 +1,17 @@
 "use client";
 import { PersonalWorkSource } from "../../collaboration/personal-work-source";
-import { DistillToKnowledgeDialog } from "../../knowledge";
+
+const DistillToKnowledgeDialog = lazy(() =>
+  import("../../knowledge").then((m) => ({ default: m.DistillToKnowledgeDialog })),
+);
+const RevisionConflictCompare = lazy(() =>
+  import("./revision-conflict-compare").then((m) => ({ default: m.RevisionConflictCompare })),
+);
+const ExecutionTopologyDialog = lazy(() =>
+  import("./execution-trace/execution-topology-dialog").then((m) => ({
+    default: m.ExecutionTopologyDialog,
+  })),
+);
 
 import { isFormalAdmission } from "@multica/core/triage";
 
@@ -63,12 +74,12 @@ import { IssueDescriptionEditor } from "./issue-description-editor";
 import { STATUS_CONFIG } from "@multica/core/issues/config";
 import { formatDateOnly } from "@multica/core/issues/date";
 import { api, ApiError, errorCode } from "@multica/core/api";
-import { StatusIcon, PriorityIcon } from ".";
+import { StatusIcon } from "./status-icon";
+import { PriorityIcon } from "./priority-icon";
 import { IssueActionsDropdown, useIssueActions } from "../actions";
 import { LocalDirectoryHint } from "../../projects/components/local-directory-hint";
 import { CommentCard } from "./comment-card";
 import { SourceContextBadge } from "./source-context-viewer";
-import { RevisionConflictCompare } from "./revision-conflict-compare";
 import { CommentInput } from "./comment-input";
 import { CurrentIssueRenderContextProvider } from "../current-issue-render-context";
 import { ResolvedThreadBar } from "./resolved-thread-bar";
@@ -79,7 +90,6 @@ import { ThreadNavPanel, mentionsUser, type ThreadNavThread } from "./thread-nav
 import { collectThreadReplies, deriveThreadResolution } from "./thread-utils";
 import { IssueAgentHeaderChip } from "./issue-agent-header-chip";
 import { IssueRunAnchor } from "./execution-log-section";
-import { ExecutionTopologyDialog } from "./execution-trace";
 import {
   IssueLiveExecutionBannerZone,
   IssueLiveExecutionSidebarPanel,
@@ -162,13 +172,39 @@ function findCachedListIssue(
   const cached = queryClient.getQueryData<IssueListCacheData | Issue[]>(
     issueListOptions(wsId).queryKey,
   );
-  if (!cached) return undefined;
-  const list = Array.isArray(cached)
-    ? cached
-    : cached.byStatus
-      ? flattenIssueBuckets(cached)
-      : [];
-  return list.find((item) => item.id === issueId);
+  if (cached) {
+    const list = Array.isArray(cached)
+      ? cached
+      : cached.byStatus
+        ? flattenIssueBuckets(cached)
+        : [];
+    const found = list.find((item) => item.id === issueId);
+    if (found) return found;
+  }
+
+  // Board and Table views populate server-grouped table-query caches rather
+  // than the legacy list cache. Scan them so clicking a card can render header
+  // & properties immediately on frame 0 without waiting for the detail fetch.
+  const tableQueries = queryClient.getQueriesData<unknown>({
+    queryKey: ["issues", wsId, "table-query", "rows"],
+  });
+  for (const [, data] of tableQueries) {
+    if (!data || typeof data !== "object") continue;
+    const pages = (data as { pages?: Array<{ issues?: Issue[] }> }).pages;
+    if (Array.isArray(pages)) {
+      for (const page of pages) {
+        const hit = page?.issues?.find((item) => item.id === issueId);
+        if (hit) return hit;
+      }
+      continue;
+    }
+    const issues = (data as { issues?: Issue[] }).issues;
+    if (Array.isArray(issues)) {
+      const hit = issues.find((item) => item.id === issueId);
+      if (hit) return hit;
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -1054,6 +1090,10 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
       const cached = findCachedListIssue(queryClient, wsId, id);
       return cached?.description != null ? cached : undefined;
     },
+    // When only a summary row (without description) exists in Board/Table/List
+    // caches, paint the title, identifier, and sidebar properties immediately
+    // on frame 0 while the full detail (description + source_context) arrives.
+    placeholderData: () => findCachedListIssue(queryClient, wsId, id),
   });
   const issueUnavailable = issueQuery.error instanceof ApiError && [401, 403, 404].includes(issueQuery.error.status);
   const issueNotFound = issueQuery.error instanceof ApiError && issueQuery.error.status === 404;
@@ -2280,13 +2320,15 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
               <TooltipContent side="bottom">{kbT(($) => $.distill.trigger_tooltip)}</TooltipContent>
             </Tooltip>
             {distillOpen && (
-              <DistillToKnowledgeDialog
-                open={distillOpen}
-                onOpenChange={setDistillOpen}
-                sourceType="issue"
-                sourceWorkspaceId={issue.workspace_id}
-                sourceRefId={issue.id}
-              />
+              <Suspense fallback={null}>
+                <DistillToKnowledgeDialog
+                  open={distillOpen}
+                  onOpenChange={setDistillOpen}
+                  sourceType="issue"
+                  sourceWorkspaceId={issue.workspace_id}
+                  sourceRefId={issue.id}
+                />
+              </Suspense>
             )}
             <Tooltip>
               <TooltipTrigger
@@ -2473,7 +2515,8 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
             <div className="mt-3">{reviewContext}</div>
           )}
           {titleConflictDraft !== null ? (
-            <RevisionConflictCompare
+            <Suspense fallback={null}>
+              <RevisionConflictCompare
               className="mt-2"
               title={t(($) => $.revision.compare_title)}
               serverLabel={t(($) => $.revision.server_version)}
@@ -2519,7 +2562,8 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
                   {t(($) => $.revision.keep_local)}
                 </Button>
               )}
-            />
+              />
+            </Suspense>
           ) : null}
 
           {parentIssue && !issue.source_context && (
@@ -2574,20 +2618,28 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
             {...descDropZoneProps}
             className="relative mt-5 rounded-lg"
           >
-            <IssueDescriptionEditor
-              key={descriptionDraftKey}
-              draftKey={descriptionDraftKey}
-              server={descriptionServer}
-              userId={user?.id ?? ""}
-              issueId={issue.id}
-              issueIdentifier={issue.identifier}
-              editorRef={descEditorRef}
-              pendingAttachments={descPendingAttachmentsRef}
-              description={issue.description ?? ""}
-              onUploadFile={handleDescriptionUpload}
-              currentIssueId={executionAllowed ? id : undefined}
-              attachments={descEditorAttachments}
-            />
+            {issueQuery.isPlaceholderData ? (
+              <div className="space-y-2 py-2" aria-busy="true">
+                <Skeleton className="h-4 w-full" />
+                <Skeleton className="h-4 w-5/6" />
+                <Skeleton className="h-4 w-2/3" />
+              </div>
+            ) : (
+              <IssueDescriptionEditor
+                key={descriptionDraftKey}
+                draftKey={descriptionDraftKey}
+                server={descriptionServer}
+                userId={user?.id ?? ""}
+                issueId={issue.id}
+                issueIdentifier={issue.identifier}
+                editorRef={descEditorRef}
+                pendingAttachments={descPendingAttachmentsRef}
+                description={issue.description ?? ""}
+                onUploadFile={handleDescriptionUpload}
+                currentIssueId={executionAllowed ? id : undefined}
+                attachments={descEditorAttachments}
+              />
+            )}
 
             <div className="flex items-center gap-1 mt-3">
               <IssueReactionsBar issueId={id} userId={user?.id} />
@@ -2804,17 +2856,19 @@ function OrdinaryIssueDetail({ issueId, iterationHistoryOpen, onIterationHistory
         )}
       </div>
       {topologyOpen && executionAllowed && issue && (
-        <ExecutionTopologyDialog
-          open={topologyOpen}
-          onOpenChange={setTopologyOpen}
-          workspaceId={wsId}
-          defaultScope="issue"
-          issue={{
-            id: issue.id,
-            identifier: issue.identifier,
-            title: issue.title,
-          }}
-        />
+        <Suspense fallback={null}>
+          <ExecutionTopologyDialog
+            open={topologyOpen}
+            onOpenChange={setTopologyOpen}
+            workspaceId={wsId}
+            defaultScope="issue"
+            issue={{
+              id: issue.id,
+              identifier: issue.identifier,
+              title: issue.title,
+            }}
+          />
+        </Suspense>
       )}
     </ImageSequenceProvider>
     </CurrentIssueRenderContextProvider>

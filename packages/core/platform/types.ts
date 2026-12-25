@@ -1,3 +1,4 @@
+import type { QueryClient } from "@tanstack/react-query";
 import type {
   LocaleAdapter,
   LocaleResources,
@@ -51,4 +52,12 @@ export interface CoreProviderProps {
   /** Locale adapter for persisting user choice (used by Settings switcher).
    *  Optional because some shells (e.g. CLI auth pages) don't need switching. */
   localeAdapter?: LocaleAdapter;
+  /** Optional synchronous hook invoked once when the root QueryClient is
+   *  created (after auth/api singletons are initialized, before children mount).
+   *  Used by desktop child windows to hydrate non-sensitive cache snapshots. */
+  onQueryClientCreated?: (queryClient: QueryClient) => void;
+  /** When true, delay opening the realtime WebSocket until the caller clears
+   *  this flag (e.g. while a workspace-scoped desktop window is still resolving
+   *  its initial workspace slug, preventing a throwaway account-level connect). */
+  deferRealtimeConnection?: boolean;
 }

@@ -38,6 +38,13 @@ import {
   readDesktopWindowContext,
   type IssueWindowRequest,
 } from "../shared/issue-window";
+import { readDesktopBootConfig } from "../shared/boot-config";
+import {
+  ISSUE_WINDOW_COLLECT_SEED_CHANNEL,
+  ISSUE_WINDOW_CONSUME_SEED_CHANNEL,
+  ISSUE_WINDOW_SEED_RESULT_CHANNEL,
+  type IssueWindowSeedSnapshot,
+} from "../shared/issue-window-seed";
 import { AUTH_SESSION_STATE_CHANNEL } from "../shared/auth-session";
 import type {
   DaemonStatus,
@@ -110,10 +117,21 @@ function fetchDeviceIdentity(): DeviceIdentity | null {
   return null;
 }
 
-const appInfo = fetchAppInfo();
+const bootConfig = readDesktopBootConfig(process.argv);
+const appInfo = bootConfig?.appInfo ?? fetchAppInfo();
 const runtimeConfig = fetchRuntimeConfig();
-const deviceIdentity = fetchDeviceIdentity();
+const deviceIdentity = bootConfig ? bootConfig.deviceIdentity : fetchDeviceIdentity();
 const windowContext = readDesktopWindowContext(process.argv);
+const issueWindowSeed: IssueWindowSeedSnapshot | null =
+  windowContext.kind === "issue"
+    ? (() => {
+        try {
+          return (ipcRenderer.sendSync(ISSUE_WINDOW_CONSUME_SEED_CHANNEL) as IssueWindowSeedSnapshot | null) ?? null;
+        } catch {
+          return null;
+        }
+      })()
+    : null;
 
 // Read the OS-preferred locale that main injected via additionalArguments.
 // Zero IPC, zero blocking — process.argv is populated before preload runs.
@@ -144,12 +162,39 @@ function subscribeToMainRendererChannel<T>(
   };
 }
 
+let cachedAppearance: AppearanceSnapshot | null = bootConfig?.appearance ?? null;
+ipcRenderer.on(APPEARANCE_CHANNELS.changed, (_event, snapshot: AppearanceSnapshot) => {
+  if (!cachedAppearance || snapshot.revision >= cachedAppearance.revision) {
+    cachedAppearance = snapshot;
+  }
+});
+
 const appearance: AppearanceAPI = {
-  get: () => ipcRenderer.sendSync(APPEARANCE_CHANNELS.get),
-  initialize: (legacy) => ipcRenderer.sendSync(APPEARANCE_CHANNELS.initialize, legacy),
-  set: (patch) => ipcRenderer.invoke(APPEARANCE_CHANNELS.set, patch),
+  get: () => {
+    if (cachedAppearance) return cachedAppearance;
+    const snap = ipcRenderer.sendSync(APPEARANCE_CHANNELS.get) as AppearanceSnapshot;
+    cachedAppearance = snap;
+    return snap;
+  },
+  initialize: (legacy) => {
+    const snap = ipcRenderer.sendSync(APPEARANCE_CHANNELS.initialize, legacy) as AppearanceSnapshot;
+    cachedAppearance = snap;
+    return snap;
+  },
+  set: async (patch) => {
+    const snap = await ipcRenderer.invoke(APPEARANCE_CHANNELS.set, patch) as AppearanceSnapshot;
+    if (!cachedAppearance || snap.revision >= cachedAppearance.revision) {
+      cachedAppearance = snap;
+    }
+    return snap;
+  },
   onChanged: (callback) => {
-    const handler = (_event: Electron.IpcRendererEvent, snapshot: AppearanceSnapshot) => callback(snapshot);
+    const handler = (_event: Electron.IpcRendererEvent, snapshot: AppearanceSnapshot) => {
+      if (!cachedAppearance || snapshot.revision >= cachedAppearance.revision) {
+        cachedAppearance = snapshot;
+      }
+      callback(snapshot);
+    };
     ipcRenderer.on(APPEARANCE_CHANNELS.changed, handler);
     return () => ipcRenderer.removeListener(APPEARANCE_CHANNELS.changed, handler);
   },
@@ -198,6 +243,35 @@ const desktopAPI = {
   /** Identifies whether this renderer owns the main tabbed window or a
    *  dedicated issue window, parsed from validated launch arguments. */
   windowContext,
+  /** One-shot non-sensitive cache snapshot handed from the opener window to a
+   *  dedicated issue window. Always null for the main window. */
+  issueWindowSeed,
+  /** Subscribe the main window to collect a cache snapshot when opening a
+   *  dedicated issue window. */
+  onIssueWindowSeedRequest: (
+    callback: (path: string) => IssueWindowSeedSnapshot | null,
+  ) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      payload: { requestId?: number; path?: string } | undefined,
+    ) => {
+      if (!payload || typeof payload.requestId !== "number" || typeof payload.path !== "string") {
+        return;
+      }
+      let seed: IssueWindowSeedSnapshot | null = null;
+      try {
+        seed = callback(payload.path);
+      } catch {
+        seed = null;
+      }
+      ipcRenderer.send(ISSUE_WINDOW_SEED_RESULT_CHANNEL, {
+        requestId: payload.requestId,
+        seed,
+      });
+    };
+    ipcRenderer.on(ISSUE_WINDOW_COLLECT_SEED_CHANNEL, handler);
+    return () => ipcRenderer.removeListener(ISSUE_WINDOW_COLLECT_SEED_CHANNEL, handler);
+  },
   /** Read any freeze/crash breadcrumb left by a previous session, so the
    *  renderer can flush it to telemetry on boot. Returns null when there's
    *  nothing pending (the normal case). Reading does not consume it — call
@@ -205,6 +279,13 @@ const desktopAPI = {
   getLastFreeze: (): FreezeBreadcrumb | null => {
     try {
       return ipcRenderer.sendSync("freeze:get-last") as FreezeBreadcrumb | null;
+    } catch {
+      return null;
+    }
+  },
+  getLastFreezeAsync: async (): Promise<FreezeBreadcrumb | null> => {
+    try {
+      return (await ipcRenderer.invoke("freeze:get-last-async")) as FreezeBreadcrumb | null;
     } catch {
       return null;
     }

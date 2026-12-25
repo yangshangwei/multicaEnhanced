@@ -4,6 +4,9 @@ import React, { useCallback } from "react";
 import { BookOpen, Inbox, Mail, Plus, RefreshCw, UsersRound } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
+import { useIntentPrefetch } from "@multica/core/hooks/use-intent-prefetch";
+import { issueStatusListOptions } from "@multica/core/issue-statuses/queries";
+import { projectListOptions } from "@multica/core/projects/queries";
 import {
   collaborationKeys,
   isCollaborationScopeCurrent,
@@ -28,7 +31,7 @@ import {
 import { useWSEvent, useWSReconnect } from "@multica/core/realtime";
 import type { Workspace } from "@multica/core/types";
 import { unmarkWorkspaceLeavePending } from "@multica/core/workspace/pending-delete";
-import { workspaceKeys, workspaceListOptions } from "@multica/core/workspace/queries";
+import { memberListOptions, workspaceKeys, workspaceListOptions } from "@multica/core/workspace/queries";
 import { cn } from "@multica/ui/lib/utils";
 import {
   DropdownMenu,
@@ -86,6 +89,77 @@ function RailCountBadge({
         className="text-micro leading-none"
       />
     </span>
+  );
+}
+
+function WorkspaceRailButton({
+  entry,
+  selected,
+  entryUnread,
+  tooltipText,
+  unreadAriaDescription,
+  onSelect,
+}: {
+  entry: Workspace;
+  selected: boolean;
+  entryUnread: number;
+  tooltipText: string;
+  unreadAriaDescription?: string;
+  onSelect: (slug: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const prefetchWorkspace = useCallback(() => {
+    void queryClient.prefetchQuery(issueStatusListOptions(entry.id));
+    void queryClient.prefetchQuery(memberListOptions(entry.id));
+    void queryClient.prefetchQuery(projectListOptions(entry.id));
+  }, [queryClient, entry.id]);
+  const prefetchHandlers = useIntentPrefetch(prefetchWorkspace, {
+    delayMs: 100,
+    enabled: !selected,
+  });
+
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            data-sidebar="rail-workspace"
+            data-workspace-slug={entry.slug}
+            data-active={selected ? "true" : undefined}
+            aria-label={entry.name}
+            aria-current={selected ? "location" : undefined}
+            aria-description={unreadAriaDescription}
+            title={tooltipText}
+            onClick={() => onSelect(entry.slug)}
+            onPointerEnter={prefetchHandlers.onPointerEnter}
+            onPointerLeave={prefetchHandlers.onPointerLeave}
+            onPointerDown={prefetchHandlers.onPointerDown}
+            onFocus={prefetchHandlers.onFocus}
+            className={cn(
+              "relative inline-flex size-9 shrink-0 items-center justify-center rounded-lg outline-hidden transition-colors hover:not-data-active:bg-sidebar-accent/70 data-active:bg-surface data-active:ring-1 data-active:ring-sidebar-border data-active:shadow-2xs data-active:hover:bg-surface focus-visible:ring-2 focus-visible:ring-sidebar-ring max-lg:size-10 [@media(any-pointer:coarse)]:size-10",
+            )}
+          />
+        }
+      >
+        <RailActiveIndicator active={selected} tone="workspace" />
+        <span aria-hidden="true" className="relative inline-flex">
+          <WorkspaceAvatar
+            name={entry.name}
+            avatarUrl={entry.avatar_url}
+            size="md"
+            className="rounded-lg"
+          />
+          {entryUnread > 0 && (
+            <span
+              data-workspace-unread-dot
+              className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-brand ring-2 ring-sidebar"
+            />
+          )}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="right">{tooltipText}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -242,47 +316,19 @@ export function SidebarGlobalRail({
             ? `${entry.name} · ${inboxT(($) => $.unified.unread_count, { count: entryUnread })}`
             : entry.name;
         return (
-          <Tooltip key={entry.id}>
-            <TooltipTrigger
-              render={
-                <button
-                  type="button"
-                  data-sidebar="rail-workspace"
-                  data-workspace-slug={entry.slug}
-                  data-active={selected ? "true" : undefined}
-                  aria-label={entry.name}
-                  aria-current={selected ? "location" : undefined}
-                  aria-description={
-                    entryUnread > 0
-                      ? inboxT(($) => $.unified.unread_count, { count: entryUnread })
-                      : undefined
-                  }
-                  title={tooltipText}
-                  onClick={() => selectWorkspace(entry.slug)}
-                  className={cn(
-                    "relative inline-flex size-9 shrink-0 items-center justify-center rounded-lg outline-hidden transition-colors hover:not-data-active:bg-sidebar-accent/70 data-active:bg-surface data-active:ring-1 data-active:ring-sidebar-border data-active:shadow-2xs data-active:hover:bg-surface focus-visible:ring-2 focus-visible:ring-sidebar-ring max-lg:size-10 [@media(any-pointer:coarse)]:size-10",
-                  )}
-                />
-              }
-            >
-              <RailActiveIndicator active={selected} tone="workspace" />
-              <span aria-hidden="true" className="relative inline-flex">
-                <WorkspaceAvatar
-                  name={entry.name}
-                  avatarUrl={entry.avatar_url}
-                  size="md"
-                  className="rounded-lg"
-                />
-                {entryUnread > 0 && (
-                  <span
-                    data-workspace-unread-dot
-                    className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-brand ring-2 ring-sidebar"
-                  />
-                )}
-              </span>
-            </TooltipTrigger>
-            <TooltipContent side="right">{tooltipText}</TooltipContent>
-          </Tooltip>
+          <WorkspaceRailButton
+            key={entry.id}
+            entry={entry}
+            selected={selected}
+            entryUnread={entryUnread}
+            tooltipText={tooltipText}
+            unreadAriaDescription={
+              entryUnread > 0
+                ? inboxT(($) => $.unified.unread_count, { count: entryUnread })
+                : undefined
+            }
+            onSelect={selectWorkspace}
+          />
         );
       })}
 

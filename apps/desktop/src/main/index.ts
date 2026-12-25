@@ -59,6 +59,13 @@ import {
   parseIssueWindowRequest,
   type IssueWindowContext,
 } from "../shared/issue-window";
+import { encodeBootConfigArgument, type DesktopAppInfo } from "../shared/boot-config";
+import {
+  ISSUE_WINDOW_COLLECT_SEED_CHANNEL,
+  ISSUE_WINDOW_CONSUME_SEED_CHANNEL,
+  ISSUE_WINDOW_SEED_RESULT_CHANNEL,
+  type IssueWindowSeedSnapshot,
+} from "../shared/issue-window-seed";
 import {
   AUTH_SESSION_STATE_CHANNEL,
   parseAuthSessionUserId,
@@ -148,6 +155,52 @@ const serverSwitch = new ServerSwitchCoordinator();
 const browserLoginAttempt = new BrowserLoginAttempt();
 let replacementRendererExpected = false;
 const issueWindows = new Set<BrowserWindow>();
+const pendingIssueSeeds = new Map<
+  number,
+  { seed: IssueWindowSeedSnapshot; timer: ReturnType<typeof setTimeout> }
+>();
+let nextSeedRequestId = 1;
+
+function deletePendingIssueSeed(webContentsId: number): void {
+  const entry = pendingIssueSeeds.get(webContentsId);
+  if (!entry) return;
+  clearTimeout(entry.timer);
+  pendingIssueSeeds.delete(webContentsId);
+}
+
+function requestIssueWindowSeed(
+  sender: Electron.WebContents,
+  path: string,
+): Promise<IssueWindowSeedSnapshot | null> {
+  if (sender.isDestroyed()) return Promise.resolve(null);
+  const requestId = nextSeedRequestId++;
+  return new Promise((resolve) => {
+    const finish = (seed: IssueWindowSeedSnapshot | null) => {
+      clearTimeout(timer);
+      ipcMain.removeListener(ISSUE_WINDOW_SEED_RESULT_CHANNEL, onReply);
+      resolve(seed);
+    };
+    const onReply = (
+      replyEvent: Electron.IpcMainEvent,
+      payload: { requestId?: number; seed?: IssueWindowSeedSnapshot | null } | undefined,
+    ) => {
+      if (replyEvent.sender !== sender || payload?.requestId !== requestId) return;
+      const candidate = payload.seed;
+      if (candidate && typeof candidate === "object" && Array.isArray(candidate.queries)) {
+        finish(candidate);
+      } else {
+        finish(null);
+      }
+    };
+    const timer = setTimeout(() => finish(null), 150);
+    ipcMain.on(ISSUE_WINDOW_SEED_RESULT_CHANNEL, onReply);
+    try {
+      sender.send(ISSUE_WINDOW_COLLECT_SEED_CHANNEL, { requestId, path });
+    } catch {
+      finish(null);
+    }
+  });
+}
 const authSessionCoordinator = new AuthSessionCoordinator<BrowserWindow>(
   (window) => {
     issueWindows.delete(window);
@@ -326,6 +379,21 @@ function installWindowShortcutHandler(window: BrowserWindow): void {
   });
 }
 
+function resolveDesktopAppInfo(): DesktopAppInfo {
+  const p = process.platform;
+  const os: DesktopAppInfo["os"] =
+    p === "darwin" ? "macos" : p === "win32" ? "windows" : p === "linux" ? "linux" : "unknown";
+  return { version: getAppVersion(), os };
+}
+
+function buildBootConfigArgument(): string {
+  return encodeBootConfigArgument({
+    appInfo: resolveDesktopAppInfo(),
+    deviceIdentity,
+    appearance: appearance.getSnapshot(),
+  });
+}
+
 function createWindow(): BrowserWindow {
   // Pass the OS-preferred language to the renderer via additionalArguments
   // instead of a sync IPC call. process.argv is available to the preload
@@ -370,6 +438,7 @@ function createWindow(): BrowserWindow {
     webPreferences: createRendererWebPreferences(
       join(__dirname, "../preload/index.js"),
       systemLocale,
+      [buildBootConfigArgument()],
     ),
   });
   const window = mainWindow;
@@ -528,7 +597,10 @@ function createWindow(): BrowserWindow {
   return window;
 }
 
-function createIssueWindow(context: IssueWindowContext): void {
+function createIssueWindow(
+  context: IssueWindowContext,
+  seed: IssueWindowSeedSnapshot | null = null,
+): void {
   if (serverSwitch.blocked) return;
   const systemLocale = getSystemLocale();
   lastKnownSystemLocale = systemLocale;
@@ -550,7 +622,7 @@ function createIssueWindow(context: IssueWindowContext): void {
     webPreferences: createRendererWebPreferences(
       join(__dirname, "../preload/index.js"),
       systemLocale,
-      [encodeIssueWindowArgument(context)],
+      [buildBootConfigArgument(), encodeIssueWindowArgument(context)],
     ),
   });
 
@@ -558,7 +630,13 @@ function createIssueWindow(context: IssueWindowContext): void {
   aiAssist?.attachWindow(window);
   issueWindows.add(window);
   authSessionCoordinator.registerIssueWindow(window);
+  const wcId = window.webContents.id;
+  if (seed) {
+    const timer = setTimeout(() => deletePendingIssueSeed(wcId), 15_000);
+    pendingIssueSeeds.set(wcId, { seed, timer });
+  }
   window.on("closed", () => {
+    deletePendingIssueSeed(wcId);
     issueWindows.delete(window);
     authSessionCoordinator.unregisterIssueWindow(window);
   });
@@ -715,17 +793,46 @@ if (!gotTheLock) {
       systemDeviceName(),
     );
 
-    runtimeConfigResult = await loadRuntimeConfig({
-      isDev: is.dev,
-      // electron-vite exposes VITE_* on import.meta.env for the main process;
-      // keep dev URL overrides on the same source the renderer used before
-      // runtime config moved endpoint resolution into main/preload.
-      env: {
-        apiUrl: viteEnv.VITE_API_URL,
-        wsUrl: viteEnv.VITE_WS_URL,
-        appUrl: viteEnv.VITE_APP_URL,
-      },
-    });
+    const userDataPath = app.getPath("userData");
+    const syncDockIcon = (snapshot: AppearanceSnapshot) => {
+      if (process.platform !== "darwin" || !app.dock) return;
+      const iconPath = resolveSkinIconPath(
+        BUNDLED_RESOURCES_DIR,
+        snapshot.skin,
+        snapshot.resolvedTheme,
+      );
+      if (!is.dev && iconPath === BUNDLED_ICON_PATH) return;
+      const icon = nativeImage.createFromPath(iconPath);
+      if (!icon.isEmpty()) app.dock.setIcon(icon);
+    };
+
+    // Run independent disk-backed boot initializers concurrently so createWindow()
+    // is not serialized behind four separate I/O steps.
+    const [loadedRuntimeConfig, loadedClosePreferences, loadedAppearance, loadedAIAssist] =
+      await Promise.all([
+        loadRuntimeConfig({
+          isDev: is.dev,
+          // electron-vite exposes VITE_* on import.meta.env for the main process;
+          // keep dev URL overrides on the same source the renderer used before
+          // runtime config moved endpoint resolution into main/preload.
+          env: {
+            apiUrl: viteEnv.VITE_API_URL,
+            wsUrl: viteEnv.VITE_WS_URL,
+            appUrl: viteEnv.VITE_APP_URL,
+          },
+        }),
+        loadClosePreferenceStore(closePreferencesPath(userDataPath)),
+        registerAppearanceController(userDataPath, {
+          onAppearanceChange: syncDockIcon,
+        }),
+        registerAIAssistController(userDataPath),
+      ]);
+    runtimeConfigResult = loadedRuntimeConfig;
+    closePreferences = loadedClosePreferences;
+    appearance = loadedAppearance;
+    aiAssist = loadedAIAssist;
+    app.once("will-quit", () => appearance.dispose());
+    app.once("will-quit", () => aiAssist?.dispose());
 
     electronApp.setAppUserModelId(
       is.dev ? "ai.multica.desktop.dev" : "ai.multica.desktop",
@@ -764,7 +871,18 @@ if (!gotTheLock) {
       return { ok: true };
     });
 
-    ipcMain.handle("window:open-issue", (event, request: unknown) => {
+    ipcMain.on(ISSUE_WINDOW_CONSUME_SEED_CHANNEL, (event) => {
+      const wcId = event.sender.id;
+      const entry = pendingIssueSeeds.get(wcId);
+      if (!entry) {
+        event.returnValue = null;
+        return;
+      }
+      deletePendingIssueSeed(wcId);
+      event.returnValue = entry.seed;
+    });
+
+    ipcMain.handle("window:open-issue", async (event, request: unknown) => {
       if (!BrowserWindow.fromWebContents(event.sender)) {
         return { ok: false, reason: "invalid_request" } as const;
       }
@@ -772,7 +890,8 @@ if (!gotTheLock) {
       if (!context) {
         return { ok: false, reason: "invalid_request" } as const;
       }
-      createIssueWindow(context);
+      const seed = await requestIssueWindowSeed(event.sender, context.path);
+      createIssueWindow(context, seed);
       return { ok: true } as const;
     });
 
@@ -790,9 +909,7 @@ if (!gotTheLock) {
     // code reads them, ensuring the very first HTTP request from the renderer
     // already carries X-Client-Version and X-Client-OS.
     ipcMain.on("app:get-info", (event) => {
-      const p = process.platform;
-      const os = p === "darwin" ? "macos" : p === "win32" ? "windows" : p === "linux" ? "linux" : "unknown";
-      event.returnValue = { version: getAppVersion(), os };
+      event.returnValue = resolveDesktopAppInfo();
     });
 
     // Sync IPC: read + clear any freeze/crash breadcrumb left by a previous
@@ -802,6 +919,9 @@ if (!gotTheLock) {
     ipcMain.on("freeze:get-last", (event) => {
       event.returnValue = readFreezeBreadcrumb(freezeBreadcrumbPath());
     });
+    ipcMain.handle("freeze:get-last-async", () =>
+      readFreezeBreadcrumb(freezeBreadcrumbPath()),
+    );
 
     // The renderer got its breadcrumb event to posthog — retire that exact
     // payload. A newer failure recorded since the read keeps its own ts and
@@ -1033,13 +1153,8 @@ if (!gotTheLock) {
       }
     });
 
-    // ---- Close-behavior (Windows/Linux): load pref + register IPC --------
-    // The cached preference must be loaded BEFORE createWindow() runs —
-    // applyCloseBehavior reads it synchronously inside the close handler.
-    closePreferences = await loadClosePreferenceStore(
-      closePreferencesPath(app.getPath("userData")),
-    );
-
+    // ---- Close-behavior (Windows/Linux): register IPC --------------------
+    // closePreferences was already loaded in parallel at the top of whenReady.
     ipcMain.handle(CLOSE_BEHAVIOR_CHANNELS.get, () => closePreferences.get());
 
     ipcMain.handle(
@@ -1073,25 +1188,7 @@ if (!gotTheLock) {
       },
     );
 
-    const syncDockIcon = (snapshot: AppearanceSnapshot) => {
-      if (process.platform !== "darwin" || !app.dock) return;
-      const iconPath = resolveSkinIconPath(
-        BUNDLED_RESOURCES_DIR,
-        snapshot.skin,
-        snapshot.resolvedTheme,
-      );
-      if (!is.dev && iconPath === BUNDLED_ICON_PATH) return;
-      const icon = nativeImage.createFromPath(iconPath);
-      if (!icon.isEmpty()) app.dock.setIcon(icon);
-    };
-
-    appearance = await registerAppearanceController(app.getPath("userData"), {
-      onAppearanceChange: syncDockIcon,
-    });
-    app.once("will-quit", () => appearance.dispose());
-    aiAssist = await registerAIAssistController(app.getPath("userData"));
-    app.once("will-quit", () => aiAssist?.dispose());
-    const loginCredentials = registerLoginCredentialHandlers(app.getPath("userData"));
+    const loginCredentials = registerLoginCredentialHandlers(userDataPath);
     app.once("will-quit", () => loginCredentials.dispose());
     desktopInitialized = true;
     createWindow();

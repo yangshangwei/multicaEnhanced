@@ -298,11 +298,16 @@ export function AuthInitializer({
       }, delay);
     };
 
+    let warmedWorkspaces = false;
     const warmWorkspaces = () => {
+      if (warmedWorkspaces) return;
+      warmedWorkspaces = true;
       void qc.fetchQuery(workspaceListOptions()).catch((err: unknown) => {
         if (cancelled) return;
         if (err instanceof ApiError && err.status === 401) {
-          if (!err.isStaleAuthResponse) rejectSession();
+          if (!err.isStaleAuthResponse && useAuthStore.getState().status === "authenticated") {
+            rejectSession();
+          }
           return;
         }
         // Workspace consumers observe this query directly. React Query owns
@@ -325,6 +330,19 @@ export function AuthInitializer({
         }));
       }
 
+      // Parallelize /api/workspaces with /api/me on warm token boot when the
+      // workspace list is not already seeded (e.g. cold desktop launch), so
+      // both resolve in a single RTT instead of a serial 2-RTT waterfall.
+      const hasCachedWorkspaces =
+        qc.getQueryData(workspaceListOptions().queryKey) !== undefined;
+      const canParallelWarmWorkspaces =
+        !cookieAuth &&
+        !hasCachedWorkspaces &&
+        Boolean(storage.getItem("multica_token"));
+      if (canParallelWarmWorkspaces) {
+        warmWorkspaces();
+      }
+
       try {
         const user = await api.getMe(requestOptions);
         if (cancelled || settled || requestScope !== api.getSessionScope?.()) return;
@@ -335,7 +353,11 @@ export function AuthInitializer({
         settled = true;
         window.removeEventListener("online", retryNow);
         onAuthSuccess(user);
-        if (userAuthStatus(user) === "authenticated") warmWorkspaces();
+        if (userAuthStatus(user) === "authenticated") {
+          if (!hasCachedWorkspaces) warmWorkspaces();
+        } else if (canParallelWarmWorkspaces) {
+          qc.removeQueries({ queryKey: workspaceListOptions().queryKey, exact: true });
+        }
       } catch (err) {
         if (cancelled || settled || requestScope !== api.getSessionScope?.()) return;
         if (err instanceof ApiError && err.status === 401) {

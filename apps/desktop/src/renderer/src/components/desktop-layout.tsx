@@ -42,6 +42,7 @@ import {
 import { useWindowOverlayStore } from "@/stores/window-overlay-store";
 import { TabBar } from "./tab-bar";
 import { TabContent } from "./tab-content";
+import { preloadIssueDetailRoute } from "../routes";
 import { SidebarVersion, desktopAppVersion } from "./sidebar-version";
 import { WindowOverlay } from "./window-overlay";
 import { UpdateNotificationNavigationBridge } from "./update-notification";
@@ -301,6 +302,17 @@ export function DesktopShell({ onRetryWorkspaceList = () => {} }: { onRetryWorks
   useInternalLinkHandler();
   useNativeNavigationGestures();
   useNavigationInputBindings();
+  // Warm the IssueDetail route chunk during post-paint idle so the first click
+  // on an issue card skips the cold chunk parse without taxing cold boot.
+  useEffect(() => {
+    const ric = window.requestIdleCallback;
+    if (typeof ric === "function") {
+      const id = ric(() => preloadIssueDetailRoute(), { timeout: 1500 });
+      return () => window.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(() => preloadIssueDetailRoute(), 400);
+    return () => window.clearTimeout(timer);
+  }, []);
   const shouldReduceMotion = useSyncExternalStore(
     subscribeToReducedMotion,
     getReducedMotionPreference,

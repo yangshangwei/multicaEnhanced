@@ -35,7 +35,7 @@ type CaptureFn = (
 ) => void;
 
 export interface FlushFreezeBreadcrumbDeps {
-  getLastFreeze: () => FreezeBreadcrumb | null;
+  getLastFreeze: () => FreezeBreadcrumb | null | Promise<FreezeBreadcrumb | null>;
   ackFreeze: (ts: number) => void;
   capture: CaptureFn;
   graceMs?: number;
@@ -53,22 +53,35 @@ export function flushFreezeBreadcrumb({
   capture,
   graceMs = FREEZE_ACK_GRACE_MS,
 }: FlushFreezeBreadcrumbDeps): () => void {
-  const last = getLastFreeze();
-  if (!last) return () => undefined;
-
+  let cancelled = false;
   let ackTimer: ReturnType<typeof setTimeout> | null = null;
-  const crashed = last.kind === "render-process-gone";
 
-  capture(crashed ? "client_crash" : "client_unresponsive", buildFreezeEventProps(last), {
-    // The batch timer lives in the thread that already froze once and may be
-    // about to freeze again.
-    sendInstantly: true,
-    onCaptured: () => {
-      ackTimer = setTimeout(() => ackFreeze(last.ts), graceMs);
-    },
-  });
+  const handleBreadcrumb = (last: FreezeBreadcrumb | null) => {
+    if (cancelled || !last) return;
+    const crashed = last.kind === "render-process-gone";
+    capture(crashed ? "client_crash" : "client_unresponsive", buildFreezeEventProps(last), {
+      // The batch timer lives in the thread that already froze once and may be
+      // about to freeze again.
+      sendInstantly: true,
+      onCaptured: () => {
+        if (!cancelled) {
+          ackTimer = setTimeout(() => ackFreeze(last.ts), graceMs);
+        }
+      },
+    });
+  };
+
+  const result = getLastFreeze();
+  if (result && typeof (result as Promise<FreezeBreadcrumb | null>).then === "function") {
+    void (result as Promise<FreezeBreadcrumb | null>)
+      .then(handleBreadcrumb)
+      .catch(() => {});
+  } else {
+    handleBreadcrumb(result as FreezeBreadcrumb | null);
+  }
 
   return () => {
+    cancelled = true;
     if (ackTimer) clearTimeout(ackTimer);
   };
 }

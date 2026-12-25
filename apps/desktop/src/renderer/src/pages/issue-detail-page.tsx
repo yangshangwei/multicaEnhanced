@@ -1,5 +1,5 @@
 import { useParams } from "react-router-dom";
-import { IssueDetailRoute } from "@multica/views/issues/components";
+import { IssueDetailRoute } from "@multica/views/issues/detail-route";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useCanonicalIssue } from "@multica/core/issues/canonical-id";
 import { useDocumentTitle } from "@/hooks/use-document-title";

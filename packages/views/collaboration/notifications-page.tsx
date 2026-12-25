@@ -48,7 +48,7 @@ import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { PageLoading } from "../common/page-loading";
 import { useIsCompact } from "@multica/ui/hooks/use-mobile";
 import { cn } from "@multica/ui/lib/utils";
-import { StatusPill } from "../issues/components";
+import { StatusPill } from "../issues/components/status-pill";
 import { AppLink, currentPath, rowLinkInteractiveProps, useNavigation, useRowLink } from "../navigation";
 import { useLocale, useT, useTimeAgo } from "../i18n";
 import { PAGE_GUTTER, PageHeader } from "../layout/page-header";

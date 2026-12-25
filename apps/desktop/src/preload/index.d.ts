@@ -24,6 +24,7 @@ import type {
   DesktopWindowContext,
   IssueWindowRequest,
 } from "../shared/issue-window";
+import type { IssueWindowSeedSnapshot } from "../shared/issue-window-seed";
 import type {
   ManualUpdateCheckResult,
   UpdaterPreferences,
@@ -73,10 +74,17 @@ interface DesktopAPI {
   deviceIdentity: DeviceIdentity | null;
   /** Main tabbed window or a dedicated issue-only window. */
   windowContext: DesktopWindowContext;
+  /** One-shot non-sensitive cache snapshot handed from opener to issue window. */
+  issueWindowSeed?: IssueWindowSeedSnapshot | null;
+  /** Register main-window collector for dedicated issue window cache seeds. */
+  onIssueWindowSeedRequest?: (
+    callback: (path: string) => IssueWindowSeedSnapshot | null,
+  ) => () => void;
   /** Read any freeze/crash breadcrumb from a previous session, so the renderer
    *  can flush it to telemetry on boot. Null when nothing's pending. Reading
    *  does not consume it — acknowledge with `ackFreeze`. */
   getLastFreeze: () => FreezeBreadcrumb | null;
+  getLastFreezeAsync?: () => Promise<FreezeBreadcrumb | null>;
   /** Retire the breadcrumb with this exact timestamp once its event has been
    *  handed to analytics. Unacknowledged breadcrumbs are retried next boot. */
   ackFreeze: (ts: number) => void;
