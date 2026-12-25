@@ -1081,6 +1081,66 @@ export interface SetAgentSkillsRequest {
   skill_ids: string[];
 }
 
+export interface CommunityLocalizedText {
+  zh: string;
+  en: string;
+}
+
+export interface CommunityLocalizedList {
+  zh: string[];
+  en: string[];
+}
+
+export interface CommunitySkillCategory {
+  id: string;
+  label: CommunityLocalizedText;
+}
+
+export type CommunitySkillRepoMode = "embedded" | "github_import";
+
+export interface CommunitySkillEntry {
+  slug: string;
+  name: CommunityLocalizedText;
+  summary: CommunityLocalizedText;
+  use_cases: CommunityLocalizedList;
+  usage_steps: CommunityLocalizedList;
+  recommended_roles: string[];
+  github_url: string;
+  upstream_path: string;
+  embedded_dir?: string;
+}
+
+export interface CommunitySkillRepo {
+  id: string;
+  owner: string;
+  repo: string;
+  full_name: string;
+  url: string;
+  upstream_url?: string;
+  category: string;
+  mode: CommunitySkillRepoMode;
+  license: string;
+  stars_label: string;
+  commit: string;
+  default_branch: string;
+  summary: CommunityLocalizedText;
+  skills: CommunitySkillEntry[];
+}
+
+export interface CommunitySkillCatalog {
+  version: number;
+  categories: CommunitySkillCategory[];
+  repos: CommunitySkillRepo[];
+}
+
+export interface CommunitySkillDetail {
+  repo: CommunitySkillRepo;
+  skill: CommunitySkillEntry;
+  content?: string;
+  license_text?: string;
+  files: { path: string; content: string }[];
+}
+
 export interface IssueUsageSummary {
   total_input_tokens: number;
   total_output_tokens: number;

@@ -1,0 +1,10 @@
+{
+  "repo": "emilkowalski/skills",
+  "url": "https://github.com/emilkowalski/skills",
+  "upstream_url": "",
+  "path": "skills/fix-layout-shift",
+  "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+  "default_branch": "main",
+  "license": "MIT",
+  "github_url": "https://github.com/emilkowalski/skills/tree/main/skills/fix-layout-shift"
+}

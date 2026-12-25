@@ -212,6 +212,8 @@ import type {
   Skill,
   SkillSummary,
   SkillTemplate,
+  CommunitySkillCatalog,
+  CommunitySkillDetail,
   McpServerTemplate,
   CreateSkillRequest,
   UpdateSkillRequest,
@@ -6796,6 +6798,28 @@ export class ApiClient {
     ).templates;
   }
 
+  async listCommunitySkillCatalog(
+    workspaceId: string,
+    signal?: AbortSignal,
+  ): Promise<CommunitySkillCatalog> {
+    return this.fetch<CommunitySkillCatalog>(
+      "/api/skills/community-catalog",
+      workspaceRequestInit({ workspaceId, signal }),
+    );
+  }
+
+  async getCommunitySkillDetail(
+    workspaceId: string,
+    repoId: string,
+    skillSlug: string,
+    signal?: AbortSignal,
+  ): Promise<CommunitySkillDetail> {
+    return this.fetch<CommunitySkillDetail>(
+      `/api/skills/community-catalog/${encodeURIComponent(repoId)}/${encodeURIComponent(skillSlug)}`,
+      workspaceRequestInit({ workspaceId, signal }),
+    );
+  }
+
   async listSkills(options?: SkillRequestOptions): Promise<SkillSummary[]> {
     const raw = await this.fetch<unknown>("/api/skills", workspaceRequestInit(options));
     return parseWithFallback(raw, SkillListSchema, EMPTY_SKILL_LIST, {
@@ -6847,11 +6871,27 @@ export class ApiClient {
     await this.fetch(`/api/skills/${id}`, { method: "DELETE" });
   }
 
-  async importSkill(data: { url: string }): Promise<Skill> {
-    return this.fetch("/api/skills/import", {
-      method: "POST",
-      body: JSON.stringify(data),
-    });
+  async importSkill(
+    data: {
+      url: string;
+      on_conflict?: "fail" | "overwrite" | "rename" | "skip";
+    },
+    options?: ApiRequestOptions,
+  ): Promise<Skill> {
+    const raw = await withRequestDeadline(
+      options,
+      this.endpointController.signal,
+      (signal) =>
+        this.fetch<unknown>("/api/skills/import", {
+          method: "POST",
+          body: JSON.stringify(data),
+          signal,
+        }),
+    );
+    if (raw && typeof raw === "object" && "status" in raw) {
+      return skillFromImportResult(raw, "POST /api/skills/import");
+    }
+    return raw as Skill;
   }
 
   /**

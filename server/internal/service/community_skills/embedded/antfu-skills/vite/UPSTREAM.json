@@ -1,0 +1,10 @@
+{
+  "repo": "antfu/skills",
+  "url": "https://github.com/antfu/skills",
+  "upstream_url": "",
+  "path": "skills/vite",
+  "commit": "33347c73b1227a4e15ee653fc4d617ac2e820b86",
+  "default_branch": "main",
+  "license": "MIT",
+  "github_url": "https://github.com/antfu/skills/tree/main/skills/vite"
+}

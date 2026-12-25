@@ -25,6 +25,9 @@ export const workspaceKeys = {
     ["workspaces", wsId, "squads", squadId, "members-status"] as const,
   skills: (wsId: string) => ["workspaces", wsId, "skills"] as const,
   skillTemplates: (wsId: string) => ["workspaces", wsId, "skill-templates"] as const,
+  communitySkillCatalog: (wsId: string) => ["workspaces", wsId, "community-skill-catalog"] as const,
+  communitySkillDetail: (wsId: string, repoId: string, skillSlug: string) =>
+    ["workspaces", wsId, "community-skill-detail", repoId, skillSlug] as const,
   assigneeFrequency: (wsId: string) => ["workspaces", wsId, "assignee-frequency"] as const,
   mcpServers: (wsId: string) => ["workspaces", wsId, "mcp-servers"] as const,
   mcpServerTemplates: (wsId: string, language: string, apiBaseUrl: string) =>
@@ -181,6 +184,28 @@ export function skillTemplateListOptions(wsId: string, { poll = false }: { poll?
     refetchOnReconnect: true,
     refetchInterval: poll ? 30_000 : false,
     refetchIntervalInBackground: false,
+  });
+}
+
+export function communitySkillCatalogOptions(wsId: string) {
+  return queryOptions({
+    queryKey: workspaceKeys.communitySkillCatalog(wsId),
+    queryFn: ({ signal }) => api.listCommunitySkillCatalog(wsId, signal),
+    enabled: !!wsId,
+    staleTime: 10 * 60 * 1000,
+  });
+}
+
+export function communitySkillDetailOptions(
+  wsId: string,
+  repoId: string | null,
+  skillSlug: string | null,
+) {
+  return queryOptions({
+    queryKey: workspaceKeys.communitySkillDetail(wsId, repoId ?? "", skillSlug ?? ""),
+    queryFn: ({ signal }) => api.getCommunitySkillDetail(wsId, repoId!, skillSlug!, signal),
+    enabled: !!wsId && !!repoId && !!skillSlug,
+    staleTime: 10 * 60 * 1000,
   });
 }
 
