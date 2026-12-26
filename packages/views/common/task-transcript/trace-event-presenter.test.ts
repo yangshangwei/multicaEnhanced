@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   collapseDiffContext,
   parseUnifiedDiff,
+  stripInlineMarkdownSummary,
   stripShellWrapper,
   traceEventCopyText,
   readImageResult,
@@ -87,6 +88,31 @@ describe("traceEventSummary", () => {
 
   it("retains unknown events instead of dropping them", () => {
     expect(traceEventSummary({ type: "custom", content: "payload" })).toBe("payload");
+  });
+
+  it("strips inline markdown syntax from single-line thinking summaries without altering copy text", () => {
+    const raw = "**Inspecting `src/app.ts`**\nSecond line";
+    expect(traceEventSummary({ type: "thinking", content: raw })).toBe("Inspecting src/app.ts");
+    expect(traceEventCopyText({ type: "thinking", content: raw })).toBe(`[Thinking] ${raw}`);
+  });
+});
+
+describe("stripInlineMarkdownSummary", () => {
+  it("strips headings, blockquotes, inline code, and emphasis while preserving identifiers and math", () => {
+    expect(stripInlineMarkdownSummary("**Checking plan**")).toBe("Checking plan");
+    expect(stripInlineMarkdownSummary("### **Step 1**: run `pnpm test`")).toBe(
+      "Step 1: run pnpm test",
+    );
+    expect(stripInlineMarkdownSummary("> _quoted_ __strong__ ***both***")).toBe(
+      "quoted strong both",
+    );
+    expect(stripInlineMarkdownSummary("> ### **bold *and italic* end**")).toBe(
+      "bold and italic end",
+    );
+    expect(stripInlineMarkdownSummary("检查 _测试_。")).toBe("检查 测试。");
+    expect(stripInlineMarkdownSummary("foo_bar_baz with 2 * 3 * 4")).toBe(
+      "foo_bar_baz with 2 * 3 * 4",
+    );
   });
 });
 

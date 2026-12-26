@@ -806,8 +806,12 @@ func (h *Handler) PublishRuntimeTeardown(ctx context.Context, res service.Runtim
 		})
 	}
 	for _, a := range res.PausedAutopilots {
+		subs, err := h.Queries.ListAutopilotSubscribers(ctx, a.ID)
+		if err != nil {
+			subs = nil
+		}
 		h.publish(protocol.EventAutopilotUpdated, wsID, actorType, actorID, map[string]any{
-			"autopilot": autopilotToResponse(a, nil),
+			"autopilot": autopilotToAutoPauseBroadcast(a, subs, err == nil),
 		})
 	}
 	if publishRuntimeRefresh {

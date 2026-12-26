@@ -111,7 +111,15 @@ export function repositoryIdentity(rawURL: string): string | null {
   return `${host.toLowerCase()}/${normalizedPath}`;
 }
 
-export function RepositoriesTab({ introduction }: SettingsIntroductionProps = {}) {
+export interface RepositoriesTabProps extends SettingsIntroductionProps {
+  /** Controlled callback to switch to the Integrations tab inside the unified settings modal without mutating URL search params. */
+  onOpenIntegrations?: () => void;
+}
+
+export function RepositoriesTab({
+  introduction,
+  onOpenIntegrations,
+}: RepositoriesTabProps = {}) {
   const { t } = useT("settings");
   const user = useAuthStore((state) => state.user);
   const workspace = useCurrentWorkspace();
@@ -168,6 +176,10 @@ export function RepositoriesTab({ introduction }: SettingsIntroductionProps = {}
       ? "GitLab"
       : repoProvider.name;
   const openIntegrations = () => {
+    if (onOpenIntegrations) {
+      onOpenIntegrations();
+      return;
+    }
     const params = new URLSearchParams(navigation.searchParams);
     params.set("tab", "integrations");
     navigation.replace(`${navigation.pathname}?${params.toString()}`);

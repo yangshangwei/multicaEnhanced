@@ -55,6 +55,8 @@ export interface WSProviderProps {
   identity?: ClientIdentity;
   /** Optional callback for showing toast messages (platform-specific, e.g. sonner) */
   onToast?: (message: string, type?: "info" | "error") => void;
+  /** Defer initial WS connection while waiting for initial workspace routing. */
+  deferConnection?: boolean;
 }
 
 export function WSProvider({
@@ -65,6 +67,7 @@ export function WSProvider({
   cookieAuth,
   identity,
   onToast,
+  deferConnection = false,
 }: WSProviderProps) {
   const user = authStore((s) => s.user);
   const authenticated = authStore((s) => s.status === "authenticated");
@@ -106,6 +109,7 @@ export function WSProvider({
   const identityOS = identity?.os;
 
   useEffect(() => {
+    if (deferConnection) return;
     if (!authenticated || !user || user.requires_account_setup === true || user.requires_password_change === true) return;
 
     // In token mode we need a token from storage; in cookie mode the HttpOnly
@@ -147,6 +151,7 @@ export function WSProvider({
       setWsClient(null);
     };
   }, [
+    deferConnection,
     user,
     authenticated,
     authStore,

@@ -1,0 +1,10 @@
+{
+  "repo": "addyosmani/agent-skills",
+  "url": "https://github.com/addyosmani/agent-skills",
+  "upstream_url": "",
+  "path": "skills/performance-optimization",
+  "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
+  "default_branch": "main",
+  "license": "MIT",
+  "github_url": "https://github.com/addyosmani/agent-skills/tree/main/skills/performance-optimization"
+}

@@ -734,7 +734,7 @@ func (q *Queries) ListSquadsByTemplateForProject(ctx context.Context, arg ListSq
 }
 
 const lockSquadAssignedIssues = `-- name: LockSquadAssignedIssues :many
-SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count FROM issue
+SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count, description_updated_by FROM issue
 WHERE workspace_id = $1 AND assignee_type = 'squad' AND assignee_id = $2
 ORDER BY id FOR UPDATE
 `
@@ -787,6 +787,7 @@ func (q *Queries) LockSquadAssignedIssues(ctx context.Context, arg LockSquadAssi
 			&i.AdmissionStatus,
 			&i.CurrentIterationID,
 			&i.IterationRolloverCount,
+			&i.DescriptionUpdatedBy,
 		); err != nil {
 			return nil, err
 		}
@@ -928,7 +929,7 @@ func (q *Queries) RemoveSquadMember(ctx context.Context, arg RemoveSquadMemberPa
 const transferSquadAssignees = `-- name: TransferSquadAssignees :many
 UPDATE issue SET assignee_type = 'agent', assignee_id = $1, revision = revision + 1, updated_at = now()
 WHERE workspace_id = $2 AND assignee_type = 'squad' AND assignee_id = $3
-RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count
+RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count, description_updated_by
 `
 
 type TransferSquadAssigneesParams struct {
@@ -980,6 +981,7 @@ func (q *Queries) TransferSquadAssignees(ctx context.Context, arg TransferSquadA
 			&i.AdmissionStatus,
 			&i.CurrentIterationID,
 			&i.IterationRolloverCount,
+			&i.DescriptionUpdatedBy,
 		); err != nil {
 			return nil, err
 		}

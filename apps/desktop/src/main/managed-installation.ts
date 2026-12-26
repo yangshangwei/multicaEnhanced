@@ -6,6 +6,9 @@ import { DaemonDiagnosticError } from "./daemon-diagnostics";
 import type { ChallengeMismatchField } from "../shared/daemon-types";
 import { withManagementFileLock } from "./managed-lock";
 
+export const CHALLENGE_CLOCK_SKEW_SECONDS = 900;
+export const CHALLENGE_MAX_TTL_SECONDS = 300;
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const DECIMAL = /^[1-9][0-9]*$/;
 const PKCS8_PREFIX = Buffer.from("302e020100300506032b657004220420", "hex");
@@ -263,8 +266,8 @@ export class ManagedInstallation {
     if (fields.size) throw new DaemonDiagnosticError("challenge_scope_mismatch", stage, [...fields]);
     // Decimal syntax was checked above, before converting untrusted values.
     const expiry = BigInt(payload.expires_at as string);
-    if (expiry <= BigInt(nowSeconds)) throw new DaemonDiagnosticError("challenge_expired", stage);
-    if (expiry > BigInt(nowSeconds + 300)) throw new DaemonDiagnosticError("challenge_time_window", stage);
+    if (expiry <= BigInt(nowSeconds - CHALLENGE_CLOCK_SKEW_SECONDS)) throw new DaemonDiagnosticError("challenge_expired", stage);
+    if (expiry > BigInt(nowSeconds + CHALLENGE_CLOCK_SKEW_SECONDS + CHALLENGE_MAX_TTL_SECONDS)) throw new DaemonDiagnosticError("challenge_time_window", stage);
     return {
       challenge_id: response.challenge_id, signature_payload: response.signature_payload,
       body_payload: response.body_payload, signature: sign(null, original, privateKey(this.#record.private_key_seed)).toString("base64url"),

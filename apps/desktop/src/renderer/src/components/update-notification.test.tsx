@@ -59,25 +59,45 @@ describe("UpdateNotification", () => {
     expect(openExternal).not.toHaveBeenCalled();
   });
 
+  it("opens the account changelog route when mounted in shell without an active workspace", () => {
+    render(tree(true, null));
+    act(() => updateDownloaded({ version: "1.0.1" }));
+    const button = screen.getByRole("button", { name: "See changelog" });
+    expect(button).toBeEnabled();
+    expect(screen.queryByText("Sign in or finish setup to read release notes.")).not.toBeInTheDocument();
+    fireEvent.click(button);
+    expect(navigation.push).toHaveBeenCalledWith("/account?view=current&help=changelog&version=1.0.1");
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the base account changelog route if the downloaded version string is invalid", () => {
+    render(tree(true, null));
+    act(() => updateDownloaded({ version: "1.0.1\u0000bad" }));
+    fireEvent.click(screen.getByRole("button", { name: "See changelog" }));
+    expect(navigation.push).toHaveBeenCalledWith("/account?view=current&help=changelog");
+  });
+
   it("retains an early event before shell/providers mount and enables its existing action later", () => {
     const { rerender } = render(tree(false));
     act(() => updateDownloaded({ version: "0.4.27" }));
     expect(screen.getByRole("button", { name: "See changelog" })).toBeDisabled();
-    expect(screen.getByText("Open a workspace to read release notes.")).toBeInTheDocument();
+    expect(screen.getByText("Sign in or finish setup to read release notes.")).toBeInTheDocument();
     rerender(tree(true));
     fireEvent.click(screen.getByRole("button", { name: "See changelog" }));
     expect(navigation.push).toHaveBeenCalledWith("/acme/changelog?version=0.4.27");
     expect(unsubscribe).not.toHaveBeenCalled();
   });
 
-  it("keeps restart available without a workspace or navigation provider", () => {
+  it("keeps restart available without a navigation shell and enables account changelog once mounted", () => {
     const { rerender } = render(tree(false));
     act(() => updateDownloaded({ version: "0.4.27" }));
     fireEvent.click(screen.getByRole("button", { name: "Restart now" }));
     expect(installUpdate).toHaveBeenCalledOnce();
-    rerender(tree(true, null));
     expect(screen.getByRole("button", { name: "See changelog" })).toBeDisabled();
     expect(navigation.push).not.toHaveBeenCalled();
+    rerender(tree(true, null));
+    fireEvent.click(screen.getByRole("button", { name: "See changelog" }));
+    expect(navigation.push).toHaveBeenCalledWith("/account?view=current&help=changelog&version=0.4.27");
   });
 
   it("uses the current workspace and removes the action when its shell unmounts", () => {
@@ -93,6 +113,7 @@ describe("UpdateNotification", () => {
     render(tree(false, null, "zh-Hans"));
     act(() => updateDownloaded({ version: "v0.4.27" }));
     expect(screen.getByText("下次启动时将更新至 v0.4.27。")).toBeInTheDocument();
+    expect(screen.getByText("登录或完成设置后即可查看变更说明。")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "关闭更新通知" }));
     expect(screen.queryByRole("button", { name: "立即重启" })).not.toBeInTheDocument();
     act(() => updateDownloaded({ version: "0.4.28" }));

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { parseDesktopAccountPath } from "../../shared/account-navigation";
 import { installDesktopAIAssistAdapter } from "./platform/desktop-ai-assist-adapter";
 import { QueryClient, useQueryClient } from "@tanstack/react-query";
@@ -11,7 +11,7 @@ import { workspaceKeys } from "@multica/core/workspace/queries";
 import { useWorkspaceList } from "@multica/core/workspace";
 import { api } from "@multica/core/api";
 import { useHasOnboarded } from "@multica/core/paths";
-import { setCurrentWorkspace } from "@multica/core/platform";
+import { setCurrentWorkspace, getCurrentSlug, subscribeToCurrentSlug } from "@multica/core/platform";
 import { DesktopAppearanceProvider } from "./platform/desktop-appearance-provider";
 import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
 import { Toaster } from "@multica/ui/components/ui/sonner";
@@ -28,12 +28,20 @@ import { useDaemonIPCBridge } from "./platform/daemon-ipc-bridge";
 import { syncDaemonOnLogin } from "./platform/daemon-login-sync";
 import { createDesktopLocaleAdapter, createDesktopLocaleReload } from "./platform/i18n-adapter";
 import { captureEvent } from "@multica/core/analytics";
-import { getLoadedLocaleResources, loadLocaleResources } from "@multica/views/locales/loader";
+import { loadLocaleNamespace } from "@multica/views/locales/namespace-loader";
+import {
+  getLoadedBootLocaleResources,
+  loadBootLocaleResources,
+} from "./platform/boot-locale";
 import { DesktopClientUsageReporter } from "./platform/client-usage-reporter";
 import { DiagnosticRouteReporter } from "./platform/diagnostic-route-reporter";
 import { flushFreezeBreadcrumb } from "./freeze-flush";
 import { DesktopAuthSessionBridge } from "./platform/auth-session-bridge";
 import { DesktopInstallationMetadataBridge } from "./platform/installation-metadata-bridge";
+import {
+  applyIssueWindowSeed,
+  collectIssueWindowSeed,
+} from "./platform/issue-window-seed";
 import {
   tearDownOnLogout,
   tearDownOnSessionExpiry,
@@ -57,12 +65,35 @@ const WindowOverlay = lazy(() =>
 const DesktopLoginPage = lazy(() =>
   import("./pages/login").then((m) => ({ default: m.DesktopLoginPage })),
 );
-const DesktopShell = lazy(() =>
-  import("./components/desktop-layout").then((m) => ({ default: m.DesktopShell })),
-);
-const IssueWindow = lazy(() =>
-  import("./components/issue-window").then((m) => ({ default: m.IssueWindow })),
-);
+const loadDesktopShell = () =>
+  import("./components/desktop-layout").then((m) => ({ default: m.DesktopShell }));
+const loadIssueWindow = () =>
+  import("./components/issue-window").then((m) => ({ default: m.IssueWindow }));
+
+const DesktopShell = lazy(loadDesktopShell);
+const IssueWindow = lazy(loadIssueWindow);
+
+// Pre-warm the primary shell + route chunk concurrently with /api/me on warm
+// token boots so the authenticated view mounts immediately when auth resolves
+// instead of serializing a dynamic import after /api/me.
+let bootShellPrewarmed = false;
+function prewarmBootShellChunks(windowKind: "main" | "issue"): void {
+  if (bootShellPrewarmed) return;
+  bootShellPrewarmed = true;
+  if (windowKind === "issue") {
+    void loadIssueWindow();
+    void import("./pages/issue-detail-page");
+    return;
+  }
+  try {
+    if (localStorage.getItem("multica_token")) {
+      void loadDesktopShell();
+      void import("@multica/views/issues/page");
+    }
+  } catch {
+    // Ignore storage read errors in restricted environments.
+  }
+}
 
 function AppBootSplash() {
   return (
@@ -115,6 +146,16 @@ function useCmdWCloseTab() {
       store.closeActiveTab();
     });
   }, []);
+}
+
+function IssueWindowSeedResponder() {
+  const qc = useQueryClient();
+  useEffect(() => {
+    return window.desktopAPI.onIssueWindowSeedRequest?.((path) =>
+      collectIssueWindowSeed(qc, path),
+    );
+  }, [qc]);
+  return null;
 }
 
 function IssueWindowContent() {
@@ -446,6 +487,21 @@ export default function App() {
   // restarting Electron; packaged builds always expose windowContext.
   const windowContext =
     window.desktopAPI.windowContext ?? { kind: "main" as const };
+  prewarmBootShellChunks(windowContext.kind);
+  // Seed workspace identity synchronously before the first render computes
+  // deferRealtimeConnection so dedicated issue windows open 1 workspace-bound
+  // WebSocket on the very first attempt.
+  if (
+    windowContext.kind === "issue" &&
+    window.desktopAPI.issueWindowSeed?.workspaceSlug &&
+    window.desktopAPI.issueWindowSeed?.workspaceId &&
+    !getCurrentSlug()
+  ) {
+    setCurrentWorkspace(
+      window.desktopAPI.issueWindowSeed.workspaceSlug,
+      window.desktopAPI.issueWindowSeed.workspaceId,
+    );
+  }
   useCmdWCloseTab();
   // Mounted at the App root for the same reason as Cmd+W: the chord has to
   // work in every renderer state, not only inside the tab shell.
@@ -461,7 +517,10 @@ export default function App() {
   useEffect(
     () =>
       flushFreezeBreadcrumb({
-        getLastFreeze: () => window.desktopAPI.getLastFreeze(),
+        getLastFreeze: () =>
+          window.desktopAPI.getLastFreezeAsync
+            ? window.desktopAPI.getLastFreezeAsync()
+            : window.desktopAPI.getLastFreeze(),
         ackFreeze: (ts) => window.desktopAPI.ackFreeze(ts),
         capture: captureEvent,
       }),
@@ -504,19 +563,19 @@ export default function App() {
     locale: SupportedLocale;
     bundle: LocaleResources;
   } | null>(() => {
-    const cached = getLoadedLocaleResources(locale);
+    const cached = getLoadedBootLocaleResources(locale);
     return cached ? { locale, bundle: cached } : null;
   });
 
   useEffect(() => {
     let cancelled = false;
-    const cached = getLoadedLocaleResources(locale);
+    const cached = getLoadedBootLocaleResources(locale);
     if (cached) {
       setLoadedLocale({ locale, bundle: cached });
       return undefined;
     }
 
-    void loadLocaleResources(locale)
+    void loadBootLocaleResources(locale)
       .then((bundle) => {
         if (!cancelled) setLoadedLocale({ locale, bundle });
       })
@@ -526,7 +585,7 @@ export default function App() {
         // boot fall back to English before settling on an empty bundle.
         if (locale !== "en") {
           try {
-            const fallback = await loadLocaleResources("en");
+            const fallback = await loadBootLocaleResources("en");
             if (!cancelled) {
               setLoadedLocale((prev) => prev ?? { locale: "en", bundle: fallback });
             }
@@ -578,6 +637,26 @@ export default function App() {
     });
   }, [localeAdapter, locale]);
 
+  const currentSlug = useSyncExternalStore(
+    subscribeToCurrentSlug,
+    getCurrentSlug,
+    () => null,
+  );
+  const activeScope = useTabStore((s) => s.activeScope);
+  // Defer the initial WebSocket until the target workspace slug is set so
+  // cold boot and workspace-scoped issue windows open 1 workspace-bound socket
+  // instead of a throwaway account-level socket that immediately disconnects.
+  const deferRealtimeConnection =
+    windowContext.kind === "issue"
+      ? windowContext.scope === "workspace" && !currentSlug
+      : activeScope !== "account" && !currentSlug;
+
+  const handleQueryClientCreated = useCallback((qc: QueryClient) => {
+    if (windowContext.kind === "issue" && window.desktopAPI.issueWindowSeed) {
+      applyIssueWindowSeed(qc, window.desktopAPI.issueWindowSeed);
+    }
+  }, [windowContext.kind]);
+
   return (
     <DesktopAppearanceProvider locale={activeLocale}>
       <UpdateNotificationNavigationProvider>
@@ -596,13 +675,17 @@ export default function App() {
           deviceAuth={deviceAuth}
           locale={activeLocale}
           resources={resources}
+          namespaceLoader={loadLocaleNamespace}
           localeAdapter={localeAdapter}
+          onQueryClientCreated={handleQueryClientCreated}
+          deferRealtimeConnection={deferRealtimeConnection}
         >
           <DesktopAuthSessionBridge />
           <Suspense fallback={null}>
             <AdminSessionBoundary />
           </Suspense>
           <DesktopInstallationMetadataBridge />
+          {windowContext.kind === "main" && <IssueWindowSeedResponder />}
           {windowContext.kind === "main" && (
             <Suspense fallback={null}>
               <CloseBehaviorPrompt />

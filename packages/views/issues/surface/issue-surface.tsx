@@ -1,7 +1,7 @@
 "use client";
 
 import { PageLoading } from "../../common/page-loading";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, FilterX, ListTodo, Plus } from "lucide-react";
 import { Button } from "@multica/ui/components/ui/button";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
@@ -27,12 +27,24 @@ import {
 } from "@multica/core/issues/surface/scope";
 import type { Issue } from "@multica/core/types";
 import { BoardView } from "../components/board-view";
-import { BatchActionToolbar } from "../components/batch-action-toolbar";
-import { GanttView } from "../components/gantt-view";
 import { IssuesHeader } from "../components/issues-header";
 import { ListView } from "../components/list-view";
-import { SwimLaneView } from "../components/swimlane-view";
-import { TableView } from "../components/table-view";
+
+const BatchActionToolbar = lazy(() =>
+  import("../components/batch-action-toolbar").then((m) => ({
+    default: m.BatchActionToolbar,
+  })),
+);
+
+const GanttView = lazy(() =>
+  import("../components/gantt-view").then((m) => ({ default: m.GanttView })),
+);
+const SwimLaneView = lazy(() =>
+  import("../components/swimlane-view").then((m) => ({ default: m.SwimLaneView })),
+);
+const TableView = lazy(() =>
+  import("../components/table-view").then((m) => ({ default: m.TableView })),
+);
 import { useT } from "../../i18n";
 import { CollectionPageState } from "../../layout/collection-page";
 import { SourceCollaborationActionDialog } from "../../collaboration/source-bridge";
@@ -383,47 +395,55 @@ function IssueSurfaceContent({
               />
             )}
             {controller.viewMode === "table" && (
-              <TableView
-                serverQuery={controller.tableQuerySpec}
-                renderEmpty={renderTableEmpty && !viewBaseline && !controller.hasActiveFilters &&
-                  !controller.tableSearch.trim() && !controller.tableQuerySpec.search?.trim()
-                  ? () => renderTableEmpty(renderContext)
-                  : undefined}
-                childProgressMap={controller.childProgressMap}
-                search={controller.tableSearch}
-                onSearchChange={controller.setTableSearch}
-                onLoadedIssuesChange={handleTableLoadedIssuesChange}
-                onCreateIssue={openCreateIssue}
-                exportIssues={controller.exportTableIssues}
-                resolveExportLookups={controller.resolveTableExportLookups}
-              />
+              <Suspense fallback={<PageLoading />}>
+                <TableView
+                  serverQuery={controller.tableQuerySpec}
+                  renderEmpty={renderTableEmpty && !viewBaseline && !controller.hasActiveFilters &&
+                    !controller.tableSearch.trim() && !controller.tableQuerySpec.search?.trim()
+                    ? () => renderTableEmpty(renderContext)
+                    : undefined}
+                  childProgressMap={controller.childProgressMap}
+                  search={controller.tableSearch}
+                  onSearchChange={controller.setTableSearch}
+                  onLoadedIssuesChange={handleTableLoadedIssuesChange}
+                  onCreateIssue={openCreateIssue}
+                  exportIssues={controller.exportTableIssues}
+                  resolveExportLookups={controller.resolveTableExportLookups}
+                />
+              </Suspense>
             )}
             {controller.viewMode === "gantt" && (
-              <GanttView issues={controller.filteredGanttIssues} />
+              <Suspense fallback={<PageLoading />}>
+                <GanttView issues={controller.filteredGanttIssues} />
+              </Suspense>
             )}
             {controller.viewMode === "swimlane" && (
-              <SwimLaneView
-                issues={issues}
-                unfilteredIssues={swimlaneIssues}
-                activeFilters={controller.activeFilters}
-                visibleStatuses={controller.visibleStatuses}
-                hiddenStatuses={controller.hiddenStatuses}
-                onMoveIssue={controller.moveIssue}
-                childProgressMap={controller.childProgressMap}
-                projectMap={controller.projectMap}
-                projectId={controller.projectId}
-                onCreateIssue={openCreateIssue}
-                groupBranches={controller.groupBranches}
-              />
+              <Suspense fallback={<PageLoading />}>
+                <SwimLaneView
+                  issues={issues}
+                  unfilteredIssues={swimlaneIssues}
+                  activeFilters={controller.activeFilters}
+                  visibleStatuses={controller.visibleStatuses}
+                  hiddenStatuses={controller.hiddenStatuses}
+                  onMoveIssue={controller.moveIssue}
+                  childProgressMap={controller.childProgressMap}
+                  projectMap={controller.projectMap}
+                  projectId={controller.projectId}
+                  onCreateIssue={openCreateIssue}
+                  groupBranches={controller.groupBranches}
+                />
+              </Suspense>
             )}
           </div>
         )}
         {shouldShowBatchToolbar && (
-          <BatchActionToolbar
-            issues={
-              controller.viewMode === "table" ? tableLoadedIssues : issues
-            }
-          />
+          <Suspense fallback={null}>
+            <BatchActionToolbar
+              issues={
+                controller.viewMode === "table" ? tableLoadedIssues : issues
+              }
+            />
+          </Suspense>
         )}
       </IssueSurfaceSelectionProvider>
       </IssueContextMenuProvider>

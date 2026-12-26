@@ -5,7 +5,7 @@ import { QueryClientContext } from "@tanstack/react-query";
 import { useIntentPrefetch } from "@multica/core/hooks/use-intent-prefetch";
 import { issueDetailOptions, issueTimelineOptions } from "@multica/core/issues/queries";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
-import { StatusIcon } from "../../issues/components";
+import { StatusIcon } from "../../issues/components/status-icon";
 import { statusPillClassName } from "../../issues/components/status-pill";
 import {
   IssueAgentActivityIndicator,

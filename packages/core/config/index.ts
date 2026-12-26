@@ -47,6 +47,10 @@ interface ConfigState {
   passwordAuthAvailable: boolean;
   passwordSignupAvailable: boolean;
   accountBindingAvailable: boolean;
+  // Whether POST /auth/login accepts the optional `remember_me` boolean.
+  // Defaults to false so clients talking to older servers (DisallowUnknownFields)
+  // never send an unknown field that triggers 400 invalid_request.
+  passwordRememberMeSupported: boolean;
   featureFlags: Record<string, boolean>;
   // The running API build version, surfaced in the Help popover so
   // self-hosted operators can confirm what's deployed. Empty for dev builds
@@ -76,6 +80,7 @@ interface ConfigState {
     passwordAuthAvailable?: boolean;
     passwordSignupAvailable?: boolean;
     accountBindingAvailable?: boolean;
+    passwordRememberMeSupported?: boolean;
   }) => void;
   setDaemonConfig: (config: {
     daemonServerUrl?: string;
@@ -110,6 +115,7 @@ export const configStore = createStore<ConfigState>((set) => ({
   passwordAuthAvailable: false,
   passwordSignupAvailable: false,
   accountBindingAvailable: false,
+  passwordRememberMeSupported: false,
   featureFlags: {},
   serverVersion: "",
   localWorktreeSupported: false,
@@ -127,6 +133,7 @@ export const configStore = createStore<ConfigState>((set) => ({
     passwordAuthAvailable = false,
     passwordSignupAvailable = false,
     accountBindingAvailable = false,
+    passwordRememberMeSupported = false,
   }) =>
     set({
       allowSignup,
@@ -137,7 +144,11 @@ export const configStore = createStore<ConfigState>((set) => ({
       messagingIntegrationsEnabled,
       deviceAuthAvailable: authMode === "legacy" && !passwordAuthAvailable && !passwordSignupAvailable && !accountBindingAvailable && deviceAuthAvailable,
       authConfigInvalid: (authMode !== "legacy" && authMode !== "password") || (authMode === "password" ? !passwordAuthAvailable || deviceAuthAvailable : passwordAuthAvailable || passwordSignupAvailable || accountBindingAvailable),
-      authMode, passwordAuthAvailable, passwordSignupAvailable, accountBindingAvailable,
+      authMode,
+      passwordAuthAvailable,
+      passwordSignupAvailable,
+      accountBindingAvailable,
+      passwordRememberMeSupported: passwordRememberMeSupported === true,
     }),
   setDaemonConfig: ({
     daemonServerUrl = "",

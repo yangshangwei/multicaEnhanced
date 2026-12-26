@@ -346,6 +346,38 @@ export function applyTaskStreamDeltasBySeq(
  * The `base` reference is returned unchanged when nothing differs, so an event
  * that adds nothing does not re-render every subscriber.
  */
+/**
+ * Returns the highest `seq` that can safely be passed as `?since=<seq>` when
+ * incrementally backfilling task messages.
+ *
+ * Only returns a cursor when persisted (`!_streaming`, `seq > 0`) rows form a
+ * contiguous `1..N` prefix with no gaps. If a WebSocket disconnect left a hole
+ * (e.g. cached `[1, 2, 5]` or missing `seq: 1`), returns `undefined` so the
+ * caller performs a full backfill and heals the gap.
+ */
+export function contiguousTaskMessageSinceSeq(
+  msgs: readonly TaskMessagePayload[] | undefined,
+): number | undefined {
+  if (!msgs || msgs.length === 0) return undefined;
+  const persistedSeqs: number[] = [];
+  for (const m of msgs) {
+    if (m.seq > 0 && !m._streaming) {
+      persistedSeqs.push(m.seq);
+    }
+  }
+  if (persistedSeqs.length === 0) return undefined;
+  persistedSeqs.sort((a, b) => a - b);
+  if (persistedSeqs[0] !== 1) return undefined;
+  let expected = 1;
+  for (let i = 1; i < persistedSeqs.length; i += 1) {
+    const seq = persistedSeqs[i]!;
+    if (seq === expected) continue;
+    if (seq !== expected + 1) return undefined;
+    expected = seq;
+  }
+  return expected;
+}
+
 export function unionTaskMessagesBySeq(
   base: readonly TaskMessagePayload[] | undefined,
   authoritative: readonly TaskMessagePayload[],
@@ -356,9 +388,20 @@ export function unionTaskMessagesBySeq(
 
   const bySeq = new Map(base.map((m) => [m.seq, m]));
   let changed = false;
+  let hasPersistedNonStatus = false;
   for (const msg of authoritative) {
+    if (msg.seq > 0 && !msg._streaming && msg.type !== "status") {
+      hasPersistedNonStatus = true;
+    }
     if (bySeq.get(msg.seq) !== msg) {
       bySeq.set(msg.seq, msg);
+      changed = true;
+    }
+  }
+  if (hasPersistedNonStatus) {
+    const transientStatus = bySeq.get(0);
+    if (transientStatus && transientStatus.type === "status" && transientStatus._streaming) {
+      bySeq.delete(0);
       changed = true;
     }
   }

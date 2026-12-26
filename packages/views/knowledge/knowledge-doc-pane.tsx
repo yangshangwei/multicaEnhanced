@@ -203,13 +203,12 @@ export function KnowledgeDocPane({
     if (editorMode === "rich") {
       const pending = editorRef.current?.flushPendingUpdate?.();
       if (typeof pending === "string" && pending !== content) {
-        setContent(pending);
-        await onSave({ ...buildPayload(), content: pending });
+        await handleManualSave({ content: pending });
         return;
       }
     }
     await handleManualSave();
-  }, [buildPayload, content, editorMode, handleManualSave, onSave, setContent]);
+  }, [content, editorMode, handleManualSave]);
 
   // Reset diff drawer when switching documents.
   const currentDocId = doc?.id ?? "";

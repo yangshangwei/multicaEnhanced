@@ -176,11 +176,13 @@ function ActiveChip({
               type="button"
               aria-label={label}
               // Keep active-run signaling quiet and token-driven: a single
-              // Cobalt Signal dot + hairline brand tint instead of a rotating
+              // Cobalt Signal dot + hairline brandSubtle tint instead of a rotating
               // rainbow border beam (DESIGN.md: Signal-Not-Paint).
               className={cn(
-                "flex h-9 min-w-9 max-w-[11rem] items-center justify-center gap-1.5 rounded-md px-2 text-muted-foreground outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring md:h-7 md:min-w-0 md:justify-start md:px-1.5",
-                anyRunning && "border border-brand/25 bg-brand/8",
+                "flex h-9 min-w-9 max-w-[11rem] items-center justify-center gap-1.5 rounded-[min(var(--radius-md),12px)] border border-transparent px-2 text-muted-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 md:h-7 md:min-w-0 md:justify-start md:px-2",
+                anyRunning
+                  ? "border-brand/28 bg-brand/7 text-foreground hover:bg-brand/12 active:bg-brand/16 aria-expanded:bg-brand/12 dark:border-brand/45 dark:bg-brand/12 dark:hover:bg-brand/18 dark:active:bg-brand/24 dark:aria-expanded:bg-brand/18"
+                  : "hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:hover:bg-muted/50",
               )}
             />
           }

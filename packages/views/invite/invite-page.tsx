@@ -8,6 +8,7 @@ import {
   workspaceKeys,
   workspaceListOptions,
 } from "@multica/core/workspace/queries";
+import { clearWorkspaceAccessDenial } from "@multica/core/projects";
 import { unmarkWorkspaceLeavePending } from "@multica/core/workspace/pending-delete";
 import {
   paths,
@@ -70,7 +71,10 @@ export function InvitePage({ invitationId, onBack }: InvitePageProps) {
       // Clear any post-leave grace mark immediately so WorkspaceRouteLayout /
       // WorkspaceLayout adopts the rejoined workspace even if `member:added` WS
       // has not arrived yet.
-      if (joinedWsId) unmarkWorkspaceLeavePending(joinedWsId);
+      if (joinedWsId) {
+        unmarkWorkspaceLeavePending(joinedWsId);
+        clearWorkspaceAccessDenial(joinedWsId);
+      }
       // Belt to the backend's braces: AcceptInvitation already sets
       // onboarded_at inside the same transaction, but explicitly calling
       // markOnboardingComplete + refreshMe here keeps local user state in

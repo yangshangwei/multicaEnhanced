@@ -522,7 +522,7 @@ func (q *Queries) SupersedeCollaborationInformationRequests(ctx context.Context,
 const updateCollaborationHandler = `-- name: UpdateCollaborationHandler :one
 UPDATE issue SET assignee_type = 'member', assignee_id = $1::uuid,
     revision = revision + 1, updated_at = now()
-WHERE id = $2::uuid RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count
+WHERE id = $2::uuid RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count, description_updated_by
 `
 
 type UpdateCollaborationHandlerParams struct {
@@ -565,6 +565,7 @@ func (q *Queries) UpdateCollaborationHandler(ctx context.Context, arg UpdateColl
 		&i.AdmissionStatus,
 		&i.CurrentIterationID,
 		&i.IterationRolloverCount,
+		&i.DescriptionUpdatedBy,
 	)
 	return i, err
 }

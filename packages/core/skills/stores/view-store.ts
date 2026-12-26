@@ -25,7 +25,7 @@ export type SkillSortField =
 /** Card grid or the classic table. Persisted per workspace. */
 export type SkillViewMode = "card" | "list";
 
-export type SkillMarketSource = "all" | "deployment" | "builtin";
+export type SkillMarketSource = "all" | "deployment" | "builtin" | "community";
 
 export type SkillSortDirection = "asc" | "desc";
 

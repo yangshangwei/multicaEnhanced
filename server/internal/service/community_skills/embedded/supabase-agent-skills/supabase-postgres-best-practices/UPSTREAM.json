@@ -1,0 +1,10 @@
+{
+  "repo": "supabase/agent-skills",
+  "url": "https://github.com/supabase/agent-skills",
+  "upstream_url": "",
+  "path": "skills/supabase-postgres-best-practices",
+  "commit": "c9be0e931b7930f7d02126d04774d904c381e7d7",
+  "default_branch": "main",
+  "license": "MIT",
+  "github_url": "https://github.com/supabase/agent-skills/tree/main/skills/supabase-postgres-best-practices"
+}

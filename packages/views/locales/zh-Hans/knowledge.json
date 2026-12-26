@@ -271,8 +271,12 @@
     "retry_queued_toast": "已重新加入蒸馏队列",
     "retry_failed_toast": "重试蒸馏任务失败",
     "load_failed": "无法加载蒸馏任务列表。",
+    "loading": "正在加载蒸馏任务…",
     "empty_title": "暂无蒸馏任务",
-    "empty_description": "AI 对话、任务或 Code Review 触发的后台自动蒸馏记录会汇总在这里。"
+    "empty_description": "AI 对话、任务或 Code Review 触发的后台自动蒸馏记录会汇总在这里。",
+    "empty_filtered_title": "「{{status}}」状态下暂无任务",
+    "empty_filtered_description": "当前筛选条件下没有匹配记录，可切换其他状态或查看全部任务。",
+    "reset_filter": "查看全部任务"
   },
   "errors": {
     "load_failed": "无法加载个人知识库。",

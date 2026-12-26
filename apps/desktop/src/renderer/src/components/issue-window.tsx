@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   createMemoryRouter,
   RouterProvider,
@@ -22,11 +22,14 @@ import { useWorkspaceConnectionRecovery } from "../hooks/use-workspace-connectio
 import { IssueWindowNavigationProvider } from "../platform/issue-window-navigation";
 import { lazyRoute } from "../platform/lazy-route";
 
-const IssueDetailPage = lazyRoute(() =>
+const loadIssueDetailPage = () =>
   import("../pages/issue-detail-page").then((m) => ({
     default: m.IssueDetailPage,
-  })),
-);
+  }));
+// A dedicated issue window always renders IssueDetailPage immediately — kick
+// off its chunk fetch as soon as IssueWindow itself loads.
+void loadIssueDetailPage();
+const IssueDetailPage = lazyRoute(loadIssueDetailPage);
 const DesktopAccountWorkbenchRoute = lazyRoute(() =>
   import("../platform/account-workbench-route").then((m) => ({
     default: m.DesktopAccountWorkbenchRoute,
@@ -63,6 +66,15 @@ export function IssueWindow({ context }: { context: IssueWindowContext }) {
   return <RouterProvider router={router} />;
 }
 
+function DeferredWorkspacePresencePrefetch() {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setReady(true), 2500);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return ready ? <WorkspacePresencePrefetch /> : null;
+}
+
 function IssueWindowRoute() {
   const { workspaceSlug } = useParams<{ workspaceSlug: string }>();
   const user = useAuthStore((state) => state.user);
@@ -87,7 +99,7 @@ function IssueWindowRoute() {
       ) : !workspace || !workspaceSlug ? <IssueWindowUnavailable /> : (
     <WorkspaceSlugProvider slug={workspaceSlug}>
       <IssueWindowNavigationProvider>
-        <WorkspacePresencePrefetch />
+        <DeferredWorkspacePresencePrefetch />
         <IssueWindowFrame>
           <IssueDetailPage onDelete={() => window.desktopAPI.closeWindow()} />
         </IssueWindowFrame>

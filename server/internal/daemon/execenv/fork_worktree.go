@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // prepareForkWorktree creates an isolated git worktree rooted at a forked task's
@@ -25,7 +26,21 @@ func prepareForkWorktree(
 	agentSegment := sanitizeName(params.AgentName)
 	branchName := fmt.Sprintf("multica/fork/%s/%s", agentSegment, taskKey(params.TaskID))
 
-	if out, addErr := runGit(gitRoot, "worktree", "add", "-b", branchName, worktreePath, baseSHA); addErr != nil {
+	out, addErr := runGit(gitRoot, "worktree", "add", "-b", branchName, worktreePath, baseSHA)
+	if addErr != nil && branchUnavailable(out) {
+		for attempt := 1; attempt <= 5; attempt++ {
+			altBranch := fmt.Sprintf("%s-r%d-%d", branchName, attempt, time.Now().UnixNano()%100000)
+			out, addErr = runGit(gitRoot, "worktree", "add", "-b", altBranch, worktreePath, baseSHA)
+			if addErr == nil {
+				branchName = altBranch
+				break
+			}
+			if !branchUnavailable(out) {
+				break
+			}
+		}
+	}
+	if addErr != nil {
 		return nil, fmt.Errorf("execenv: git worktree add for fork branch %q at %s failed: %w (%s)",
 			branchName, baseSHA, addErr, strings.TrimSpace(out))
 	}

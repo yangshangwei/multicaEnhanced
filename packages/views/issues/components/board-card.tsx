@@ -7,8 +7,10 @@ import { useSortable, defaultAnimateLayoutChanges } from "@dnd-kit/sortable";
 import type { AnimateLayoutChanges } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type { Issue, IssueProperty, Project, UpdateIssueRequest } from "@multica/core/types";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useIntentPrefetch } from "@multica/core/hooks/use-intent-prefetch";
+import { issueDetailOptions, issueTimelineOptions } from "@multica/core/issues/queries";
 import { propertyListOptions } from "@multica/core/properties";
 import { CustomPropertyValueDisplay } from "./pickers/custom-property-picker";
 import { descriptionPreview } from "./description-preview";
@@ -33,7 +35,7 @@ import { IssueAgentActivityIndicator } from "./issue-agent-activity-indicator";
 import {
   IssueMicroProgress,
   useHasIssueExecutionSummary,
-} from "./execution-trace";
+} from "./execution-trace/issue-micro-progress";
 import { IssueReminderBadge } from "./issue-reminder-badge";
 import { CustomStatusChip, useIsCustomStatus } from "./custom-status-chip";
 import { useIssueSurfaceActionsOptional } from "../surface/actions-context";
@@ -56,12 +58,14 @@ export const BoardCardContent = memo(function BoardCardContent({
   issue,
   editable = false,
   href,
+  isDragging = false,
   childProgress,
   project,
 }: {
   issue: Issue;
   editable?: boolean;
   href?: string;
+  isDragging?: boolean;
   childProgress?: ChildProgress;
   project?: Project;
 }) {
@@ -70,6 +74,14 @@ export const BoardCardContent = memo(function BoardCardContent({
   const storeProperties = useViewStore((s) => s.cardProperties);
   const cardPropertyIds = useViewStore((s) => s.cardPropertyIds);
   const cardWsId = useWorkspaceId();
+  const queryClient = useQueryClient();
+  const prefetchIssue = useCallback(() => {
+    void queryClient.prefetchQuery(issueDetailOptions(cardWsId, issue.id));
+    void queryClient.prefetchQuery(issueTimelineOptions(issue.id, cardWsId));
+  }, [queryClient, cardWsId, issue.id]);
+  const prefetchHandlers = useIntentPrefetch(prefetchIssue, {
+    enabled: Boolean(href) && !isDragging,
+  });
   const { data: workspaceProperties = [] } = useQuery(propertyListOptions(cardWsId));
   // Custom properties toggled on in Display options, in toggle order, only
   // when this issue actually carries a value.
@@ -182,7 +194,12 @@ export const BoardCardContent = memo(function BoardCardContent({
   const hasExecutionSummary = useHasIssueExecutionSummary(issue.id);
 
   return (
-    <div className="rounded-lg border-[0.5px] border-surface-border bg-surface py-3 px-2.5 shadow-[var(--surface-shadow)] transition-colors group-hover/card:border-foreground/15 group-hover/card:bg-surface-hover group-data-[popup-open]/card:border-foreground/15 group-data-[popup-open]/card:bg-surface-hover">
+    <div
+      className="rounded-lg border-[0.5px] border-surface-border bg-surface py-3 px-2.5 shadow-[var(--surface-shadow)] transition-colors group-hover/card:border-foreground/15 group-hover/card:bg-surface-hover group-data-[popup-open]/card:border-foreground/15 group-data-[popup-open]/card:bg-surface-hover"
+      onPointerEnter={prefetchHandlers.onPointerEnter}
+      onPointerLeave={prefetchHandlers.onPointerLeave}
+      onPointerDown={prefetchHandlers.onPointerDown}
+    >
       {/* Row 1: priority + identifier (left), agent activity + assignee (right) */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
@@ -202,6 +219,7 @@ export const BoardCardContent = memo(function BoardCardContent({
             href={href}
             newTabTitle={issue.identifier}
             aria-label={`${issue.identifier} ${issue.title}`}
+            onFocus={prefetchHandlers.onFocus}
             className="rounded-sm hover:underline focus-visible:outline-2 focus-visible:outline-ring"
           >
             {issue.title}
@@ -384,6 +402,7 @@ export const DraggableBoardCard = memo(function DraggableBoardCard({
           href={p.issueDetail(issue.id)}
           issue={issue}
           editable
+          isDragging={isDragging}
           childProgress={childProgress}
           project={project}
         />

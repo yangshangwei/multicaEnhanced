@@ -60,6 +60,6 @@
     "changelog": "查看变更说明",
     "restart": "立即重启",
     "dismiss": "关闭更新通知",
-    "workspace_required": "打开工作空间后即可查看变更说明。"
+    "sign_in_required": "登录或完成设置后即可查看变更说明。"
   }
 }

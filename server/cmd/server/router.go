@@ -2719,6 +2719,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Get("/", h.ListSkills)
 				r.Post("/", h.CreateSkill)
 				r.Get("/templates", h.ListSkillTemplates)
+				r.Get("/community-catalog", h.ListCommunitySkillCatalog)
+				r.Get("/community-catalog/{repoId}/{skillSlug}", h.GetCommunitySkillDetail)
 				r.Get("/search", h.SearchSkills)
 				r.Post("/import", h.ImportSkill)
 				r.Route("/{id}", func(r chi.Router) {

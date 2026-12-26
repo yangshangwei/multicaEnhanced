@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { RESOURCES } from "@multica/views/locales";
@@ -62,7 +62,15 @@ vi.mock("@multica/core/paths", () => ({
   WorkspaceSlugProvider: ({ children, slug }: { children: ReactNode; slug: string | null }) => (
     <div data-testid="workspace-context" data-workspace-slug={slug ?? "none"}>{children}</div>
   ),
-  paths: { workspace: () => ({ inbox: () => "/acme/inbox" }) },
+  paths: {
+    workspace: (slug: string) => ({
+      inbox: () => `/${slug}/inbox`,
+      changelog: (selection?: { version?: string }) =>
+        `/${slug}/changelog${selection?.version ? `?version=${selection.version}` : ""}`,
+    }),
+    account: (input?: { help?: string; helpVersion?: string }) =>
+      `/account?view=current&help=${input?.help ?? "changelog"}${input?.helpVersion ? `&version=${input.helpVersion}` : ""}`,
+  },
   useCurrentWorkspace: () => null,
 }));
 
@@ -81,8 +89,10 @@ vi.mock("@multica/core/workspace", () => ({
   }),
 }));
 
+const pushMock = vi.hoisted(() => vi.fn());
+
 vi.mock("@multica/views/navigation", () => ({
-  useNavigation: () => ({ push: vi.fn() }),
+  useNavigation: () => ({ push: pushMock }),
 }));
 
 vi.mock("@multica/views/platform", () => ({
@@ -151,6 +161,7 @@ vi.mock("./tab-content", () => ({
 }));
 
 const { DesktopShell } = await import("./desktop-layout");
+const { UpdateNotification, UpdateNotificationNavigationProvider } = await import("./update-notification");
 
 function renderShell() {
   (
@@ -183,6 +194,7 @@ beforeEach(() => {
   state.workspaceError = false;
   state.switchWorkspace.mockClear();
   state.retryWorkspaceList.mockClear();
+  pushMock.mockClear();
   useWindowOverlayStore.setState({ overlay: null });
 });
 
@@ -343,5 +355,51 @@ describe("DesktopShell workspace gating", () => {
 
     expect(queryByTestId("global-shortcuts")).toBeNull();
     expect(queryByTestId("search-command")).toBeNull();
+  });
+
+  it("keeps update changelog enabled in account scope and disables it while a WindowOverlay is open", () => {
+    let emitUpdate: ((info: { version: string }) => void) | undefined;
+    Object.defineProperty(window, "updater", {
+      configurable: true,
+      value: {
+        onUpdateDownloaded: (listener: (info: { version: string }) => void) => {
+          emitUpdate = listener;
+          return () => {};
+        },
+        installUpdate: vi.fn(),
+      },
+    });
+    (
+      window as unknown as { desktopAPI: Record<string, unknown> }
+    ).desktopAPI = {
+      onNavigationGesture: () => () => {},
+      onInboxOpen: () => () => {},
+    };
+
+    state.activeScope = "account";
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    qc.setQueryData(["workspace-list"], state.wsList);
+
+    const { getByRole } = render(
+      <QueryClientProvider client={qc}>
+        <I18nProvider locale="en" resources={RESOURCES}>
+          <UpdateNotificationNavigationProvider>
+            <DesktopShell onRetryWorkspaceList={state.retryWorkspaceList} />
+            <UpdateNotification locale="en" />
+          </UpdateNotificationNavigationProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+    act(() => emitUpdate?.({ version: "1.0.1" }));
+    const button = getByRole("button", { name: "See changelog" });
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    expect(pushMock).toHaveBeenCalledWith("/account?view=current&help=changelog&version=1.0.1");
+
+    act(() => useWindowOverlayStore.setState({ overlay: { type: "onboarding" } }));
+    expect(getByRole("button", { name: "See changelog" })).toBeDisabled();
   });
 });

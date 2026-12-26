@@ -5,7 +5,7 @@ import { handlePersonalKnowledgeRealtimeEvent } from "../knowledge/cache";
 import { iterationManagementEvent, refreshIterationSettingsDependents } from "../iterations/realtime";
 import { invalidateSourceIssueViews, isCollaborationInvalidation } from "../collaboration/invalidation";
 import { projectManagementEvent } from "../projects/realtime";
-import { clearProtectedProjectContent } from "../projects/access";
+import { clearProtectedProjectContent, clearWorkspaceAccessDenial } from "../projects/access";
 import {
   applyAgentStatusToCache,
   applyAutopilotDeletedToCache,
@@ -1140,6 +1140,18 @@ export function useRealtimeSync(
       );
     };
 
+    // Guard workspace-scoped cache patchers against cross-workspace switch races:
+    // if the WS socket is still bound to an outgoing workspace slug that no longer
+    // matches the active route slug, ignore its workspace-scoped frames.
+    const getActiveWsIdForWS = (): string | null => {
+      const wsSlug = typeof ws.getWorkspaceSlug === "function" ? ws.getWorkspaceSlug() : null;
+      const currentSlug = getCurrentSlug();
+      if (wsSlug && currentSlug && wsSlug !== currentSlug) {
+        return null;
+      }
+      return getCurrentWsId();
+    };
+
     // Event types handled by specific handlers below -- skip generic refresh
     const specificEvents = new Set([
       "iteration:updated",
@@ -1168,6 +1180,7 @@ export function useRealtimeSync(
       // Streaming / non-terminal task events patch snapshot & execution summary
       // caches incrementally instead of triggering the 11-way refreshMap.task
       // invalidation storm (30d histograms, run counts, issue usage, table).
+      "task:stream_delta",
       "task:message",
       "task:progress",
       "task:queued", "task:dispatch", "task:running", "task:waiting_local_directory",
@@ -1352,7 +1365,7 @@ export function useRealtimeSync(
     // Table query graphs because group order & option availability depend on it.
     const unsubPropertyChanged = (["property:created", "property:updated"] as const).map((event) =>
       ws.on(event, (p) => {
-        const wsId = getCurrentWsId();
+        const wsId = getActiveWsIdForWS();
         if (wsId) {
           applyPropertyChangedToCache(qc, wsId, event, p as PropertyEventPayload);
         }
@@ -1524,32 +1537,32 @@ export function useRealtimeSync(
     });
 
     const unsubSkillCreated = ws.on("skill:created", (p) => {
-      const wsId = getCurrentWsId();
+      const wsId = getActiveWsIdForWS();
       if (wsId) applySkillCreatedOrUpdatedToCache(qc, wsId, p as SkillEventPayload);
     });
 
     const unsubSkillUpdated = ws.on("skill:updated", (p) => {
-      const wsId = getCurrentWsId();
+      const wsId = getActiveWsIdForWS();
       if (wsId) applySkillCreatedOrUpdatedToCache(qc, wsId, p as SkillEventPayload);
     });
 
     const unsubSkillDeleted = ws.on("skill:deleted", (p) => {
-      const wsId = getCurrentWsId();
+      const wsId = getActiveWsIdForWS();
       if (wsId) applySkillDeletedToCache(qc, wsId, p as SkillEventPayload);
     });
 
     const unsubLabelCreated = ws.on("label:created", (p) => {
-      const wsId = getCurrentWsId();
+      const wsId = getActiveWsIdForWS();
       if (wsId) applyLabelCreatedToCache(qc, wsId, p as LabelEventPayload);
     });
 
     const unsubLabelUpdated = ws.on("label:updated", (p) => {
-      const wsId = getCurrentWsId();
+      const wsId = getActiveWsIdForWS();
       if (wsId) applyLabelUpdatedToCache(qc, wsId, p as LabelEventPayload);
     });
 
     const unsubLabelDeleted = ws.on("label:deleted", (p) => {
-      const wsId = getCurrentWsId();
+      const wsId = getActiveWsIdForWS();
       if (wsId) applyLabelDeletedToCache(qc, wsId, p as LabelEventPayload);
     });
 
@@ -1670,7 +1683,10 @@ export function useRealtimeSync(
       const myUserId = authStore.getState().user?.id;
       if (applyMemberAddedToCache(qc, payload, myUserId)) {
         const joinedWsId = payload.member?.workspace_id || payload.workspace_id;
-        if (joinedWsId) unmarkWorkspaceLeavePending(joinedWsId);
+        if (joinedWsId) {
+          unmarkWorkspaceLeavePending(joinedWsId);
+          clearWorkspaceAccessDenial(joinedWsId);
+        }
         onToast?.(
           `You joined ${payload.workspace_name ?? "a workspace"}`,
           "info",
@@ -2045,7 +2061,7 @@ export function useRealtimeSync(
     // storm (30d activity histograms, run counts, usage, table).
     const unsubTaskQueued = ws.on("task:queued", (p) => {
       const payload = p as TaskQueuedPayload;
-      const wsId = getCurrentWsId();
+      const wsId = getActiveWsIdForWS();
       if (wsId) {
         applyNonTerminalTaskLifecycleToCache(qc, wsId, "queued", payload);
       }
@@ -2062,7 +2078,7 @@ export function useRealtimeSync(
     // taskMessages → "Thinking · Ns".
     const unsubTaskDispatch = ws.on("task:dispatch", (p) => {
       const payload = p as TaskDispatchPayload;
-      const wsId = getCurrentWsId();
+      const wsId = getActiveWsIdForWS();
       if (wsId) {
         applyNonTerminalTaskLifecycleToCache(qc, wsId, "dispatched", payload);
       }
@@ -2083,7 +2099,7 @@ export function useRealtimeSync(
     // would stay parked even after the daemon resumed work.
     const unsubTaskRunning = ws.on("task:running", (p) => {
       const payload = p as TaskRunningPayload;
-      const wsId = getCurrentWsId();
+      const wsId = getActiveWsIdForWS();
       if (wsId) {
         applyNonTerminalTaskLifecycleToCache(qc, wsId, "running", payload);
       }
@@ -2106,7 +2122,7 @@ export function useRealtimeSync(
       "task:waiting_local_directory",
       (p) => {
         const payload = p as TaskWaitingLocalDirectoryPayload;
-        const wsId = getCurrentWsId();
+        const wsId = getActiveWsIdForWS();
         if (wsId) {
           applyNonTerminalTaskLifecycleToCache(
             qc,

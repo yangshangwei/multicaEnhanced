@@ -89,6 +89,30 @@ describe("ApiClient task messages & batch checkpoints", () => {
     expect(res).toEqual({});
   });
 
+  it("falls back to empty array on malformed listTaskMessages response", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ unexpected: true }), { status: 200, headers: { "Content-Type": "application/json" } }),
+    );
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    const client = new ApiClient("http://localhost:8080");
+    const res = await client.listTaskMessages("task-1", { workspaceId: "ws-1" });
+
+    expect(res).toEqual([]);
+  });
+
+  it("throws a controlled error on malformed getTaskMessage response", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ broken: "payload" }), { status: 200, headers: { "Content-Type": "application/json" } }),
+    );
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    const client = new ApiClient("http://localhost:8080");
+    await expect(client.getTaskMessage("task-1", 14, { workspaceId: "ws-1" })).rejects.toThrow(
+      "Invalid task message response",
+    );
+  });
+
   it("skips network call when taskIds is empty", async () => {
     const fetchMock = vi.fn();
     globalThis.fetch = fetchMock as typeof fetch;

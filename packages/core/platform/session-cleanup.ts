@@ -9,6 +9,7 @@ import { clearIssueDescriptionDrafts } from "../issues/stores/description-draft-
 import { clearCompletionDrafts } from "../issues/completion-draft";
 import { resetIterationParticipationStores } from "../issues/stores/iteration-participation-store";
 import { useModalStore } from "../modals";
+import { resetLocalKnowledgeEchoes, useKnowledgeViewStore } from "../knowledge";
 import type { StorageAdapter } from "../types/storage";
 import type { Workspace } from "../types";
 import { workspaceKeys } from "../workspace/queries";
@@ -48,6 +49,8 @@ export function clearClientSessionData(
   // user's draft after the next login.
   resetProjectAccessSession(queryClient);
   useSourceCodeStore.setState(useSourceCodeStore.getInitialState());
+  useKnowledgeViewStore.setState(useKnowledgeViewStore.getInitialState());
+  resetLocalKnowledgeEchoes();
   useModalStore.getState().cancelWorkspaceIssueCreation();
   useModalStore.getState().clearPersonalSettingsRequest();
   resetAllRegisteredDrafts();
@@ -82,10 +85,10 @@ export function clearClientSessionData(
     document.cookie = "last_workspace_slug=; path=/; max-age=0; SameSite=Lax";
   }
 
-  // Clear desktop tab state. Tab paths can contain workspace slugs and issue
-  // UUIDs that must not survive across user sessions on a shared machine.
-  // No-op on web (web doesn't write this key).
+  // Clear desktop tab state & account-scoped personal knowledge view state.
+  // Paths and document IDs must not survive across user sessions on a shared machine.
   storage.removeItem("multica_tabs");
+  storage.removeItem("multica_knowledge_view");
 
   queryClient.clear();
 }

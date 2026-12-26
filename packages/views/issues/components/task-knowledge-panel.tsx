@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { AlertTriangle, BookOpen } from "lucide-react";
+import { AlertTriangle, BookMarked, ChevronRight } from "lucide-react";
 import { useCollaborationScope } from "@multica/core/collaboration";
 import {
   useTaskKnowledgePreparation,
@@ -33,7 +33,7 @@ export interface TaskKnowledgePanelProps {
   workspaceId: string;
   issueId: string;
   taskId: string;
-  variant?: "disclosure" | "embedded";
+  variant?: "disclosure" | "embedded" | "inline";
   defaultOpen?: boolean;
 }
 
@@ -324,6 +324,39 @@ export function TaskKnowledgePanel({
     );
   }
 
+  if (variant === "inline") {
+    return (
+      <details
+        data-inline-slot=""
+        className="min-w-0 text-caption"
+        open={open}
+        onToggle={(event) => setOpen(event.currentTarget.open)}
+      >
+        <summary className="flex min-h-8.5 cursor-pointer list-none items-center gap-2 px-4 py-1.5 font-medium text-foreground transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/50 pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
+          <ChevronRight
+            aria-hidden
+            className={cn(
+              "size-3 shrink-0 text-faint-foreground transition-transform",
+              open && "rotate-90",
+            )}
+          />
+          <BookMarked aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+          <span>{t(($) => $.taskKnowledge.title)}</span>
+        </summary>
+        {open && (
+          <div className="max-h-80 overflow-auto border-t border-border/60 bg-muted/20 px-4 py-3">
+            <TaskKnowledgeContent
+              value={value}
+              isPending={query.isPending}
+              isError={query.isError}
+              onRetry={() => void query.refetch()}
+            />
+          </div>
+        )}
+      </details>
+    );
+  }
+
   return (
     <details
       className="min-w-0 rounded-md border border-border p-3 text-body"
@@ -362,21 +395,23 @@ export function TaskKnowledgeTrigger({
         <Tooltip>
           <TooltipTrigger
             render={
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon-xs"
                 onClick={(event) => {
                   event.stopPropagation();
                   setOpen(true);
                 }}
                 aria-label={t(($) => $.taskKnowledge.triggerLabel)}
+                className={cn(
+                  "text-muted-foreground hover:text-foreground",
+                  className,
+                )}
               />
             }
-            className={cn(
-              "flex items-center justify-center rounded p-1 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground",
-              className,
-            )}
           >
-            <BookOpen className="h-3.5 w-3.5" />
+            <BookMarked className="size-3.5" />
           </TooltipTrigger>
           <TooltipContent>{t(($) => $.taskKnowledge.triggerTooltip)}</TooltipContent>
         </Tooltip>
@@ -392,7 +427,7 @@ export function TaskKnowledgeTrigger({
           title={t(($) => $.taskKnowledge.triggerTooltip)}
           className={cn("h-7 gap-1 px-2 text-micro", className)}
         >
-          <BookOpen className="size-3" />
+          <BookMarked className="size-3" />
           {t(($) => $.taskKnowledge.triggerLabel)}
         </Button>
       )}

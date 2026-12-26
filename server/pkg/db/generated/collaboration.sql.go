@@ -536,7 +536,7 @@ func (q *Queries) FinishCollaborationCommand(ctx context.Context, arg FinishColl
 }
 
 const getCollaborationAccess = `-- name: GetCollaborationAccess :one
-SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.admission_status, i.current_iteration_id, i.iteration_rollover_count, c.initiator_user_id, c.revision AS collaboration_revision, c.lifecycle_epoch, c.authority_epoch, COALESCE(c.ai_policy, '')::text AS ai_policy, s.event_seq,
+SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.admission_status, i.current_iteration_id, i.iteration_rollover_count, i.description_updated_by, c.initiator_user_id, c.revision AS collaboration_revision, c.lifecycle_epoch, c.authority_epoch, COALESCE(c.ai_policy, '')::text AS ai_policy, s.event_seq,
        s.id AS session_id, s.queue_state, s.control_version,
        participant.epoch AS participant_epoch, account_fence.epoch AS account_epoch,
        (u.disabled_at IS NULL)::boolean AS account_active, u.email AS viewer_email,
@@ -619,6 +619,7 @@ func (q *Queries) GetCollaborationAccess(ctx context.Context, arg GetCollaborati
 		&i.Issue.AdmissionStatus,
 		&i.Issue.CurrentIterationID,
 		&i.Issue.IterationRolloverCount,
+		&i.Issue.DescriptionUpdatedBy,
 		&i.InitiatorUserID,
 		&i.CollaborationRevision,
 		&i.LifecycleEpoch,
@@ -1107,7 +1108,7 @@ func (q *Queries) LockCollaborationGateShared(ctx context.Context) (Collaboratio
 
 const lockCollaborationIssue = `-- name: LockCollaborationIssue :one
 
-SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count FROM issue WHERE id = $1::uuid FOR NO KEY UPDATE
+SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count, description_updated_by FROM issue WHERE id = $1::uuid FOR NO KEY UPDATE
 `
 
 // Queue mutations borrow the same transaction as current object authorization.
@@ -1148,6 +1149,7 @@ func (q *Queries) LockCollaborationIssue(ctx context.Context, issueID pgtype.UUI
 		&i.AdmissionStatus,
 		&i.CurrentIterationID,
 		&i.IterationRolloverCount,
+		&i.DescriptionUpdatedBy,
 	)
 	return i, err
 }
@@ -1603,7 +1605,7 @@ UPDATE issue SET position = $1::double precision,
     revision = revision + CASE WHEN position IS DISTINCT FROM $1::double precision THEN 1 ELSE 0 END
 WHERE id = $2::uuid AND workspace_id = $3::uuid
   AND ($4::bigint IS NULL OR revision = $4::bigint)
-RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count
+RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count, description_updated_by
 `
 
 type UpdateCollaborationPositionParams struct {
@@ -1653,6 +1655,7 @@ func (q *Queries) UpdateCollaborationPosition(ctx context.Context, arg UpdateCol
 		&i.AdmissionStatus,
 		&i.CurrentIterationID,
 		&i.IterationRolloverCount,
+		&i.DescriptionUpdatedBy,
 	)
 	return i, err
 }

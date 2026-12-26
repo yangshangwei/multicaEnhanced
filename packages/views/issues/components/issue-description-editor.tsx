@@ -1,4 +1,4 @@
-import { memo, useState, type ComponentProps, type RefObject } from "react";
+import { lazy, memo, Suspense, useState, type ComponentProps, type RefObject } from "react";
 import { api, errorCode } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { useUpdateIssue } from "@multica/core/issues/mutations";
@@ -11,7 +11,10 @@ import { Button } from "@multica/ui/components/ui/button";
 import { ContentEditor, type ContentEditorRef } from "../../editor";
 import { useT } from "../../i18n";
 import { IssueDescriptionSelectionSource } from "../../selection-actions";
-import { RevisionConflictCompare } from "./revision-conflict-compare";
+
+const RevisionConflictCompare = lazy(() =>
+  import("./revision-conflict-compare").then((m) => ({ default: m.RevisionConflictCompare })),
+);
 
 type Props = Pick<ComponentProps<typeof ContentEditor>, "attachments" | "onUploadFile" | "currentIssueId"> & {
   draftKey: string;
@@ -116,23 +119,25 @@ export const IssueDescriptionEditor = memo(function IssueDescriptionEditor({
       </p>
     )}
     {draft && status === "conflict" ? (
-      <RevisionConflictCompare
-        className="mt-3"
-        title={t(($) => $.revision.compare_description)}
-        serverLabel={t(($) => $.revision.server_version)}
-        localLabel={t(($) => $.revision.local_version)}
-        serverValue={description}
-        localValue={draft.markdown}
-        serverAction={<Button type="button" size="sm" variant="outline" onClick={() => {
-          editorRef.current?.flushPendingUpdate();
-          editorRef.current?.adoptContent(description);
-          setIssueDescriptionDraft(draftKey, null);
-          setStatus("idle");
-        }}>{t(($) => $.revision.use_server)}</Button>}
-        localAction={<Button type="button" size="sm" variant="outline" onClick={() => retry(description)}>
-          {t(($) => $.revision.keep_local)}
-        </Button>}
-      />
+      <Suspense fallback={null}>
+        <RevisionConflictCompare
+          className="mt-3"
+          title={t(($) => $.revision.compare_description)}
+          serverLabel={t(($) => $.revision.server_version)}
+          localLabel={t(($) => $.revision.local_version)}
+          serverValue={description}
+          localValue={draft.markdown}
+          serverAction={<Button type="button" size="sm" variant="outline" onClick={() => {
+            editorRef.current?.flushPendingUpdate();
+            editorRef.current?.adoptContent(description);
+            setIssueDescriptionDraft(draftKey, null);
+            setStatus("idle");
+          }}>{t(($) => $.revision.use_server)}</Button>}
+          localAction={<Button type="button" size="sm" variant="outline" onClick={() => retry(description)}>
+            {t(($) => $.revision.keep_local)}
+          </Button>}
+        />
+      </Suspense>
     ) : (draft || status === "saved") ? (
       <div className="mt-2 flex flex-wrap items-center gap-2 text-caption text-muted-foreground">
         <span role="status">{draft

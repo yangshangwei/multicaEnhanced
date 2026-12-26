@@ -385,25 +385,53 @@ func (s *PersonalKnowledgeService) CreateFolder(ctx context.Context, in CreateFo
 	if err != nil {
 		return db.KnowledgeFolder{}, err
 	}
-	if in.ParentID.Valid {
-		folders, err := s.Queries.ListKnowledgeFoldersByOwner(ctx, in.OwnerUserID)
+
+	var created db.KnowledgeFolder
+	runCreate := func(q *db.Queries, useLocks bool) error {
+		if in.ParentID.Valid {
+			var folders []db.KnowledgeFolder
+			var ferr error
+			if useLocks {
+				folders, ferr = q.ListKnowledgeFoldersByOwnerForUpdate(ctx, in.OwnerUserID)
+			} else {
+				folders, ferr = q.ListKnowledgeFoldersByOwner(ctx, in.OwnerUserID)
+			}
+			if ferr != nil {
+				return ferr
+			}
+			if err := ValidateKnowledgeFolderTree(folders, pgtype.UUID{}, in.ParentID); err != nil {
+				return err
+			}
+		}
+		var cerr error
+		created, cerr = q.CreateKnowledgeFolder(ctx, db.CreateKnowledgeFolderParams{
+			OwnerUserID: in.OwnerUserID,
+			ParentID:    in.ParentID,
+			Name:        name,
+			Description: description,
+			Position:    in.Position,
+		})
+		return cerr
+	}
+
+	if s.TxStarter != nil && in.ParentID.Valid {
+		tx, err := s.TxStarter.Begin(ctx)
 		if err != nil {
 			return db.KnowledgeFolder{}, err
 		}
-		if err := ValidateKnowledgeFolderTree(folders, pgtype.UUID{}, in.ParentID); err != nil {
+		defer tx.Rollback(ctx)
+		if err := runCreate(s.Queries.WithTx(tx), true); err != nil {
+			return db.KnowledgeFolder{}, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return db.KnowledgeFolder{}, err
+		}
+	} else {
+		if err := runCreate(s.Queries, false); err != nil {
 			return db.KnowledgeFolder{}, err
 		}
 	}
-	created, err := s.Queries.CreateKnowledgeFolder(ctx, db.CreateKnowledgeFolderParams{
-		OwnerUserID: in.OwnerUserID,
-		ParentID:    in.ParentID,
-		Name:        name,
-		Description: description,
-		Position:    in.Position,
-	})
-	if err != nil {
-		return db.KnowledgeFolder{}, err
-	}
+
 	s.publishChanged(in.OwnerUserID, "folder_created", "", util.UUIDToString(created.ID), "")
 	return created, nil
 }
@@ -926,21 +954,10 @@ func (s *PersonalKnowledgeService) ensureFolderOwned(ctx context.Context, ownerU
 	return nil
 }
 
-func (s *PersonalKnowledgeService) prepareCreateDocumentParams(ctx context.Context, q *db.Queries, in CreateDocumentInput) (db.CreateKnowledgeDocumentParams, error) {
+func (s *PersonalKnowledgeService) prepareCreateDocumentParams(ctx context.Context, q *db.Queries, in CreateDocumentInput, useLocks bool) (db.CreateKnowledgeDocumentParams, error) {
 	title, summary, content, err := validateDocumentFields(in.Title, in.Summary, in.Content)
 	if err != nil {
 		return db.CreateKnowledgeDocumentParams{}, err
-	}
-	if in.FolderID.Valid {
-		if _, err := q.GetKnowledgeFolderByIDAndOwner(ctx, db.GetKnowledgeFolderByIDAndOwnerParams{
-			ID:          in.FolderID,
-			OwnerUserID: in.OwnerUserID,
-		}); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return db.CreateKnowledgeDocumentParams{}, fmt.Errorf("%w: folder not found", ErrKnowledgeNotFound)
-			}
-			return db.CreateKnowledgeDocumentParams{}, err
-		}
 	}
 
 	kind, err := NormalizeKnowledgeKind(in.Kind)
@@ -958,14 +975,67 @@ func (s *PersonalKnowledgeService) prepareCreateDocumentParams(ctx context.Conte
 	if origin == "" {
 		origin = KnowledgeOriginManual
 	}
+	if origin != KnowledgeOriginManual && origin != KnowledgeOriginDistillManual && origin != KnowledgeOriginDistillAuto {
+		return db.CreateKnowledgeDocumentParams{}, fmt.Errorf("%w: invalid origin", ErrKnowledgeValidation)
+	}
 	sourceType := in.SourceType
 	if sourceType == "" {
 		sourceType = KnowledgeSourceManual
+	}
+	if sourceType != KnowledgeSourceManual && sourceType != KnowledgeSourceChat && sourceType != KnowledgeSourceIssue && sourceType != KnowledgeSourceCodeReview {
+		return db.CreateKnowledgeDocumentParams{}, fmt.Errorf("%w: invalid source_type", ErrKnowledgeValidation)
 	}
 	suggestedAction := in.SuggestedAction
 	if suggestedAction == "" {
 		suggestedAction = KnowledgeActionCreate
 	}
+	if suggestedAction != KnowledgeActionCreate && suggestedAction != KnowledgeActionMerge {
+		return db.CreateKnowledgeDocumentParams{}, fmt.Errorf("%w: invalid suggested_action", ErrKnowledgeValidation)
+	}
+
+	// Lock folder before any document row to match DeleteFolder's lock order.
+	if in.FolderID.Valid {
+		var ferr error
+		if useLocks {
+			_, ferr = q.GetKnowledgeFolderByIDAndOwnerForUpdate(ctx, db.GetKnowledgeFolderByIDAndOwnerForUpdateParams{
+				ID:          in.FolderID,
+				OwnerUserID: in.OwnerUserID,
+			})
+		} else {
+			_, ferr = q.GetKnowledgeFolderByIDAndOwner(ctx, db.GetKnowledgeFolderByIDAndOwnerParams{
+				ID:          in.FolderID,
+				OwnerUserID: in.OwnerUserID,
+			})
+		}
+		if ferr != nil {
+			if errors.Is(ferr, pgx.ErrNoRows) {
+				return db.CreateKnowledgeDocumentParams{}, fmt.Errorf("%w: folder not found", ErrKnowledgeNotFound)
+			}
+			return db.CreateKnowledgeDocumentParams{}, ferr
+		}
+	}
+
+	if in.SuggestedTargetDoc.Valid {
+		var derr error
+		if useLocks {
+			_, derr = q.GetKnowledgeDocumentByIDAndOwnerForUpdate(ctx, db.GetKnowledgeDocumentByIDAndOwnerForUpdateParams{
+				ID:          in.SuggestedTargetDoc,
+				OwnerUserID: in.OwnerUserID,
+			})
+		} else {
+			_, derr = q.GetKnowledgeDocumentByIDAndOwner(ctx, db.GetKnowledgeDocumentByIDAndOwnerParams{
+				ID:          in.SuggestedTargetDoc,
+				OwnerUserID: in.OwnerUserID,
+			})
+		}
+		if derr != nil {
+			if errors.Is(derr, pgx.ErrNoRows) {
+				return db.CreateKnowledgeDocumentParams{}, fmt.Errorf("%w: suggested target document not found", ErrKnowledgeValidation)
+			}
+			return db.CreateKnowledgeDocumentParams{}, derr
+		}
+	}
+
 	tags := NormalizeKnowledgeTags(in.Tags)
 
 	var publishedAt pgtype.Timestamptz
@@ -995,14 +1065,38 @@ func (s *PersonalKnowledgeService) prepareCreateDocumentParams(ctx context.Conte
 }
 
 func (s *PersonalKnowledgeService) CreateDocument(ctx context.Context, in CreateDocumentInput) (db.KnowledgeDocument, error) {
-	params, err := s.prepareCreateDocumentParams(ctx, s.Queries, in)
-	if err != nil {
-		return db.KnowledgeDocument{}, err
+	var doc db.KnowledgeDocument
+	run := func(q *db.Queries, useLocks bool) error {
+		params, err := s.prepareCreateDocumentParams(ctx, q, in, useLocks)
+		if err != nil {
+			return err
+		}
+		created, err := q.CreateKnowledgeDocument(ctx, params)
+		if err != nil {
+			return err
+		}
+		doc = created
+		return nil
 	}
-	doc, err := s.Queries.CreateKnowledgeDocument(ctx, params)
-	if err != nil {
-		return db.KnowledgeDocument{}, err
+
+	if s.TxStarter != nil && (in.FolderID.Valid || in.SuggestedTargetDoc.Valid) {
+		tx, err := s.TxStarter.Begin(ctx)
+		if err != nil {
+			return db.KnowledgeDocument{}, err
+		}
+		defer tx.Rollback(ctx)
+		if err := run(s.Queries.WithTx(tx), true); err != nil {
+			return db.KnowledgeDocument{}, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return db.KnowledgeDocument{}, err
+		}
+	} else {
+		if err := run(s.Queries, false); err != nil {
+			return db.KnowledgeDocument{}, err
+		}
 	}
+
 	action := "document_created"
 	if doc.Status == KnowledgeStatusDraft {
 		action = "draft_created"
@@ -1016,8 +1110,8 @@ func (s *PersonalKnowledgeService) CreateDocument(ctx context.Context, in Create
 // crash between writes cannot duplicate drafts on stale-job requeue.
 func (s *PersonalKnowledgeService) CreateDistilledDraftAndCompleteJob(ctx context.Context, jobID pgtype.UUID, in CreateDocumentInput) (db.KnowledgeDocument, error) {
 	var doc db.KnowledgeDocument
-	run := func(q *db.Queries) error {
-		params, err := s.prepareCreateDocumentParams(ctx, q, in)
+	run := func(q *db.Queries, useLocks bool) error {
+		params, err := s.prepareCreateDocumentParams(ctx, q, in, useLocks)
 		if err != nil {
 			return err
 		}
@@ -1042,14 +1136,14 @@ func (s *PersonalKnowledgeService) CreateDistilledDraftAndCompleteJob(ctx contex
 			return db.KnowledgeDocument{}, err
 		}
 		defer tx.Rollback(ctx)
-		if err := run(s.Queries.WithTx(tx)); err != nil {
+		if err := run(s.Queries.WithTx(tx), true); err != nil {
 			return db.KnowledgeDocument{}, err
 		}
 		if err := tx.Commit(ctx); err != nil {
 			return db.KnowledgeDocument{}, err
 		}
 	} else {
-		if err := run(s.Queries); err != nil {
+		if err := run(s.Queries, false); err != nil {
 			return db.KnowledgeDocument{}, err
 		}
 	}
@@ -1071,84 +1165,137 @@ type UpdateDocumentInput struct {
 }
 
 func (s *PersonalKnowledgeService) UpdateDocument(ctx context.Context, in UpdateDocumentInput) (db.KnowledgeDocument, error) {
-	existing, err := s.GetDocument(ctx, in.OwnerUserID, in.DocID)
-	if err != nil {
-		return db.KnowledgeDocument{}, err
+	var updated db.KnowledgeDocument
+	run := func(q *db.Queries, useLocks bool) error {
+		// Lock target folder before locking the document to preserve the global
+		// folder -> document lock order used by DeleteFolder.
+		if in.FolderID != nil && in.FolderID.Valid {
+			var ferr error
+			if useLocks {
+				_, ferr = q.GetKnowledgeFolderByIDAndOwnerForUpdate(ctx, db.GetKnowledgeFolderByIDAndOwnerForUpdateParams{
+					ID:          *in.FolderID,
+					OwnerUserID: in.OwnerUserID,
+				})
+			} else {
+				_, ferr = q.GetKnowledgeFolderByIDAndOwner(ctx, db.GetKnowledgeFolderByIDAndOwnerParams{
+					ID:          *in.FolderID,
+					OwnerUserID: in.OwnerUserID,
+				})
+			}
+			if ferr != nil {
+				if errors.Is(ferr, pgx.ErrNoRows) {
+					return fmt.Errorf("%w: folder not found", ErrKnowledgeNotFound)
+				}
+				return ferr
+			}
+		}
+
+		var existing db.KnowledgeDocument
+		var err error
+		if useLocks {
+			existing, err = q.GetKnowledgeDocumentByIDAndOwnerForUpdate(ctx, db.GetKnowledgeDocumentByIDAndOwnerForUpdateParams{
+				ID:          in.DocID,
+				OwnerUserID: in.OwnerUserID,
+			})
+		} else {
+			existing, err = q.GetKnowledgeDocumentByIDAndOwner(ctx, db.GetKnowledgeDocumentByIDAndOwnerParams{
+				ID:          in.DocID,
+				OwnerUserID: in.OwnerUserID,
+			})
+		}
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrKnowledgeNotFound
+			}
+			return err
+		}
+
+		nextFolder := existing.FolderID
+		if in.FolderID != nil {
+			nextFolder = *in.FolderID
+		}
+		nextKind := existing.Kind
+		if in.Kind != nil {
+			k, kerr := NormalizeKnowledgeKind(*in.Kind)
+			if kerr != nil {
+				return kerr
+			}
+			nextKind = k
+		}
+		if nextKind == "" {
+			nextKind = KnowledgeKindNote
+		}
+		nextTitle := existing.Title
+		if in.Title != nil {
+			nextTitle = *in.Title
+		}
+		nextSummary := existing.Summary
+		if in.Summary != nil {
+			nextSummary = *in.Summary
+		}
+		nextContent := existing.Content
+		if in.Content != nil {
+			nextContent = *in.Content
+		}
+		cleanTitle, cleanSummary, cleanContent, err := validateDocumentFields(nextTitle, nextSummary, nextContent)
+		if err != nil {
+			return err
+		}
+		nextTags := existing.Tags
+		if in.Tags != nil {
+			nextTags = NormalizeKnowledgeTags(*in.Tags)
+		}
+		if nextTags == nil {
+			nextTags = []string{}
+		}
+
+		if in.Status != nil && *in.Status != existing.Status {
+			targetStatus := *in.Status
+			if targetStatus != KnowledgeStatusActive && targetStatus != KnowledgeStatusArchived && targetStatus != KnowledgeStatusDraft {
+				return fmt.Errorf("%w: invalid status", ErrKnowledgeValidation)
+			}
+			updated, err = q.UpdateKnowledgeDocumentWithStatus(ctx, db.UpdateKnowledgeDocumentWithStatusParams{
+				ID:          in.DocID,
+				OwnerUserID: in.OwnerUserID,
+				FolderID:    nextFolder,
+				Kind:        nextKind,
+				Title:       cleanTitle,
+				Summary:     cleanSummary,
+				Content:     cleanContent,
+				Tags:        nextTags,
+				Status:      targetStatus,
+			})
+		} else {
+			updated, err = q.UpdateKnowledgeDocument(ctx, db.UpdateKnowledgeDocumentParams{
+				ID:          in.DocID,
+				OwnerUserID: in.OwnerUserID,
+				FolderID:    nextFolder,
+				Kind:        nextKind,
+				Title:       cleanTitle,
+				Summary:     cleanSummary,
+				Content:     cleanContent,
+				Tags:        nextTags,
+			})
+		}
+		return err
 	}
 
-	nextFolder := existing.FolderID
-	if in.FolderID != nil {
-		nextFolder = *in.FolderID
-		if err := s.ensureFolderOwned(ctx, in.OwnerUserID, nextFolder); err != nil {
+	if s.TxStarter != nil {
+		tx, err := s.TxStarter.Begin(ctx)
+		if err != nil {
 			return db.KnowledgeDocument{}, err
 		}
-	}
-	nextKind := existing.Kind
-	if in.Kind != nil {
-		k, kerr := NormalizeKnowledgeKind(*in.Kind)
-		if kerr != nil {
-			return db.KnowledgeDocument{}, kerr
+		defer tx.Rollback(ctx)
+		if err := run(s.Queries.WithTx(tx), true); err != nil {
+			return db.KnowledgeDocument{}, err
 		}
-		nextKind = k
-	}
-	if nextKind == "" {
-		nextKind = KnowledgeKindNote
-	}
-	nextTitle := existing.Title
-	if in.Title != nil {
-		nextTitle = *in.Title
-	}
-	nextSummary := existing.Summary
-	if in.Summary != nil {
-		nextSummary = *in.Summary
-	}
-	nextContent := existing.Content
-	if in.Content != nil {
-		nextContent = *in.Content
-	}
-	cleanTitle, cleanSummary, cleanContent, err := validateDocumentFields(nextTitle, nextSummary, nextContent)
-	if err != nil {
-		return db.KnowledgeDocument{}, err
-	}
-	nextTags := existing.Tags
-	if in.Tags != nil {
-		nextTags = NormalizeKnowledgeTags(*in.Tags)
-	}
-	if nextTags == nil {
-		nextTags = []string{}
-	}
-
-	var updated db.KnowledgeDocument
-	if in.Status != nil && *in.Status != existing.Status {
-		targetStatus := *in.Status
-		if targetStatus != KnowledgeStatusActive && targetStatus != KnowledgeStatusArchived && targetStatus != KnowledgeStatusDraft {
-			return db.KnowledgeDocument{}, fmt.Errorf("%w: invalid status", ErrKnowledgeValidation)
+		if err := tx.Commit(ctx); err != nil {
+			return db.KnowledgeDocument{}, err
 		}
-		updated, err = s.Queries.UpdateKnowledgeDocumentWithStatus(ctx, db.UpdateKnowledgeDocumentWithStatusParams{
-			ID:          in.DocID,
-			OwnerUserID: in.OwnerUserID,
-			FolderID:    nextFolder,
-			Kind:        nextKind,
-			Title:       cleanTitle,
-			Summary:     cleanSummary,
-			Content:     cleanContent,
-			Tags:        nextTags,
-			Status:      targetStatus,
-		})
 	} else {
-		updated, err = s.Queries.UpdateKnowledgeDocument(ctx, db.UpdateKnowledgeDocumentParams{
-			ID:          in.DocID,
-			OwnerUserID: in.OwnerUserID,
-			FolderID:    nextFolder,
-			Kind:        nextKind,
-			Title:       cleanTitle,
-			Summary:     cleanSummary,
-			Content:     cleanContent,
-			Tags:        nextTags,
-		})
-	}
-	if err != nil {
-		return db.KnowledgeDocument{}, err
+		if err := run(s.Queries, false); err != nil {
+			return db.KnowledgeDocument{}, err
+		}
 	}
 
 	s.publishChanged(in.OwnerUserID, "document_updated", util.UUIDToString(updated.ID), util.UUIDToString(updated.FolderID), updated.Status)
@@ -1168,66 +1315,119 @@ type PublishDraftInput struct {
 
 // PublishDraft promotes a pending draft document into the active knowledge base.
 func (s *PersonalKnowledgeService) PublishDraft(ctx context.Context, in PublishDraftInput) (db.KnowledgeDocument, error) {
-	existing, err := s.GetDocument(ctx, in.OwnerUserID, in.DraftID)
-	if err != nil {
-		return db.KnowledgeDocument{}, err
+	var published db.KnowledgeDocument
+	run := func(q *db.Queries, useLocks bool) error {
+		if in.FolderID != nil && in.FolderID.Valid {
+			var ferr error
+			if useLocks {
+				_, ferr = q.GetKnowledgeFolderByIDAndOwnerForUpdate(ctx, db.GetKnowledgeFolderByIDAndOwnerForUpdateParams{
+					ID:          *in.FolderID,
+					OwnerUserID: in.OwnerUserID,
+				})
+			} else {
+				_, ferr = q.GetKnowledgeFolderByIDAndOwner(ctx, db.GetKnowledgeFolderByIDAndOwnerParams{
+					ID:          *in.FolderID,
+					OwnerUserID: in.OwnerUserID,
+				})
+			}
+			if ferr != nil {
+				if errors.Is(ferr, pgx.ErrNoRows) {
+					return fmt.Errorf("%w: folder not found", ErrKnowledgeNotFound)
+				}
+				return ferr
+			}
+		}
+
+		var existing db.KnowledgeDocument
+		var err error
+		if useLocks {
+			existing, err = q.GetKnowledgeDocumentByIDAndOwnerForUpdate(ctx, db.GetKnowledgeDocumentByIDAndOwnerForUpdateParams{
+				ID:          in.DraftID,
+				OwnerUserID: in.OwnerUserID,
+			})
+		} else {
+			existing, err = q.GetKnowledgeDocumentByIDAndOwner(ctx, db.GetKnowledgeDocumentByIDAndOwnerParams{
+				ID:          in.DraftID,
+				OwnerUserID: in.OwnerUserID,
+			})
+		}
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrKnowledgeNotFound
+			}
+			return err
+		}
+
+		nextFolder := existing.FolderID
+		if in.FolderID != nil {
+			nextFolder = *in.FolderID
+		}
+		nextKind := existing.Kind
+		if in.Kind != nil {
+			k, kerr := NormalizeKnowledgeKind(*in.Kind)
+			if kerr != nil {
+				return kerr
+			}
+			nextKind = k
+		}
+		if nextKind == "" {
+			nextKind = KnowledgeKindNote
+		}
+		nextTitle := existing.Title
+		if in.Title != nil {
+			nextTitle = *in.Title
+		}
+		nextSummary := existing.Summary
+		if in.Summary != nil {
+			nextSummary = *in.Summary
+		}
+		nextContent := existing.Content
+		if in.Content != nil {
+			nextContent = *in.Content
+		}
+		cleanTitle, cleanSummary, cleanContent, err := validateDocumentFields(nextTitle, nextSummary, nextContent)
+		if err != nil {
+			return err
+		}
+		nextTags := existing.Tags
+		if in.Tags != nil {
+			nextTags = NormalizeKnowledgeTags(*in.Tags)
+		}
+		if nextTags == nil {
+			nextTags = []string{}
+		}
+
+		published, err = q.PublishKnowledgeDocument(ctx, db.PublishKnowledgeDocumentParams{
+			ID:          in.DraftID,
+			OwnerUserID: in.OwnerUserID,
+			FolderID:    nextFolder,
+			Kind:        nextKind,
+			Title:       cleanTitle,
+			Summary:     cleanSummary,
+			Content:     cleanContent,
+			Tags:        nextTags,
+		})
+		return err
 	}
 
-	nextFolder := existing.FolderID
-	if in.FolderID != nil {
-		nextFolder = *in.FolderID
-		if err := s.ensureFolderOwned(ctx, in.OwnerUserID, nextFolder); err != nil {
+	if s.TxStarter != nil {
+		tx, err := s.TxStarter.Begin(ctx)
+		if err != nil {
+			return db.KnowledgeDocument{}, err
+		}
+		defer tx.Rollback(ctx)
+		if err := run(s.Queries.WithTx(tx), true); err != nil {
+			return db.KnowledgeDocument{}, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return db.KnowledgeDocument{}, err
+		}
+	} else {
+		if err := run(s.Queries, false); err != nil {
 			return db.KnowledgeDocument{}, err
 		}
 	}
-	nextKind := existing.Kind
-	if in.Kind != nil {
-		k, kerr := NormalizeKnowledgeKind(*in.Kind)
-		if kerr != nil {
-			return db.KnowledgeDocument{}, kerr
-		}
-		nextKind = k
-	}
-	if nextKind == "" {
-		nextKind = KnowledgeKindNote
-	}
-	nextTitle := existing.Title
-	if in.Title != nil {
-		nextTitle = *in.Title
-	}
-	nextSummary := existing.Summary
-	if in.Summary != nil {
-		nextSummary = *in.Summary
-	}
-	nextContent := existing.Content
-	if in.Content != nil {
-		nextContent = *in.Content
-	}
-	cleanTitle, cleanSummary, cleanContent, err := validateDocumentFields(nextTitle, nextSummary, nextContent)
-	if err != nil {
-		return db.KnowledgeDocument{}, err
-	}
-	nextTags := existing.Tags
-	if in.Tags != nil {
-		nextTags = NormalizeKnowledgeTags(*in.Tags)
-	}
-	if nextTags == nil {
-		nextTags = []string{}
-	}
 
-	published, err := s.Queries.PublishKnowledgeDocument(ctx, db.PublishKnowledgeDocumentParams{
-		ID:          in.DraftID,
-		OwnerUserID: in.OwnerUserID,
-		FolderID:    nextFolder,
-		Kind:        nextKind,
-		Title:       cleanTitle,
-		Summary:     cleanSummary,
-		Content:     cleanContent,
-		Tags:        nextTags,
-	})
-	if err != nil {
-		return db.KnowledgeDocument{}, err
-	}
 	s.publishChanged(in.OwnerUserID, "draft_published", util.UUIDToString(published.ID), util.UUIDToString(published.FolderID), published.Status)
 	return published, nil
 }
@@ -1288,6 +1488,9 @@ func (s *PersonalKnowledgeService) MergeDraft(ctx context.Context, in MergeDraft
 			return db.KnowledgeDocument{}, err
 		}
 	}
+	if draft.Status != KnowledgeStatusDraft {
+		return db.KnowledgeDocument{}, fmt.Errorf("%w: only draft documents can be merged", ErrKnowledgeValidation)
+	}
 	if target.Status != KnowledgeStatusActive {
 		return db.KnowledgeDocument{}, ErrKnowledgeMergeTargetBad
 	}
@@ -1340,6 +1543,12 @@ func (s *PersonalKnowledgeService) MergeDraft(ctx context.Context, in MergeDraft
 		Tags:        nextTags,
 	})
 	if err != nil {
+		return db.KnowledgeDocument{}, err
+	}
+	if err := qtx.ClearKnowledgeDocumentSuggestedTarget(ctx, db.ClearKnowledgeDocumentSuggestedTargetParams{
+		OwnerUserID:          in.OwnerUserID,
+		SuggestedTargetDocID: draft.ID,
+	}); err != nil {
 		return db.KnowledgeDocument{}, err
 	}
 	if _, err := qtx.DeleteKnowledgeDocument(ctx, db.DeleteKnowledgeDocumentParams{

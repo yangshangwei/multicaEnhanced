@@ -653,7 +653,8 @@ function LocalForm({
 
 export type SkillCreateEntry =
   | { kind: "methods" }
-  | { kind: "templates"; templateName?: string };
+  | { kind: "templates"; templateName?: string }
+  | { kind: "url" };
 
 export function CreateSkillDialog({
   onClose,
@@ -677,7 +678,13 @@ export function CreateSkillDialog({
   initialPresentation?: Partial<SkillPresentationMeta>;
 }) {
   const { t } = useT("skills");
-  const [method, setMethod] = useState<Method>(() => initialEntry?.kind === "templates" ? "template" : "chooser");
+  const [method, setMethod] = useState<Method>(() =>
+    initialEntry?.kind === "templates"
+      ? "template"
+      : initialEntry?.kind === "url"
+        ? "url"
+        : "chooser",
+  );
   const initialTemplate = useRef(initialEntry?.kind === "templates" ? initialEntry.templateName : undefined);
   const wsId = useWorkspaceId();
   const workspaceSlug = useRequiredWorkspaceSlug();

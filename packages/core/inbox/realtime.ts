@@ -1,11 +1,17 @@
 import { useEffect } from "react";
 import { useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { agentApprovalKeys } from "../agent-approvals/queries";
+import {
+  agentTaskSnapshotKeys,
+  agentTasksKeys,
+  issueExecutionSummaryKeys,
+} from "../agents/queries";
 import { ApiError } from "../api";
 import { useAuthStore } from "../auth";
 import { promotePendingChatTask, removePendingChatTask } from "../chat/pending";
 import { chatKeys, isTaskMessageTimelineHeld, mergeTaskMessagesBySeq } from "../chat/queries";
 import { codeReviewKeys } from "../code-review/queries";
+import { propertyKeys } from "../properties/queries";
 import { inboxKeys } from "./queries";
 import { useOptionalWS } from "../realtime/provider";
 import {
@@ -41,8 +47,31 @@ import type {
 const TASK_MESSAGE_FLUSH_MS = 100;
 const WORKSPACE_REFRESH_DEBOUNCE_MS = 120;
 
-const DIRECTORY_QUERY_ROOTS = new Set(["members", "agents", "properties", "chat"]);
-const TASK_QUERY_ROOTS = new Set(["issues", "agent-task-snapshot", "tasks", "triage"]);
+const DIRECTORY_QUERY_ROOTS = new Set(["properties", "chat"]);
+const DIRECTORY_WORKSPACE_SUBKEYS = new Set(["members", "agents", "squads", "skills", "mcp-servers"]);
+const TASK_QUERY_ROOTS = new Set(["issues", "tasks", "triage"]);
+const TASK_WORKSPACE_SUBKEYS = new Set([
+  "agent-task-snapshot",
+  "issue-execution-summaries",
+  "agent-tasks",
+  "working-agents",
+]);
+
+function isWorkspaceDirectoryQuery(key: QueryKey, workspaceId: string): boolean {
+  if (!belongsToWorkspace(key, workspaceId)) return false;
+  if (key[0] === "workspaces" && key[1] === workspaceId) {
+    return typeof key[2] === "string" && DIRECTORY_WORKSPACE_SUBKEYS.has(key[2]);
+  }
+  return typeof key[0] === "string" && DIRECTORY_QUERY_ROOTS.has(key[0]);
+}
+
+function isWorkspaceTaskQuery(key: QueryKey, workspaceId: string): boolean {
+  if (!belongsToWorkspace(key, workspaceId)) return false;
+  if (key[0] === "workspaces" && key[1] === workspaceId) {
+    return typeof key[2] === "string" && TASK_WORKSPACE_SUBKEYS.has(key[2]);
+  }
+  return typeof key[0] === "string" && TASK_QUERY_ROOTS.has(key[0]);
+}
 
 function belongsToWorkspace(key: QueryKey, workspaceId: string): boolean {
   return key[1] === workspaceId || key.length > 2 && key.at(-1) === workspaceId;
@@ -104,8 +133,7 @@ export function useWorkspaceInboxRealtime(workspaceId: string | null): void {
         void client.invalidateQueries({
           predicate: (query) => {
             if (!belongsToWorkspace(query.queryKey, workspaceId)) return false;
-            const root = typeof query.queryKey[0] === "string" ? query.queryKey[0] : "";
-            return !DIRECTORY_QUERY_ROOTS.has(root);
+            return !isWorkspaceDirectoryQuery(query.queryKey, workspaceId);
           },
         });
       });
@@ -116,12 +144,11 @@ export function useWorkspaceInboxRealtime(workspaceId: string | null): void {
 
     const invalidateTaskDomain = (includeInbox: boolean) => {
       scheduleDebounced("tasks", () => {
+        void client.invalidateQueries({ queryKey: agentTaskSnapshotKeys.all(workspaceId) });
+        void client.invalidateQueries({ queryKey: issueExecutionSummaryKeys.all(workspaceId) });
+        void client.invalidateQueries({ queryKey: agentTasksKeys.all(workspaceId) });
         void client.invalidateQueries({
-          predicate: (query) => {
-            if (!belongsToWorkspace(query.queryKey, workspaceId)) return false;
-            const root = typeof query.queryKey[0] === "string" ? query.queryKey[0] : "";
-            return TASK_QUERY_ROOTS.has(root);
-          },
+          predicate: (query) => isWorkspaceTaskQuery(query.queryKey, workspaceId),
         });
       });
       if (includeInbox) {
@@ -131,10 +158,13 @@ export function useWorkspaceInboxRealtime(workspaceId: string | null): void {
 
     const invalidateDirectoryDomain = (root: "members" | "agents" | "properties") => {
       scheduleDebounced(`dir:${root}`, () => {
-        void client.invalidateQueries({
-          predicate: (query) =>
-            belongsToWorkspace(query.queryKey, workspaceId) && query.queryKey[0] === root,
-        });
+        if (root === "members") {
+          void client.invalidateQueries({ queryKey: workspaceKeys.members(workspaceId) });
+        } else if (root === "agents") {
+          void client.invalidateQueries({ queryKey: workspaceKeys.agents(workspaceId) });
+        } else {
+          void client.invalidateQueries({ queryKey: propertyKeys.all(workspaceId) });
+        }
       });
     };
 

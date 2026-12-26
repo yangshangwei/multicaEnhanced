@@ -27,7 +27,7 @@ import { IssueActionsContextMenu } from "../actions";
 import { LabelChip } from "../../labels/label-chip";
 import { CustomStatusChip } from "./custom-status-chip";
 import { IssueAgentActivityIndicator } from "./issue-agent-activity-indicator";
-import { IssueMicroProgress } from "./execution-trace";
+import { IssueMicroProgress } from "./execution-trace/issue-micro-progress";
 import { useIssueSurfaceSelection } from "../surface/selection-context";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { useT } from "../../i18n";

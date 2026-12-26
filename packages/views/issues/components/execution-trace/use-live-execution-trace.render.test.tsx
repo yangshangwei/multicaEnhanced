@@ -108,9 +108,13 @@ describe("useLiveExecutionTrace render frequency", () => {
     queryClient.setQueryData(issueKeys.tasks(issue.id, wsId), [runningTask]);
 
     let latestStalled = false;
+    let latestLastActivityMs: number | undefined;
+    let renderCount = 0;
     function Host() {
+      renderCount += 1;
       const trace = useLiveExecutionTrace({ issue, workspaceId: wsId });
       latestStalled = trace.stall?.isStalled === true;
+      latestLastActivityMs = trace.stall?.lastActivityMs;
       return <div data-stalled={String(latestStalled)} />;
     }
 
@@ -134,5 +138,14 @@ describe("useLiveExecutionTrace render frequency", () => {
       vi.advanceTimersByTime(2_000);
     });
     expect(latestStalled).toBe(true);
+    expect(latestLastActivityMs).toBe(Date.parse(runningTask.started_at!));
+
+    // After flipping to stalled, the parent hook must remain at 0 timer re-renders
+    // while leaf components tick the silence duration from lastActivityMs.
+    const rendersAtStall = renderCount;
+    await act(async () => {
+      vi.advanceTimersByTime(180_000);
+    });
+    expect(renderCount - rendersAtStall).toBe(0);
   });
 });

@@ -4,6 +4,10 @@
 -- name: UpdateCollaborationIssueFields :one
 UPDATE issue SET title = sqlc.arg(title)::text,
     description = sqlc.narg(description)::text,
+    description_updated_by = CASE
+        WHEN description IS DISTINCT FROM sqlc.narg(description)::text THEN NULL
+        ELSE description_updated_by
+    END,
     start_date = sqlc.narg(start_date)::date,
     due_date = sqlc.narg(due_date)::date,
     priority = sqlc.arg(priority)::text,

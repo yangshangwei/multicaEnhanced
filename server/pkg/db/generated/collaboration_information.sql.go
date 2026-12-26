@@ -278,6 +278,49 @@ func (q *Queries) ListCollaborationInformationEvents(ctx context.Context, arg Li
 	return items, nil
 }
 
+const listCollaborationInformationEventsByHandoffsBatch = `-- name: ListCollaborationInformationEventsByHandoffsBatch :many
+SELECT e.id, e.issue_id, e.event_seq, e.actor_user_id, e.kind, e.payload, e.outbox_state, e.created_at
+FROM collaboration_event e
+WHERE e.issue_id = ANY($1::uuid[])
+  AND e.payload->>'handoff_id' = ANY($2::text[])
+  AND e.kind IN ('information_requested', 'information_returned', 'information_repaired')
+ORDER BY e.issue_id, e.event_seq
+`
+
+type ListCollaborationInformationEventsByHandoffsBatchParams struct {
+	IssueIds       []pgtype.UUID `json:"issue_ids"`
+	HandoffIDTexts []string      `json:"handoff_id_texts"`
+}
+
+func (q *Queries) ListCollaborationInformationEventsByHandoffsBatch(ctx context.Context, arg ListCollaborationInformationEventsByHandoffsBatchParams) ([]CollaborationEvent, error) {
+	rows, err := q.db.Query(ctx, listCollaborationInformationEventsByHandoffsBatch, arg.IssueIds, arg.HandoffIDTexts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CollaborationEvent{}
+	for rows.Next() {
+		var i CollaborationEvent
+		if err := rows.Scan(
+			&i.ID,
+			&i.IssueID,
+			&i.EventSeq,
+			&i.ActorUserID,
+			&i.Kind,
+			&i.Payload,
+			&i.OutboxState,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCollaborationInformationHandoffs = `-- name: ListCollaborationInformationHandoffs :many
 SELECT h.id, h.issue_id, h.actor_user_id, h.from_user_id, h.to_user_id, h.purpose, h.note, h.requester_user_id, h.parent_request_id, h.previous_status, h.resolution, h.created_at, h.unblock_condition, h.estimated_resolution_at, h.superseded_by_repair_handoff_id FROM issue_handoff h
 WHERE h.issue_id = $1::uuid
@@ -335,6 +378,97 @@ func (q *Queries) ListCollaborationInformationHandoffs(ctx context.Context, arg 
 			&i.UnblockCondition,
 			&i.EstimatedResolutionAt,
 			&i.SupersededByRepairHandoffID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCollaborationInformationHandoffsBatch = `-- name: ListCollaborationInformationHandoffsBatch :many
+SELECT h.id, h.issue_id, h.actor_user_id, h.from_user_id, h.to_user_id, h.purpose, h.note, h.requester_user_id, h.parent_request_id, h.previous_status, h.resolution, h.created_at, h.unblock_condition, h.estimated_resolution_at, h.superseded_by_repair_handoff_id
+FROM issue_handoff h
+WHERE h.issue_id = ANY($1::uuid[])
+  AND h.id = ANY($2::uuid[])
+  AND h.purpose IN ('information', 'information_return')
+`
+
+type ListCollaborationInformationHandoffsBatchParams struct {
+	IssueIds   []pgtype.UUID `json:"issue_ids"`
+	HandoffIds []pgtype.UUID `json:"handoff_ids"`
+}
+
+func (q *Queries) ListCollaborationInformationHandoffsBatch(ctx context.Context, arg ListCollaborationInformationHandoffsBatchParams) ([]IssueHandoff, error) {
+	rows, err := q.db.Query(ctx, listCollaborationInformationHandoffsBatch, arg.IssueIds, arg.HandoffIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []IssueHandoff{}
+	for rows.Next() {
+		var i IssueHandoff
+		if err := rows.Scan(
+			&i.ID,
+			&i.IssueID,
+			&i.ActorUserID,
+			&i.FromUserID,
+			&i.ToUserID,
+			&i.Purpose,
+			&i.Note,
+			&i.RequesterUserID,
+			&i.ParentRequestID,
+			&i.PreviousStatus,
+			&i.Resolution,
+			&i.CreatedAt,
+			&i.UnblockCondition,
+			&i.EstimatedResolutionAt,
+			&i.SupersededByRepairHandoffID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCollaborationInformationNotificationEventsBatch = `-- name: ListCollaborationInformationNotificationEventsBatch :many
+SELECT e.id, e.issue_id, e.event_seq, e.actor_user_id, e.kind, e.payload, e.outbox_state, e.created_at
+FROM collaboration_event e
+WHERE e.issue_id = ANY($1::uuid[])
+  AND e.event_seq = ANY($2::bigint[])
+  AND e.kind IN ('information_requested', 'information_returned')
+`
+
+type ListCollaborationInformationNotificationEventsBatchParams struct {
+	IssueIds  []pgtype.UUID `json:"issue_ids"`
+	EventSeqs []int64       `json:"event_seqs"`
+}
+
+func (q *Queries) ListCollaborationInformationNotificationEventsBatch(ctx context.Context, arg ListCollaborationInformationNotificationEventsBatchParams) ([]CollaborationEvent, error) {
+	rows, err := q.db.Query(ctx, listCollaborationInformationNotificationEventsBatch, arg.IssueIds, arg.EventSeqs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CollaborationEvent{}
+	for rows.Next() {
+		var i CollaborationEvent
+		if err := rows.Scan(
+			&i.ID,
+			&i.IssueID,
+			&i.EventSeq,
+			&i.ActorUserID,
+			&i.Kind,
+			&i.Payload,
+			&i.OutboxState,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}

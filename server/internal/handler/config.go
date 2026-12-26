@@ -21,8 +21,13 @@ type AppConfig struct {
 	AuthMode                     string `json:"auth_mode"`
 	PasswordAuthAvailable        bool   `json:"password_auth_available"`
 	PasswordSignupAvailable      bool   `json:"password_signup_available"`
-	AccountBindingAvailable      bool   `json:"account_binding_available"`
-	CdnDomain                    string `json:"cdn_domain"`
+	// PasswordRememberMeSupported tells clients that POST /auth/login accepts
+	// the optional `remember_me` boolean to select persistent vs. short sessions.
+	// Older servers run DisallowUnknownFields on /auth/login and would return 400
+	// if sent `remember_me`, so clients must omit it unless this flag is true.
+	PasswordRememberMeSupported bool   `json:"password_remember_me_supported,omitempty"`
+	AccountBindingAvailable     bool   `json:"account_binding_available"`
+	CdnDomain                   string `json:"cdn_domain"`
 	// CdnSigned tells clients that the CDN domain above serves PRIVATE
 	// content through time-bounded signed URLs (CloudFront signing is
 	// enabled). When true, a raw storage URL on the CDN domain is NOT
@@ -177,6 +182,7 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 		config.AuthMode = "password"
 		config.PasswordAuthAvailable = true
 		config.PasswordSignupAvailable = h.cfg.AllowSignup
+		config.PasswordRememberMeSupported = true
 		config.DeviceAuthAvailable = false
 		config.GoogleClientID = ""
 		cutoff, deadline, err := auth.PasswordMigrationWindow()

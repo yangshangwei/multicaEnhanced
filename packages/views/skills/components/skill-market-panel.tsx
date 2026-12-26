@@ -46,6 +46,10 @@ function SkillMarketPanelContent({ workspaceId, active = true }: SkillMarketPane
           opener.current = trigger;
           setCreation({ kind: "methods" });
         }}
+        onManualImport={(trigger) => {
+          opener.current = trigger;
+          setCreation({ kind: "url" });
+        }}
       />
       {creation && (
         <CreateSkillDialog

@@ -119,7 +119,11 @@ func (h *Handler) GetTaskCodeReviewPRContext(w http.ResponseWriter, r *http.Requ
 		}
 	}
 
-	branchName, remoteURL, baseBranch, effectiveRepoPath := h.resolveTaskPRMetadata(ctx, task, review, hasReview, issue, requestedRepoPath, "")
+	branchName, remoteURL, baseBranch, effectiveRepoPath, invalidRepoPath := h.resolveTaskPRMetadata(ctx, task, review, hasReview, issue, requestedRepoPath, "")
+	if invalidRepoPath {
+		writeError(w, http.StatusBadRequest, "repo_path does not match any repository recorded for this review")
+		return
+	}
 	pushCap := h.resolveTaskPushCapability(ctx, task, review, hasReview, branchName, baseBranch)
 	target := h.resolveTaskPRProvider(ctx, wsUUID, remoteURL)
 
@@ -203,9 +207,13 @@ func (h *Handler) CreateOrUpdateTaskCodeReviewPR(w http.ResponseWriter, r *http.
 		}
 	}
 
-	branchName, remoteURL, defaultBase, effectiveRepoPath := h.resolveTaskPRMetadata(
+	branchName, remoteURL, defaultBase, effectiveRepoPath, invalidRepoPath := h.resolveTaskPRMetadata(
 		ctx, task, review, hasReview, issue, strings.TrimSpace(req.RepoPath), strings.TrimSpace(req.RepoURL),
 	)
+	if invalidRepoPath {
+		writeError(w, http.StatusBadRequest, "repo_path does not match any repository recorded for this review")
+		return
+	}
 	if branchName == "" {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
 			"code":  "branch_missing",
@@ -299,8 +307,7 @@ func (h *Handler) resolveTaskPRMetadata(
 	issue *db.Issue,
 	requestedRepoPath string,
 	requestedRepoURL string,
-) (branchName, remoteURL, baseBranch, repoPath string) {
-	repoPath = requestedRepoPath
+) (branchName, remoteURL, baseBranch, repoPath string, invalidRepoPath bool) {
 	allowedURLs := make(map[string]string) // normalized lower -> original
 
 	if hasReview {
@@ -309,13 +316,19 @@ func (h *Handler) resolveTaskPRMetadata(
 			_ = json.Unmarshal(review.Repos, &repos)
 		}
 		if requestedRepoPath != "" {
+			matched := false
 			for _, repo := range repos {
 				if repo.RepoPath == requestedRepoPath {
+					repoPath = repo.RepoPath
 					branchName = strings.TrimSpace(repo.GitBranch)
 					remoteURL = strings.TrimSpace(repo.RemoteURL)
 					baseBranch = strings.TrimSpace(repo.BaseBranch)
+					matched = true
 					break
 				}
+			}
+			if !matched {
+				return "", "", "", "", true
 			}
 		}
 		if branchName == "" {
@@ -347,6 +360,8 @@ func (h *Handler) resolveTaskPRMetadata(
 				}
 			}
 		}
+	} else if requestedRepoPath != "" {
+		return "", "", "", "", true
 	}
 
 	if branchName == "" && task.BranchName.Valid {
@@ -384,7 +399,7 @@ func (h *Handler) resolveTaskPRMetadata(
 		}
 	}
 
-	return branchName, remoteURL, baseBranch, repoPath
+	return branchName, remoteURL, baseBranch, repoPath, false
 }
 
 func (h *Handler) resolveTaskPushCapability(

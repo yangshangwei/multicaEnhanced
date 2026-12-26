@@ -14,6 +14,10 @@ import {
   detectExecutionStall,
   resolveIssueSquad,
 } from "./build-execution-trace";
+import {
+  computeLiveDurationMs,
+  formatCompactDuration,
+} from "./live-duration-text";
 
 function makeTask(overrides: Partial<AgentTask> & { id: string; agent_id: string }): AgentTask {
   return {
@@ -533,13 +537,14 @@ describe("detectExecutionStall & buildCorrectionMentionMarkdown", () => {
       detectExecutionStall(runningTask, items, Date.parse("2026-12-15T00:01:45Z")),
     ).toBeNull();
 
-    // 150s after last event -> stalled with lastSeq = 9
+    // 150s after last event -> stalled with lastSeq = 9 and exact lastActivityMs anchor
     expect(
       detectExecutionStall(runningTask, items, Date.parse("2026-12-15T00:03:30Z")),
     ).toEqual({
       isStalled: true,
       silentMs: 150_000,
       lastSeq: 9,
+      lastActivityMs: Date.parse("2026-12-15T00:01:00Z"),
     });
 
     // Waiting on directory lock already explains itself -> never stalled
@@ -553,6 +558,76 @@ describe("detectExecutionStall & buildCorrectionMentionMarkdown", () => {
     expect(
       detectExecutionStall(waitingTask, items, Date.parse("2026-12-15T00:10:00Z")),
     ).toBeNull();
+  });
+
+  it("exposes live duration anchors on active squad relays and computes advancing totals", () => {
+    const squad = makeSquad({
+      id: "sq-live",
+      name: "Live Squad",
+      template_key: "feature_delivery",
+      leader_id: "a-lead",
+    });
+    const members: SquadMember[] = [
+      makeMember({ squad_id: "sq-live", member_id: "a-lead", role: "Lead" }),
+      makeMember({ squad_id: "sq-live", member_id: "a-dev", role: "Implementer" }),
+    ];
+    const agents: Agent[] = [
+      makeAgent({ id: "a-lead", name: "Lead" }),
+      makeAgent({ id: "a-dev", name: "Dev", template_key: "implementer" }),
+    ];
+    const leadDone = makeTask({
+      id: "t-lead",
+      agent_id: "a-lead",
+      status: "completed",
+      started_at: "2026-12-15T00:00:00Z",
+      completed_at: "2026-12-15T00:01:00Z",
+    });
+    const devRunning = makeTask({
+      id: "t-dev",
+      agent_id: "a-dev",
+      status: "running",
+      created_at: "2026-12-15T00:02:00Z",
+      started_at: "2026-12-15T00:02:00Z",
+      completed_at: null,
+    });
+    const snapshotNowMs = Date.parse("2026-12-15T00:04:00Z");
+
+    const relay = buildSquadRelayModel({
+      squad,
+      members,
+      tasks: [leadDone, devRunning],
+      agents,
+      nowMs: snapshotNowMs,
+    });
+
+    expect(relay.totalDurationMs).toBe(180_000);
+    expect(relay.completedDurationMs).toBe(60_000);
+    expect(relay.activeStartedAtMs).toEqual([Date.parse("2026-12-15T00:02:00Z")]);
+    expect(relay.activeTurn?.startedAtMs).toBe(Date.parse("2026-12-15T00:02:00Z"));
+
+    const devSlice = relay.roleTimeSlices.find((s) => s.id === "a-dev");
+    expect(devSlice?.completedDurationMs).toBe(0);
+    expect(devSlice?.activeStartedAtMs).toEqual([Date.parse("2026-12-15T00:02:00Z")]);
+
+    // Exact match at snapshot time, and exact advancement 3 hours later.
+    expect(
+      computeLiveDurationMs(
+        relay.completedDurationMs,
+        relay.activeStartedAtMs,
+        snapshotNowMs,
+        relay.totalDurationMs,
+      ),
+    ).toBe(relay.totalDurationMs);
+
+    const threeHoursLater = snapshotNowMs + 3 * 60 * 60 * 1000;
+    const liveTotalMs = computeLiveDurationMs(
+      relay.completedDurationMs,
+      relay.activeStartedAtMs,
+      threeHoursLater,
+      relay.totalDurationMs,
+    );
+    expect(liveTotalMs).toBe(180_000 + 3 * 60 * 60 * 1000);
+    expect(formatCompactDuration(liveTotalMs)).toBe("3h 03m");
   });
 
   it("escapes brackets when formatting canonical mention markdown", () => {

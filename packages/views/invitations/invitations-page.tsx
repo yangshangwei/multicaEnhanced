@@ -9,6 +9,7 @@ import {
   workspaceKeys,
   workspaceListOptions,
 } from "@multica/core/workspace/queries";
+import { clearWorkspaceAccessDenial } from "@multica/core/projects";
 import { unmarkWorkspaceLeavePending } from "@multica/core/workspace/pending-delete";
 import { paths } from "@multica/core/paths";
 import type { Invitation } from "@multica/core/types";
@@ -85,7 +86,10 @@ export function InvitationsPage() {
         // Clear any post-leave grace mark immediately so WorkspaceRouteLayout /
         // WorkspaceLayout adopts the rejoined workspace even if `member:added` WS
         // has not arrived yet.
-        if (joinedWsId) unmarkWorkspaceLeavePending(joinedWsId);
+        if (joinedWsId) {
+          unmarkWorkspaceLeavePending(joinedWsId);
+          clearWorkspaceAccessDenial(joinedWsId);
+        }
       }
 
       const firstAcceptedInvite = invitations?.find(

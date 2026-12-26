@@ -16,36 +16,54 @@ export const defaultStorage: StorageAdapter = {
   },
 };
 
+function resolveSessionStorage(): Storage | null {
+  try {
+    if (typeof window !== "undefined" && window.sessionStorage) {
+      return window.sessionStorage;
+    }
+    if (typeof globalThis !== "undefined" && "sessionStorage" in globalThis && globalThis.sessionStorage) {
+      return globalThis.sessionStorage;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 /** SSR-safe, try/catch-guarded sessionStorage. Degrades gracefully when storage is blocked. */
 export const defaultSessionStorage: StorageAdapter = {
   getItem: (k) => {
-    if (typeof window === "undefined") return null;
+    const store = resolveSessionStorage();
+    if (!store) return null;
     try {
-      return window.sessionStorage.getItem(k);
+      return store.getItem(k);
     } catch {
       return null;
     }
   },
   setItem: (k, v) => {
-    if (typeof window === "undefined") return;
+    const store = resolveSessionStorage();
+    if (!store) return;
     try {
-      window.sessionStorage.setItem(k, v);
+      store.setItem(k, v);
     } catch {
       // Ignore storage quota or private-mode errors; in-memory state remains intact.
     }
   },
   removeItem: (k) => {
-    if (typeof window === "undefined") return;
+    const store = resolveSessionStorage();
+    if (!store) return;
     try {
-      window.sessionStorage.removeItem(k);
+      store.removeItem(k);
     } catch {
       // Ignore storage access errors.
     }
   },
   keys: () => {
-    if (typeof window === "undefined") return [];
+    const store = resolveSessionStorage();
+    if (!store) return [];
     try {
-      return Object.keys(window.sessionStorage);
+      return Object.keys(store);
     } catch {
       return [];
     }

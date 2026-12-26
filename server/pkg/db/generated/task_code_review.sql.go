@@ -11,6 +11,49 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const claimTaskCodeReviewCommentsForDispatch = `-- name: ClaimTaskCodeReviewCommentsForDispatch :many
+UPDATE task_code_review_comment
+SET dispatched_at = now(), dispatched_issue_comment_id = $1, updated_at = now()
+WHERE workspace_id = $2
+  AND task_id = $3
+  AND id = ANY($4::uuid[])
+  AND status = 'open'
+  AND dispatched_at IS NULL
+RETURNING id
+`
+
+type ClaimTaskCodeReviewCommentsForDispatchParams struct {
+	DispatchedIssueCommentID pgtype.UUID   `json:"dispatched_issue_comment_id"`
+	WorkspaceID              pgtype.UUID   `json:"workspace_id"`
+	TaskID                   pgtype.UUID   `json:"task_id"`
+	Column4                  []pgtype.UUID `json:"column_4"`
+}
+
+func (q *Queries) ClaimTaskCodeReviewCommentsForDispatch(ctx context.Context, arg ClaimTaskCodeReviewCommentsForDispatchParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, claimTaskCodeReviewCommentsForDispatch,
+		arg.DispatchedIssueCommentID,
+		arg.WorkspaceID,
+		arg.TaskID,
+		arg.Column4,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createTaskCodeReviewComment = `-- name: CreateTaskCodeReviewComment :one
 INSERT INTO task_code_review_comment (
     id,

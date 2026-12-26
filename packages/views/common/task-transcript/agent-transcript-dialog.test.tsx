@@ -72,13 +72,17 @@ vi.mock("@multica/ui/components/ui/dropdown-menu", async () => {
   return {
   DropdownMenu: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   DropdownMenuTrigger: ({
+    render,
     children,
     ...props
-  }: ButtonHTMLAttributes<HTMLButtonElement>) => (
-    <button type="button" {...props}>
-      {children}
-    </button>
-  ),
+  }: ButtonHTMLAttributes<HTMLButtonElement> & { render?: React.ReactElement }) =>
+    render ? (
+      React.cloneElement(render, props, children)
+    ) : (
+      <button type="button" {...props}>
+        {children}
+      </button>
+    ),
   DropdownMenuContent: ({ children }: { children: ReactNode }) => (
     <div>{children}</div>
   ),
@@ -1023,5 +1027,505 @@ describe("AgentTranscriptDialog — failure auto-focus, shortcuts & embedded mod
         },
       ]),
     ).toBe(5);
+  });
+});
+
+describe("AgentTranscriptDialog — audit remediations", () => {
+  it("localizes thinking, agent, and error filter facets in zh-Hans", () => {
+    renderDialog(
+      [
+        { seq: 1, type: "text", content: "已完成修改" },
+        { seq: 2, type: "thinking", content: "**检查代码**" },
+        { seq: 3, type: "error", content: "执行失败" },
+      ],
+      { locale: "zh-Hans" },
+    );
+
+    expect(screen.getByRole("menuitemcheckbox", { name: "智能体" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitemcheckbox", { name: "思考" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitemcheckbox", { name: "错误" })).toBeInTheDocument();
+  });
+
+  it("strips inline markdown from thinking row summaries and renders thinking inspector with RichContent", () => {
+    renderDialog([
+      {
+        seq: 1,
+        type: "thinking",
+        content: "### **Checking `src/app.ts`**\n\nDetailed reasoning paragraph.",
+      },
+    ]);
+
+    const thinkingRow = screen.getByRole("button", { name: /Checking src\/app\.ts/ });
+    expect(thinkingRow).toBeInTheDocument();
+    expect(thinkingRow.textContent).not.toContain("**");
+    expect(thinkingRow.textContent).not.toContain("###");
+
+    fireEvent.click(thinkingRow);
+
+    const inspector = screen.getByRole("complementary", { name: "Step details" });
+    expect(within(inspector).getByTestId("rich-content")).toHaveTextContent(
+      "Detailed reasoning paragraph.",
+    );
+    expect(inspector.querySelector("pre")).toBeNull();
+
+    // Mobile back button closes the inspector cleanly.
+    fireEvent.click(within(inspector).getByRole("button", { name: "Back to steps" }));
+    expect(screen.queryByRole("complementary", { name: "Step details" })).not.toBeInTheDocument();
+  });
+
+  it("turns outcome file and command chips into mutually exclusive interactive filters synced with focusChangesOnly", () => {
+    renderDialog([
+      {
+        seq: 1,
+        type: "tool_use",
+        tool: "Read",
+        input: { file_path: "src/read.ts" },
+      },
+      {
+        seq: 2,
+        type: "tool_use",
+        tool: "Edit",
+        input: { file_path: "src/edit.ts", old_string: "a", new_string: "b" },
+      },
+      {
+        seq: 3,
+        type: "tool_use",
+        tool: "Bash",
+        input: { command: "pnpm test" },
+      },
+    ]);
+
+    const filesChip = screen.getByRole("button", { name: /1 file/ });
+    const commandsChip = screen.getByRole("button", { name: /1 command/ });
+    const focusToggle = screen.getByRole("button", { name: "Changes & commands" });
+
+    // Filter to file writes
+    fireEvent.click(filesChip);
+    expect(filesChip).toHaveAttribute("aria-pressed", "true");
+    expect(commandsChip).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByText("1 of 3 steps")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /src\/edit\.ts/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /pnpm test/ })).not.toBeInTheDocument();
+
+    // Switch to commands
+    fireEvent.click(commandsChip);
+    expect(filesChip).toHaveAttribute("aria-pressed", "false");
+    expect(commandsChip).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /pnpm test/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /src\/edit\.ts/ })).not.toBeInTheDocument();
+
+    // Enabling focusChangesOnly clears the outcome chip
+    fireEvent.click(focusToggle);
+    expect(focusToggle).toHaveAttribute("aria-pressed", "true");
+    expect(commandsChip).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByText("2 of 3 steps")).toBeInTheDocument();
+
+    // Clicking filesChip again clears focusChangesOnly
+    fireEvent.click(filesChip);
+    expect(focusToggle).toHaveAttribute("aria-pressed", "false");
+    expect(filesChip).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("1 of 3 steps")).toBeInTheDocument();
+
+    // Clicking the active filesChip clears all narrowing
+    fireEvent.click(filesChip);
+    expect(filesChip).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByText("3 steps")).toBeInTheDocument();
+  });
+
+  it("formats sub-100ms tool durations as <0.1s rather than 0.0s", () => {
+    renderDialog([
+      {
+        seq: 1,
+        type: "tool_use",
+        tool: "Read",
+        input: { file_path: "src/fast.ts" },
+        created_at: "2026-06-08T08:00:00.000Z",
+      },
+      {
+        seq: 2,
+        type: "tool_result",
+        tool: "Read",
+        output: "ok",
+        created_at: "2026-06-08T08:00:00.000Z",
+      },
+    ]);
+
+    expect(screen.getByText("<0.1s")).toBeInTheDocument();
+    expect(screen.queryByText("0.0s")).not.toBeInTheDocument();
+  });
+
+  it("scopes keyboard shortcuts out of open menus and outside embedded containers, and hides error shortcut hint when no errors exist", () => {
+    const { container } = renderWithI18n(
+      <div>
+        <button type="button" data-testid="outside-embedded">
+          Outside pane
+        </button>
+        <div role="menu">
+          <button type="button" role="menuitem">
+            Menu option
+          </button>
+        </div>
+        <AgentTranscriptDialog
+          open
+          onOpenChange={vi.fn()}
+          task={baseTask}
+          items={[
+            { seq: 1, type: "tool_use", tool: "Read", input: { file_path: "a.ts" } },
+            { seq: 2, type: "tool_use", tool: "Bash", input: { command: "pnpm test" } },
+          ]}
+          agentName="Claude"
+          embedded
+        />
+      </div>,
+    );
+
+    // Zero error steps -> footer omits `e Errors` hint
+    expect(screen.getByText("j/k Navigate · / Search · f Changes & commands · Esc Close")).toBeInTheDocument();
+
+    // Key pressed outside embedded container must not toggle filter
+    const outsideBtn = screen.getByTestId("outside-embedded");
+    fireEvent.keyDown(outsideBtn, { key: "f" });
+    expect(screen.getByText("2 steps")).toBeInTheDocument();
+
+    // Key pressed inside an open menu must not toggle filter
+    const menuItem = screen.getByRole("menuitem", { name: "Menu option" });
+    fireEvent.keyDown(menuItem, { key: "f" });
+    expect(screen.getByText("2 steps")).toBeInTheDocument();
+
+    // Key pressed inside the embedded transcript container works normally
+    const stepBtn = container.querySelector('button[type="button"][aria-pressed]');
+    expect(stepBtn).not.toBeNull();
+    fireEvent.keyDown(stepBtn!, { key: "f" });
+    expect(screen.getByText("1 of 2 steps")).toBeInTheDocument();
+  });
+
+  it("expands a collapsed group and marks the child aria-current when seeking from the timeline", () => {
+    const at = (seconds: number) =>
+      new Date(Date.parse("2026-06-08T08:00:00Z") + seconds * 1000).toISOString();
+    const groupedRun: TimelineItem[] = [
+      // 3 consecutive Reads -> folded into a GroupRow at 10s..50s
+      { seq: 1, type: "tool_use", tool: "Read", input: { file_path: "/a.ts" }, created_at: at(10) },
+      { seq: 2, type: "tool_result", tool: "Read", output: "a", created_at: at(20) },
+      { seq: 3, type: "tool_use", tool: "Read", input: { file_path: "/b.ts" }, created_at: at(30) },
+      { seq: 4, type: "tool_result", tool: "Read", output: "b", created_at: at(40) },
+      { seq: 5, type: "tool_use", tool: "Read", input: { file_path: "/c.ts" }, created_at: at(50) },
+      { seq: 6, type: "tool_result", tool: "Read", output: "c", created_at: at(60) },
+      // Extra calls to clear TIMELINE_MIN_STEPS (8) and TIMELINE_MIN_MS (60s)
+      ...Array.from({ length: 5 }, (_, i) => [
+        {
+          seq: 10 + i * 2,
+          type: "tool_use" as const,
+          tool: "Bash",
+          input: { command: `cmd ${i}` },
+          created_at: at(100 + i * 20),
+        },
+        {
+          seq: 11 + i * 2,
+          type: "tool_result" as const,
+          tool: "Bash",
+          output: "ok",
+          created_at: at(110 + i * 20),
+        },
+      ]).flat(),
+    ];
+
+    renderDialog(groupedRun, {
+      task: { ...baseTask, started_at: at(0), completed_at: at(200) },
+    });
+
+    // Group is initially collapsed; /b.ts is hidden.
+    expect(screen.queryByText("/b.ts")).not.toBeInTheDocument();
+
+    const toolSlider = screen.getByRole("slider", { name: /^Tools / });
+    Object.defineProperty(toolSlider, "getBoundingClientRect", {
+      value: () => ({ left: 0, width: 200, top: 0, height: 24, right: 200, bottom: 24 }),
+    });
+    // 35s / 200s = 0.175 -> clientX = 35 -> snaps to the 30s segment (/b.ts)
+    fireEvent.click(toolSlider, { clientX: 35 });
+
+    const revealedChild = screen.getByRole("button", { name: /\/b\.ts/ });
+    expect(revealedChild).toBeInTheDocument();
+    expect(revealedChild).toHaveAttribute("aria-current", "true");
+  });
+
+  it("handles shortcuts when the modal dialog popup itself has focus, and yields when a nested dialog sits above it", () => {
+    renderDialog([
+      { seq: 1, type: "tool_use", tool: "Read", input: { file_path: "a.ts" } },
+      { seq: 2, type: "tool_use", tool: "Bash", input: { command: "pnpm test" } },
+    ]);
+
+    const dialog = screen.getByRole("dialog");
+    fireEvent.keyDown(dialog, { key: "f" });
+    expect(screen.getByText("1 of 2 steps")).toBeInTheDocument();
+
+    // A stacked child dialog above the transcript suppresses top-level shortcuts.
+    const nestedDialog = document.createElement("div");
+    nestedDialog.setAttribute("role", "dialog");
+    document.body.appendChild(nestedDialog);
+    try {
+      fireEvent.keyDown(window, { key: "f" });
+      expect(screen.getByText("1 of 2 steps")).toBeInTheDocument();
+    } finally {
+      nestedDialog.remove();
+    }
+  });
+
+  it("renders a neutral cancelled context strip only when a persisted cancel reason exists", () => {
+    const { unmount } = renderDialog(
+      [{ seq: 1, type: "text", content: "partial output" }],
+      {
+        task: {
+          ...baseTask,
+          status: "cancelled",
+          failure_reason: "local_directory_error",
+          error: "worktree missing",
+        },
+      },
+    );
+
+    const statusStrip = screen.getByRole("status");
+    expect(statusStrip).toHaveTextContent(/Local directory error/);
+    unmount();
+
+    renderDialog([{ seq: 1, type: "text", content: "partial output" }], {
+      task: { ...baseTask, status: "cancelled", failure_reason: undefined, error: null },
+    });
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("moves focus into StepInspector on mobile overlay open and restores focus to the step button on close", async () => {
+    const user = userEvent.setup();
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: vi.fn((query: string) => ({
+        matches: query === "(max-width: 767px)",
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    try {
+      renderDialog([
+        { seq: 1, type: "tool_use", tool: "Read", input: { file_path: "src/first.ts" } },
+        { seq: 2, type: "tool_use", tool: "Bash", input: { command: "pnpm test" } },
+      ]);
+
+      const stepButton = screen.getByRole("button", { name: /src\/first\.ts/ });
+      await user.click(stepButton);
+
+      const inspector = screen.getByRole("complementary", { name: "Step details" });
+      expect(inspector).toHaveAttribute("tabindex", "-1");
+      const backButton = within(inspector).getByRole("button", { name: "Back to steps" });
+      expect(document.activeElement).toBe(backButton);
+
+      await user.click(backButton);
+      expect(screen.queryByRole("complementary", { name: "Step details" })).not.toBeInTheDocument();
+      expect(document.activeElement).toBe(stepButton);
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: originalMatchMedia,
+      });
+    }
+  });
+
+  it("keeps desktop j/k keyboard navigation from stealing focus into StepInspector", () => {
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: vi.fn((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    try {
+      renderDialog([
+        { seq: 1, type: "tool_use", tool: "Read", input: { file_path: "src/first.ts" } },
+        { seq: 2, type: "tool_use", tool: "Bash", input: { command: "pnpm test" } },
+      ]);
+
+      const firstStep = screen.getByRole("button", { name: /src\/first\.ts/ });
+      firstStep.focus();
+      expect(document.activeElement).toBe(firstStep);
+
+      fireEvent.keyDown(firstStep, { key: "j" });
+      const inspector = screen.getByRole("complementary", { name: "Step details" });
+      expect(inspector).toBeInTheDocument();
+      expect(document.activeElement).toBe(firstStep);
+
+      fireEvent.keyDown(firstStep, { key: "j" });
+      expect(within(inspector).getByText("Bash")).toBeInTheDocument();
+      expect(document.activeElement).toBe(firstStep);
+
+      fireEvent.keyDown(firstStep, { key: "k" });
+      expect(within(inspector).getByText("Read")).toBeInTheDocument();
+      expect(document.activeElement).toBe(firstStep);
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: originalMatchMedia,
+      });
+    }
+  });
+
+  it("applies pointer-coarse 44px touch targets and inset focus-visible rings to toolbar controls and step/group rows", () => {
+    renderDialog([
+      { seq: 1, type: "tool_use", tool: "Read", input: { file_path: "src/a.ts" } },
+      { seq: 2, type: "tool_use", tool: "Read", input: { file_path: "src/b.ts" } },
+      { seq: 3, type: "tool_use", tool: "Read", input: { file_path: "src/c.ts" } },
+      { seq: 4, type: "tool_use", tool: "Bash", input: { command: "pnpm test" } },
+    ]);
+
+    const focusToggle = screen.getByRole("button", { name: "Changes & commands" });
+    const filterTrigger = screen.getByRole("button", { name: "Filter" });
+    const moreTrigger = screen.getByRole("button", { name: "More" });
+
+    expect(focusToggle).toHaveClass("pointer-coarse:min-h-11", "pointer-coarse:min-w-11");
+    expect(filterTrigger).toHaveClass("pointer-coarse:min-h-11", "pointer-coarse:min-w-11");
+    expect(moreTrigger).toHaveClass("pointer-coarse:size-11");
+
+    const insetFocusClasses = [
+      "focus-visible:outline-none",
+      "focus-visible:ring-3",
+      "focus-visible:ring-inset",
+      "focus-visible:ring-ring/50",
+    ];
+
+    const stepRow = screen.getByRole("button", { name: /pnpm test/ });
+    expect(stepRow).toHaveClass("pointer-coarse:min-h-11", ...insetFocusClasses);
+
+    const groupHeader = screen.getByRole("button", { name: /3 calls/ });
+    expect(groupHeader).toHaveClass("pointer-coarse:min-h-11", ...insetFocusClasses);
+
+    fireEvent.click(groupHeader);
+    const nestedChild = screen.getByRole("button", { name: /src\/b\.ts/ });
+    expect(nestedChild).toHaveClass("pointer-coarse:min-h-11", ...insetFocusClasses);
+  });
+
+  it("preserves original opener across mobile step switches, falls back to dialog container when virtualized out, and never steals external focus on task switch", async () => {
+    const user = userEvent.setup();
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: vi.fn((query: string) => ({
+        matches: query === "(max-width: 767px)",
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    try {
+      const items: TimelineItem[] = [
+        { seq: 1, type: "tool_use", tool: "Read", input: { file_path: "src/first.ts" } },
+        { seq: 2, type: "tool_use", tool: "Bash", input: { command: "pnpm test" } },
+      ];
+      const { unmount } = renderDialog(items);
+
+      // 1. Switching step A -> step B while inspector stays open preserves step A as opener,
+      //    and closing via Escape restores focus to step A (not the unmounted back button).
+      const firstStep = screen.getByRole("button", { name: /src\/first\.ts/ });
+      await user.click(firstStep);
+      const inspector = screen.getByRole("complementary", { name: "Step details" });
+      const backBtn = within(inspector).getByRole("button", { name: "Back to steps" });
+      expect(document.activeElement).toBe(backBtn);
+
+      fireEvent.keyDown(backBtn, { key: "j" });
+      expect(within(inspector).getByText("Bash")).toBeInTheDocument();
+
+      fireEvent.keyDown(backBtn, { key: "Escape" });
+      expect(screen.queryByRole("complementary", { name: "Step details" })).not.toBeInTheDocument();
+      expect(document.activeElement).toBe(firstStep);
+
+      // 2. When the original opener row has been detached (virtualized out) before close,
+      //    focus lands safely inside the dialog container rather than stranding on body.
+      await user.click(firstStep);
+      const closeBtn = within(screen.getByRole("complementary", { name: "Step details" })).getByRole(
+        "button",
+        { name: "Close details" },
+      );
+      firstStep.remove();
+      await user.click(closeBtn);
+      expect(screen.queryByRole("complementary", { name: "Step details" })).not.toBeInTheDocument();
+      expect(document.activeElement).not.toBe(document.body);
+      expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true);
+      unmount();
+
+      // 3. Switching task.id in embedded mode after focus moved to an external control
+      //    must not steal focus back into the transcript panel.
+      const { rerender } = renderWithI18n(
+        <div>
+          <button type="button" data-testid="other-task-btn">
+            Other task
+          </button>
+          <AgentTranscriptDialog
+            open
+            onOpenChange={vi.fn()}
+            task={{ ...baseTask, id: "task-1" }}
+            items={items}
+            agentName="Claude"
+            embedded
+          />
+        </div>,
+      );
+
+      // Open via j while focus is on a persistent toolbar control (focusToggle)
+      const focusToggle = screen.getByRole("button", { name: "Changes & commands" });
+      focusToggle.focus();
+      fireEvent.keyDown(focusToggle, { key: "j" });
+      expect(screen.getByRole("complementary", { name: "Step details" })).toBeInTheDocument();
+
+      // Move focus to external task button and switch task.id
+      const otherTaskBtn = screen.getByTestId("other-task-btn");
+      otherTaskBtn.focus();
+      expect(document.activeElement).toBe(otherTaskBtn);
+
+      rerender(
+        <div>
+          <button type="button" data-testid="other-task-btn">
+            Other task
+          </button>
+          <AgentTranscriptDialog
+            open
+            onOpenChange={vi.fn()}
+            task={{ ...baseTask, id: "task-2" }}
+            items={items}
+            agentName="Claude"
+            embedded
+          />
+        </div>,
+      );
+
+      expect(screen.queryByRole("complementary", { name: "Step details" })).not.toBeInTheDocument();
+      expect(document.activeElement).toBe(otherTaskBtn);
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: originalMatchMedia,
+      });
+    }
   });
 });

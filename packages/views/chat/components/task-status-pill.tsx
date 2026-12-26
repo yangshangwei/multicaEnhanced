@@ -101,7 +101,18 @@ export function pickStageKeys(
   if (status === "queued") return { stageKey: "queued" };
   if (status === "dispatched") return { stageKey: "starting_up" };
 
-  // running: latest meaningful message decides the label.
+  // running: an active transient seq===0 upstream retry status sits at index 0
+  // because taskMessages is sorted ascending by seq; prioritize it over older
+  // persisted messages until real output or a new persisted row clears it.
+  const activeRetryStatus = taskMessages.find(
+    (m) => m && m.seq === 0 && m.type === "status",
+  );
+  if (activeRetryStatus) {
+    const retryReason = activeRetryStatus.content?.trim();
+    return retryReason ? { stageKey: "retrying", retryReason } : { stageKey: "retrying" };
+  }
+
+  // Otherwise the latest meaningful message decides the label.
   let latest: TaskMessagePayload | null = null;
   for (let i = taskMessages.length - 1; i >= 0; i--) {
     const m = taskMessages[i];

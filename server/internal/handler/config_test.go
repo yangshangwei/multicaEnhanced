@@ -706,3 +706,35 @@ func TestGetConfigDeclaresDeviceAuthOnlyWhenEnabled(t *testing.T) {
 		t.Fatal("device_auth_available missing from the JSON body while the switch is on")
 	}
 }
+
+func TestGetConfigDeclaresPasswordRememberMeSupportOnlyInPasswordMode(t *testing.T) {
+	fetch := func() (AppConfig, map[string]json.RawMessage) {
+		t.Helper()
+		res := testutil.Call(t, testHandler.GetConfig, httptest.NewRequest(http.MethodGet, "/api/config", nil)).Want(http.StatusOK)
+		var cfg AppConfig
+		res.JSON(&cfg)
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(res.Body.Bytes(), &raw); err != nil {
+			t.Fatalf("decode raw config: %v", err)
+		}
+		return cfg, raw
+	}
+
+	t.Setenv("MULTICA_AUTH_MODE", "legacy")
+	cfg, raw := fetch()
+	if cfg.PasswordRememberMeSupported {
+		t.Fatal("password_remember_me_supported: want false in legacy mode, got true")
+	}
+	if _, present := raw["password_remember_me_supported"]; present {
+		t.Fatalf("password_remember_me_supported must be omitted in legacy mode, got %s", raw["password_remember_me_supported"])
+	}
+
+	t.Setenv("MULTICA_AUTH_MODE", "password")
+	cfg, raw = fetch()
+	if !cfg.PasswordRememberMeSupported {
+		t.Fatal("password_remember_me_supported: want true in password mode, got false")
+	}
+	if got := string(raw["password_remember_me_supported"]); got != "true" {
+		t.Fatalf("password_remember_me_supported JSON: want true, got %q", got)
+	}
+}

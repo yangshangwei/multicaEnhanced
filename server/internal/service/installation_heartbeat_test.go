@@ -1,14 +1,15 @@
 package service
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"testing"
 	"time"
 
-	"context"
 	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/installation"
@@ -54,8 +55,32 @@ func TestManagedInstallationHeartbeatCannotReplayOrCrossAccount(t *testing.T) {
 		t.Fatal("key proof replaced session principal")
 	}
 	p.UserID = util.UUIDToString(f.user)
-	p.ReportedAt = strconv.FormatInt(time.Now().Add(-4*time.Minute).Unix(), 10)
-	if _, err = f.management.Heartbeat(f.ctx, inst.InstallationID, sign()); err == nil {
-		t.Fatal("stale signed report refreshed liveness")
+	p.Sequence = "3"
+	p.ReportedAt = strconv.FormatInt(time.Now().Add(-15*time.Minute).Unix(), 10)
+	slowClock, err := f.management.Heartbeat(f.ctx, inst.InstallationID, sign())
+	if err != nil || !slowClock.Accepted {
+		t.Fatalf("-15m clock skew report rejected: %+v %v", slowClock, err)
+	}
+	p.Sequence = "4"
+	p.ReportedAt = strconv.FormatInt(time.Now().Add(15*time.Minute).Unix(), 10)
+	fastClock, err := f.management.Heartbeat(f.ctx, inst.InstallationID, sign())
+	if err != nil || !fastClock.Accepted {
+		t.Fatalf("+15m clock skew report rejected: %+v %v", fastClock, err)
+	}
+	for _, tc := range []struct {
+		name     string
+		sequence string
+		offset   time.Duration
+	}{
+		{name: "stale past report (-19m)", sequence: "5", offset: -19 * time.Minute},
+		{name: "stale future report (+16m)", sequence: "6", offset: 16 * time.Minute},
+	} {
+		p.Sequence = tc.sequence
+		p.ReportedAt = strconv.FormatInt(time.Now().Add(tc.offset).Unix(), 10)
+		_, err = f.management.Heartbeat(f.ctx, inst.InstallationID, sign())
+		var pe *PlatformAdminError
+		if !errors.As(err, &pe) || pe.Status != 400 || pe.Code != "installation_report_stale" {
+			t.Fatalf("%s: expected 400 installation_report_stale, got %v", tc.name, err)
+		}
 	}
 }

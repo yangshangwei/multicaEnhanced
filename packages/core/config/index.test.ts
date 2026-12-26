@@ -25,3 +25,24 @@ describe("daemon setup config", () => {
     expect(configStore.getState().cliInstallCommands).toEqual({});
   });
 });
+
+describe("password remember-me capability config", () => {
+  it("defaults to false, enables only when explicitly true, and resets when omitted", () => {
+    expect(configStore.getState().passwordRememberMeSupported).toBe(false);
+
+    configStore.getState().setAuthConfig({
+      allowSignup: false,
+      authMode: "password",
+      passwordAuthAvailable: true,
+      passwordRememberMeSupported: true,
+    });
+    expect(configStore.getState().passwordRememberMeSupported).toBe(true);
+
+    configStore.getState().setAuthConfig({
+      allowSignup: false,
+      authMode: "password",
+      passwordAuthAvailable: true,
+    });
+    expect(configStore.getState().passwordRememberMeSupported).toBe(false);
+  });
+});

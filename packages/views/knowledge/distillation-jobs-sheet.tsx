@@ -7,6 +7,8 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  Filter,
+  Inbox,
   Loader2,
   RefreshCw,
   RotateCcw,
@@ -145,18 +147,20 @@ export function DistillationJobsSheet({
     }
   };
 
-  const statusBadgeClass = (status: KnowledgeDistillationJobStatus) => {
+  const statusBadgeVariant = (
+    status: KnowledgeDistillationJobStatus,
+  ): "destructive" | "success" | "brand" | "secondary" => {
     switch (status) {
       case "failed":
-        return "border-destructive/30 bg-destructive/10 text-destructive-foreground";
+        return "destructive";
       case "completed":
-        return "border-success/30 bg-success/10 text-success-foreground";
+        return "success";
       case "running":
       case "queued":
-        return "border-brand/30 bg-brand/10 text-brand";
+        return "brand";
       case "skipped":
       default:
-        return "border-border bg-muted text-muted-foreground";
+        return "secondary";
     }
   };
 
@@ -196,20 +200,58 @@ export function DistillationJobsSheet({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         side="right"
-        className="flex w-full flex-col gap-0 p-0 sm:max-w-lg"
+        className="flex w-full flex-col gap-0 p-0 data-[side=right]:sm:max-w-lg"
       >
-        <SheetHeader className="border-b border-border px-5 py-4 pr-14">
-          <div className="flex items-center justify-between gap-2">
-            <SheetTitle className="flex items-center gap-2 text-title-sm">
-              <Sparkles className="size-4 text-brand" aria-hidden="true" />
-              <span>{t(($) => $.distillation_jobs.title)}</span>
-            </SheetTitle>
+        <SheetHeader className="gap-1 border-b border-border px-5 py-4">
+          <SheetTitle className="flex items-center gap-2 text-title-sm">
+            <Sparkles className="size-4 text-brand" aria-hidden="true" />
+            <span>{t(($) => $.distillation_jobs.title)}</span>
+          </SheetTitle>
+          <SheetDescription className="text-caption text-muted-foreground">
+            {t(($) => $.distillation_jobs.description)}
+          </SheetDescription>
+        </SheetHeader>
+
+        {/* Status filter pills + refresh toolbar */}
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-page-canvas/60 px-5 py-2.5">
+          <div
+            role="group"
+            aria-label={t(($) => $.distillation_jobs.filter_label)}
+            className="flex min-w-0 flex-wrap items-center gap-1.5"
+          >
+            {STATUS_FILTERS.map((filter) => {
+              const active = statusFilter === filter;
+              const label =
+                filter === "all"
+                  ? t(($) => $.distillation_jobs.filter_all)
+                  : statusLabel(filter);
+              return (
+                <button
+                  key={filter}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setStatusFilter(filter)}
+                  className={cn(
+                    "inline-flex min-h-7 items-center justify-center rounded-full border px-2.5 text-caption transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50",
+                    active
+                      ? "border-brand/28 bg-brand/7 font-semibold text-brand hover:bg-brand/12 dark:border-brand/45 dark:bg-brand/12 dark:hover:bg-brand/18"
+                      : "border-border bg-surface font-medium text-muted-foreground hover:bg-surface-hover hover:text-foreground",
+                  )}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span className="h-4 w-px bg-border" aria-hidden="true" />
             <Button
               type="button"
               variant="ghost"
               size="icon-sm"
               onClick={() => void refetch()}
               disabled={isFetching}
+              aria-busy={isFetching}
               aria-label={t(($) => $.distillation_jobs.refresh)}
               title={t(($) => $.distillation_jobs.refresh)}
             >
@@ -222,46 +264,15 @@ export function DistillationJobsSheet({
               />
             </Button>
           </div>
-          <SheetDescription className="text-caption text-muted-foreground">
-            {t(($) => $.distillation_jobs.description)}
-          </SheetDescription>
-        </SheetHeader>
-
-        {/* Status filter pills */}
-        <div
-          role="group"
-          aria-label={t(($) => $.distillation_jobs.filter_label)}
-          className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-page-canvas/50 px-5 py-2.5"
-        >
-          {STATUS_FILTERS.map((filter) => {
-            const active = statusFilter === filter;
-            const label =
-              filter === "all"
-                ? t(($) => $.distillation_jobs.filter_all)
-                : statusLabel(filter);
-            return (
-              <button
-                key={filter}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setStatusFilter(filter)}
-                className={cn(
-                  "rounded-full border px-2.5 py-0.5 text-caption transition-colors",
-                  active
-                    ? "border-brand/40 bg-brand/12 font-semibold text-brand"
-                    : "border-border bg-surface text-muted-foreground hover:bg-surface-hover hover:text-foreground",
-                )}
-              >
-                {label}
-              </button>
-            );
-          })}
         </div>
 
         {/* Job list body */}
-        <div className="flex-1 overflow-y-auto px-5 py-4">
+        <div className="flex flex-1 flex-col overflow-y-auto px-5 py-4">
           {isLoading ? (
             <div className="space-y-3" role="status">
+              <span className="sr-only">
+                {t(($) => $.distillation_jobs.loading)}
+              </span>
               {Array.from({ length: 4 }).map((_, idx) => (
                 <Skeleton key={idx} className="h-20 w-full rounded-xl" />
               ))}
@@ -281,17 +292,37 @@ export function DistillationJobsSheet({
               </Button>
             </div>
           ) : jobs.length === 0 ? (
-            <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border bg-page-canvas/60 px-4 py-10 text-center">
-              <Sparkles
-                className="size-5 text-muted-foreground"
-                aria-hidden="true"
-              />
+            <div className="flex flex-1 flex-col items-center justify-center gap-2.5 px-6 py-12 text-center">
+              <div className="flex size-10 items-center justify-center rounded-xl border border-border bg-muted text-faint-foreground">
+                {statusFilter === "all" ? (
+                  <Inbox className="size-4.5" aria-hidden="true" />
+                ) : (
+                  <Filter className="size-4.5" aria-hidden="true" />
+                )}
+              </div>
               <p className="text-body font-medium text-foreground">
-                {t(($) => $.distillation_jobs.empty_title)}
+                {statusFilter === "all"
+                  ? t(($) => $.distillation_jobs.empty_title)
+                  : t(($) => $.distillation_jobs.empty_filtered_title, {
+                      status: statusLabel(statusFilter),
+                    })}
               </p>
               <p className="max-w-xs text-caption text-muted-foreground">
-                {t(($) => $.distillation_jobs.empty_description)}
+                {statusFilter === "all"
+                  ? t(($) => $.distillation_jobs.empty_description)
+                  : t(($) => $.distillation_jobs.empty_filtered_description)}
               </p>
+              {statusFilter !== "all" && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="mt-1.5"
+                  onClick={() => setStatusFilter("all")}
+                >
+                  {t(($) => $.distillation_jobs.reset_filter)}
+                </Button>
+              )}
             </div>
           ) : (
             <ul className="space-y-2.5">
@@ -313,11 +344,8 @@ export function DistillationJobsSheet({
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                         <Badge
-                          variant="outline"
-                          className={cn(
-                            "gap-1 text-micro font-medium",
-                            statusBadgeClass(job.status),
-                          )}
+                          variant={statusBadgeVariant(job.status)}
+                          className="gap-1 text-micro font-medium"
                         >
                           {renderStatusIcon(job.status)}
                           <span>{statusLabel(job.status)}</span>

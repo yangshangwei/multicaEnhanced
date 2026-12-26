@@ -74,12 +74,15 @@ func (i ClientIdentity) PrimaryWorkspaceID() string {
 }
 
 // AllowsWorkspace reports whether workspaceID is within the connection scope.
-// An empty scope remains permissive for legacy unit tests that construct
-// ClientIdentity directly without workspace data.
+// An empty workspace scope fails closed so an unscoped daemon WebSocket cannot
+// impersonate or broadcast into arbitrary workspaces.
 func (i ClientIdentity) AllowsWorkspace(workspaceID string) bool {
+	if workspaceID == "" {
+		return false
+	}
 	ids := i.AuthorizedWorkspaceIDs()
 	if len(ids) == 0 {
-		return true
+		return false
 	}
 	for _, id := range ids {
 		if id == workspaceID {

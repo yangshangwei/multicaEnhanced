@@ -1,0 +1,2320 @@
+{
+  "version": 1,
+  "categories": [
+    {
+      "id": "behavior",
+      "label": {
+        "zh": "行为约束与防走偏",
+        "en": "Behavior & Guardrails"
+      }
+    },
+    {
+      "id": "engineering",
+      "label": {
+        "zh": "工程流与编码",
+        "en": "Engineering Workflows"
+      }
+    },
+    {
+      "id": "security",
+      "label": {
+        "zh": "安全与代码质量",
+        "en": "Security & Quality"
+      }
+    },
+    {
+      "id": "frontend",
+      "label": {
+        "zh": "前端与设计",
+        "en": "Frontend & Design"
+      }
+    },
+    {
+      "id": "data-stack",
+      "label": {
+        "zh": "数据库与技术栈",
+        "en": "Database & Frameworks"
+      }
+    }
+  ],
+  "repos": [
+    {
+      "id": "backnotprop-pstack",
+      "owner": "backnotprop",
+      "repo": "pstack",
+      "full_name": "backnotprop/pstack",
+      "url": "https://github.com/backnotprop/pstack",
+      "upstream_url": "https://github.com/cursor/plugins/tree/main/pstack",
+      "category": "engineering",
+      "mode": "embedded",
+      "license": "MIT",
+      "stars_label": "9.2k",
+      "commit": "8b6f0a1f7f2bb11009816b76701f03ed5ebb56c7",
+      "default_branch": "main",
+      "summary": {
+        "zh": "土豆姐（Lauren Tan / @poteto）的严谨 AI 工程工作流与原则集，主打反水码、爆炸半径评估与实证验收。",
+        "en": "Lauren Tan's (@poteto) rigorous AI engineering workflow & principles: anti-slop cleanup, blast-radius analysis, and evidence-first verification."
+      },
+      "skills": [
+        {
+          "slug": "unslop",
+          "name": {
+            "zh": "代码去水化 (unslop)",
+            "en": "unslop"
+          },
+          "summary": {
+            "zh": "清除 AI 生成代码中的冗余防御、废话注释、一次性封装与范围外改动。",
+            "en": "Strip unnecessary defensive checks, low-signal comments, and speculative abstractions from AI-generated code."
+          },
+          "use_cases": {
+            "zh": [
+              "功能实现完成后、提交 PR 前的代码瘦身自检",
+              "审查 AI 生成的大段 diff，去除过度封装"
+            ],
+            "en": [
+              "Trimming AI-generated diffs before opening a PR",
+              "Code review cleanup to remove bloat and redundant guards"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "导入并分配给研发或代码审查智能体",
+              "在提交 PR 前或审查阶段指示智能体执行去水化检查",
+              "产出最小化 diff 与删除项说明，并确保测试全部通过"
+            ],
+            "en": [
+              "Import and assign to engineering or code-review agents",
+              "Ask the agent to run unslop on the branch diff before shipping",
+              "Review the simplified diff and passing verification output"
+            ]
+          },
+          "recommended_roles": [
+            "engineering",
+            "review"
+          ],
+          "github_url": "https://github.com/backnotprop/pstack/tree/main/skills/unslop",
+          "upstream_path": "skills/unslop",
+          "embedded_dir": "embedded/backnotprop-pstack/unslop"
+        },
+        {
+          "slug": "blast-radius",
+          "name": {
+            "zh": "爆炸半径评估 (blast-radius)",
+            "en": "blast-radius"
+          },
+          "summary": {
+            "zh": "修改共享模块或核心接口前，系统梳理所有调用方、隐式耦合与影响边界。",
+            "en": "Map callers, implicit dependencies, and failure boundaries before modifying shared code."
+          },
+          "use_cases": {
+            "zh": [
+              "重构公共库、数据库 Schema 或鉴权/路由核心模块前",
+              "评估高风险修复可能波及的下游服务与测试"
+            ],
+            "en": [
+              "Before refactoring shared libraries, schemas, or auth/routing",
+              "Assessing downstream impact of high-risk bug fixes"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给架构师或后端/全栈研发智能体",
+              "在动手修改前要求先做爆炸半径分析",
+              "输出受影响文件清单、回归风险点与必跑测试集合"
+            ],
+            "en": [
+              "Assign to architect or senior engineering agents",
+              "Trigger before editing shared modules or public interfaces",
+              "Receive an impact map, risk list, and required test suite"
+            ]
+          },
+          "recommended_roles": [
+            "engineering",
+            "architecture"
+          ],
+          "github_url": "https://github.com/backnotprop/pstack/tree/main/skills/blast-radius",
+          "upstream_path": "skills/blast-radius",
+          "embedded_dir": "embedded/backnotprop-pstack/blast-radius"
+        },
+        {
+          "slug": "interrogate",
+          "name": {
+            "zh": "前提拷问 (interrogate)",
+            "en": "interrogate"
+          },
+          "summary": {
+            "zh": "在动工前深度追问需求前提、边界条件与隐含假设，防止做错方向。",
+            "en": "Pressure-test assumptions, edge cases, and unclear requirements before writing code."
+          },
+          "use_cases": {
+            "zh": [
+              "需求描述模糊、存在多种实现路径的复杂任务",
+              "避免智能体基于错误假设直接写完大量代码"
+            ],
+            "en": [
+              "Ambiguous feature specs with multiple design tradeoffs",
+              "Preventing agents from coding on unverified assumptions"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给需求分析或架构设计智能体",
+              "派发新需求时先让智能体执行前提拷问",
+              "逐项对齐决策边界后再进入实现阶段"
+            ],
+            "en": [
+              "Assign to planning or architecture agents",
+              "Run when kicking off a new non-trivial task",
+              "Resolve surfaced edge cases before implementation"
+            ]
+          },
+          "recommended_roles": [
+            "planning",
+            "architecture"
+          ],
+          "github_url": "https://github.com/backnotprop/pstack/tree/main/skills/interrogate",
+          "upstream_path": "skills/interrogate",
+          "embedded_dir": "embedded/backnotprop-pstack/interrogate"
+        },
+        {
+          "slug": "bro",
+          "name": {
+            "zh": "直给资深评审 (bro)",
+            "en": "bro"
+          },
+          "summary": {
+            "zh": "以坦率资深同事口吻直击方案与代码硬伤，拒绝客套吹捧与绕弯子。",
+            "en": "Blunt, high-signal senior peer feedback without sycophancy or filler."
+          },
+          "use_cases": {
+            "zh": [
+              "需要犀利挑刺的技术方案评审或代码审查",
+              "打破 AI 过度顺从、一味夸赞用户方案的通病"
+            ],
+            "en": [
+              "Design reviews where you want honest pushback",
+              "Counteracting sycophantic AI agreement on flawed plans"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给审查或顾问类智能体",
+              "要求对当前方案或 PR 做直给评审",
+              "直接获得核心问题列表与务实替代方案"
+            ],
+            "en": [
+              "Assign to reviewer or advisor agents",
+              "Ask for a blunt review of a PR or proposal",
+              "Get concrete flaws and simpler alternatives immediately"
+            ]
+          },
+          "recommended_roles": [
+            "review"
+          ],
+          "github_url": "https://github.com/backnotprop/pstack/tree/main/skills/bro",
+          "upstream_path": "skills/bro",
+          "embedded_dir": "embedded/backnotprop-pstack/bro"
+        },
+        {
+          "slug": "in-your-own-words",
+          "name": {
+            "zh": "复述对齐 (in-your-own-words)",
+            "en": "in-your-own-words"
+          },
+          "summary": {
+            "zh": "要求智能体先用自己的话复述目标、约束与验收标准，确认对齐后再执行。",
+            "en": "Force the agent to restate goals, constraints, and acceptance criteria in its own words before acting."
+          },
+          "use_cases": {
+            "zh": [
+              "高价值任务开工前的理解对齐",
+              "排查智能体“答非所问”或遗漏关键约束"
+            ],
+            "en": [
+              "Alignment check before starting high-stakes tasks",
+              "Catching misunderstandings before any files are modified"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给通用研发智能体",
+              "下发复杂需求时要求先复述理解",
+              "核对无偏差后再放行执行"
+            ],
+            "en": [
+              "Assign to general coding agents",
+              "Request a restatement before implementation starts",
+              "Confirm alignment and proceed"
+            ]
+          },
+          "recommended_roles": [
+            "planning",
+            "engineering"
+          ],
+          "github_url": "https://github.com/backnotprop/pstack/tree/main/skills/in-your-own-words",
+          "upstream_path": "skills/in-your-own-words",
+          "embedded_dir": "embedded/backnotprop-pstack/in-your-own-words"
+        },
+        {
+          "slug": "architect",
+          "name": {
+            "zh": "架构设计 (architect)",
+            "en": "architect"
+          },
+          "summary": {
+            "zh": "从第一性原理拆解系统边界、数据流与取舍方案，输出可落地的架构设计。",
+            "en": "First-principles architecture design covering module boundaries, data flow, and explicit tradeoffs."
+          },
+          "use_cases": {
+            "zh": [
+              "新模块或跨层功能的技术方案设计",
+              "重构前梳理清晰的职责边界与接口契约"
+            ],
+            "en": [
+              "Designing new subsystems or cross-layer features",
+              "Clarifying module boundaries before major refactors"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给架构师或主程智能体",
+              "提供业务目标与现有代码上下文",
+              "产出带取舍对比与实施路径的设计文档"
+            ],
+            "en": [
+              "Assign to architect agents",
+              "Provide goals and codebase context",
+              "Receive a grounded design doc with tradeoffs"
+            ]
+          },
+          "recommended_roles": [
+            "architecture"
+          ],
+          "github_url": "https://github.com/backnotprop/pstack/tree/main/skills/architect",
+          "upstream_path": "skills/architect",
+          "embedded_dir": "embedded/backnotprop-pstack/architect"
+        },
+        {
+          "slug": "reframe",
+          "name": {
+            "zh": "问题重构 (reframe)",
+            "en": "reframe"
+          },
+          "summary": {
+            "zh": "跳出既定实现思路，重新审视问题本质以寻找更简单、更高杠杆的解法。",
+            "en": "Step back from a stuck approach and reframe the underlying problem to find a higher-leverage solution."
+          },
+          "use_cases": {
+            "zh": [
+              "方案越写越复杂、补丁叠补丁陷入泥潭时",
+              "寻求从根源消除复杂度而非局部修补"
+            ],
+            "en": [
+              "When a patch keeps growing in complexity",
+              "Finding a simpler root-level design instead of workarounds"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给架构或研发智能体",
+              "遇到僵局时触发问题重构",
+              "获得 2~3 个不同维度的替代解法对比"
+            ],
+            "en": [
+              "Assign to engineering or architecture agents",
+              "Invoke when a solution feels overly convoluted",
+              "Compare cleaner alternative framings"
+            ]
+          },
+          "recommended_roles": [
+            "architecture",
+            "planning"
+          ],
+          "github_url": "https://github.com/backnotprop/pstack/tree/main/skills/reframe",
+          "upstream_path": "skills/reframe",
+          "embedded_dir": "embedded/backnotprop-pstack/reframe"
+        },
+        {
+          "slug": "sharpen",
+          "name": {
+            "zh": "需求锐化 (sharpen)",
+            "en": "sharpen"
+          },
+          "summary": {
+            "zh": "把宽泛模糊的想法压缩成清晰、无歧义、可验收的规格说明。",
+            "en": "Tighten vague ideas into crisp, unambiguous, verifiable specifications."
+          },
+          "use_cases": {
+            "zh": [
+              "将一句需求或口头想法转成可派发给智能体的精确任务单",
+              "精炼技术 RFC 与验收标准"
+            ],
+            "en": [
+              "Turning rough ideas into executable task specs",
+              "Tightening RFCs and acceptance criteria"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给产品或需求澄清智能体",
+              "输入初步想法或草稿",
+              "产出明确范围、非目标与可核验验收标准"
+            ],
+            "en": [
+              "Assign to planning or PM agents",
+              "Feed in a rough pitch or draft",
+              "Get a crisp spec with scope, non-goals, and checks"
+            ]
+          },
+          "recommended_roles": [
+            "planning"
+          ],
+          "github_url": "https://github.com/backnotprop/pstack/tree/main/skills/sharpen",
+          "upstream_path": "skills/sharpen",
+          "embedded_dir": "embedded/backnotprop-pstack/sharpen"
+        }
+      ]
+    },
+    {
+      "id": "dietrichgebert-ponytail",
+      "owner": "DietrichGebert",
+      "repo": "ponytail",
+      "full_name": "DietrichGebert/ponytail",
+      "url": "https://github.com/DietrichGebert/ponytail",
+      "upstream_url": "",
+      "category": "behavior",
+      "mode": "embedded",
+      "license": "MIT",
+      "stars_label": "219k",
+      "commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
+      "default_branch": "main",
+      "summary": {
+        "zh": "让智能体像“最懒的资深工程师”一样思考：最好的代码是你没写出来的代码，专治过度工程与滥造抽象。",
+        "en": "Makes your AI agent think like the laziest senior dev in the room: solve the full task with the smallest possible change."
+      },
+      "skills": [
+        {
+          "slug": "ponytail",
+          "name": {
+            "zh": "极简资深模式 (ponytail)",
+            "en": "ponytail"
+          },
+          "summary": {
+            "zh": "优先复用现有代码与标准库，用最少的新增代码完整解决任务，拒绝一切多余封装。",
+            "en": "Prefer existing code and stdlib over new abstractions; deliver the smallest complete change."
+          },
+          "use_cases": {
+            "zh": [
+              "日常功能开发与 Bug 修复，防止 AI 动辄新建一堆抽象层",
+              "控制代码库膨胀，保持 KISS 原则"
+            ],
+            "en": [
+              "Everyday coding and bug fixes without speculative wrappers",
+              "Keeping codebases lean and maintainable"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给所有一线编码智能体",
+              "开发或重构任务中自动约束改动范围与抽象层级",
+              "回复末尾附带“跳过项与风险提示”便于快速把关"
+            ],
+            "en": [
+              "Assign to primary coding agents",
+              "Automatically constrains scope and abstraction depth",
+              "Ends replies with skipped items and risk notes"
+            ]
+          },
+          "recommended_roles": [
+            "engineering"
+          ],
+          "github_url": "https://github.com/DietrichGebert/ponytail/tree/main/skills/ponytail",
+          "upstream_path": "skills/ponytail",
+          "embedded_dir": "embedded/dietrichgebert-ponytail/ponytail"
+        },
+        {
+          "slug": "ponytail-review",
+          "name": {
+            "zh": "极简代码审查 (ponytail-review)",
+            "en": "ponytail-review"
+          },
+          "summary": {
+            "zh": "从“能不能少写代码”的视角审查 PR，精准揪出多余抽象、重复逻辑与过度防御。",
+            "en": "Review PRs through a minimalism lens to flag unnecessary abstractions, duplication, and bloat."
+          },
+          "use_cases": {
+            "zh": [
+              "PR 审查阶段识别可删减的过度设计",
+              "帮助团队统一简洁务实的编码口味"
+            ],
+            "en": [
+              "PR reviews focused on cutting unnecessary complexity",
+              "Enforcing YAGNI and KISS standards across the team"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给代码审查智能体",
+              "对目标分支或 PR 发起审查",
+              "输出可删减代码清单与更简实现建议"
+            ],
+            "en": [
+              "Assign to code-review agents",
+              "Run against a branch or PR diff",
+              "Receive concrete simplification suggestions"
+            ]
+          },
+          "recommended_roles": [
+            "review"
+          ],
+          "github_url": "https://github.com/DietrichGebert/ponytail/tree/main/skills/ponytail-review",
+          "upstream_path": "skills/ponytail-review",
+          "embedded_dir": "embedded/dietrichgebert-ponytail/ponytail-review"
+        },
+        {
+          "slug": "ponytail-audit",
+          "name": {
+            "zh": "代码臃肿审计 (ponytail-audit)",
+            "en": "ponytail-audit"
+          },
+          "summary": {
+            "zh": "盘点模块中的死代码、过度抽象与可合并的冗余层，生成低风险瘦身清单。",
+            "en": "Audit modules for dead code, over-abstraction, and redundant layers with a safe cleanup plan."
+          },
+          "use_cases": {
+            "zh": [
+              "迭代多轮后的模块治理与技术债清理",
+              "大重构前识别可直接删除的包袱"
+            ],
+            "en": [
+              "Periodic codebase cleanup and debt reduction",
+              "Identifying removable bloat before a refactor"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给架构或维护型智能体",
+              "指定待审计目录或模块",
+              "产出按收益与风险排序的删减建议"
+            ],
+            "en": [
+              "Assign to architecture or maintenance agents",
+              "Point at a package or module",
+              "Review a prioritized simplification report"
+            ]
+          },
+          "recommended_roles": [
+            "architecture",
+            "review"
+          ],
+          "github_url": "https://github.com/DietrichGebert/ponytail/tree/main/skills/ponytail-audit",
+          "upstream_path": "skills/ponytail-audit",
+          "embedded_dir": "embedded/dietrichgebert-ponytail/ponytail-audit"
+        }
+      ]
+    },
+    {
+      "id": "ayghri-i-have-adhd",
+      "owner": "ayghri",
+      "repo": "i-have-adhd",
+      "full_name": "ayghri/i-have-adhd",
+      "url": "https://github.com/ayghri/i-have-adhd",
+      "upstream_url": "",
+      "category": "behavior",
+      "mode": "embedded",
+      "license": "MIT",
+      "stars_label": "67.7k",
+      "commit": "658a9d0ff51e087300d864d8fa3569426337f997",
+      "default_branch": "main",
+      "summary": {
+        "zh": "禁止智能体把核心结论埋在长篇大论里：强制结论先行、下一步行动清晰、关键信息一眼扫完。",
+        "en": "Stop your coding agent from burying the answer: action-first, scannable, ADHD-friendly output."
+      },
+      "skills": [
+        {
+          "slug": "i-have-adhd",
+          "name": {
+            "zh": "结论先行高可读输出 (i-have-adhd)",
+            "en": "i-have-adhd"
+          },
+          "summary": {
+            "zh": "强制每条回复先给下一步行动与核心结论，多步骤编号、跨轮重述状态、抑制跑题。",
+            "en": "Lead with the next action, number multi-step work, restate state across turns, and suppress tangents."
+          },
+          "use_cases": {
+            "zh": [
+              "多轮复杂排查或协作中减少长文阅读负担",
+              "需要高密度、一眼能抓重点的进度汇报与方案回复"
+            ],
+            "en": [
+              "Reducing cognitive load during long debugging sessions",
+              "Getting scannable, action-first status updates"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给任意高频交互智能体",
+              "挂载后对话回复自动采用结论先行与编号结构",
+              "如需恢复常规详尽模式可随时告知关闭"
+            ],
+            "en": [
+              "Assign to any interactive agent",
+              "Responses automatically lead with actions and numbered steps",
+              "Can be turned off anytime in conversation"
+            ]
+          },
+          "recommended_roles": [
+            "engineering",
+            "planning",
+            "review"
+          ],
+          "github_url": "https://github.com/ayghri/i-have-adhd/tree/main/skills/i-have-adhd",
+          "upstream_path": "skills/i-have-adhd",
+          "embedded_dir": "embedded/ayghri-i-have-adhd/i-have-adhd"
+        }
+      ]
+    },
+    {
+      "id": "juliusbrussee-caveman",
+      "owner": "JuliusBrussee",
+      "repo": "caveman",
+      "full_name": "JuliusBrussee/caveman",
+      "url": "https://github.com/JuliusBrussee/caveman",
+      "upstream_url": "",
+      "category": "behavior",
+      "mode": "embedded",
+      "license": "Apache-2.0",
+      "stars_label": "129k",
+      "commit": "95227c7c981aa64e97c2398cb3d704e2612fe4b7",
+      "default_branch": "main",
+      "summary": {
+        "zh": "极致去废话与输出 Token 压缩模式（节省约 75% 冗余客套），同时完整保留所有技术事实与代码准确性。",
+        "en": "Ultra-concise communication skill that cuts filler and ~75% output bloat while preserving full technical accuracy."
+      },
+      "skills": [
+        {
+          "slug": "caveman",
+          "name": {
+            "zh": "极简省 Token 模式 (caveman)",
+            "en": "caveman"
+          },
+          "summary": {
+            "zh": "删掉客套词与冗长铺垫，采用“结论 → 原因 → 下一步”极简句式输出，代码与路径一字不改。",
+            "en": "Drop pleasantries and filler using terse answer-reason-next structure while keeping code and commands intact."
+          },
+          "use_cases": {
+            "zh": [
+              "高频研发问答、批量排查与成本敏感型团队",
+              "希望智能体直奔主题、减少无效输出耗时"
+            ],
+            "en": [
+              "High-frequency coding tasks where output tokens and latency matter",
+              "Eliminating verbose AI boilerplate"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给高频执行型智能体（纯提示词驱动，无需本地代理）",
+              "会话中提示开启极简模式或默认生效",
+              "大幅压缩回复长度并保留全部技术细节"
+            ],
+            "en": [
+              "Assign to high-volume coding agents (pure prompt, no proxy needed)",
+              "Activate in session for terse responses",
+              "Save output tokens without losing technical precision"
+            ]
+          },
+          "recommended_roles": [
+            "engineering"
+          ],
+          "github_url": "https://github.com/JuliusBrussee/caveman/tree/main/skills/caveman",
+          "upstream_path": "skills/caveman",
+          "embedded_dir": "embedded/juliusbrussee-caveman/caveman"
+        }
+      ]
+    },
+    {
+      "id": "lennney-stop-that-shit",
+      "owner": "lennney",
+      "repo": "stop-that-shit",
+      "full_name": "lennney/stop-that-shit",
+      "url": "https://github.com/lennney/stop-that-shit",
+      "upstream_url": "",
+      "category": "behavior",
+      "mode": "embedded",
+      "license": "MIT",
+      "stars_label": "4.3k",
+      "commit": "ad878aba51b228db8d5053d2c8616448d50ec1b2",
+      "default_branch": "main",
+      "summary": {
+        "zh": "“别再造屎了”防走偏约束：拦截 AI 编程智能体擅自添加无需求校验、伪防御逻辑与范围蔓延。",
+        "en": "Guardrail skill that stops AI coding agents from adding unrequested checks, fake safeguards, and scope creep."
+      },
+      "skills": [
+        {
+          "slug": "stop-that-shit",
+          "name": {
+            "zh": "防范围蔓延约束 (stop-that-shit)",
+            "en": "stop-that-shit"
+          },
+          "summary": {
+            "zh": "严格守住任务边界，禁止顺手改无关文件、瞎加兼容兜底与无依据的过度校验。",
+            "en": "Enforce strict task boundaries and block unrequested defensive checks or unrelated refactors."
+          },
+          "use_cases": {
+            "zh": [
+              "定向修复 Bug 或小需求，防止智能体改出一大堆无关代码",
+              "压制过度防御性编程与“顺手重构”"
+            ],
+            "en": [
+              "Targeted bug fixes where diff discipline is critical",
+              "Preventing unrequested scope expansion"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给编码实现智能体",
+              "执行任务时自动作为行为护栏约束改动范围",
+              "交付干净聚焦、仅与当前需求相关的 diff"
+            ],
+            "en": [
+              "Assign to implementation agents",
+              "Acts as a continuous guardrail during edits",
+              "Produces tight, focused diffs"
+            ]
+          },
+          "recommended_roles": [
+            "engineering"
+          ],
+          "github_url": "https://github.com/lennney/stop-that-shit/tree/main/skills/stop-that-shit",
+          "upstream_path": "skills/stop-that-shit",
+          "embedded_dir": "embedded/lennney-stop-that-shit/stop-that-shit"
+        }
+      ]
+    },
+    {
+      "id": "uditakhourii-adhd",
+      "owner": "UditAkhourii",
+      "repo": "adhd",
+      "full_name": "UditAkhourii/adhd",
+      "url": "https://github.com/UditAkhourii/adhd",
+      "upstream_url": "",
+      "category": "behavior",
+      "mode": "embedded",
+      "license": "MIT",
+      "stars_label": "4.7k",
+      "commit": "2323530f91cf9e2a490ba6c77bf6c34fbdb402dc",
+      "default_branch": "main",
+      "summary": {
+        "zh": "面向开放式设计决策的发散剪枝推理（Tree-of-Thought），跳出教科书式平庸答案。",
+        "en": "Divergent tree-of-thought ideation with pruning for open-ended architecture, naming, and design decisions."
+      },
+      "skills": [
+        {
+          "slug": "adhd",
+          "name": {
+            "zh": "多视角发散剪枝推理 (adhd)",
+            "en": "adhd"
+          },
+          "summary": {
+            "zh": "从多个迥异视角并行发散方案、评分聚类、剪枝陷阱并深化最优解，内置防滥用前置门槛。",
+            "en": "Explore multiple orthogonal frames, score and prune traps, and deepen top candidates with a built-in pre-flight gate."
+          },
+          "use_cases": {
+            "zh": [
+              "开放式架构选型、API/SDK 设计、复杂疑难问题破局",
+              "不用于简单语法查询或已知根因的常规修复"
+            ],
+            "en": [
+              "Open-ended architecture, API design, and fuzzy debugging",
+              "Skipped automatically for trivial lookups"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给架构师或技术预研智能体",
+              "遇到开放式设计难题时显式调用",
+              "获得多视角对比与深度打磨后的非平庸方案"
+            ],
+            "en": [
+              "Assign to architecture or research agents",
+              "Invoke on open-ended design decisions",
+              "Receive pruned, deeply evaluated options"
+            ]
+          },
+          "recommended_roles": [
+            "architecture",
+            "planning"
+          ],
+          "github_url": "https://github.com/UditAkhourii/adhd/tree/main/skills/adhd",
+          "upstream_path": "skills/adhd",
+          "embedded_dir": "embedded/uditakhourii-adhd/adhd"
+        }
+      ]
+    },
+    {
+      "id": "blader-humanizer",
+      "owner": "blader",
+      "repo": "humanizer",
+      "full_name": "blader/humanizer",
+      "url": "https://github.com/blader/humanizer",
+      "upstream_url": "",
+      "category": "behavior",
+      "mode": "embedded",
+      "license": "MIT",
+      "stars_label": "84k",
+      "commit": "772ddef05eaca885ea74a24eb3ff56c96a200a3b",
+      "default_branch": "main",
+      "summary": {
+        "zh": "去除文档、PR 描述、Release Notes 与技术文章中的 AI 模板腔与空洞大词。",
+        "en": "Remove signs of AI-generated phrasing from docs, PR descriptions, changelogs, and technical writing."
+      },
+      "skills": [
+        {
+          "slug": "humanizer",
+          "name": {
+            "zh": "技术文本去 AI 味 (humanizer)",
+            "en": "humanizer"
+          },
+          "summary": {
+            "zh": "识别并改写 AI 常见套话、空泛形容词与机械排比，让技术文档更像真实工程师写的。",
+            "en": "Detect and rewrite robotic AI tropes, puffed-up adjectives, and formulaic phrasing into natural prose."
+          },
+          "use_cases": {
+            "zh": [
+              "润色 README、对外文档、变更日志与技术博客",
+              "改写过于腔调化的 PR 说明与故障复盘报告"
+            ],
+            "en": [
+              "Polishing READMEs, release notes, and engineering blogs",
+              "Making PR descriptions and postmortems sound human"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给文档或研发协作智能体",
+              "在撰写或润色文档时触发去 AI 味改写",
+              "输出自然、克制、事实驱动的最终文本"
+            ],
+            "en": [
+              "Assign to documentation or engineering agents",
+              "Invoke when drafting or polishing technical prose",
+              "Get crisp, natural, fact-driven writing"
+            ]
+          },
+          "recommended_roles": [
+            "docs",
+            "engineering"
+          ],
+          "github_url": "https://github.com/blader/humanizer/tree/main/skills/humanizer",
+          "upstream_path": "skills/humanizer",
+          "embedded_dir": "embedded/blader-humanizer/humanizer"
+        }
+      ]
+    },
+    {
+      "id": "obra-superpowers",
+      "owner": "obra",
+      "repo": "superpowers",
+      "full_name": "obra/superpowers",
+      "url": "https://github.com/obra/superpowers",
+      "upstream_url": "",
+      "category": "engineering",
+      "mode": "embedded",
+      "license": "MIT",
+      "stars_label": "343k",
+      "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+      "default_branch": "main",
+      "summary": {
+        "zh": "GitHub 最主流的 Agent 软件研发方法论框架，涵盖 TDD、方案拆解、Worktree 隔离与交付前验证。",
+        "en": "The most widely adopted agentic software development methodology: TDD, planning, worktrees, and verification gates."
+      },
+      "skills": [
+        {
+          "slug": "test-driven-development",
+          "name": {
+            "zh": "测试驱动开发 (TDD)",
+            "en": "test-driven-development"
+          },
+          "summary": {
+            "zh": "严格执行红-绿-重构循环：先写失败测试，再写最小通过实现，最后安全重构。",
+            "en": "Strict red-green-refactor workflow: write a failing test first, implement minimally, then refactor."
+          },
+          "use_cases": {
+            "zh": [
+              "核心业务逻辑、状态机、解析器与回归缺陷修复",
+              "确保每次代码改动都有可复现的自动化测试护航"
+            ],
+            "en": [
+              "Core domain logic, parsers, and regression bug fixes",
+              "Ensuring every change ships with automated proof"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给研发与测试智能体",
+              "实现新特性或修复缺陷时强制先写失败用例",
+              "交付通过全部测试的最小实现"
+            ],
+            "en": [
+              "Assign to engineering and QA agents",
+              "Write failing tests before production code",
+              "Ship minimal verified implementation"
+            ]
+          },
+          "recommended_roles": [
+            "engineering",
+            "qa"
+          ],
+          "github_url": "https://github.com/obra/superpowers/tree/main/skills/test-driven-development",
+          "upstream_path": "skills/test-driven-development",
+          "embedded_dir": "embedded/obra-superpowers/test-driven-development"
+        },
+        {
+          "slug": "writing-plans",
+          "name": {
+            "zh": "工程实施计划 (writing-plans)",
+            "en": "writing-plans"
+          },
+          "summary": {
+            "zh": "将复杂需求拆解为带明确文件路径、改动点与验证命令的逐步实施计划。",
+            "en": "Break complex features into step-by-step implementation plans with exact files and verification commands."
+          },
+          "use_cases": {
+            "zh": [
+              "跨模块、多文件改动的开发前方案评审",
+              "为多智能体协同分工提供清晰任务切片"
+            ],
+            "en": [
+              "Pre-implementation planning for multi-file changes",
+              "Creating concrete task slices for agents"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给规划或主程智能体",
+              "动工前先生成可审核的实施计划",
+              "人工确认后再按计划逐步落地"
+            ],
+            "en": [
+              "Assign to planning or lead agents",
+              "Draft a reviewable plan before editing code",
+              "Execute step-by-step once approved"
+            ]
+          },
+          "recommended_roles": [
+            "planning",
+            "architecture"
+          ],
+          "github_url": "https://github.com/obra/superpowers/tree/main/skills/writing-plans",
+          "upstream_path": "skills/writing-plans",
+          "embedded_dir": "embedded/obra-superpowers/writing-plans"
+        },
+        {
+          "slug": "verification-before-completion",
+          "name": {
+            "zh": "交付前强制验证 (verification-before-completion)",
+            "en": "verification-before-completion"
+          },
+          "summary": {
+            "zh": "禁止在未实跑命令并核对输出前宣称“已完成/已修复”，用实测证据说话。",
+            "en": "Require running real verification commands and reading fresh output before claiming completion."
+          },
+          "use_cases": {
+            "zh": [
+              "所有编码与修复任务的收尾把关",
+              "杜绝智能体“凭印象宣称测试通过”的幻觉"
+            ],
+            "en": [
+              "Final quality gate for every coding task",
+              "Eliminating unverified 'tests pass' claims"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给所有编码与 QA 智能体",
+              "任务收尾前自动运行构建/单测/类型检查",
+              "在汇报中附上真实命令与结果摘要"
+            ],
+            "en": [
+              "Assign to all coding and QA agents",
+              "Run build/test/typecheck before finishing",
+              "Include fresh command output as evidence"
+            ]
+          },
+          "recommended_roles": [
+            "engineering",
+            "qa"
+          ],
+          "github_url": "https://github.com/obra/superpowers/tree/main/skills/verification-before-completion",
+          "upstream_path": "skills/verification-before-completion",
+          "embedded_dir": "embedded/obra-superpowers/verification-before-completion"
+        },
+        {
+          "slug": "using-git-worktrees",
+          "name": {
+            "zh": "Git Worktree 并行隔离 (using-git-worktrees)",
+            "en": "using-git-worktrees"
+          },
+          "summary": {
+            "zh": "用隔离的 Git Worktree 处理并行特性或修复任务，互不污染当前工作区。",
+            "en": "Create isolated Git worktrees for parallel features or fixes without dirtying the main workspace."
+          },
+          "use_cases": {
+            "zh": [
+              "多智能体或同一开发者同时推进多个独立分支任务",
+              "高风险实验性改动前的安全隔离"
+            ],
+            "en": [
+              "Running parallel feature branches safely",
+              "Isolating risky refactors from the main checkout"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给工程实现智能体",
+              "开启新特性分支时自动在独立目录创建 worktree",
+              "验证通过后合并并清理临时 worktree"
+            ],
+            "en": [
+              "Assign to implementation agents",
+              "Spin up a clean worktree for each feature branch",
+              "Merge and clean up when done"
+            ]
+          },
+          "recommended_roles": [
+            "engineering"
+          ],
+          "github_url": "https://github.com/obra/superpowers/tree/main/skills/using-git-worktrees",
+          "upstream_path": "skills/using-git-worktrees",
+          "embedded_dir": "embedded/obra-superpowers/using-git-worktrees"
+        }
+      ]
+    },
+    {
+      "id": "mattpocock-skills",
+      "owner": "mattpocock",
+      "repo": "skills",
+      "full_name": "mattpocock/skills",
+      "url": "https://github.com/mattpocock/skills",
+      "upstream_url": "",
+      "category": "engineering",
+      "mode": "embedded",
+      "license": "MIT",
+      "stars_label": "357k",
+      "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
+      "default_branch": "main",
+      "summary": {
+        "zh": "面向真实软件工程师的实用技能集：深模块架构设计、领域建模、TDD、代码审查与 PR 撰写。",
+        "en": "Pragmatic engineering skills straight from real production workflows: deep modules, domain modeling, TDD, and PRs."
+      },
+      "skills": [
+        {
+          "slug": "codebase-design",
+          "name": {
+            "zh": "深模块架构设计 (codebase-design)",
+            "en": "codebase-design"
+          },
+          "summary": {
+            "zh": "运用“深模块”与“设计两次”原则优化接口边界，让代码更易测试且对 AI 更友好。",
+            "en": "Apply deep-module and design-it-twice principles to craft clean, testable, AI-navigable seams."
+          },
+          "use_cases": {
+            "zh": [
+              "拆分臃肿模块或设计新包边界",
+              "消除浅层胶水代码与过度碎片化文件"
+            ],
+            "en": [
+              "Designing new package boundaries",
+              "Consolidating shallow pass-through wrappers"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给架构师或资深开发智能体",
+              "在重构或模块设计阶段提供现状与目标",
+              "输出接口对比方案与推荐模块边界"
+            ],
+            "en": [
+              "Assign to architecture or senior dev agents",
+              "Share target module and pain points",
+              "Compare interface designs before coding"
+            ]
+          },
+          "recommended_roles": [
+            "architecture",
+            "engineering"
+          ],
+          "github_url": "https://github.com/mattpocock/skills/tree/main/skills/engineering/codebase-design",
+          "upstream_path": "skills/engineering/codebase-design",
+          "embedded_dir": "embedded/mattpocock-skills/codebase-design"
+        },
+        {
+          "slug": "domain-modeling",
+          "name": {
+            "zh": "领域建模与术语表 (domain-modeling)",
+            "en": "domain-modeling"
+          },
+          "summary": {
+            "zh": "统一代码库核心领域概念、状态机与不变量，沉淀标准 GLOSSARY 与 ADR。",
+            "en": "Sharpen domain terminology, invariants, glossaries, and architecture decision records."
+          },
+          "use_cases": {
+            "zh": [
+              "新业务域立项或梳理混乱的历史命名",
+              "编写 GLOSSARY.md 与架构决策记录"
+            ],
+            "en": [
+              "Bootstrapping a new domain or cleaning up naming drift",
+              "Authoring GLOSSARY.md and ADRs"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给架构与规划智能体",
+              "结合业务规则梳理实体与边界",
+              "产出清晰术语表与模型约束文档"
+            ],
+            "en": [
+              "Assign to architecture agents",
+              "Review business rules and entities",
+              "Produce a crisp glossary and ADR"
+            ]
+          },
+          "recommended_roles": [
+            "architecture",
+            "planning"
+          ],
+          "github_url": "https://github.com/mattpocock/skills/tree/main/skills/engineering/domain-modeling",
+          "upstream_path": "skills/engineering/domain-modeling",
+          "embedded_dir": "embedded/mattpocock-skills/domain-modeling"
+        },
+        {
+          "slug": "tdd",
+          "name": {
+            "zh": "务实测试驱动 (tdd)",
+            "en": "tdd"
+          },
+          "summary": {
+            "zh": "侧重行为测试而非实现细节，附带 Mock 边界与高质量断言实践指南。",
+            "en": "Behavior-focused TDD with practical guidelines on mocking boundaries and durable assertions."
+          },
+          "use_cases": {
+            "zh": [
+              "需要高可维护性集成测试与单元测试的模块",
+              "避免过度 Mock 导致的脆弱测试"
+            ],
+            "en": [
+              "Writing resilient unit and integration tests",
+              "Avoiding brittle over-mocked test suites"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给研发与 QA 智能体",
+              "按行为契约先写测试再实现",
+              "交付抗重构的稳定测试套件"
+            ],
+            "en": [
+              "Assign to engineering and QA agents",
+              "Test public behavior rather than internals",
+              "Deliver refactor-resilient tests"
+            ]
+          },
+          "recommended_roles": [
+            "engineering",
+            "qa"
+          ],
+          "github_url": "https://github.com/mattpocock/skills/tree/main/skills/engineering/tdd",
+          "upstream_path": "skills/engineering/tdd",
+          "embedded_dir": "embedded/mattpocock-skills/tdd"
+        },
+        {
+          "slug": "code-review",
+          "name": {
+            "zh": "双轴代码审查 (code-review)",
+            "en": "code-review"
+          },
+          "summary": {
+            "zh": "沿“仓库规范”与“需求规格”两条轴并行核查变更，避免漏查业务逻辑偏差。",
+            "en": "Review branch changes along two axes: repository coding standards and originating spec compliance."
+          },
+          "use_cases": {
+            "zh": [
+              "PR 合并前对照需求与工程规范做双维度审查",
+              "快速定位遗漏的边界条件与违例代码"
+            ],
+            "en": [
+              "Pre-merge PR reviews against both standards and spec",
+              "Catching missed requirements early"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给代码审查智能体",
+              "提供对比基准分支与原始需求说明",
+              "输出双轴分栏的审查意见与修复项"
+            ],
+            "en": [
+              "Assign to code-review agents",
+              "Provide base ref and originating issue/spec",
+              "Receive side-by-side standards and spec findings"
+            ]
+          },
+          "recommended_roles": [
+            "review"
+          ],
+          "github_url": "https://github.com/mattpocock/skills/tree/main/skills/engineering/code-review",
+          "upstream_path": "skills/engineering/code-review",
+          "embedded_dir": "embedded/mattpocock-skills/code-review"
+        },
+        {
+          "slug": "pr",
+          "name": {
+            "zh": "高质量 PR 说明 (pr)",
+            "en": "pr"
+          },
+          "summary": {
+            "zh": "基于真实 git diff 生成结构清晰、突出变更动机与验证证据的 PR 正文。",
+            "en": "Write crisp, reviewer-friendly PR descriptions grounded in actual diffs and verification evidence."
+          },
+          "use_cases": {
+            "zh": [
+              "提交 PR 时自动生成高信息密度的变更说明",
+              "减少评审者阅读上下文的时间"
+            ],
+            "en": [
+              "Drafting clear PR summaries before requesting review",
+              "Highlighting risks and test steps for reviewers"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给研发智能体",
+              "代码提交完成后要求生成 PR 描述",
+              "输出含动机、核心改动与验证记录的 PR 正文"
+            ],
+            "en": [
+              "Assign to engineering agents",
+              "Invoke after commits are ready",
+              "Paste the generated PR body directly"
+            ]
+          },
+          "recommended_roles": [
+            "engineering"
+          ],
+          "github_url": "https://github.com/mattpocock/skills/tree/main/skills/engineering/pr",
+          "upstream_path": "skills/engineering/pr",
+          "embedded_dir": "embedded/mattpocock-skills/pr"
+        }
+      ]
+    },
+    {
+      "id": "addyosmani-agent-skills",
+      "owner": "addyosmani",
+      "repo": "agent-skills",
+      "full_name": "addyosmani/agent-skills",
+      "url": "https://github.com/addyosmani/agent-skills",
+      "upstream_url": "",
+      "category": "engineering",
+      "mode": "embedded",
+      "license": "MIT",
+      "stars_label": "127k",
+      "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
+      "default_branch": "main",
+      "summary": {
+        "zh": "Addy Osmani 出品的生产级工程技能集，覆盖规格驱动开发、API 设计、性能优化与安全加固。",
+        "en": "Production-grade engineering skills by Addy Osmani covering spec-driven dev, API design, performance, and hardening."
+      },
+      "skills": [
+        {
+          "slug": "spec-driven-development",
+          "name": {
+            "zh": "规格驱动开发 (spec-driven-development)",
+            "en": "spec-driven-development"
+          },
+          "summary": {
+            "zh": "先沉淀清晰规格再分阶段编码，把需求、接口与验收标准作为单一事实来源。",
+            "en": "Author a crisp specification first and drive phased implementation from it as the single source of truth."
+          },
+          "use_cases": {
+            "zh": [
+              "中大型特性开发前的规格对齐",
+              "多角色接力协作时的契约沉淀"
+            ],
+            "en": [
+              "Medium-to-large feature kickoffs",
+              "Aligning multiple agents on one contract"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给规划与研发智能体",
+              "先产出规格文档并确认关键决策",
+              "按规格逐项实现并核对验收项"
+            ],
+            "en": [
+              "Assign to planning and engineering agents",
+              "Draft and approve the spec first",
+              "Implement and verify against spec criteria"
+            ]
+          },
+          "recommended_roles": [
+            "planning",
+            "engineering"
+          ],
+          "github_url": "https://github.com/addyosmani/agent-skills/tree/main/skills/spec-driven-development",
+          "upstream_path": "skills/spec-driven-development",
+          "embedded_dir": "embedded/addyosmani-agent-skills/spec-driven-development"
+        },
+        {
+          "slug": "api-and-interface-design",
+          "name": {
+            "zh": "API 与接口设计 (api-and-interface-design)",
+            "en": "api-and-interface-design"
+          },
+          "summary": {
+            "zh": "规范 REST/RPC 接口命名、错误码、分页、幂等性与向后兼容演进策略。",
+            "en": "Design consistent, backward-compatible APIs with clean error semantics, pagination, and idempotency."
+          },
+          "use_cases": {
+            "zh": [
+              "新增或演进前后端 HTTP/RPC 接口",
+              "接口契约评审与错误码治理"
+            ],
+            "en": [
+              "Designing new backend endpoints or SDKs",
+              "Reviewing API contracts for compatibility"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给后端或架构智能体",
+              "设计接口时自动核查幂等性、校验与兼容窗口",
+              "产出规范化的接口契约与示例"
+            ],
+            "en": [
+              "Assign to backend or architecture agents",
+              "Apply during endpoint design and review",
+              "Deliver consistent, well-documented contracts"
+            ]
+          },
+          "recommended_roles": [
+            "architecture",
+            "engineering"
+          ],
+          "github_url": "https://github.com/addyosmani/agent-skills/tree/main/skills/api-and-interface-design",
+          "upstream_path": "skills/api-and-interface-design",
+          "embedded_dir": "embedded/addyosmani-agent-skills/api-and-interface-design"
+        },
+        {
+          "slug": "performance-optimization",
+          "name": {
+            "zh": "性能优化方法论 (performance-optimization)",
+            "en": "performance-optimization"
+          },
+          "summary": {
+            "zh": "坚持“先度量再优化”原则，系统排查瓶颈并记录优化前后的量化对比。",
+            "en": "Measure-first performance engineering: profile real bottlenecks and prove wins with before/after benchmarks."
+          },
+          "use_cases": {
+            "zh": [
+              "接口慢查询、页面卡顿与内存占用异常排查",
+              "避免无数据支撑的盲目微优化"
+            ],
+            "en": [
+              "Investigating slow endpoints, bundle bloat, or memory spikes",
+              "Preventing speculative premature optimization"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给全栈或性能调优智能体",
+              "先采集基准指标定位热点",
+              "实施针对性优化并附带前后数据对比"
+            ],
+            "en": [
+              "Assign to engineering agents",
+              "Establish baseline metrics before editing",
+              "Ship targeted fixes with measured gains"
+            ]
+          },
+          "recommended_roles": [
+            "engineering"
+          ],
+          "github_url": "https://github.com/addyosmani/agent-skills/tree/main/skills/performance-optimization",
+          "upstream_path": "skills/performance-optimization",
+          "embedded_dir": "embedded/addyosmani-agent-skills/performance-optimization"
+        },
+        {
+          "slug": "security-and-hardening",
+          "name": {
+            "zh": "安全加固清单 (security-and-hardening)",
+            "en": "security-and-hardening"
+          },
+          "summary": {
+            "zh": "覆盖鉴权、输入校验、密钥管理、注入防护与依赖安全的工程化加固规范。",
+            "en": "Engineering hardening checklist covering auth, input validation, secrets, injection defense, and dependencies."
+          },
+          "use_cases": {
+            "zh": [
+              "上线前安全自检与高敏感接口开发",
+              "日常编码中的安全基线守护"
+            ],
+            "en": [
+              "Pre-launch security checks",
+              "Hardening auth, upload, and external integration code"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给后端与安全审查智能体",
+              "开发或审查敏感路径时逐项核查",
+              "输出具体风险点与加固补丁"
+            ],
+            "en": [
+              "Assign to backend and security agents",
+              "Run against sensitive routes and configs",
+              "Apply concrete hardening fixes"
+            ]
+          },
+          "recommended_roles": [
+            "security",
+            "engineering"
+          ],
+          "github_url": "https://github.com/addyosmani/agent-skills/tree/main/skills/security-and-hardening",
+          "upstream_path": "skills/security-and-hardening",
+          "embedded_dir": "embedded/addyosmani-agent-skills/security-and-hardening"
+        }
+      ]
+    },
+    {
+      "id": "openai-skills",
+      "owner": "openai",
+      "repo": "skills",
+      "full_name": "openai/skills",
+      "url": "https://github.com/openai/skills",
+      "upstream_url": "",
+      "category": "security",
+      "mode": "embedded",
+      "license": "Apache-2.0",
+      "stars_label": "30.8k",
+      "commit": "49f948faa9258a0c61caceaf225e179651397431",
+      "default_branch": "main",
+      "summary": {
+        "zh": "OpenAI 官方精选安全工程技能（子目录独立 Apache-2.0），涵盖多语言安全最佳实践与威胁建模。",
+        "en": "OpenAI's official curated security skills (Apache-2.0): language-specific secure coding and threat modeling."
+      },
+      "skills": [
+        {
+          "slug": "security-best-practices",
+          "name": {
+            "zh": "安全编码最佳实践 (security-best-practices)",
+            "en": "security-best-practices"
+          },
+          "summary": {
+            "zh": "覆盖主流前后端语言与框架的安全审查准则，给出按严重度分级的漏洞报告与修复建议。",
+            "en": "Framework-aware secure coding review guidelines producing severity-ranked findings and remediations."
+          },
+          "use_cases": {
+            "zh": [
+              "Web 后端、前端与 API 项目的安全编码审查",
+              "识别 XSS、注入、越权与不安全默认配置"
+            ],
+            "en": [
+              "Security reviews for web backends and frontends",
+              "Catching XSS, injection, authz flaws, and unsafe defaults"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给安全审查智能体",
+              "指定待检查模块或 PR 范围",
+              "产出带代码位置与修复方案的安全报告"
+            ],
+            "en": [
+              "Assign to security-review agents",
+              "Scope to target modules or PRs",
+              "Receive prioritized findings with remediation steps"
+            ]
+          },
+          "recommended_roles": [
+            "security",
+            "review"
+          ],
+          "github_url": "https://github.com/openai/skills/tree/main/skills/.curated/security-best-practices",
+          "upstream_path": "skills/.curated/security-best-practices",
+          "embedded_dir": "embedded/openai-skills/security-best-practices"
+        },
+        {
+          "slug": "security-threat-model",
+          "name": {
+            "zh": "系统威胁建模 (security-threat-model)",
+            "en": "security-threat-model"
+          },
+          "summary": {
+            "zh": "基于真实代码库梳理信任边界、资产、攻击路径与缓解控制，生成可落地威胁模型文档。",
+            "en": "Build a repository-grounded threat model mapping trust boundaries, assets, abuse paths, and mitigations."
+          },
+          "use_cases": {
+            "zh": [
+              "新系统上线前或重大架构变更时的安全评审",
+              "梳理跨服务、外部 webhook 与权限边界风险"
+            ],
+            "en": [
+              "Pre-launch security architecture reviews",
+              "Mapping trust boundaries for webhooks, auth, and storage"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给架构师或安全智能体",
+              "让智能体结合代码梳理数据流与信任边界",
+              "产出结构化威胁模型与优先加固清单"
+            ],
+            "en": [
+              "Assign to architecture or security agents",
+              "Analyze repo data flows and entry points",
+              "Deliver a structured threat model and action items"
+            ]
+          },
+          "recommended_roles": [
+            "security",
+            "architecture"
+          ],
+          "github_url": "https://github.com/openai/skills/tree/main/skills/.curated/security-threat-model",
+          "upstream_path": "skills/.curated/security-threat-model",
+          "embedded_dir": "embedded/openai-skills/security-threat-model"
+        }
+      ]
+    },
+    {
+      "id": "getsentry-skills",
+      "owner": "getsentry",
+      "repo": "skills",
+      "full_name": "getsentry/skills",
+      "url": "https://github.com/getsentry/skills",
+      "upstream_url": "",
+      "category": "security",
+      "mode": "embedded",
+      "license": "Apache-2.0",
+      "stars_label": "1.3k",
+      "commit": "6bc9c0e69772c3511c424a063e78f396566927dd",
+      "default_branch": "main",
+      "summary": {
+        "zh": "Sentry 工程团队日常生产自用研发 Skills（Apache-2.0），专注缺陷猎杀、代码精简与安全审查。",
+        "en": "Battle-tested engineering skills used daily by the Sentry team for bug hunting, simplification, and security review."
+      },
+      "skills": [
+        {
+          "slug": "find-bugs",
+          "name": {
+            "zh": "精准缺陷排查 (find-bugs)",
+            "en": "find-bugs"
+          },
+          "summary": {
+            "zh": "聚焦真实逻辑缺陷、竞态条件、空指针与边界崩溃，过滤低价值风格吹毛求疵。",
+            "en": "Hunt for real logic bugs, race conditions, and edge-case crashes without noisy style nitpicks."
+          },
+          "use_cases": {
+            "zh": [
+              "PR 合并前的定向找 Bug 扫描",
+              "复杂并发或状态流转逻辑的专项排查"
+            ],
+            "en": [
+              "Targeted bug hunting before merging PRs",
+              "Auditing complex state transitions or concurrency"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给审查或 QA 智能体",
+              "指向当前分支变更或核心文件",
+              "获得按可信度与影响排序的缺陷清单"
+            ],
+            "en": [
+              "Assign to review or QA agents",
+              "Point at branch changes or critical files",
+              "Get high-signal bug findings with root causes"
+            ]
+          },
+          "recommended_roles": [
+            "review",
+            "qa"
+          ],
+          "github_url": "https://github.com/getsentry/skills/tree/main/skills/find-bugs",
+          "upstream_path": "skills/find-bugs",
+          "embedded_dir": "embedded/getsentry-skills/find-bugs"
+        },
+        {
+          "slug": "code-simplifier",
+          "name": {
+            "zh": "代码精简器 (code-simplifier)",
+            "en": "code-simplifier"
+          },
+          "summary": {
+            "zh": "在不改变外部行为的前提下消除嵌套地狱、冗余状态与晦涩控制流，提升可读性。",
+            "en": "Simplify complex control flow and redundant state while strictly preserving behavior."
+          },
+          "use_cases": {
+            "zh": [
+              "功能跑通后的二次打磨与可读性提升",
+              "治理嵌套过深、难以维护的遗留函数"
+            ],
+            "en": [
+              "Polishing newly written code for clarity",
+              "Cleaning up deeply nested legacy functions"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给研发智能体",
+              "功能测试通过后执行精简整理",
+              "保留原行为并再次跑通测试验证"
+            ],
+            "en": [
+              "Assign to engineering agents",
+              "Run after feature tests pass",
+              "Verify behavior stays identical"
+            ]
+          },
+          "recommended_roles": [
+            "engineering"
+          ],
+          "github_url": "https://github.com/getsentry/skills/tree/main/skills/code-simplifier",
+          "upstream_path": "skills/code-simplifier",
+          "embedded_dir": "embedded/getsentry-skills/code-simplifier"
+        },
+        {
+          "slug": "security-review",
+          "name": {
+            "zh": "深度安全审查 (security-review)",
+            "en": "security-review"
+          },
+          "summary": {
+            "zh": "结合语言特性与基础设施配置进行端到端安全审查，覆盖注入、认证、SSRF 与配置泄漏。",
+            "en": "In-depth security review covering language pitfalls, infrastructure configs, auth, and SSRF."
+          },
+          "use_cases": {
+            "zh": [
+              "后端服务、云配置与权限变更的专项安全把关",
+              "版本发布前的高危漏洞排查"
+            ],
+            "en": [
+              "Security sign-off on backend and infra changes",
+              "Pre-release vulnerability audits"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给安全审查智能体",
+              "指定审查目标分支或目录",
+              "输出可复现风险分析与修复建议"
+            ],
+            "en": [
+              "Assign to security agents",
+              "Run on target branch or service",
+              "Review concrete findings and fixes"
+            ]
+          },
+          "recommended_roles": [
+            "security",
+            "review"
+          ],
+          "github_url": "https://github.com/getsentry/skills/tree/main/skills/security-review",
+          "upstream_path": "skills/security-review",
+          "embedded_dir": "embedded/getsentry-skills/security-review"
+        },
+        {
+          "slug": "document-api-endpoint",
+          "name": {
+            "zh": "API 接口文档生成 (document-api-endpoint)",
+            "en": "document-api-endpoint"
+          },
+          "summary": {
+            "zh": "依据真实路由与 Handler 代码生成准确的参数、响应、错误码与调用示例文档。",
+            "en": "Generate accurate API endpoint documentation directly from route handlers, schemas, and error paths."
+          },
+          "use_cases": {
+            "zh": [
+              "新增接口后同步补齐开发者文档",
+              "核对并修正与代码脱节的历史接口说明"
+            ],
+            "en": [
+              "Documenting newly shipped API endpoints",
+              "Syncing stale API docs with real handler code"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给后端或文档智能体",
+              "指定目标接口 Handler 文件",
+              "自动产出完整参数表与响应示例"
+            ],
+            "en": [
+              "Assign to backend or docs agents",
+              "Point to the route handler",
+              "Generate grounded endpoint documentation"
+            ]
+          },
+          "recommended_roles": [
+            "docs",
+            "engineering"
+          ],
+          "github_url": "https://github.com/getsentry/skills/tree/main/skills/document-api-endpoint",
+          "upstream_path": "skills/document-api-endpoint",
+          "embedded_dir": "embedded/getsentry-skills/document-api-endpoint"
+        }
+      ]
+    },
+    {
+      "id": "anthropics-skills",
+      "owner": "anthropics",
+      "repo": "skills",
+      "full_name": "anthropics/skills",
+      "url": "https://github.com/anthropics/skills",
+      "upstream_url": "",
+      "category": "frontend",
+      "mode": "embedded",
+      "license": "Apache-2.0",
+      "stars_label": "212k",
+      "commit": "719bc4d770751e89b8937629f83a2f87bcdef070",
+      "default_branch": "main",
+      "summary": {
+        "zh": "Anthropic 官方标杆技能库（本条目含子目录独立 Apache-2.0 协议），显著提升前端界面设计质感。",
+        "en": "Anthropic's official skills repository (Apache-2.0) for high-craft, distinctive frontend UI design."
+      },
+      "skills": [
+        {
+          "slug": "frontend-design",
+          "name": {
+            "zh": "高质量前端设计 (frontend-design)",
+            "en": "frontend-design"
+          },
+          "summary": {
+            "zh": "打破“千篇一律 AI 模板感”，从排版、色彩层级、留白与交互细节打造生产级界面。",
+            "en": "Create distinctive, production-grade frontend interfaces with deliberate typography, hierarchy, and craft."
+          },
+          "use_cases": {
+            "zh": [
+              "新建 Web 页面、控制台、落地页与组件库视觉升级",
+              "告别默认紫蓝渐变卡片堆砌的 AI 味页面"
+            ],
+            "en": [
+              "Building new web pages, dashboards, and components",
+              "Avoiding generic AI UI templates"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给前端与 UI 研发智能体",
+              "设计或实现新界面时自动遵循排版与视觉原则",
+              "交付有设计质感且适配响应式的页面代码"
+            ],
+            "en": [
+              "Assign to frontend agents",
+              "Apply when designing or refactoring UI screens",
+              "Ship cohesive, high-craft interfaces"
+            ]
+          },
+          "recommended_roles": [
+            "frontend"
+          ],
+          "github_url": "https://github.com/anthropics/skills/tree/main/skills/frontend-design",
+          "upstream_path": "skills/frontend-design",
+          "embedded_dir": "embedded/anthropics-skills/frontend-design"
+        }
+      ]
+    },
+    {
+      "id": "emilkowalski-skills",
+      "owner": "emilkowalski",
+      "repo": "skills",
+      "full_name": "emilkowalski/skills",
+      "url": "https://github.com/emilkowalski/skills",
+      "upstream_url": "",
+      "category": "frontend",
+      "mode": "embedded",
+      "license": "MIT",
+      "stars_label": "68k",
+      "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+      "default_branch": "main",
+      "summary": {
+        "zh": "Sonner / Vaul 作者、顶级设计工程师 Emil Kowalski 开源的交互细节、动效性能与布局稳定性技能集。",
+        "en": "Design-engineering skills by Emil Kowalski (Sonner/Vaul) covering interaction polish, animation performance, and CLS fixes."
+      },
+      "skills": [
+        {
+          "slug": "emil-design-eng",
+          "name": {
+            "zh": "设计工程打磨 (emil-design-eng)",
+            "en": "emil-design-eng"
+          },
+          "summary": {
+            "zh": "聚焦微交互、状态过渡、触控与键盘反馈等细节，让 Web 产品拥有原生级手感。",
+            "en": "Polish micro-interactions, transitions, keyboard/pointer states, and tactile feel across web UI."
+          },
+          "use_cases": {
+            "zh": [
+              "弹窗、抽屉、菜单与表单交互体验精细化打磨",
+              "提升产品整体完成度与操作顺滑感"
+            ],
+            "en": [
+              "Refining dialogs, drawers, menus, and forms",
+              "Elevating UI polish to design-engineer standards"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给前端工程师智能体",
+              "在 UI 组件开发或体验优化阶段启用",
+              "逐项优化过渡曲线、焦点态与边界交互"
+            ],
+            "en": [
+              "Assign to frontend agents",
+              "Use during component build or UX polish passes",
+              "Refine easing, focus states, and edge interactions"
+            ]
+          },
+          "recommended_roles": [
+            "frontend"
+          ],
+          "github_url": "https://github.com/emilkowalski/skills/tree/main/skills/emil-design-eng",
+          "upstream_path": "skills/emil-design-eng",
+          "embedded_dir": "embedded/emilkowalski-skills/emil-design-eng"
+        },
+        {
+          "slug": "animation-performance",
+          "name": {
+            "zh": "动效性能优化 (animation-performance)",
+            "en": "animation-performance"
+          },
+          "summary": {
+            "zh": "避免触发布局重排与掉帧，优先使用 GPU 合成属性打造流畅的 60fps+ 动画。",
+            "en": "Keep animations smooth by sticking to compositor-only properties and avoiding layout thrashing."
+          },
+          "use_cases": {
+            "zh": [
+              "排查页面滚动、展开折叠或列表切换时的掉帧卡顿",
+              "评审 CSS/JS 动画实现的性能隐患"
+            ],
+            "en": [
+              "Fixing janky transitions, accordions, or scroll animations",
+              "Auditing CSS/JS motion for layout thrashing"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给前端智能体",
+              "针对动画组件进行性能审计或实现",
+              "输出基于 transform/opacity 的高性能方案"
+            ],
+            "en": [
+              "Assign to frontend agents",
+              "Audit or author animated UI components",
+              "Ensure compositor-friendly motion"
+            ]
+          },
+          "recommended_roles": [
+            "frontend"
+          ],
+          "github_url": "https://github.com/emilkowalski/skills/tree/main/skills/animation-performance",
+          "upstream_path": "skills/animation-performance",
+          "embedded_dir": "embedded/emilkowalski-skills/animation-performance"
+        },
+        {
+          "slug": "fix-layout-shift",
+          "name": {
+            "zh": "布局抖动治理 (fix-layout-shift)",
+            "en": "fix-layout-shift"
+          },
+          "summary": {
+            "zh": "系统定位并消除图片加载、字体替换、异步数据与骨架屏切换引发的 CLS 布局跳动。",
+            "en": "Diagnose and eliminate Cumulative Layout Shift (CLS) caused by async data, images, fonts, and skeletons."
+          },
+          "use_cases": {
+            "zh": [
+              "解决页面加载或切换 Tab 时的内容跳动",
+              "提升 Core Web Vitals (CLS) 指标"
+            ],
+            "en": [
+              "Eliminating jumpy loading states and tab switches",
+              "Improving Core Web Vitals CLS scores"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给前端智能体",
+              "指向存在视觉跳动的页面或组件",
+              "定位诱因并用预留尺寸/稳定骨架修复"
+            ],
+            "en": [
+              "Assign to frontend agents",
+              "Point at pages with visual jumping",
+              "Reserve dimensions and stabilize async transitions"
+            ]
+          },
+          "recommended_roles": [
+            "frontend"
+          ],
+          "github_url": "https://github.com/emilkowalski/skills/tree/main/skills/fix-layout-shift",
+          "upstream_path": "skills/fix-layout-shift",
+          "embedded_dir": "embedded/emilkowalski-skills/fix-layout-shift"
+        }
+      ]
+    },
+    {
+      "id": "supabase-agent-skills",
+      "owner": "supabase",
+      "repo": "agent-skills",
+      "full_name": "supabase/agent-skills",
+      "url": "https://github.com/supabase/agent-skills",
+      "upstream_url": "",
+      "category": "data-stack",
+      "mode": "embedded",
+      "license": "MIT",
+      "stars_label": "3.3k",
+      "commit": "c9be0e931b7930f7d02126d04774d904c381e7d7",
+      "default_branch": "main",
+      "summary": {
+        "zh": "Supabase 官方 PostgreSQL 性能与 Schema 最佳实践，适用于所有 Postgres 后端项目。",
+        "en": "Official PostgreSQL schema, indexing, locking, and query-tuning best practices applicable to any Postgres stack."
+      },
+      "skills": [
+        {
+          "slug": "supabase-postgres-best-practices",
+          "name": {
+            "zh": "Postgres 最佳实践 (postgres-best-practices)",
+            "en": "supabase-postgres-best-practices"
+          },
+          "summary": {
+            "zh": "覆盖索引选型、在线建索引、锁竞争规避、连接池与慢查询调优的完整 Postgres 工程规范。",
+            "en": "Comprehensive Postgres engineering rules for indexing, lock-safe migrations, connection pooling, and query plans."
+          },
+          "use_cases": {
+            "zh": [
+              "编写数据库迁移脚本与复杂 SQL 查询",
+              "排查生产环境 Postgres 慢查询、死锁与表膨胀"
+            ],
+            "en": [
+              "Authoring Postgres migrations and complex SQL",
+              "Diagnosing slow queries, locks, and index misses"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给后端与数据库审查智能体",
+              "涉及 SQL 或迁移变更时自动核对索引与锁风险",
+              "输出安全高效的查询与迁移方案"
+            ],
+            "en": [
+              "Assign to backend and migration-review agents",
+              "Apply during SQL and schema changes",
+              "Ship lock-safe, well-indexed queries"
+            ]
+          },
+          "recommended_roles": [
+            "engineering",
+            "review"
+          ],
+          "github_url": "https://github.com/supabase/agent-skills/tree/main/skills/supabase-postgres-best-practices",
+          "upstream_path": "skills/supabase-postgres-best-practices",
+          "embedded_dir": "embedded/supabase-agent-skills/supabase-postgres-best-practices"
+        }
+      ]
+    },
+    {
+      "id": "antfu-skills",
+      "owner": "antfu",
+      "repo": "skills",
+      "full_name": "antfu/skills",
+      "url": "https://github.com/antfu/skills",
+      "upstream_url": "",
+      "category": "data-stack",
+      "mode": "embedded",
+      "license": "MIT",
+      "stars_label": "6.2k",
+      "commit": "33347c73b1227a4e15ee653fc4d617ac2e820b86",
+      "default_branch": "main",
+      "summary": {
+        "zh": "Anthony Fu 维护的前端工具链官方级技能集，涵盖 Vue、Vite 与 Vitest 现代工程实践。",
+        "en": "Curated skills by Anthony Fu covering modern Vue, Vite, and Vitest engineering practices."
+      },
+      "skills": [
+        {
+          "slug": "vue",
+          "name": {
+            "zh": "Vue 3 现代开发 (vue)",
+            "en": "vue"
+          },
+          "summary": {
+            "zh": "Vue 3 Composition API、script setup 宏、响应式系统与内置组件最佳实践。",
+            "en": "Vue 3 Composition API, script setup macros, reactivity system, and built-in component patterns."
+          },
+          "use_cases": {
+            "zh": [
+              "Vue 3 组件开发、组合式函数封装与代码重构",
+              "统一团队 Vue + TypeScript 写法"
+            ],
+            "en": [
+              "Building Vue 3 SFCs and composables",
+              "Standardizing Vue + TypeScript conventions"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给 Vue 前端智能体",
+              "在 .vue 文件开发与评审时自动生效",
+              "产出类型安全、响应式清晰的 Vue 代码"
+            ],
+            "en": [
+              "Assign to Vue frontend agents",
+              "Automatically guides .vue authoring and reviews",
+              "Produce type-safe Composition API code"
+            ]
+          },
+          "recommended_roles": [
+            "frontend"
+          ],
+          "github_url": "https://github.com/antfu/skills/tree/main/skills/vue",
+          "upstream_path": "skills/vue",
+          "embedded_dir": "embedded/antfu-skills/vue"
+        },
+        {
+          "slug": "vite",
+          "name": {
+            "zh": "Vite 构建配置 (vite)",
+            "en": "vite"
+          },
+          "summary": {
+            "zh": "Vite 配置、插件 API、SSR、库模式打包与构建性能优化指导。",
+            "en": "Vite configuration, plugin API, SSR, library bundling, and build optimization guidance."
+          },
+          "use_cases": {
+            "zh": [
+              "配置 vite.config.ts、编写自定义插件与优化打包体积",
+              "排查开发服务器与构建产物的路径/依赖问题"
+            ],
+            "en": [
+              "Configuring vite.config.ts and custom plugins",
+              "Troubleshooting dev server and bundle issues"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给前端工程化智能体",
+              "处理构建配置或插件开发时调用",
+              "输出简洁稳定的 Vite 配置"
+            ],
+            "en": [
+              "Assign to frontend tooling agents",
+              "Use when editing Vite config or plugins",
+              "Deliver clean, fast build setups"
+            ]
+          },
+          "recommended_roles": [
+            "frontend"
+          ],
+          "github_url": "https://github.com/antfu/skills/tree/main/skills/vite",
+          "upstream_path": "skills/vite",
+          "embedded_dir": "embedded/antfu-skills/vite"
+        },
+        {
+          "slug": "vitest",
+          "name": {
+            "zh": "Vitest 单元测试 (vitest)",
+            "en": "vitest"
+          },
+          "summary": {
+            "zh": "Vitest 测试编写、Mock 隔离、覆盖率配置、并发与 Fixture 最佳实践。",
+            "en": "Vitest test authoring, mocking, coverage setup, filtering, and reusable fixtures."
+          },
+          "use_cases": {
+            "zh": [
+              "TypeScript/前端项目的单元测试与组件测试编写",
+              "治理不稳定测试与 Mock 泄漏"
+            ],
+            "en": [
+              "Authoring unit and component tests in Vitest",
+              "Fixing flaky tests and mock leakage"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给前端与 QA 智能体",
+              "编写或修复 Vitest 用例时自动遵循隔离规范",
+              "提升测试执行速度与稳定性"
+            ],
+            "en": [
+              "Assign to frontend and QA agents",
+              "Guides Vitest authoring and cleanup",
+              "Keep test suites fast and deterministic"
+            ]
+          },
+          "recommended_roles": [
+            "frontend",
+            "qa"
+          ],
+          "github_url": "https://github.com/antfu/skills/tree/main/skills/vitest",
+          "upstream_path": "skills/vitest",
+          "embedded_dir": "embedded/antfu-skills/vitest"
+        }
+      ]
+    },
+    {
+      "id": "vuejs-ai-skills",
+      "owner": "vuejs-ai",
+      "repo": "skills",
+      "full_name": "vuejs-ai/skills",
+      "url": "https://github.com/vuejs-ai/skills",
+      "upstream_url": "",
+      "category": "data-stack",
+      "mode": "embedded",
+      "license": "MIT",
+      "stars_label": "3.5k",
+      "commit": "198f0cd8f7f9c0a3d9b566ccc16de6677519ee78",
+      "default_branch": "main",
+      "summary": {
+        "zh": "Vue 生态官方社区维护的 Vue 3 最佳实践与避坑指南。",
+        "en": "Community-official Vue 3 best practices covering Volar, vue-tsc, SSR, and reactivity pitfalls."
+      },
+      "skills": [
+        {
+          "slug": "vue-best-practices",
+          "name": {
+            "zh": "Vue 3 避坑与最佳实践 (vue-best-practices)",
+            "en": "vue-best-practices"
+          },
+          "summary": {
+            "zh": "系统规避 Vue 3 响应式丢失、SSR 水合错位、Volar/vue-tsc 类型问题等高频坑点。",
+            "en": "Avoid common Vue 3 reactivity loss, SSR hydration mismatches, and Volar/vue-tsc typing pitfalls."
+          },
+          "use_cases": {
+            "zh": [
+              "Vue 3 / Nuxt 项目代码审查与疑难问题排查",
+              "防范响应式解构与内存泄漏"
+            ],
+            "en": [
+              "Vue 3 / Nuxt code reviews and troubleshooting",
+              "Preventing reactivity and SSR bugs"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "分配给 Vue 前端与审查智能体",
+              "开发或评审 Vue 组件时核对常见反模式",
+              "输出健壮可维护的组件代码"
+            ],
+            "en": [
+              "Assign to Vue frontend and review agents",
+              "Check components against common anti-patterns",
+              "Ship robust Vue code"
+            ]
+          },
+          "recommended_roles": [
+            "frontend",
+            "review"
+          ],
+          "github_url": "https://github.com/vuejs-ai/skills/tree/main/skills/vue-best-practices",
+          "upstream_path": "skills/vue-best-practices",
+          "embedded_dir": "embedded/vuejs-ai-skills/vue-best-practices"
+        }
+      ]
+    },
+    {
+      "id": "multica-ai-andrej-karpathy-skills",
+      "owner": "multica-ai",
+      "repo": "andrej-karpathy-skills",
+      "full_name": "multica-ai/andrej-karpathy-skills",
+      "url": "https://github.com/multica-ai/andrej-karpathy-skills",
+      "upstream_url": "",
+      "category": "behavior",
+      "mode": "github_import",
+      "license": "Upstream README (MIT)",
+      "stars_label": "243k",
+      "commit": "2c606141936f1eeef17fa3043a72095b4765b9c2",
+      "default_branch": "main",
+      "summary": {
+        "zh": "源自 Andrej Karpathy 的 LLM 编程避坑四原则（编码前思考、极简优先、外科手术改动、目标驱动验证）。上游无独立 LICENSE 文件，通过 GitHub 实时导入。",
+        "en": "Derived from Andrej Karpathy's observations on LLM coding pitfalls. Imported live from GitHub."
+      },
+      "skills": [
+        {
+          "slug": "karpathy-guidelines",
+          "name": {
+            "zh": "Karpathy 编程四原则 (karpathy-guidelines)",
+            "en": "karpathy-guidelines"
+          },
+          "summary": {
+            "zh": "强制编码前先显式列出假设、拒绝过度工程、只改与任务直接相关的代码行并附带验证循环。",
+            "en": "Think before coding, prefer simplicity, make surgical edits, and verify against explicit goals."
+          },
+          "use_cases": {
+            "zh": [
+              "作为团队研发智能体的通用底层行为规范",
+              "减少 LLM 擅自臆测、过度修改与盲目提交"
+            ],
+            "en": [
+              "Universal baseline discipline for coding agents",
+              "Reducing silent assumptions and over-editing"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "点击导入后实时从 GitHub 拉取快照到当前工作空间并分配",
+              "智能体在非平凡任务中自动遵循四项约束",
+              "可在工作空间 Skills 库中随时刷新同步上游"
+            ],
+            "en": [
+              "Click import to fetch a snapshot live from GitHub and assign",
+              "Guides non-trivial coding tasks automatically",
+              "Refresh anytime from the workspace Skills library"
+            ]
+          },
+          "recommended_roles": [
+            "engineering"
+          ],
+          "github_url": "https://github.com/multica-ai/andrej-karpathy-skills/tree/main/skills/karpathy-guidelines",
+          "upstream_path": "skills/karpathy-guidelines"
+        }
+      ]
+    },
+    {
+      "id": "vercel-labs-agent-skills",
+      "owner": "vercel-labs",
+      "repo": "agent-skills",
+      "full_name": "vercel-labs/agent-skills",
+      "url": "https://github.com/vercel-labs/agent-skills",
+      "upstream_url": "",
+      "category": "frontend",
+      "mode": "github_import",
+      "license": "Upstream (No LICENSE file)",
+      "stars_label": "36.3k",
+      "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "default_branch": "main",
+      "summary": {
+        "zh": "Vercel 官方 React / Next.js 与 Web 界面设计最佳实践合集。上游未声明独立 LICENSE，采用 GitHub 实时导入方式接入。",
+        "en": "Vercel's official React, composition, and web design guidelines. Imported live from GitHub."
+      },
+      "skills": [
+        {
+          "slug": "react-best-practices",
+          "name": {
+            "zh": "React 性能最佳实践 (react-best-practices)",
+            "en": "react-best-practices"
+          },
+          "summary": {
+            "zh": "消除请求瀑布流、优化打包体积、减少无效重渲染的 React/Next.js 性能规则库。",
+            "en": "React and Next.js performance rules eliminating waterfalls, bundle bloat, and unnecessary re-renders."
+          },
+          "use_cases": {
+            "zh": [
+              "React / Next.js 应用的性能审查与重构",
+              "数据获取与服务端/客户端组件拆分优化"
+            ],
+            "en": [
+              "Auditing React/Next.js apps for performance",
+              "Optimizing data fetching and bundle size"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "通过 GitHub 实时导入到工作空间并分配给前端智能体",
+              "编写或审查 React 页面时自动按规则排查瀑布流与渲染瓶颈",
+              "可随时在 Skills 详情页刷新上游最新版本"
+            ],
+            "en": [
+              "Import live from GitHub and assign to frontend agents",
+              "Checks React code for waterfalls and bundle issues",
+              "Refresh from upstream anytime"
+            ]
+          },
+          "recommended_roles": [
+            "frontend",
+            "review"
+          ],
+          "github_url": "https://github.com/vercel-labs/agent-skills/tree/main/skills/react-best-practices",
+          "upstream_path": "skills/react-best-practices"
+        },
+        {
+          "slug": "web-design-guidelines",
+          "name": {
+            "zh": "Web 界面规范审查 (web-design-guidelines)",
+            "en": "web-design-guidelines"
+          },
+          "summary": {
+            "zh": "对照 Web Interface Guidelines 核查页面可访问性、键盘导航、表单反馈与视觉一致性。",
+            "en": "Audit web UI code against Web Interface Guidelines for accessibility, forms, and visual polish."
+          },
+          "use_cases": {
+            "zh": [
+              "前端页面上线前的 UX 与无障碍自检",
+              "审查表单、弹窗与响应式交互细节"
+            ],
+            "en": [
+              "Pre-launch UX and accessibility audits",
+              "Reviewing forms, modals, and responsive polish"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "通过 GitHub 实时导入并分配给前端或体验验证智能体",
+              "针对目标页面或组件运行界面规范审查",
+              "产出逐项可落地的 UX 改进清单"
+            ],
+            "en": [
+              "Import live from GitHub and assign to frontend/QA agents",
+              "Audit target pages or components",
+              "Get actionable UX and a11y fixes"
+            ]
+          },
+          "recommended_roles": [
+            "frontend",
+            "qa"
+          ],
+          "github_url": "https://github.com/vercel-labs/agent-skills/tree/main/skills/web-design-guidelines",
+          "upstream_path": "skills/web-design-guidelines"
+        },
+        {
+          "slug": "composition-patterns",
+          "name": {
+            "zh": "React 组合模式 (composition-patterns)",
+            "en": "composition-patterns"
+          },
+          "summary": {
+            "zh": "用复合组件、显式变体与清晰状态提升替代布尔 Props 爆炸，构建高可扩展 React 组件。",
+            "en": "Replace boolean prop proliferation with compound components, explicit variants, and clean state lifting."
+          },
+          "use_cases": {
+            "zh": [
+              "重构 Props 泛滥的通用业务组件与设计系统组件",
+              "设计可复用、低耦合的 React 组件 API"
+            ],
+            "en": [
+              "Refactoring prop-heavy shared UI components",
+              "Designing extensible React component APIs"
+            ]
+          },
+          "usage_steps": {
+            "zh": [
+              "通过 GitHub 实时导入并分配给前端架构智能体",
+              "组件重构或设计新组件库时启用",
+              "输出清晰的复合组件结构"
+            ],
+            "en": [
+              "Import live from GitHub and assign to frontend agents",
+              "Use when designing or refactoring shared components",
+              "Deliver clean compound component APIs"
+            ]
+          },
+          "recommended_roles": [
+            "frontend",
+            "architecture"
+          ],
+          "github_url": "https://github.com/vercel-labs/agent-skills/tree/main/skills/composition-patterns",
+          "upstream_path": "skills/composition-patterns"
+        }
+      ]
+    }
+  ]
+}

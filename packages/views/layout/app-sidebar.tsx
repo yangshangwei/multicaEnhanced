@@ -950,7 +950,11 @@ export function AppSidebar({
             onClose={() => setPersonalSection(null)}
             appearanceSlot={personalAppearanceSlot}
             extraTabs={personalExtraTabs}
-            workspaceScope={workspace ? { id: workspace.id, slug: workspace.slug } : null}
+            workspaceScope={
+              contextMode === "workspace" && workspace
+                ? { id: workspace.id, slug: workspace.slug, name: workspace.name }
+                : null
+            }
             finalFocus={personalReturnFocus}
           />
         </Suspense>

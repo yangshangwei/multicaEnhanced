@@ -364,7 +364,7 @@ func (q *Queries) GetProjectIssueStats(ctx context.Context, arg GetProjectIssueS
 }
 
 const listProjectIssuesForDelete = `-- name: ListProjectIssuesForDelete :many
-SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count FROM issue WHERE project_id=$1 AND workspace_id=$2 ORDER BY id
+SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count, description_updated_by FROM issue WHERE project_id=$1 AND workspace_id=$2 ORDER BY id
 `
 
 type ListProjectIssuesForDeleteParams struct {
@@ -414,6 +414,7 @@ func (q *Queries) ListProjectIssuesForDelete(ctx context.Context, arg ListProjec
 			&i.AdmissionStatus,
 			&i.CurrentIterationID,
 			&i.IterationRolloverCount,
+			&i.DescriptionUpdatedBy,
 		); err != nil {
 			return nil, err
 		}
@@ -727,7 +728,7 @@ func (q *Queries) LockProjectForUpdate(ctx context.Context, arg LockProjectForUp
 }
 
 const lockProjectIssuesForDelete = `-- name: LockProjectIssuesForDelete :many
-SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count FROM issue WHERE project_id=$1 AND workspace_id=$2 ORDER BY id FOR UPDATE
+SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, admission_status, current_iteration_id, iteration_rollover_count, description_updated_by FROM issue WHERE project_id=$1 AND workspace_id=$2 ORDER BY id FOR UPDATE
 `
 
 type LockProjectIssuesForDeleteParams struct {
@@ -776,6 +777,7 @@ func (q *Queries) LockProjectIssuesForDelete(ctx context.Context, arg LockProjec
 			&i.AdmissionStatus,
 			&i.CurrentIterationID,
 			&i.IterationRolloverCount,
+			&i.DescriptionUpdatedBy,
 		); err != nil {
 			return nil, err
 		}

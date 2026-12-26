@@ -76,6 +76,28 @@ SELECT * FROM collaboration_event
 WHERE issue_id = sqlc.arg(issue_id)::uuid AND event_seq = sqlc.arg(event_seq)::bigint
     AND kind IN ('information_requested', 'information_returned');
 
+-- name: ListCollaborationInformationNotificationEventsBatch :many
+SELECT e.*
+FROM collaboration_event e
+WHERE e.issue_id = ANY(sqlc.arg(issue_ids)::uuid[])
+  AND e.event_seq = ANY(sqlc.arg(event_seqs)::bigint[])
+  AND e.kind IN ('information_requested', 'information_returned');
+
+-- name: ListCollaborationInformationHandoffsBatch :many
+SELECT h.*
+FROM issue_handoff h
+WHERE h.issue_id = ANY(sqlc.arg(issue_ids)::uuid[])
+  AND h.id = ANY(sqlc.arg(handoff_ids)::uuid[])
+  AND h.purpose IN ('information', 'information_return');
+
+-- name: ListCollaborationInformationEventsByHandoffsBatch :many
+SELECT e.*
+FROM collaboration_event e
+WHERE e.issue_id = ANY(sqlc.arg(issue_ids)::uuid[])
+  AND e.payload->>'handoff_id' = ANY(sqlc.arg(handoff_id_texts)::text[])
+  AND e.kind IN ('information_requested', 'information_returned', 'information_repaired')
+ORDER BY e.issue_id, e.event_seq;
+
 -- name: CountCollaborationInformationOpenRepairLinks :one
 SELECT count(*)::bigint FROM issue_handoff WHERE issue_id = $1
     AND purpose = 'information' AND resolution = 'open'

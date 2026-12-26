@@ -101,7 +101,7 @@ describe("challenge proof", () => {
     }));
   });
 
-  it.each([["2000000000", "challenge_expired"], ["2000000301", "challenge_time_window"]])("classifies consistent expiry %s", async (expiry, code) => {
+  it.each([["1999999100", "challenge_expired"], ["2000001201", "challenge_time_window"]])("classifies consistent expiry %s", async (expiry, code) => {
     const identity = await loadManagedInstallation(home, deploymentId);
     const { response, scope, payload } = challenge(identity.publicInfo.fingerprint, identity.publicInfo.publicKey);
     const tampered = { ...response, expires_at: expiry, signature_payload: Buffer.from(JSON.stringify({ ...payload, expires_at: expiry })).toString("base64url") };
@@ -110,11 +110,23 @@ describe("challenge proof", () => {
     expect(() => identity.signChallenge({ ...tampered, expires_at: response.expires_at }, scope, 2_000_000_000)).toThrowError(expect.objectContaining({ code: "challenge_invalid" }));
   });
 
-  it.each(["2000000001", "2000000300"])("accepts expiry %s at the permitted time-window boundaries", async expiry => {
+  it.each(["1999999101", "2000001200"])("accepts expiry %s at the permitted time-window boundaries", async expiry => {
     const identity = await loadManagedInstallation(home, deploymentId);
     const { response, scope, payload } = challenge(identity.publicInfo.fingerprint, identity.publicInfo.publicKey);
     const consistent = { ...response, expires_at: expiry, signature_payload: Buffer.from(JSON.stringify({ ...payload, expires_at: expiry })).toString("base64url") };
     expect(identity.signChallenge(consistent, scope, 2_000_000_000)).toMatchObject({ signature_payload: consistent.signature_payload });
+  });
+
+  it.each([
+    ["fast by 15m (fresh challenge)", 2_000_000_900],
+    ["fast by 15m (119s after issuance)", 2_000_001_019],
+    ["slow by 15m (fresh challenge)", 1_999_999_100],
+  ])("accepts a 120s server challenge when client clock is %s", async (_label, clientNowSeconds) => {
+    const identity = await loadManagedInstallation(home, deploymentId);
+    const { response, scope, payload } = challenge(identity.publicInfo.fingerprint, identity.publicInfo.publicKey);
+    const serverExpiry = String(2_000_000_000 + 120);
+    const issued = { ...response, expires_at: serverExpiry, signature_payload: Buffer.from(JSON.stringify({ ...payload, expires_at: serverExpiry })).toString("base64url") };
+    expect(identity.signChallenge(issued, scope, clientNowSeconds)).toMatchObject({ signature_payload: issued.signature_payload });
   });
 
   it.each([
@@ -124,7 +136,7 @@ describe("challenge proof", () => {
   ])("rejects malformed/inconsistent data before classifying time: %j", async change => {
     const identity = await loadManagedInstallation(home, deploymentId);
     const { response, scope, payload } = challenge(identity.publicInfo.fingerprint, identity.publicInfo.publicKey);
-    expect(() => identity.signChallenge({ ...response, signature_payload: Buffer.from(JSON.stringify({ ...payload, ...change })).toString("base64url") }, scope, 2_000_000_120)).toThrowError(expect.objectContaining({ code: "challenge_invalid" }));
+    expect(() => identity.signChallenge({ ...response, signature_payload: Buffer.from(JSON.stringify({ ...payload, ...change })).toString("base64url") }, scope, 2_000_001_000)).toThrowError(expect.objectContaining({ code: "challenge_invalid" }));
   });
   it("signs the original validated bytes without exposing its private seed", async () => {
     const identity = await loadManagedInstallation(home, deploymentId);

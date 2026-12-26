@@ -299,9 +299,23 @@ export function useKnowledgeDocDraft({
     }
   }, [t]);
 
-  const handleManualSave = useCallback(async () => {
-    await runSaveQueue();
-  }, [runSaveQueue]);
+  const handleManualSave = useCallback(
+    async (overrides?: Partial<KnowledgeDocSavePayload>) => {
+      if (overrides?.content !== undefined && overrides.content !== latestRef.current.content) {
+        const nextContent = overrides.content;
+        setContent(nextContent);
+        const prevBuild = latestRef.current.buildPayload;
+        latestRef.current = {
+          ...latestRef.current,
+          content: nextContent,
+          isDirty: true,
+          buildPayload: () => ({ ...prevBuild(), ...overrides }),
+        };
+      }
+      await runSaveQueue();
+    },
+    [runSaveQueue],
+  );
 
   const autosaveTimerRef = useRef<number | null>(null);
   useEffect(() => {

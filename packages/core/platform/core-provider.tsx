@@ -133,6 +133,8 @@ export function CoreProvider({
   resources,
   namespaceLoader,
   localeAdapter,
+  onQueryClientCreated,
+  deferRealtimeConnection,
 }: CoreProviderProps) {
   // Initialize singletons on first render only. Dependencies are read-once:
   // apiBaseUrl, storage, and callbacks are set at app boot and never change at runtime.
@@ -161,7 +163,7 @@ export function CoreProvider({
   // (locale, resources) to avoid hydration mismatch. Language switching goes
   // through window.location.reload(), never client-side changeLanguage.
   const tree = (
-    <QueryProvider>
+    <QueryProvider onQueryClientCreated={onQueryClientCreated}>
       <AuthInitializer
         onLogin={onLogin}
         storage={storage}
@@ -180,6 +182,7 @@ export function CoreProvider({
           storage={storage}
           cookieAuth={cookieAuth}
           identity={identity}
+          deferConnection={deferRealtimeConnection}
         >
           {children}
         </WSProvider>

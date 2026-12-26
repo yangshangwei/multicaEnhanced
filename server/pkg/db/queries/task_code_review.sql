@@ -278,6 +278,16 @@ UPDATE task_code_review_comment
 SET dispatched_at = now(), dispatched_issue_comment_id = $1, updated_at = now()
 WHERE workspace_id = $2 AND task_id = $3 AND id = ANY($4::uuid[]);
 
+-- name: ClaimTaskCodeReviewCommentsForDispatch :many
+UPDATE task_code_review_comment
+SET dispatched_at = now(), dispatched_issue_comment_id = $1, updated_at = now()
+WHERE workspace_id = $2
+  AND task_id = $3
+  AND id = ANY($4::uuid[])
+  AND status = 'open'
+  AND dispatched_at IS NULL
+RETURNING id;
+
 -- name: UpdateTaskCodeReviewVerdict :one
 UPDATE task_code_review
 SET review_status = $3,

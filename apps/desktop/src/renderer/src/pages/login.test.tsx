@@ -9,6 +9,7 @@ const DEVICE_ID = "a".repeat(32);
 
 const mocks = vi.hoisted(() => ({
   loginWithDevice: vi.fn(),
+  loginWithPassword: vi.fn(),
   listWorkspaces: vi.fn(),
   sendCode: vi.fn(),
   verifyCode: vi.fn(),
@@ -19,15 +20,23 @@ const mocks = vi.hoisted(() => ({
   testRuntimeConfig: vi.fn(),
   saveRuntimeConfig: vi.fn(),
   daemonStop: vi.fn(),
+  credLoad: vi.fn(),
+  credResolvePassword: vi.fn(),
+  credSave: vi.fn(),
+  credClear: vi.fn(),
+  credSyncPassword: vi.fn(),
 }));
 
 vi.mock("@multica/core/auth", () => {
   const state = {
     loginWithDevice: mocks.loginWithDevice,
+    loginWithPassword: mocks.loginWithPassword,
     sendCode: mocks.sendCode,
     verifyCode: mocks.verifyCode,
+    status: "unauthenticated",
   };
   return {
+    userAuthStatus: () => "authenticated",
     useAuthStore: Object.assign(
       (selector?: (s: typeof state) => unknown) =>
         selector ? selector(state) : state,
@@ -68,6 +77,12 @@ describe("DesktopLoginPage", () => {
     mocks.testRuntimeConfig.mockResolvedValue({ ok: true, latencyMs: 12 });
     mocks.listWorkspaces.mockResolvedValue([]);
     mocks.getMe.mockRejectedValue(new Error("unauthorized"));
+    mocks.loginWithPassword.mockResolvedValue({ id: "u1", username: "alice" });
+    mocks.credLoad.mockResolvedValue({ canRememberPassword: true, saved: null });
+    mocks.credResolvePassword.mockResolvedValue(null);
+    mocks.credSave.mockResolvedValue(undefined);
+    mocks.credClear.mockResolvedValue(undefined);
+    mocks.credSyncPassword.mockResolvedValue(undefined);
 
     // Server declared nothing beyond the defaults: no Google, no device auth.
     configStore.getState().setAuthConfig({ allowSignup: true });
@@ -90,6 +105,13 @@ describe("DesktopLoginPage", () => {
         openExternal: mocks.openExternal,
         deviceIdentity: { deviceId: DEVICE_ID, deviceName: "artisan@mac-mini" },
         systemLocale: "en-US",
+        loginCredentials: {
+          load: mocks.credLoad,
+          resolvePassword: mocks.credResolvePassword,
+          save: mocks.credSave,
+          clear: mocks.credClear,
+          syncPassword: mocks.credSyncPassword,
+        },
       },
     });
     Object.defineProperty(window, "daemonAPI", {
@@ -277,5 +299,89 @@ describe("DesktopLoginPage", () => {
     expect(
       screen.getByText("Sign in", { exact: true }),
     ).toBeInTheDocument();
+  });
+
+  // -------------------------------------------------------------------------
+  // Remember password IPC adapter wiring
+  // -------------------------------------------------------------------------
+
+  it("wires Desktop loginCredentials IPC scoped to config.apiUrl and reloads on server switch", async () => {
+    configStore.getState().setAuthConfig({
+      allowSignup: false,
+      authMode: "password",
+      passwordAuthAvailable: true,
+      passwordRememberMeSupported: true,
+    });
+    mocks.credLoad.mockImplementation(async (apiUrl: string) => {
+      if (apiUrl === "https://multica.example.com") {
+        return {
+          canRememberPassword: true,
+          saved: { username: "alice", hasSavedPassword: true, remembered: true },
+        };
+      }
+      return { canRememberPassword: true, saved: null };
+    });
+    mocks.credResolvePassword.mockResolvedValue("decrypted-pw");
+
+    const { rerender } = renderPage();
+
+    await waitFor(() =>
+      expect(mocks.credLoad).toHaveBeenCalledWith("https://multica.example.com"),
+    );
+    await waitFor(() => expect(screen.getByLabelText("Username")).toHaveValue("alice"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    await waitFor(() =>
+      expect(mocks.credResolvePassword).toHaveBeenCalledWith(
+        "https://multica.example.com",
+        "alice",
+      ),
+    );
+    await waitFor(() =>
+      expect(mocks.loginWithPassword).toHaveBeenCalledWith("alice", "decrypted-pw", {
+        rememberMe: true,
+      }),
+    );
+    await waitFor(() =>
+      expect(mocks.credSave).toHaveBeenCalledWith({
+        apiUrl: "https://multica.example.com",
+        username: "alice",
+        password: "decrypted-pw",
+        remember: true,
+      }),
+    );
+
+    // Switching server updates config.apiUrl and triggers a fresh credential load.
+    Object.defineProperty(window, "desktopAPI", {
+      configurable: true,
+      value: {
+        ...window.desktopAPI,
+        runtimeConfig: {
+          ok: true,
+          config: {
+            schemaVersion: 1,
+            apiUrl: "https://other.example.com",
+            appUrl: "https://app.other.example.com",
+            wsUrl: "wss://other.example.com/ws",
+          },
+        },
+      },
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <I18nProvider locale="en" resources={{ en: RESOURCES.en }}>
+          <DesktopLoginPage />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(mocks.credLoad).toHaveBeenCalledWith("https://other.example.com"),
+    );
+    expect(screen.getByLabelText("Username")).toHaveValue("");
   });
 });

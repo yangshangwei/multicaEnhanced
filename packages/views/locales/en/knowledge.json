@@ -273,8 +273,12 @@
     "retry_queued_toast": "Distillation job re-queued",
     "retry_failed_toast": "Could not retry distillation job",
     "load_failed": "Could not load distillation jobs.",
+    "loading": "Loading distillation jobs…",
     "empty_title": "No distillation jobs",
-    "empty_description": "Automatic background distillations from completed chats, issues, and code reviews will show up here."
+    "empty_description": "Automatic background distillations from completed chats, issues, and code reviews will show up here.",
+    "empty_filtered_title": "No {{status}} distillation jobs",
+    "empty_filtered_description": "No jobs match this status filter. Try another status or view all jobs.",
+    "reset_filter": "View all jobs"
   },
   "errors": {
     "load_failed": "Could not load your knowledge base.",

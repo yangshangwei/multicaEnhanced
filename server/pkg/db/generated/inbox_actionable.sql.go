@@ -12,19 +12,17 @@ import (
 )
 
 const countAccountWorkspaceInboxSummary = `-- name: CountAccountWorkspaceInboxSummary :one
-WITH representatives AS MATERIALIZED (
-    SELECT DISTINCT ON (
-               i.workspace_id,
-               CASE WHEN i.issue_id IS NULL THEN 'item' ELSE 'issue' END,
-               COALESCE(i.issue_id, i.id)
-           )
-           i.id,
+WITH eligible_items AS MATERIALIZED (
+    SELECT i.id,
            i.workspace_id,
            i.recipient_type,
            i.recipient_id,
            i.type,
            i.issue_id,
            i.details,
+           i.created_at,
+           CASE WHEN i.issue_id IS NULL THEN 'item' ELSE 'issue' END::text AS group_kind,
+           COALESCE(i.issue_id, i.id)::uuid AS group_id,
            CASE WHEN s.snoozed_until <= now() THEN false ELSE i.read END AS effective_read,
            iss.status AS issue_status,
            iss.creator_type AS issue_creator_type,
@@ -63,11 +61,42 @@ WITH representatives AS MATERIALIZED (
       AND i.archived = false
       AND (s.snoozed_until IS NULL OR s.snoozed_until <= now())
       AND (i.issue_id IS NULL OR iss.id IS NOT NULL)
-    ORDER BY i.workspace_id,
-             CASE WHEN i.issue_id IS NULL THEN 'item' ELSE 'issue' END,
-             COALESCE(i.issue_id, i.id),
-             i.created_at DESC,
-             i.id DESC
+),
+group_responsibility AS (
+    SELECT workspace_id,
+           group_kind,
+           group_id,
+           BOOL_OR(type IN ('mentioned', 'review_requested', 'fork_decision_required', 'agent_approval_required', 'issue_assigned'))::boolean AS has_responsible_type
+    FROM eligible_items
+    GROUP BY workspace_id, group_kind, group_id
+),
+representatives AS MATERIALIZED (
+    SELECT DISTINCT ON (e.workspace_id, e.group_kind, e.group_id)
+           e.id,
+           e.workspace_id,
+           e.recipient_type,
+           e.recipient_id,
+           e.type,
+           e.issue_id,
+           e.details,
+           e.effective_read,
+           e.issue_status,
+           e.issue_creator_type,
+           e.issue_creator_id,
+           e.issue_assignee_type,
+           e.issue_assignee_id,
+           e.status_category,
+           gr.has_responsible_type
+    FROM eligible_items e
+    JOIN group_responsibility gr
+      ON gr.workspace_id = e.workspace_id
+     AND gr.group_kind = e.group_kind
+     AND gr.group_id = e.group_id
+    ORDER BY e.workspace_id,
+             e.group_kind,
+             e.group_id,
+             e.created_at DESC,
+             e.id DESC
 ),
 evaluated AS (
     SELECT r.workspace_id,
@@ -97,7 +126,7 @@ evaluated AS (
     FROM representatives r
     CROSS JOIN LATERAL (
         SELECT (
-            r.type IN ('mentioned', 'review_requested', 'fork_decision_required', 'agent_approval_required', 'issue_assigned')
+            r.has_responsible_type
             OR (
                 r.issue_creator_id IS NOT NULL
                 AND r.issue_creator_id = r.recipient_id
@@ -214,6 +243,9 @@ SELECT COUNT(DISTINCT n.issue_id)::bigint AS total_count,
        )::bigint AS exclusive_count
 FROM collaboration_notification n
 JOIN issue i ON i.id = n.issue_id
+LEFT JOIN issue_status ist
+  ON ist.workspace_id = i.workspace_id
+ AND ist.key = i.status
 LEFT JOIN inbox_snooze s
   ON s.workspace_id = i.workspace_id
  AND s.recipient_type = 'member'
@@ -232,7 +264,13 @@ WHERE n.recipient_user_id = $2::uuid
       'stage_proposal_revised'
   )
   AND (s.snoozed_until IS NULL OR s.snoozed_until <= now())
-  AND LOWER(BTRIM(COALESCE(i.status, ''))) NOT IN ('done', 'cancelled', 'completed')
+  AND COALESCE(
+      NULLIF(LOWER(BTRIM(ist.category)), ''),
+      CASE LOWER(BTRIM(COALESCE(i.status, '')))
+          WHEN 'completed' THEN 'done'
+          ELSE LOWER(BTRIM(COALESCE(i.status, '')))
+      END
+  ) NOT IN ('done', 'cancelled')
   AND (
       EXISTS (
           SELECT 1
@@ -285,6 +323,9 @@ WITH eligible AS MATERIALIZED (
            COALESCE(s.note, '')::text AS snooze_note
     FROM collaboration_notification n
     JOIN issue i ON i.id = n.issue_id
+    LEFT JOIN issue_status ist
+      ON ist.workspace_id = i.workspace_id
+     AND ist.key = i.status
     LEFT JOIN workspace w ON w.id = i.workspace_id
     LEFT JOIN inbox_snooze s
       ON s.workspace_id = i.workspace_id
@@ -296,7 +337,14 @@ WITH eligible AS MATERIALIZED (
       AND n.archived_at IS NULL
       AND n.kind <> 'removed'
       AND (s.snoozed_until IS NULL OR s.snoozed_until <= now())
-      AND LOWER(BTRIM(COALESCE(i.status, ''))) NOT IN ('done', 'cancelled', 'completed')
+      AND NOT (n.issue_id = ANY(COALESCE($2::uuid[], '{}'::uuid[])))
+      AND COALESCE(
+          NULLIF(LOWER(BTRIM(ist.category)), ''),
+          CASE LOWER(BTRIM(COALESCE(i.status, '')))
+              WHEN 'completed' THEN 'done'
+              ELSE LOWER(BTRIM(COALESCE(i.status, '')))
+          END
+      ) NOT IN ('done', 'cancelled')
       AND (
           EXISTS (
               SELECT 1
@@ -399,6 +447,11 @@ ORDER BY (l.pinned_at IS NOT NULL) DESC,
 LIMIT 200
 `
 
+type ListAccountActionableCollaborationNotificationsParams struct {
+	RecipientID     pgtype.UUID   `json:"recipient_id"`
+	ExcludeIssueIds []pgtype.UUID `json:"exclude_issue_ids"`
+}
+
 type ListAccountActionableCollaborationNotificationsRow struct {
 	CollaborationNotification CollaborationNotification `json:"collaboration_notification"`
 	IssueTitle                string                    `json:"issue_title"`
@@ -416,8 +469,8 @@ type ListAccountActionableCollaborationNotificationsRow struct {
 	AttentionReason           string                    `json:"attention_reason"`
 }
 
-func (q *Queries) ListAccountActionableCollaborationNotifications(ctx context.Context, recipientID pgtype.UUID) ([]ListAccountActionableCollaborationNotificationsRow, error) {
-	rows, err := q.db.Query(ctx, listAccountActionableCollaborationNotifications, recipientID)
+func (q *Queries) ListAccountActionableCollaborationNotifications(ctx context.Context, arg ListAccountActionableCollaborationNotificationsParams) ([]ListAccountActionableCollaborationNotificationsRow, error) {
+	rows, err := q.db.Query(ctx, listAccountActionableCollaborationNotifications, arg.RecipientID, arg.ExcludeIssueIds)
 	if err != nil {
 		return nil, err
 	}
@@ -463,13 +516,11 @@ func (q *Queries) ListAccountActionableCollaborationNotifications(ctx context.Co
 }
 
 const listAccountActionableWorkspaceInbox = `-- name: ListAccountActionableWorkspaceInbox :many
-WITH representatives AS MATERIALIZED (
-    SELECT DISTINCT ON (
-               i.workspace_id,
-               CASE WHEN i.issue_id IS NULL THEN 'item' ELSE 'issue' END,
-               COALESCE(i.issue_id, i.id)
-           )
-           i.id,
+WITH eligible_items AS MATERIALIZED (
+    SELECT i.id,
+           i.workspace_id,
+           i.type,
+           i.created_at,
            CASE WHEN i.issue_id IS NULL THEN 'item' ELSE 'issue' END::text AS group_kind,
            COALESCE(i.issue_id, i.id)::uuid AS group_id,
            GREATEST(
@@ -494,11 +545,32 @@ WITH representatives AS MATERIALIZED (
       AND i.archived = false
       AND (s.snoozed_until IS NULL OR s.snoozed_until <= now())
       AND (i.issue_id IS NULL OR iss.id IS NOT NULL)
-    ORDER BY i.workspace_id,
-             CASE WHEN i.issue_id IS NULL THEN 'item' ELSE 'issue' END,
-             COALESCE(i.issue_id, i.id),
-             i.created_at DESC,
-             i.id DESC
+),
+group_responsibility AS (
+    SELECT workspace_id,
+           group_kind,
+           group_id,
+           BOOL_OR(type IN ('mentioned', 'review_requested', 'fork_decision_required', 'agent_approval_required', 'issue_assigned'))::boolean AS has_responsible_type
+    FROM eligible_items
+    GROUP BY workspace_id, group_kind, group_id
+),
+representatives AS MATERIALIZED (
+    SELECT DISTINCT ON (e.workspace_id, e.group_kind, e.group_id)
+           e.id,
+           e.group_kind,
+           e.group_id,
+           e.attention_at,
+           gr.has_responsible_type
+    FROM eligible_items e
+    JOIN group_responsibility gr
+      ON gr.workspace_id = e.workspace_id
+     AND gr.group_kind = e.group_kind
+     AND gr.group_id = e.group_id
+    ORDER BY e.workspace_id,
+             e.group_kind,
+             e.group_id,
+             e.created_at DESC,
+             e.id DESC
 ),
 evaluated AS (
     SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severity, i.issue_id, i.title, i.body, i.read, i.archived, i.created_at, i.actor_type, i.actor_id, i.details, i.archive_batch_id,
@@ -629,7 +701,7 @@ evaluated AS (
     ) pending_approval ON TRUE
     CROSS JOIN LATERAL (
         SELECT (
-            i.type IN ('mentioned', 'review_requested', 'fork_decision_required', 'agent_approval_required', 'issue_assigned')
+            rep.has_responsible_type
             OR (
                 iss.creator_id IS NOT NULL
                 AND iss.creator_id = i.recipient_id

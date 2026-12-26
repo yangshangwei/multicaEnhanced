@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Agent, AgentRuntime, AgentTask, Squad, SquadMember } from "@multica/core/types";
 import { renderWithI18n } from "../../../test/i18n";
@@ -135,7 +135,10 @@ const mockRuntime: AgentRuntime = {
   updated_at: "2026-12-15T00:00:00Z",
 };
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 describe("ExecutionTracePanel & IssueExecutionBanner", () => {
   it("renders single-agent semantic stages and drills down with initialSeq", () => {
@@ -308,10 +311,16 @@ describe("ExecutionTracePanel & IssueExecutionBanner", () => {
       expect(label).not.toHaveClass("truncate");
     }
     const role = screen.getByRole("button", { name: "Reviewer Returned" });
-    expect(role.parentElement).toHaveClass("grid", "grid-cols-1");
-    expect(role.parentElement).not.toHaveClass("overflow-x-auto");
-    expect(role.parentElement?.className).toMatch(/@\S+:grid-cols-3/);
-    expect(role.parentElement?.className).toMatch(/@\S+:grid-cols-5/);
+    const chain = screen.getByTestId("squad-relay-chain");
+    expect(chain).toContainElement(role);
+    expect(chain).toHaveClass("flex", "flex-col");
+    expect(chain).not.toHaveClass("overflow-x-auto");
+    expect(chain.className).toMatch(/@\S+:flex-row/);
+    expect(chain.className).toMatch(/@\S+:flex-wrap/);
+    // Single-focus spectral beam applies only to the active role node.
+    const activeRole = within(chain).getByRole("button", { name: "Builder Rework #2" });
+    expect(activeRole).toHaveClass("squad-relay-beam");
+    expect(role).not.toHaveClass("squad-relay-beam");
     fireEvent.click(role);
     expect(onSelectTask).toHaveBeenCalledWith("t2");
     onSelectTask.mockClear();
@@ -364,6 +373,8 @@ describe("ExecutionTracePanel & IssueExecutionBanner", () => {
       { seq: 42, type: "tool_use", tool: "Bash", input: { command: "go test ./..." }, created_at: "2026-12-15T00:03:30Z" },
     ];
     const nowMs = Date.parse("2026-12-15T00:06:30Z");
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    vi.setSystemTime(nowMs);
     const comments = [
       {
         type: "comment" as const,
@@ -422,6 +433,25 @@ describe("ExecutionTracePanel & IssueExecutionBanner", () => {
 
     // Stall warning + last log drill-down
     expect(screen.getByText(/No new events for 3m 00s/)).toBeTruthy();
+    expect(screen.getByText(/Quiet 3m 00s/)).toBeTruthy();
+
+    // Advance wall clock without any new logs/events: both stall silence counters
+    // and squad active durations must keep ticking (regression for frozen 2m 00s).
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(screen.getByText(/No new events for 3m 05s/)).toBeTruthy();
+    expect(screen.getByText(/Quiet 3m 05s/)).toBeTruthy();
+    expect(screen.getAllByText("3m 35s").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("4m 35s").length).toBeGreaterThanOrEqual(3);
+
+    // Advance 3 hours: silence duration rolls into hours cleanly without new events.
+    act(() => {
+      vi.advanceTimersByTime(3 * 60 * 60 * 1000);
+    });
+    expect(screen.getByText(/No new events for 3h 03m/)).toBeTruthy();
+    expect(screen.getByText(/Quiet 3h 03m/)).toBeTruthy();
+
     fireEvent.click(screen.getByRole("button", { name: /Last log/i }));
     expect(screen.getByTestId("mock-transcript").getAttribute("data-initial-seq")).toBe("42");
 
@@ -482,6 +512,14 @@ describe("ExecutionTracePanel & IssueExecutionBanner", () => {
     expect(rerunIssueMock).toHaveBeenCalledWith("issue-1", "t-failed-single", {
       workspaceId: "ws-1",
     });
+    // Top bar no longer duplicates Retry / Transcript icon buttons, and Task knowledge is folded into overflow menu.
+    expect(screen.queryByRole("button", { name: "Task knowledge" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "View transcript" })).toBeNull();
+    // Primary action promotes Retry on failed runs (Carbon Ink primary fill), demoting Full log to outline.
+    const footerRetry = retryButtons[retryButtons.length - 1]!;
+    expect(footerRetry.className).toContain("bg-primary");
+    const fullLogBtn = screen.getByRole("button", { name: /Full log/i });
+    expect(fullLogBtn.className).toContain("border-input");
   });
 
   it("hides IssueExecutionBanner while tracePanelOpen is true for healthy runs, but keeps stall warnings visible", () => {
@@ -522,5 +560,134 @@ describe("ExecutionTracePanel & IssueExecutionBanner", () => {
       />,
     );
     expect(screen.getByText(/Quiet 3m 00s/)).toBeTruthy();
+  });
+
+  it("toggles SquadTurnRow and StageCard expansion on click and double-click", () => {
+    // 1) Squad trace: focused turn starts expanded, can be collapsed and re-expanded
+    const squad: Squad = {
+      id: "sq-toggle",
+      workspace_id: "ws-1",
+      name: "Security Squad",
+      description: "",
+      instructions: "",
+      avatar_url: null,
+      leader_id: "a-lead",
+      creator_id: "user-1",
+      created_at: "2026-12-15T00:00:00Z",
+      updated_at: "2026-12-15T00:00:00Z",
+      archived_at: null,
+      archived_by: null,
+    };
+    const agents = [
+      makeAgent({ id: "a-lead", name: "Lead" }),
+      makeAgent({ id: "a-dev", name: "Implementer" }),
+    ];
+    const members: SquadMember[] = [
+      { id: "m0", squad_id: "sq-toggle", member_type: "agent", member_id: "a-lead", role: "Lead", created_at: "2026-12-15T00:00:00Z" },
+      { id: "m1", squad_id: "sq-toggle", member_type: "agent", member_id: "a-dev", role: "Implementer", created_at: "2026-12-15T00:00:00Z" },
+    ];
+    const t1 = makeTask({
+      id: "t-sq-1",
+      agent_id: "a-dev",
+      status: "completed",
+      created_at: "2026-12-15T00:01:00Z",
+      started_at: "2026-12-15T00:01:00Z",
+      completed_at: "2026-12-15T00:02:00Z",
+    });
+    const nowMs = Date.parse("2026-12-15T00:03:00Z");
+    const squadRelay = buildSquadRelayModel({
+      squad,
+      members,
+      tasks: [t1],
+      agents,
+      nowMs,
+    });
+    const squadTrace: LiveExecutionTraceState = {
+      tasks: [t1],
+      activeTasks: [],
+      hasTasks: true,
+      hasActiveTask: false,
+      focusTask: t1,
+      focusAgent: agents[1]!,
+      focusRuntime: mockRuntime,
+      focusItems: [],
+      singleRunTrace: buildSemanticStages([], t1, nowMs),
+      squadRelay,
+      stall: null,
+      agents,
+      runtimes: [mockRuntime],
+      nowMs,
+      loadingFocusMessages: false,
+    };
+
+    const { rerender } = renderWithI18n(
+      <ExecutionTracePanel
+        issueId="issue-1"
+        workspaceId="ws-1"
+        trace={squadTrace}
+        onSelectTask={vi.fn()}
+      />,
+    );
+
+    const turnButton = screen.getByRole("button", { name: /#1 · Implementer/ });
+    expect(turnButton).toHaveAttribute("aria-expanded", "true");
+
+    // Click collapses the focused squad turn
+    fireEvent.click(turnButton);
+    expect(turnButton).toHaveAttribute("aria-expanded", "false");
+
+    // Double-click expands it back
+    fireEvent.doubleClick(turnButton);
+    expect(turnButton).toHaveAttribute("aria-expanded", "true");
+
+    // Browser double-click sequence (detail 1 -> detail 2 -> dblclick detail 2) toggles cleanly once
+    fireEvent.click(turnButton, { detail: 1 });
+    fireEvent.click(turnButton, { detail: 2 });
+    fireEvent.doubleClick(turnButton, { detail: 2 });
+    expect(turnButton).toHaveAttribute("aria-expanded", "false");
+
+    // 2) Single-agent live trace: StageCard toggles on click and double-click
+    const singleItems: TimelineItem[] = [
+      {
+        seq: 10,
+        type: "tool_use",
+        tool: "Edit",
+        input: { file_path: "server/pkg/quota.go", old_string: "a" },
+        created_at: "2026-12-15T00:01:10Z",
+      },
+    ];
+    const singleTrace: LiveExecutionTraceState = {
+      tasks: [t1],
+      activeTasks: [],
+      hasTasks: true,
+      hasActiveTask: false,
+      focusTask: t1,
+      focusAgent: agents[1]!,
+      focusRuntime: mockRuntime,
+      focusItems: singleItems,
+      singleRunTrace: buildSemanticStages(singleItems, t1, nowMs),
+      squadRelay: null,
+      stall: null,
+      agents,
+      runtimes: [mockRuntime],
+      nowMs,
+      loadingFocusMessages: false,
+    };
+
+    rerender(
+      <ExecutionTracePanel
+        issueId="issue-1"
+        workspaceId="ws-1"
+        trace={singleTrace}
+        onSelectTask={vi.fn()}
+      />,
+    );
+
+    const stageButton = screen.getByRole("button", { name: /Plan & implement changes/i });
+    expect(stageButton).toHaveAttribute("aria-expanded", "false");
+    fireEvent.doubleClick(stageButton);
+    expect(stageButton).toHaveAttribute("aria-expanded", "true");
+    fireEvent.doubleClick(stageButton);
+    expect(stageButton).toHaveAttribute("aria-expanded", "false");
   });
 });

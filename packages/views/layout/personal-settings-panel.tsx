@@ -104,7 +104,7 @@ interface PersonalSettingsPanelProps {
   appearanceSlot?: ReactNode;
   extraTabs?: readonly PersonalSettingsExtraTab[];
   /** Active workspace identity when available; enables all workspace settings groups in this unified modal. */
-  workspaceScope?: { id: string; slug: string } | null;
+  workspaceScope?: { id: string; slug: string; name?: string } | null;
   finalFocus?: ComponentProps<typeof DialogContent>["finalFocus"];
 }
 
@@ -263,6 +263,9 @@ function OwnedPersonalSettingsPanel({ section, onClose, appearanceSlot, extraTab
     [flagState],
   );
 
+  const workspaceDisplayName =
+    workspaceScope?.name?.trim() || undefined;
+
   const navGroups: PanelNavGroup[] = [
     ...staticNavGroups
       .filter((group) => hasWorkspace || group.id === "account")
@@ -270,7 +273,9 @@ function OwnedPersonalSettingsPanel({ section, onClose, appearanceSlot, extraTab
         id: group.id,
         label: group.id === "account"
           ? t(($) => $.personal_panel.groups.account)
-          : t(($) => $.page.groups[group.id]),
+          : group.id === "workspace" && workspaceDisplayName
+            ? `${t(($) => $.page.groups.workspace)} · ${workspaceDisplayName}`
+            : t(($) => $.page.groups[group.id]),
         items: group.items.map((item) => ({
           value: item.value,
           label: item.kind === "static" ? t(($) => $.page.tabs[item.tabKey]) : item.label,
@@ -535,7 +540,11 @@ function OwnedPersonalSettingsPanel({ section, onClose, appearanceSlot, extraTab
                     {resolvedActive === "quick-actions" && <Suspense fallback={<PageLoading />}><QuickActionsTab /></Suspense>}
                   </TabsContent>
                   <TabsContent value="repositories" aria-label={t(($) => $.page.tabs.repositories)}>
-                    {resolvedActive === "repositories" && <Suspense fallback={<PageLoading />}><RepositoriesTab /></Suspense>}
+                    {resolvedActive === "repositories" && (
+                      <Suspense fallback={<PageLoading />}>
+                        <RepositoriesTab onOpenIntegrations={() => setActive("integrations")} />
+                      </Suspense>
+                    )}
                   </TabsContent>
                   <TabsContent value="integrations" aria-label={t(($) => $.page.tabs.integrations)}>
                     {resolvedActive === "integrations" && (

@@ -1,0 +1,10 @@
+{
+  "repo": "vuejs-ai/skills",
+  "url": "https://github.com/vuejs-ai/skills",
+  "upstream_url": "",
+  "path": "skills/vue-best-practices",
+  "commit": "198f0cd8f7f9c0a3d9b566ccc16de6677519ee78",
+  "default_branch": "main",
+  "license": "MIT",
+  "github_url": "https://github.com/vuejs-ai/skills/tree/main/skills/vue-best-practices"
+}

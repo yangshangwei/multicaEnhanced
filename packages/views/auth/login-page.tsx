@@ -26,6 +26,7 @@ import { api } from "@multica/core/api";
 import type { User } from "@multica/core/types";
 import { useConfigStore } from "@multica/core/config";
 import { PasswordForm } from "./password-form";
+import type { LoginCredentialAdapter } from "./login-credential-adapter";
 import { useT } from "../i18n";
 
 // ---------------------------------------------------------------------------
@@ -65,7 +66,9 @@ interface LoginPageProps {
   /** CLI callback config for authorizing CLI tools. */
   cliCallback?: CliCallbackConfig;
   /** Called after a token is obtained (e.g. to set cookies). */
-  onTokenObtained?: () => void;
+  onTokenObtained?: (meta?: { rememberMe?: boolean }) => void;
+  /** Optional platform adapter for remembering credentials / session persistence. */
+  credentialAdapter?: LoginCredentialAdapter;
   /** Override Google login handler (e.g. desktop opens browser externally). When provided, renders the Google button even if `google` config is omitted. */
   onGoogleLogin?: () => void;
   /** Slot rendered at the bottom of the sign-in card, below the

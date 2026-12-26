@@ -37,11 +37,16 @@ function toTimestampMs(iso: string | null | undefined): number | undefined {
   return Number.isFinite(ms) ? ms : undefined;
 }
 
-export function taskDurationMs(task: AgentTask, nowMs: number): number {
-  const start =
+export function taskStartTimestampMs(task: AgentTask): number | undefined {
+  return (
     toTimestampMs(task.started_at) ??
     toTimestampMs(task.dispatched_at) ??
-    toTimestampMs(task.created_at);
+    toTimestampMs(task.created_at)
+  );
+}
+
+export function taskDurationMs(task: AgentTask, nowMs: number): number {
+  const start = taskStartTimestampMs(task);
   if (start === undefined) return 0;
   const end = isActiveTaskStatus(task.status)
     ? nowMs
@@ -58,6 +63,8 @@ export interface ExecutionStallState {
   isStalled: true;
   silentMs: number;
   lastSeq: number | null;
+  /** Epoch ms of the last observed timeline event or task start, used by live leaf timers. */
+  lastActivityMs?: number;
 }
 
 /**
@@ -95,7 +102,7 @@ export function detectExecutionStall(
 
   const silentMs = Math.max(0, nowMs - lastActivityMs);
   if (silentMs < thresholdMs) return null;
-  return { isStalled: true, silentMs, lastSeq };
+  return { isStalled: true, silentMs, lastSeq, lastActivityMs };
 }
 
 /**
@@ -721,6 +728,8 @@ export interface SquadTurn {
   round: number;
   status: "active" | "done" | "returned" | "needs_retest" | "failed" | "cancelled";
   durationMs: number;
+  /** Epoch ms when this turn started, used by live leaf timers while active. */
+  startedAtMs?: number;
   summaryText: string;
   handoff: SquadTurnHandoff;
   colorIndex: number;
@@ -738,6 +747,8 @@ export interface SquadRoleTimeSlice {
   id: string;
   label: string;
   durationMs: number;
+  completedDurationMs: number;
+  activeStartedAtMs: number[];
   percentage: number;
   colorIndex: number;
   isLeader: boolean;
@@ -758,6 +769,8 @@ export interface SquadRelayModel {
   needsHumanAttention: boolean;
   attentionReason: "rework_limit" | "task_failed" | "waiting_directory" | null;
   totalDurationMs: number;
+  completedDurationMs: number;
+  activeStartedAtMs: number[];
   roleTimeSlices: SquadRoleTimeSlice[];
 }
 
@@ -1193,6 +1206,7 @@ export function buildSquadRelayModel({
       round,
       status: turnStatus,
       durationMs: taskDurationMs(task, nowMs),
+      startedAtMs: taskStartTimestampMs(task),
       summaryText: truncateInline(summaryText, 76),
       handoff: {
         commentId: outcomeComment?.id ?? triggerComment?.id,
@@ -1224,6 +1238,7 @@ export function buildSquadRelayModel({
               ? "cancelled"
               : "done",
         durationMs: taskDurationMs(task, nowMs),
+        startedAtMs: taskStartTimestampMs(task),
         summaryText: truncateInline(
           (outcomeComment?.content ? extractCommentLeadSummary(outcomeComment.content) : "") ||
             task.handoff_note?.trim() ||
@@ -1323,31 +1338,65 @@ export function buildSquadRelayModel({
     (sum, t) => sum + taskDurationMs(t, nowMs),
     0,
   );
+  const leaderCompletedMs = leaderTasks.reduce(
+    (sum, t) => sum + (isActiveTaskStatus(t.status) ? 0 : taskDurationMs(t, nowMs)),
+    0,
+  );
+  const leaderActiveStarts: number[] = [];
+  for (const t of leaderTasks) {
+    if (!isActiveTaskStatus(t.status)) continue;
+    const start = taskStartTimestampMs(t);
+    if (start !== undefined) leaderActiveStarts.push(start);
+  }
+
   const workerDurationMs = roles.reduce((sum, r) => sum + r.totalDurationMs, 0);
   const totalDurationMs = leaderDurationMs + workerDurationMs;
 
+  let workerCompletedMs = 0;
+  const workerActiveStarts: number[] = [];
   const rawSlices: Omit<SquadRoleTimeSlice, "percentage">[] = [];
   for (const role of roles) {
     if (role.totalDurationMs <= 0 && role.runCount === 0) continue;
+    const roleTurns = turns.filter((t) => t.agentId === role.agentId);
+    let roleCompletedMs = 0;
+    const roleActiveStarts: number[] = [];
+    for (const turn of roleTurns) {
+      if (isActiveTaskStatus(turn.task.status)) {
+        if (turn.startedAtMs !== undefined) {
+          roleActiveStarts.push(turn.startedAtMs);
+        }
+      } else {
+        roleCompletedMs += turn.durationMs;
+      }
+    }
+    workerCompletedMs += roleCompletedMs;
+    workerActiveStarts.push(...roleActiveStarts);
     rawSlices.push({
       id: role.agentId,
       label: role.roleLabel,
       durationMs: role.totalDurationMs,
+      completedDurationMs: roleCompletedMs,
+      activeStartedAtMs: roleActiveStarts,
       colorIndex: role.colorIndex,
       isLeader: false,
       latestTaskId: role.latestTaskId,
     });
   }
-  if (leaderDurationMs > 0) {
+  if (leaderDurationMs > 0 || leaderActiveStarts.length > 0) {
     rawSlices.push({
       id: squad.leader_id,
       label: leaderName,
       durationMs: leaderDurationMs,
+      completedDurationMs: leaderCompletedMs,
+      activeStartedAtMs: leaderActiveStarts,
       colorIndex: 5,
       isLeader: true,
       latestTaskId: leaderTasks[leaderTasks.length - 1]?.id,
     });
   }
+
+  const completedDurationMs = leaderCompletedMs + workerCompletedMs;
+  const activeStartedAtMs = [...leaderActiveStarts, ...workerActiveStarts];
 
   const denominator = totalDurationMs > 0 ? totalDurationMs : 1;
   const roleTimeSlices: SquadRoleTimeSlice[] = rawSlices.map((slice) => ({
@@ -1381,6 +1430,8 @@ export function buildSquadRelayModel({
     needsHumanAttention: attentionReason !== null,
     attentionReason,
     totalDurationMs,
+    completedDurationMs,
+    activeStartedAtMs,
     roleTimeSlices,
   };
 }

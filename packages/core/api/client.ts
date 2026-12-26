@@ -105,6 +105,9 @@ import { RECOVERY_REQUEST_TIMEOUT_MS, withRequestDeadline, type ApiRequestOption
 import { collaborationStageErrorCode, hasCollaborationStageRefusalData } from "../collaboration/stage-schema";
 export type { ApiRequestOptions } from "./request-lifecycle";
 export type CompletionRequestOptions = ApiRequestOptions & { workspaceId: string };
+export interface PasswordLoginOptions {
+  rememberMe?: boolean;
+}
 import type { ProjectUpdateDraft, ProjectUpdateWriteInput, ProjectRiskSignal } from "../types/project-p1";
 import { parseProjectP1, ProjectCapabilitiesSchema, ProjectPlanningTimezoneSchema, ProjectOverviewSchema,
   ProjectRiskPageSchema, ProjectUpdatesPageSchema, ProjectUpdateRevisionsPageSchema, ProjectUpdatePreviewSchema,
@@ -209,6 +212,8 @@ import type {
   Skill,
   SkillSummary,
   SkillTemplate,
+  CommunitySkillCatalog,
+  CommunitySkillDetail,
   McpServerTemplate,
   CreateSkillRequest,
   UpdateSkillRequest,
@@ -730,6 +735,8 @@ import {
   EMPTY_SHARE_LINK,
   EMPTY_SHARE_LINK_INFO,
   EMPTY_JOIN_SHARE_LINK_RESPONSE,
+  TaskMessagePayloadSchema,
+  TaskMessageListSchema,
   type IssueView,
   type IssueViewPreference,
   type CreateIssueViewRequest,
@@ -2933,7 +2940,7 @@ export class ApiClient {
     return withRequestDeadline(options, this.endpointController.signal, signal => this.fetch<T>(path, { ...init, signal }));
   }
 
-  private async passwordSession(path: string, body: Record<string, string>): Promise<LoginResponse> {
+  private async passwordSession(path: string, body: Record<string, string | boolean>): Promise<LoginResponse> {
     const epoch = this.authEpoch;
     const raw = await this.fetch<unknown>(path, {
       method: "POST", body: JSON.stringify(body), redirect: "error",
@@ -2946,8 +2953,12 @@ export class ApiClient {
     return response;
   }
 
-  passwordLogin(username: string, password: string) {
-    return this.passwordSession("/auth/login", { username, password });
+  passwordLogin(username: string, password: string, options?: PasswordLoginOptions) {
+    const body: Record<string, string | boolean> = { username, password };
+    if (typeof options?.rememberMe === "boolean") {
+      body.remember_me = options.rememberMe;
+    }
+    return this.passwordSession("/auth/login", body);
   }
   registerPassword(username: string, password: string, name: string) {
     return this.passwordSession("/auth/register", { username, password, name });
@@ -5534,9 +5545,15 @@ export class ApiClient {
       params.set("mode", "summary");
     }
     const qs = params.toString();
-    return this.fetch(
+    const raw = await this.fetch<unknown>(
       `/api/tasks/${encodeURIComponent(taskId)}/messages${qs ? `?${qs}` : ""}`,
       workspaceRequestInit(options),
+    );
+    return parseWithFallback<TaskMessagePayload[]>(
+      raw,
+      TaskMessageListSchema,
+      [],
+      { endpoint: "GET /api/tasks/:id/messages" },
     );
   }
 
@@ -5545,10 +5562,20 @@ export class ApiClient {
     seq: number,
     options?: { workspaceId?: string; signal?: AbortSignal },
   ): Promise<TaskMessagePayload> {
-    return this.fetch(
+    const raw = await this.fetch<unknown>(
       `/api/tasks/${encodeURIComponent(taskId)}/messages/${encodeURIComponent(String(seq))}`,
       workspaceRequestInit(options),
     );
+    const parsed = parseWithFallback<TaskMessagePayload | null>(
+      raw,
+      TaskMessagePayloadSchema,
+      null,
+      { endpoint: "GET /api/tasks/:id/messages/:seq" },
+    );
+    if (!parsed) {
+      throw new Error("Invalid task message response");
+    }
+    return parsed;
   }
 
   async getTaskCodeReview(
@@ -6771,6 +6798,28 @@ export class ApiClient {
     ).templates;
   }
 
+  async listCommunitySkillCatalog(
+    workspaceId: string,
+    signal?: AbortSignal,
+  ): Promise<CommunitySkillCatalog> {
+    return this.fetch<CommunitySkillCatalog>(
+      "/api/skills/community-catalog",
+      workspaceRequestInit({ workspaceId, signal }),
+    );
+  }
+
+  async getCommunitySkillDetail(
+    workspaceId: string,
+    repoId: string,
+    skillSlug: string,
+    signal?: AbortSignal,
+  ): Promise<CommunitySkillDetail> {
+    return this.fetch<CommunitySkillDetail>(
+      `/api/skills/community-catalog/${encodeURIComponent(repoId)}/${encodeURIComponent(skillSlug)}`,
+      workspaceRequestInit({ workspaceId, signal }),
+    );
+  }
+
   async listSkills(options?: SkillRequestOptions): Promise<SkillSummary[]> {
     const raw = await this.fetch<unknown>("/api/skills", workspaceRequestInit(options));
     return parseWithFallback(raw, SkillListSchema, EMPTY_SKILL_LIST, {
@@ -6822,11 +6871,27 @@ export class ApiClient {
     await this.fetch(`/api/skills/${id}`, { method: "DELETE" });
   }
 
-  async importSkill(data: { url: string }): Promise<Skill> {
-    return this.fetch("/api/skills/import", {
-      method: "POST",
-      body: JSON.stringify(data),
-    });
+  async importSkill(
+    data: {
+      url: string;
+      on_conflict?: "fail" | "overwrite" | "rename" | "skip";
+    },
+    options?: ApiRequestOptions,
+  ): Promise<Skill> {
+    const raw = await withRequestDeadline(
+      options,
+      this.endpointController.signal,
+      (signal) =>
+        this.fetch<unknown>("/api/skills/import", {
+          method: "POST",
+          body: JSON.stringify(data),
+          signal,
+        }),
+    );
+    if (raw && typeof raw === "object" && "status" in raw) {
+      return skillFromImportResult(raw, "POST /api/skills/import");
+    }
+    return raw as Skill;
   }
 
   /**

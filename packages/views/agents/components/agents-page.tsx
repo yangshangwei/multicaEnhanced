@@ -54,6 +54,7 @@ import {
   squadMembersOptions,
 } from "@multica/core/workspace/queries";
 import { runtimeDisplayLabel, runtimeListOptions } from "@multica/core/runtimes";
+import { cn } from "@multica/ui/lib/utils";
 import { Button } from "@multica/ui/components/ui/button";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import {
@@ -298,6 +299,8 @@ function PageHeaderBar({
           {showCreate && <CollectionPageHeaderAction
             icon={Plus}
             label={t(($) => $.page.new_agent)}
+            variant="default"
+            className="hover:bg-primary/90 active:bg-primary/85"
             onClick={onCreate}
           />}
         </>
@@ -325,19 +328,31 @@ function ApprovalQueueAction() {
   const { data: waiting = [] } = useQuery(
     agentApprovalListOptions(wsId, "pending"),
   );
-
-  const label = waiting.length
-    ? `${t(($) => $.approvals.open_button)} ${waiting.length}`
-    : t(($) => $.approvals.open_button);
+  const hasWaiting = waiting.length > 0;
 
   return (
-    <CollectionPageHeaderAction
-      icon={ShieldCheck}
-      label={label}
+    <Button
+      type="button"
+      size="sm"
+      variant="ghost"
       aria-label={t(($) => $.approvals.open_button)}
-      className={waiting.length ? "text-foreground" : undefined}
+      className={cn(
+        "h-8 w-8 gap-1.5 px-0 max-md:min-h-11 max-md:min-w-11 md:w-auto md:px-2.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11",
+        hasWaiting ? "text-foreground" : "text-muted-foreground",
+      )}
       onClick={() => navigation.push(paths.agentApprovals())}
-    />
+    >
+      <ShieldCheck
+        aria-hidden="true"
+        className={cn("size-3.5", hasWaiting && "text-warning-foreground")}
+      />
+      <span className="hidden md:inline">{t(($) => $.approvals.open_button)}</span>
+      {hasWaiting && (
+        <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-warning/15 px-1.5 text-micro font-semibold tabular-nums text-warning-foreground">
+          {waiting.length}
+        </span>
+      )}
+    </Button>
   );
 }
 
@@ -1237,6 +1252,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
             onToggleColumn={toggleColumn}
             allRows={scopeRows}
             members={members}
+            squads={squadQuery.data ?? []}
             visibleCount={resultsUnavailable ? 0 : rows.length}
           />
           <AgentDiscoveryToolbar rows={scopeRows} squads={squadQuery.data ?? []} filters={filters} onToggleFilter={toggleFilter} />

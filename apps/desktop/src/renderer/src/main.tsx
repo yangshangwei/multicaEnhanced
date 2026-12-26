@@ -1,5 +1,6 @@
 import ReactDOM from "react-dom/client";
 import { registerDesktopSourceCode } from "@multica/views/platform/source-code";
+import { prewarmDesktopBootLocale } from "./platform/boot-locale";
 import App from "./App";
 import { AppCrashBoundary } from "./components/app-crash-boundary";
 // Inter variable font covers all weights (100-900) in a single file.
@@ -39,6 +40,7 @@ if (import.meta.env.DEV && import.meta.env.VITE_REACT_GRAB) {
   document.head.appendChild(grab);
 }
 
+prewarmDesktopBootLocale();
 registerDesktopSourceCode();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(

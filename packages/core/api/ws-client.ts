@@ -76,6 +76,10 @@ export class WSClient {
     this.workspaceSlug = workspaceSlug;
   }
 
+  getWorkspaceSlug(): string | null {
+    return this.workspaceSlug;
+  }
+
   connect() {
     this.badFrameLogged = false;
     this.authenticated = false;

@@ -1,0 +1,10 @@
+{
+  "repo": "getsentry/skills",
+  "url": "https://github.com/getsentry/skills",
+  "upstream_url": "",
+  "path": "skills/find-bugs",
+  "commit": "6bc9c0e69772c3511c424a063e78f396566927dd",
+  "default_branch": "main",
+  "license": "Apache-2.0",
+  "github_url": "https://github.com/getsentry/skills/tree/main/skills/find-bugs"
+}

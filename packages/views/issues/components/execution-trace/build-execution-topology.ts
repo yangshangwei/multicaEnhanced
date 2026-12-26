@@ -49,6 +49,8 @@ export interface TopologyTaskNode {
   durationMs: number;
   summary: IssueExecutionSummary | null;
   silentMs: number;
+  /** Epoch ms of the last observed activity for running tasks, used by live leaf timers. */
+  lastActivityMs?: number;
   isStalled: boolean;
   branchName?: string;
   relativeWorkDir?: string;
@@ -352,6 +354,7 @@ export function buildExecutionTopology({
 
     // Stall check derived from backend summary's last_activity_at when running.
     let silentMs = 0;
+    let lastActivityMs: number | undefined;
     if (task.status === "running") {
       const refIso =
         summary?.last_activity_at ??
@@ -360,6 +363,7 @@ export function buildExecutionTopology({
         task.created_at;
       const refMs = Date.parse(refIso);
       if (Number.isFinite(refMs)) {
+        lastActivityMs = refMs;
         silentMs = Math.max(0, nowMs - refMs);
       }
     }
@@ -388,6 +392,7 @@ export function buildExecutionTopology({
       durationMs: durMs,
       summary,
       silentMs,
+      lastActivityMs,
       isStalled: task.status === "running" && silentMs >= DEFAULT_STALL_THRESHOLD_MS,
       branchName: task.branch_name,
       relativeWorkDir: task.relative_work_dir,

@@ -28,8 +28,11 @@ import {
 import { Button } from "@multica/ui/components/ui/button";
 import { Loader2 } from "lucide-react";
 import { setLoggedInCookie } from "@/features/auth/auth-cookie";
+import { createWebLoginCredentialAdapter } from "@/features/auth/login-credentials";
 import { LoginPage, validateCliCallback } from "@multica/views/auth";
 import { useT } from "@multica/views/i18n";
+
+const webCredentialAdapter = createWebLoginCredentialAdapter();
 
 /**
  * Pick where a logged-in user with no explicit `?next=` should land.
@@ -238,7 +241,10 @@ function LoginPageContent() {
           ? { url: cliCallbackRaw, state: cliState }
           : undefined
       }
-      onTokenObtained={setLoggedInCookie}
+      credentialAdapter={webCredentialAdapter}
+      onTokenObtained={(meta) =>
+        setLoggedInCookie({ persistent: meta?.rememberMe !== false })
+      }
       extra={
         desktopDownloadUrl ? (
           <span className="text-caption text-muted-foreground">

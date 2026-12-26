@@ -756,6 +756,10 @@ export interface AppConfigResponse {
   password_auth_available?: boolean;
   password_signup_available?: boolean;
   account_binding_available?: boolean;
+  /** Whether POST /auth/login accepts the optional `remember_me` boolean.
+   * Older servers run DisallowUnknownFields and return 400 on unknown fields,
+   * so clients must omit `remember_me` unless this flag is true. */
+  password_remember_me_supported?: boolean;
   cdn_domain: string;
   // True when the CDN domain serves private content via time-bounded signed
   // URLs (CloudFront signing) — raw storage URLs on that domain are NOT
@@ -1017,6 +1021,7 @@ export const AppConfigSchema = z.object({
   password_auth_available: BooleanWithDefaultSchema(false),
   password_signup_available: BooleanWithDefaultSchema(false),
   account_binding_available: BooleanWithDefaultSchema(false),
+  password_remember_me_supported: BooleanWithDefaultSchema(false),
   cdn_domain: z.string().default(""),
   cdn_signed: BooleanWithDefaultSchema(false),
   allow_signup: BooleanWithDefaultSchema(true),
@@ -1043,6 +1048,7 @@ export const AppConfigSchema = z.object({
 
 export const EMPTY_APP_CONFIG: AppConfigResponse = {
   auth_mode: "invalid",
+  password_remember_me_supported: false,
   cdn_domain: "",
   cdn_signed: false,
   allow_signup: true,
@@ -2026,6 +2032,23 @@ export const AdoptBranchResponseSchema = z.object({
   adopted_task: AgentTaskSchema,
   archived_task_ids: z.array(z.string()).default([]).catch([]),
 }).loose();
+
+export const TaskMessagePayloadSchema = z.object({
+  task_id: z.string(),
+  issue_id: z.string().default("").catch(""),
+  chat_session_id: z.string().optional().catch(undefined),
+  seq: z.number().int(),
+  type: z.string(),
+  tool: z.string().optional().catch(undefined),
+  content: z.string().optional().catch(undefined),
+  input: z.record(z.string(), z.unknown()).optional().catch(undefined),
+  output: z.string().optional().catch(undefined),
+  output_truncated: z.boolean().optional().catch(undefined),
+  output_byte_length: z.number().optional().catch(undefined),
+  created_at: z.string().optional().catch(undefined),
+}).loose();
+
+export const TaskMessageListSchema = z.array(TaskMessagePayloadSchema);
 
 export const TaskCheckpointSchema = z.object({
   id: z.string(),

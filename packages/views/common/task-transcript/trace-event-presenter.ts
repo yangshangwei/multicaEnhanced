@@ -143,6 +143,24 @@ function firstLine(value: string | undefined): string {
 }
 
 /**
+ * Strip common inline Markdown syntax from a single-line preview (headings,
+ * blockquotes, inline code, bold/italic) so thinking row summaries read as
+ * plain prose while raw content stays intact for rich rendering and copy/export.
+ */
+export function stripInlineMarkdownSummary(text: string): string {
+  return text
+    .trim()
+    .replace(/^(?:(?:#{1,6}|>+)\s+)+/, "")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/(?<!\*)\*(?!\s)([^*\n]+?)(?<!\s)\*(?!\*)/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/(^|\s)_(?!\s)([^_\n]+?)(?<!\s)_(?=\s|$|[.,!?;:，。！？；：])/g, "$1$2")
+    .trim();
+}
+
+/**
  * Collapse all whitespace runs to single spaces. Unlike firstLine this keeps
  * content that spans lines, so a pretty-printed JSON result previews as
  * `[ { "id": ... } ]` instead of a lone opening bracket.
@@ -155,7 +173,7 @@ function collapseWhitespace(value: string | undefined): string {
 export function traceEventSummary(event: TraceEvent, labels?: TraceSummaryLabels): string {
   switch (traceEventKind(event)) {
     case "thinking":
-      return clip(firstLine(event.content), 200);
+      return clip(stripInlineMarkdownSummary(firstLine(event.content)), 200);
     case "tool_use":
       return traceToolArgSummary(event.input, labels);
     case "tool_result":

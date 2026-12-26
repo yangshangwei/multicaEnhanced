@@ -122,8 +122,16 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		cancel()
 		return nil, fmt.Errorf("claude stdin pipe: %w", err)
 	}
+	var stdinMu sync.Mutex
+	safeStdin := lockedWriter{mu: &stdinMu, w: stdin}
 	var closeStdinOnce sync.Once
-	closeStdin := func() { closeStdinOnce.Do(func() { _ = stdin.Close() }) }
+	closeStdin := func() {
+		closeStdinOnce.Do(func() {
+			stdinMu.Lock()
+			defer stdinMu.Unlock()
+			_ = stdin.Close()
+		})
+	}
 	// Capture stderr into a bounded tail, also forwarding to the daemon log
 	// for non-private inputs. Include the last few KB in Result.Error when claude
 	// exits unexpectedly. Without the tail, an exit-code-only failure looks
@@ -170,7 +178,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	// timeout.
 	writeDone := make(chan error, 1)
 	go func() {
-		err := writeClaudeInput(stdin, prompt)
+		err := writeClaudeInput(safeStdin, prompt)
 		if err != nil {
 			closeStdin()
 		}
@@ -306,7 +314,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 					})
 				}
 			case "control_request":
-				b.handleControlRequest(msg, stdin)
+				b.handleControlRequest(msg, safeStdin)
 			}
 		}
 		scanErr := scanner.Err()
@@ -1097,6 +1105,17 @@ func buildClaudeArgs(opts ExecOptions, logger *slog.Logger) []string {
 	args = append(args, filterCustomArgs(opts.ExtraArgs, blockedArgs, logger)...)
 	args = append(args, filterCustomArgs(opts.CustomArgs, blockedArgs, logger)...)
 	return args
+}
+
+type lockedWriter struct {
+	mu *sync.Mutex
+	w  io.Writer
+}
+
+func (lw lockedWriter) Write(p []byte) (int, error) {
+	lw.mu.Lock()
+	defer lw.mu.Unlock()
+	return lw.w.Write(p)
 }
 
 func writeClaudeInput(w io.Writer, prompt string) error {

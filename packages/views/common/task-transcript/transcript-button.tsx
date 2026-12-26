@@ -12,6 +12,7 @@ import {
 import { ApiError, api } from "@multica/core/api";
 import {
   chatKeys,
+  contiguousTaskMessageSinceSeq,
   isTaskMessageTaskId,
   mergeTaskMessagesBySeq,
   taskMessagesOptions,
@@ -163,19 +164,25 @@ export function TranscriptButton({
       {renderButton ? (
         <Tooltip>
           <TooltipTrigger
-            render={<button type="button" />}
-            onClick={handleClick}
-            disabled={loading}
-            aria-label={title}
-            className={cn(
-              "flex items-center justify-center rounded p-1 text-muted-foreground hover:text-foreground hover:bg-accent/50 transition-colors disabled:opacity-50",
-              className,
-            )}
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                onClick={handleClick}
+                disabled={loading}
+                aria-label={title}
+                className={cn(
+                  "text-muted-foreground hover:text-foreground",
+                  className,
+                )}
+              />
+            }
           >
             {loading ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="size-3.5 animate-spin" />
             ) : (
-              <ScrollText className="h-3.5 w-3.5" />
+              <ScrollText className="size-3.5" />
             )}
           </TooltipTrigger>
           <TooltipContent>{title}</TooltipContent>
@@ -267,12 +274,13 @@ function LiveTranscriptDialog({
     const existing = queryClient.getQueryData<TaskMessagePayload[]>(
       chatKeys.taskMessages(task.id, workspaceId),
     );
-    const lastSeq =
-      existing && existing.length > 0
-        ? existing.reduce((max, m) => (m.seq > max ? m.seq : max), 0)
-        : 0;
+    const hasTruncated =
+      existing?.some((m) => m.output_truncated === true) ?? false;
+    const sinceSeq = hasTruncated
+      ? undefined
+      : contiguousTaskMessageSinceSeq(existing);
     const reqOpts: { workspaceId?: string; since?: number } =
-      lastSeq > 0 ? { workspaceId, since: lastSeq } : { workspaceId };
+      sinceSeq !== undefined ? { workspaceId, since: sinceSeq } : { workspaceId };
     api
       .listTaskMessages(task.id, reqOpts)
       .then((msgs) => {

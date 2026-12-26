@@ -805,10 +805,31 @@ func TestPersonalKnowledgeFolderDescriptionAndDocumentCounts(t *testing.T) {
 func TestPersonalKnowledgeDistillationJobs(t *testing.T) {
 	ownerA := dbfx.User(t, "Distill Owner A", "kb-distill-owner-a-"+uuid.NewString()+"@example.com")
 	ownerB := dbfx.User(t, "Distill Owner B", "kb-distill-owner-b-"+uuid.NewString()+"@example.com")
+	dbfx.Member(t, testWorkspaceID, ownerA, "member")
 
-	refA1 := uuid.NewString()
-	refA2 := uuid.NewString()
-	refA3 := uuid.NewString()
+	rtID := handlerTestRuntimeID(t)
+	agentID := dbfx.Agent(t, "Distill Jobs Agent", rtID, testutil.Cols{
+		"owner_id":        ownerA,
+		"visibility":      "workspace",
+		"permission_mode": "public_to",
+	})
+	refA1 := dbfx.Insert(t, "chat_session", testutil.Cols{
+		"workspace_id":          testWorkspaceID,
+		"agent_id":              agentID,
+		"creator_id":            ownerA,
+		"title":                 "Distillable Chat",
+		"explicitly_created_at": testutil.Raw("now()"),
+	})
+	refA3 := dbfx.Issue(t, "Distillable Issue", testutil.Cols{
+		"workspace_id": testWorkspaceID,
+		"creator_type": "member",
+		"creator_id":   ownerA,
+	})
+	refA2 := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": rtID,
+		"issue_id":   refA3,
+		"status":     "completed",
+	})
 	refB1 := uuid.NewString()
 
 	draftDocID := dbfx.Insert(t, "knowledge_document", testutil.Cols{

@@ -37,6 +37,41 @@ export function canAccessProject(wsId: string, projectId?: string, generation = 
 export function useIsWorkspaceAccessDenied(wsId: string | undefined): boolean {
   return useProjectAccessStore((state) => Boolean(wsId && state.denied[accessKey(wsId)]));
 }
+
+/** Clear session-level denial entries for a workspace when the user regains membership/access. */
+export function clearWorkspaceAccessDenial(wsId: string): void {
+  if (!wsId) return;
+  useProjectAccessStore.setState((state) => {
+    const wsKey = accessKey(wsId);
+    const nextDenied: Record<string, true> = {};
+    const nextEpochs: Record<string, number> = { ...state.epochs };
+    let changed = false;
+    for (const key of Object.keys(state.denied)) {
+      try {
+        const [workspace]: string[] = JSON.parse(key);
+        if (workspace === wsId) {
+          nextEpochs[key] = (nextEpochs[key] ?? 0) + 1;
+          changed = true;
+          continue;
+        }
+      } catch {
+        // Keep unrecognized keys untouched.
+      }
+      nextDenied[key] = true;
+    }
+    if (!changed && !state.denied[wsKey]) {
+      return state;
+    }
+    if (!nextEpochs[wsKey] || nextEpochs[wsKey] === state.epochs[wsKey]) {
+      nextEpochs[wsKey] = (state.epochs[wsKey] ?? 0) + 1;
+    }
+    return {
+      ...state,
+      denied: nextDenied,
+      epochs: nextEpochs,
+    };
+  });
+}
 export function isProjectAccessLost(error: unknown): boolean {
   return error instanceof ApiError && (error.status === 401 || (error.status === 404 && errorCode(error) === "workspace_access_denied") || (error.status === 403 && !["project_evidence_forbidden", "project_permission_denied", "project_updates_disabled"].includes(errorCode(error) ?? "")));
 }

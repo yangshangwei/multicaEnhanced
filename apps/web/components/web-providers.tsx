@@ -19,6 +19,7 @@ import {
   setLoggedInCookie,
   clearLoggedInCookie,
 } from "@/features/auth/auth-cookie";
+import { getWebKeepSignedInPreference } from "@/features/auth/login-credentials";
 import { detectWebOS } from "@/platform/client-os";
 import { loadOrCreateWebDeviceIdentity } from "@/features/auth/device-identity";
 import { WebNotificationBridge } from "./web-notification-bridge";
@@ -173,7 +174,9 @@ export function WebProviders({
       apiBaseUrl={apiBaseUrl}
       wsUrl={wsUrl || deriveWsUrl()}
       cookieAuth={cookieAuth}
-      onLogin={setLoggedInCookie}
+      onLogin={() =>
+        setLoggedInCookie({ persistent: getWebKeepSignedInPreference() })
+      }
       onLogout={() => {
         // welcome-store holds the transient post-onboarding signal. Must
         // clear on logout so user B logging into the same browser doesn't

@@ -1,0 +1,10 @@
+{
+  "repo": "openai/skills",
+  "url": "https://github.com/openai/skills",
+  "upstream_url": "",
+  "path": "skills/.curated/security-best-practices",
+  "commit": "49f948faa9258a0c61caceaf225e179651397431",
+  "default_branch": "main",
+  "license": "Apache-2.0",
+  "github_url": "https://github.com/openai/skills/tree/main/skills/.curated/security-best-practices"
+}

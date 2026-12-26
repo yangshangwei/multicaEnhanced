@@ -10,16 +10,34 @@ const DesktopAccountWorkbenchRoute = lazyRoute(() =>
     default: m.DesktopAccountWorkbenchRoute,
   })),
 );
-const IssuesPage = lazyRoute(() =>
-  import("@multica/views/issues/components").then((m) => ({
+const loadIssuesPage = () =>
+  import("@multica/views/issues/page").then((m) => ({
     default: m.IssuesPage,
-  })),
-);
-const IssueDetailPage = lazyRoute(() =>
+  }));
+const IssuesPage = lazyRoute(loadIssuesPage);
+
+let issuesPagePreloaded = false;
+export function preloadIssuesPage(): void {
+  if (issuesPagePreloaded) return;
+  issuesPagePreloaded = true;
+  void loadIssuesPage().catch(() => {
+    issuesPagePreloaded = false;
+  });
+}
+const loadIssueDetailPage = () =>
   import("./pages/issue-detail-page").then((m) => ({
     default: m.IssueDetailPage,
-  })),
-);
+  }));
+const IssueDetailPage = lazyRoute(loadIssueDetailPage);
+
+let issueDetailPreloaded = false;
+export function preloadIssueDetailRoute(): void {
+  if (issueDetailPreloaded) return;
+  issueDetailPreloaded = true;
+  void loadIssueDetailPage().catch(() => {
+    issueDetailPreloaded = false;
+  });
+}
 const ProjectsPage = lazyRoute(() =>
   import("@multica/views/projects/components").then((m) => ({
     default: m.ProjectsPage,

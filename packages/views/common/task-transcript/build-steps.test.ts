@@ -222,6 +222,32 @@ describe("buildLanes", () => {
 
     expect(buildLanes(steps, at(0), at(0))).toBeNull();
   });
+
+  it("emits pulse segments for 0ms tool calls without altering toolMs or modelMs totals", () => {
+    // Two 0ms calls at 10s (same-batch) and 45s, plus a real 10s call at 20..30s
+    // and a 0ms call inside the 20..30s call (which should not emit a duplicate pulse).
+    const steps = buildSteps([
+      call("Read", 10),
+      result("Read", 10),
+      call("Bash", 20),
+      call("Read", 25),
+      result("Read", 25),
+      result("Bash", 30),
+      call("Edit", 45),
+      result("Edit", 45),
+    ]);
+
+    const lanes = buildLanes(steps, at(0), at(60))!;
+
+    expect(lanes.toolMs).toBe(10_000);
+    expect(lanes.modelMs).toBe(50_000);
+    expect(lanes.totalMs).toBe(60_000);
+    expect(lanes.tool).toEqual([
+      { startMs: 10_000, durationMs: 0, kind: "tool", pulse: true },
+      { startMs: 20_000, durationMs: 10_000, kind: "tool" },
+      { startMs: 45_000, durationMs: 0, kind: "tool", pulse: true },
+    ]);
+  });
 });
 
 describe("timelineTicks", () => {

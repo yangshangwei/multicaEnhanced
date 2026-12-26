@@ -6,6 +6,7 @@ import { api } from "@multica/core/api";
 import { taskCheckpointsOptions } from "@multica/core/agents/queries";
 import {
   chatKeys,
+  contiguousTaskMessageSinceSeq,
   isTaskMessageTaskId,
   mergeTaskMessagesBySeq,
   taskMessagesOptions,
@@ -125,7 +126,9 @@ function useExecutionStall(
     setStallTriggerMs(null);
     const remaining = Math.max(0, thresholdMs - elapsed);
     const timer = setTimeout(() => {
-      setStallTriggerMs(Date.now());
+      // Guard against 1ms OS timer jitter firing just shy of thresholdMs,
+      // which would otherwise leave detectExecutionStall returning null forever.
+      setStallTriggerMs(Math.max(Date.now(), lastActivityMs + thresholdMs));
     }, remaining);
     return () => clearTimeout(timer);
   }, [enabled, task, lastActivityMs, thresholdMs]);
@@ -255,17 +258,14 @@ export function useLiveExecutionTrace({
     const existing = queryClient.getQueryData<TaskMessagePayload[]>(
       chatKeys.taskMessages(focusTaskId, workspaceId),
     );
-    const lastSeq =
-      existing && existing.length > 0
-        ? existing.reduce((max, m) => (m.seq > max ? m.seq : max), 0)
-        : 0;
+    const sinceSeq = contiguousTaskMessageSinceSeq(existing);
     if (!existing || existing.length === 0) {
       setLoadingFocusMessages(true);
     }
     api
       .listTaskMessages(focusTaskId, {
         workspaceId,
-        since: lastSeq > 0 ? lastSeq : undefined,
+        since: sinceSeq,
         mode: "summary",
       })
       .then((msgs) => {

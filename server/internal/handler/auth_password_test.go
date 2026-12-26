@@ -649,3 +649,142 @@ func TestPasswordBlockedAuthenticationCannotSurviveReset(t *testing.T) {
 		})
 	}
 }
+
+func TestPasswordLoginRememberMeSessionDurationAndCookies(t *testing.T) {
+	passwordTestSetup(t)
+	registered := passwordRegister(t, fmt.Sprintf("rem%d", time.Now().UnixNano()))
+
+	parseTokenTTL := func(t *testing.T, signed string) time.Duration {
+		t.Helper()
+		parsed, err := jwt.Parse(signed, func(tok *jwt.Token) (any, error) {
+			if _, ok := tok.Method.(*jwt.SigningMethodHMAC); !ok {
+				return nil, fmt.Errorf("unexpected signing method: %v", tok.Header["alg"])
+			}
+			return auth.JWTSecret(), nil
+		})
+		if err != nil || !parsed.Valid {
+			t.Fatalf("parse login JWT: err=%v valid=%v", err, parsed != nil && parsed.Valid)
+		}
+		claims, ok := parsed.Claims.(jwt.MapClaims)
+		if !ok {
+			t.Fatalf("unexpected JWT claims type %T", parsed.Claims)
+		}
+		iat, ok1 := claims["iat"].(float64)
+		exp, ok2 := claims["exp"].(float64)
+		if !ok1 || !ok2 {
+			t.Fatalf("JWT missing iat/exp: %v", claims)
+		}
+		return time.Duration(exp-iat) * time.Second
+	}
+
+	assertTTLNear := func(t *testing.T, got, want time.Duration) {
+		t.Helper()
+		diff := got - want
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff > 5*time.Second {
+			t.Fatalf("JWT lifetime = %v, want ~%v", got, want)
+		}
+	}
+
+	cases := []struct {
+		name           string
+		body           map[string]any
+		wantTTL        time.Duration
+		wantPersistent bool
+	}{
+		{
+			name:           "omitted defaults to persistent",
+			body:           map[string]any{"username": registered.User.Username, "password": "correct horse battery staple"},
+			wantTTL:        auth.AuthTokenTTL(),
+			wantPersistent: true,
+		},
+		{
+			name:           "remember_me true is persistent",
+			body:           map[string]any{"username": registered.User.Username, "password": "correct horse battery staple", "remember_me": true},
+			wantTTL:        auth.AuthTokenTTL(),
+			wantPersistent: true,
+		},
+		{
+			name:           "remember_me false uses short TTL and session cookies",
+			body:           map[string]any{"username": registered.User.Username, "password": "correct horse battery staple", "remember_me": false},
+			wantTTL:        auth.ShortAuthTokenTTL(),
+			wantPersistent: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := passwordCall(t, "POST", "/auth/login", tc.body, "", testHandler.PasswordLogin).Want(http.StatusOK)
+			var login LoginResponse
+			res.JSON(&login)
+			if login.User.ID != registered.User.ID {
+				t.Fatalf("login returned user %q, want %q", login.User.ID, registered.User.ID)
+			}
+			assertTTLNear(t, parseTokenTTL(t, login.Token), tc.wantTTL)
+
+			var authCookies int
+			for _, c := range res.Result().Cookies() {
+				if c.Name != auth.AuthCookieName && c.Name != auth.CSRFCookieName {
+					continue
+				}
+				authCookies++
+				if tc.wantPersistent {
+					if c.MaxAge != int(tc.wantTTL.Seconds()) {
+						t.Errorf("cookie %q MaxAge = %d, want %d", c.Name, c.MaxAge, int(tc.wantTTL.Seconds()))
+					}
+					if c.Expires.IsZero() {
+						t.Errorf("cookie %q missing Expires for persistent session", c.Name)
+					}
+				} else {
+					if c.MaxAge != 0 {
+						t.Errorf("cookie %q MaxAge = %d, want 0 for session cookie", c.Name, c.MaxAge)
+					}
+					if !c.Expires.IsZero() {
+						t.Errorf("cookie %q Expires = %v, want zero for session cookie", c.Name, c.Expires)
+					}
+				}
+			}
+			if authCookies != 2 {
+				t.Fatalf("expected 2 auth/csrf cookies, got %d", authCookies)
+			}
+			if !tc.wantPersistent {
+				for _, raw := range res.Header().Values("Set-Cookie") {
+					if !strings.HasPrefix(raw, auth.AuthCookieName+"=") && !strings.HasPrefix(raw, auth.CSRFCookieName+"=") {
+						continue
+					}
+					lower := strings.ToLower(raw)
+					if strings.Contains(lower, "max-age=") || strings.Contains(lower, "expires=") {
+						t.Errorf("session Set-Cookie header unexpectedly carries persistence attributes: %q", raw)
+					}
+				}
+			}
+
+			// Verify the issued token authenticates subsequent API requests.
+			passwordCall(t, "GET", "/api/me", nil, login.Token, testHandler.GetMe).Want(http.StatusOK)
+		})
+	}
+
+	// Strict JSON decoding remains enforced for malformed remember_me types and unknown fields.
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+	}{
+		{
+			name: "non-boolean remember_me",
+			body: map[string]any{"username": registered.User.Username, "password": "correct horse battery staple", "remember_me": "yes"},
+		},
+		{
+			name: "unknown field still rejected",
+			body: map[string]any{"username": registered.User.Username, "password": "correct horse battery staple", "remember_me": true, "unknown_field": 1},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := passwordCall(t, "POST", "/auth/login", tc.body, "", testHandler.PasswordLogin).Want(http.StatusBadRequest)
+			if res.Map()["code"] != "invalid_request" {
+				t.Fatalf("error code = %v, want invalid_request", res.Map()["code"])
+			}
+		})
+	}
+}

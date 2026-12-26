@@ -1,7 +1,7 @@
 "use client";
 
 import { PageLoading } from "../../common/page-loading";
-import { cloneElement, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { cloneElement, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -62,7 +62,8 @@ import { Toggle } from "@multica/ui/components/ui/toggle";
 import {
   PRIORITY_DISPLAY_ORDER,
 } from "@multica/core/issues/config";
-import { StatusIcon, PriorityIcon } from ".";
+import { StatusIcon } from "./status-icon";
+import { PriorityIcon } from "./priority-icon";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { memberListOptions, agentListOptions, squadListOptions } from "@multica/core/workspace/queries";
@@ -124,10 +125,15 @@ import { NO_PROPERTY_VALUE } from "../utils/filter";
 import { matchesPinyin } from "../../editor/extensions/pinyin-match";
 import { FILTER_ITEM_CLASS, HoverCheck } from "../../common/hover-check";
 import { WorkspaceAgentWorkingChip } from "./workspace-agent-working-chip";
-import { ExecutionTopologyDialog } from "./execution-trace";
 import { IssueReminderFilterChip } from "./issue-reminder-filter-chip";
-import { TableColumnPicker } from "./table-view";
+import { TableColumnPicker } from "./table-view-controls";
 import { SourceCollaborationFilter } from "../../collaboration/source-filter";
+
+const ExecutionTopologyDialog = lazy(() =>
+  import("./execution-trace/execution-topology-dialog").then((m) => ({
+    default: m.ExecutionTopologyDialog,
+  })),
+);
 
 type LocalDateRange = {
   from: Date | undefined;
@@ -1299,12 +1305,14 @@ export function IssuesHeader({
       />
     )}
     {topologyOpen && (
-      <ExecutionTopologyDialog
-        open={topologyOpen}
-        onOpenChange={setTopologyOpen}
-        workspaceId={headerWsId}
-        defaultScope="workspace"
-      />
+      <Suspense fallback={null}>
+        <ExecutionTopologyDialog
+          open={topologyOpen}
+          onOpenChange={setTopologyOpen}
+          workspaceId={headerWsId}
+          defaultScope="workspace"
+        />
+      </Suspense>
     )}
     </>
   );

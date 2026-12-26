@@ -42,6 +42,7 @@ import {
 import { useWindowOverlayStore } from "@/stores/window-overlay-store";
 import { TabBar } from "./tab-bar";
 import { TabContent } from "./tab-content";
+import { preloadIssueDetailRoute } from "../routes";
 import { SidebarVersion, desktopAppVersion } from "./sidebar-version";
 import { WindowOverlay } from "./window-overlay";
 import { UpdateNotificationNavigationBridge } from "./update-notification";
@@ -301,6 +302,17 @@ export function DesktopShell({ onRetryWorkspaceList = () => {} }: { onRetryWorks
   useInternalLinkHandler();
   useNativeNavigationGestures();
   useNavigationInputBindings();
+  // Warm the IssueDetail route chunk during post-paint idle so the first click
+  // on an issue card skips the cold chunk parse without taxing cold boot.
+  useEffect(() => {
+    const ric = window.requestIdleCallback;
+    if (typeof ric === "function") {
+      const id = ric(() => preloadIssueDetailRoute(), { timeout: 1500 });
+      return () => window.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(() => preloadIssueDetailRoute(), 400);
+    return () => window.clearTimeout(timer);
+  }, []);
   const shouldReduceMotion = useSyncExternalStore(
     subscribeToReducedMotion,
     getReducedMotionPreference,
@@ -363,7 +375,9 @@ export function DesktopShell({ onRetryWorkspaceList = () => {} }: { onRetryWorks
           window-level overlay (new-workspace flow) triggered by
           IndexRedirect, not a route. */}
       <WorkspaceSlugProvider slug={slug}>
-        <UpdateNotificationNavigationBridge workspaceSlug={slug} />
+        {!hasWindowOverlay && (
+          <UpdateNotificationNavigationBridge workspaceSlug={slug} />
+        )}
         <DesktopInboxBridge />
         <div data-desktop-shell className="flex h-screen min-h-0 flex-col bg-app-shell">
           {/* bg-app-shell is the wrapper's non-inset fill, so it also owns the

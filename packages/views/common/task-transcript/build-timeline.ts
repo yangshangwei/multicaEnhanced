@@ -84,8 +84,8 @@ function redactMessageOutput(msg: TaskMessagePayload): string | undefined {
 }
 
 interface TimelineCacheEntry {
-  firstMsg: TaskMessagePayload;
-  lastMsg: TaskMessagePayload;
+  sourceArray: readonly TaskMessagePayload[];
+  prefix: readonly TaskMessagePayload[];
   len: number;
   lastSeq: number;
   items: TimelineItem[];
@@ -147,12 +147,22 @@ export function buildTimeline(
   const key = cacheKeyFor(msgs, lazyRedactOutput);
   const cached = timelineStreamCache.get(key);
 
-  if (
-    cached &&
-    msgs.length >= cached.len &&
-    msgs[0] === cached.firstMsg &&
-    msgs[cached.len - 1] === cached.lastMsg
-  ) {
+  if (cached && cached.sourceArray === msgs) {
+    return cached.items;
+  }
+
+  let prefixMatches = false;
+  if (cached && msgs.length >= cached.len) {
+    prefixMatches = true;
+    for (let i = 0; i < cached.len; i += 1) {
+      if (msgs[i] !== cached.prefix[i]) {
+        prefixMatches = false;
+        break;
+      }
+    }
+  }
+
+  if (cached && prefixMatches) {
     if (msgs.length === cached.len) {
       return cached.items;
     }
@@ -193,8 +203,8 @@ export function buildTimeline(
       }
 
       setStreamCache(key, {
-        firstMsg: msgs[0]!,
-        lastMsg: msgs[msgs.length - 1]!,
+        sourceArray: msgs,
+        prefix: msgs.slice(),
         len: msgs.length,
         lastSeq: prevSeq,
         items: out,
@@ -250,8 +260,8 @@ export function buildTimeline(
 
   if (isSortedBySeq(msgs)) {
     setStreamCache(key, {
-      firstMsg: msgs[0]!,
-      lastMsg: msgs[msgs.length - 1]!,
+      sourceArray: msgs,
+      prefix: msgs.slice(),
       len: msgs.length,
       lastSeq: msgs[msgs.length - 1]!.seq,
       items: out,

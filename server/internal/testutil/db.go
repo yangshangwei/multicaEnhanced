@@ -182,6 +182,13 @@ func (f *Fixture) Issue(t TB, title string, over ...Cols) string {
 		"creator_id":   f.UserID,
 		"position":     0,
 	}, over)
+	if _, ok := cols["description_updated_by"]; !ok {
+		if ct, _ := cols["creator_type"].(string); ct == "member" {
+			if cid, ok := cols["creator_id"]; ok && cid != nil {
+				cols["description_updated_by"] = cid
+			}
+		}
+	}
 	if _, ok := cols["number"]; !ok {
 		workspaceID, _ := cols["workspace_id"].(string)
 		cols["number"] = Raw(fmt.Sprintf(

@@ -49,13 +49,11 @@ export function AgentDiscoveryToolbar({ rows, squads, filters, onToggleFilter }:
     ...AGENT_CATEGORY_PRESET_ORDER.map((preset) => `preset:${preset}`).filter((key) => knownKeys.has(key)),
     ...[...knownKeys].filter((key) => key.startsWith("custom:")).sort((a, b) => categoryLabel(a).localeCompare(categoryLabel(b))),
   ];
+  const hasCustomCategories = categoryOptions.some((key) => key.startsWith("custom:"));
+  const selectedCustomCategories = selectedCategories.filter((key) => key.startsWith("custom:"));
   const categoryCount = (key: string) => `${categoryCounts.get(key) ?? 0}${categoriesIncomplete && key.startsWith("preset:") ? "+" : ""}`;
   const showGeneralHint = knownKeys.has("preset:other");
   const mika = rows.find(({ agent }) => agent.system_key === "mika" && !agent.archived_at)?.agent;
-  const activeSquads = squads.filter((squad) => !squad.archived_at);
-  const selectedName = selectedSquads.length === 1
-    ? activeSquads.find((squad) => squad.id === selectedSquads[0])?.name
-    : null;
 
   return (
     <div className={cn("flex shrink-0 flex-wrap items-center gap-2 pb-3", PAGE_GUTTER)}>
@@ -78,57 +76,52 @@ export function AgentDiscoveryToolbar({ rows, squads, filters, onToggleFilter }:
             <span className="text-caption tabular-nums text-muted-foreground">{categoryCount(`preset:${kind}`)}</span>
           </Button>
         ))}
-      </div>
-      <DropdownMenu>
-        <DropdownMenuTrigger render={
-          <Button size="sm" variant="outline" aria-label={t(($) => $.category.label)} className={cn("max-w-full gap-1.5 sm:ml-auto", selectedCategories.length > 0 && "border-primary/40 bg-accent text-accent-foreground")}>
-            <Folder className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="max-w-40 truncate">
-              {selectedCategories.length === 1 ? categoryLabel(selectedCategories[0]!) : t(($) => selectedCategories.length ? $.category.label : $.category.all)}
-            </span>
-            {selectedCategories.length > 1 && <span className="tabular-nums">{selectedCategories.length}</span>}
-            <ChevronDown className="size-3 shrink-0" aria-hidden="true" />
-          </Button>
-        } />
-        <DropdownMenuContent align="end" className="max-h-72 max-w-80 overflow-y-auto">
-          <DropdownMenuItem onClick={() => selectedCategories.forEach((category) => onToggleFilter("categories", category))}>
-            {t(($) => $.category.all)}
-          </DropdownMenuItem>
-          {categoryOptions.map((category) => (
-            <DropdownMenuCheckboxItem key={category} checked={selectedCategories.includes(category)}
-              onCheckedChange={() => onToggleFilter("categories", category)}>
-              <span className="min-w-0 flex-1 truncate" title={categoryLabel(category)}>{categoryLabel(category)}</span>
-              <span className="ml-auto pl-3 text-caption tabular-nums text-muted-foreground">{categoryCount(category)}</span>
-            </DropdownMenuCheckboxItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
-      {(activeSquads.length > 0 || selectedSquads.length > 0) && (
-        <DropdownMenu>
-          <DropdownMenuTrigger render={
-            <Button size="sm" variant="outline" aria-label={t(($) => $.discovery.squads)} className={cn("max-w-full gap-1.5", selectedSquads.length > 0 && "border-primary/40 bg-accent text-accent-foreground")}>
-              <Users className="size-3.5 shrink-0" aria-hidden="true" />
-              <span className="max-w-56 truncate">
-                {selectedName ?? t(($) => selectedSquads.length ? $.discovery.squads : $.discovery.all_squads)}
-              </span>
-              {selectedSquads.length > 1 && <span className="tabular-nums">{selectedSquads.length}</span>}
-              <ChevronDown className="size-3 shrink-0" aria-hidden="true" />
-            </Button>
-          } />
-          <DropdownMenuContent align="end" className="max-h-72 max-w-80 overflow-y-auto">
-            <DropdownMenuItem onClick={() => selectedSquads.forEach((id) => onToggleFilter("squads", id))}>
-              {t(($) => $.discovery.all_squads)}
-            </DropdownMenuItem>
-            {activeSquads.map((squad) => (
-              <DropdownMenuCheckboxItem
-                key={squad.id} checked={selectedSquads.includes(squad.id)}
-                onCheckedChange={() => onToggleFilter("squads", squad.id)}
+        {hasCustomCategories && (
+          <DropdownMenu>
+            <DropdownMenuTrigger render={
+              <Button
+                size="sm"
+                variant={selectedCustomCategories.length > 0 ? "brandSubtle" : "ghost"}
+                aria-label={t(($) => $.category.label)}
+                className={cn("max-w-full gap-1.5", selectedCustomCategories.length === 0 && "text-muted-foreground")}
               >
-                <span className="truncate">{squad.name}</span>
-              </DropdownMenuCheckboxItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+                <Folder className="size-3.5 shrink-0" aria-hidden="true" />
+                <span className="max-w-40 truncate">
+                  {selectedCustomCategories.length === 1
+                    ? categoryLabel(selectedCustomCategories[0]!)
+                    : t(($) => $.category.label)}
+                </span>
+                {selectedCustomCategories.length > 1 && (
+                  <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-brand px-1 text-micro font-semibold tabular-nums text-brand-foreground">
+                    {selectedCustomCategories.length}
+                  </span>
+                )}
+                <ChevronDown className="size-3 shrink-0 text-faint-foreground" aria-hidden="true" />
+              </Button>
+            } />
+            <DropdownMenuContent align="start" className="max-h-72 max-w-80 overflow-y-auto">
+              <DropdownMenuItem onClick={() => selectedCategories.forEach((category) => onToggleFilter("categories", category))}>
+                {t(($) => $.category.all)}
+              </DropdownMenuItem>
+              {categoryOptions.map((category) => (
+                <DropdownMenuCheckboxItem key={category} checked={selectedCategories.includes(category)}
+                  onCheckedChange={() => onToggleFilter("categories", category)}>
+                  <span className="min-w-0 flex-1 truncate" title={categoryLabel(category)}>{categoryLabel(category)}</span>
+                  <span className="ml-auto pl-3 text-caption tabular-nums text-muted-foreground">{categoryCount(category)}</span>
+                </DropdownMenuCheckboxItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      </div>
+      {showGeneralHint && (
+        <p id={generalHintId} className="basis-full px-2 text-caption leading-relaxed text-muted-foreground xl:ml-auto xl:basis-auto xl:px-0">
+          {mika ? (
+            <Trans ns="agents" i18nKey={($) => $.discovery.mika_hint_link} values={{ name: mika.name }}
+              components={{ mika: <AppLink href={paths.agentDetail(mika.id)} newTabTitle={mika.name}
+                className="rounded-sm font-medium text-foreground underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring" /> }} />
+          ) : t(($) => $.discovery.general_hint)}
+        </p>
       )}
       {(selectedCategories.length > 0 || selectedSquads.length > 0) && (
         <div className="flex basis-full flex-wrap gap-1.5">
@@ -154,15 +147,6 @@ export function AgentDiscoveryToolbar({ rows, squads, filters, onToggleFilter }:
             );
           })}
         </div>
-      )}
-      {showGeneralHint && (
-        <p id={generalHintId} className="basis-full px-2 text-caption leading-relaxed text-muted-foreground">
-          {mika ? (
-            <Trans ns="agents" i18nKey={($) => $.discovery.mika_hint_link} values={{ name: mika.name }}
-              components={{ mika: <AppLink href={paths.agentDetail(mika.id)} newTabTitle={mika.name}
-                className="rounded-sm font-medium text-foreground underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring" /> }} />
-          ) : t(($) => $.discovery.general_hint)}
-        </p>
       )}
     </div>
   );

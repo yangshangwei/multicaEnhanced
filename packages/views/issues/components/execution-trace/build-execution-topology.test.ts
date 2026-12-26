@@ -170,6 +170,7 @@ describe("buildExecutionTopology & computeHighlightedTopology", () => {
     ]);
     expect(graph.tasks[0]?.isCurrent).toBe(true);
     expect(graph.tasks[0]?.isStalled).toBe(true);
+    expect(graph.tasks[0]?.lastActivityMs).toBe(Date.parse("2026-12-15T08:02:00Z"));
     expect(graph.tasks[0]?.runNumber).toBeNull();
     expect(graph.showCurrentIssueBadge).toBe(true);
 

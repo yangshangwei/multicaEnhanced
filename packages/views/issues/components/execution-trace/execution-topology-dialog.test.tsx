@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   Agent,
@@ -811,5 +811,80 @@ describe("ExecutionTopologyDialog", () => {
     expect(card1.textContent).not.toContain(liveAction);
     // Completed run without its own trigger/handoff note falls back to the terminal stage label.
     expect(card1.textContent).toContain("Summarize & deliver");
+  });
+
+  it("transitions an open topology card to stalled after 2m and keeps ticking silence duration live", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    const startMs = Date.parse("2026-12-15T08:00:00Z");
+    vi.setSystemTime(startMs + 115_000); // 1m 55s silent when dialog opens
+
+    const runningTask = makeTask({
+      id: "t-topo-stall",
+      issue_id: "issue-stall-topo",
+      agent_id: "a-1",
+      runtime_id: "rt-1",
+      status: "running",
+      created_at: "2026-12-15T08:00:00Z",
+      started_at: "2026-12-15T08:00:00Z",
+      completed_at: null,
+    });
+    mockData.agents = [makeAgent({ id: "a-1", name: "Codex" })];
+    mockData.runtimes = [
+      makeRuntime({ id: "rt-1", name: "raw-linux", custom_name: "Linux Runner" }),
+    ];
+    mockData.summaries = [
+      {
+        issue_id: "issue-stall-topo",
+        mode: "single",
+        status: "running",
+        attention: "none",
+        last_activity_at: "2026-12-15T08:00:00Z",
+        total_duration_ms: 115_000,
+        stage_index: 1,
+        stage_total: 4,
+        stage_kind: "implement",
+        current_action: "Running tests",
+      },
+    ];
+
+    try {
+      renderWithQuery(
+        <ExecutionTopologyDialog
+          open
+          onOpenChange={vi.fn()}
+          workspaceId="ws-1"
+          defaultScope="issue"
+          issue={{
+            id: "issue-stall-topo",
+            identifier: "TRC-9",
+            title: "Stall topology live test",
+          }}
+          issueTasks={[runningTask]}
+          childIssues={[]}
+        />,
+      );
+
+      // Flush React Query microtasks (summaries/agents/runtimes)
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(screen.queryByText(/Quiet 02:00/)).toBeNull();
+
+      // Cross the 120s stall threshold while dialog stays open
+      await act(async () => {
+        vi.advanceTimersByTime(5_000);
+      });
+      expect(screen.getByText(/Quiet 02:00/)).toBeTruthy();
+
+      // Keep advancing with no new events: silence counter ticks live
+      await act(async () => {
+        vi.advanceTimersByTime(15_000);
+      });
+      expect(screen.getByText(/Quiet 02:15/)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -276,24 +276,37 @@ func (s *CollaborationService) UnifiedActionableInbox(ctx context.Context) (Unif
 	if err != nil {
 		return out, err
 	}
-	collabRows, err := q.ListAccountActionableCollaborationNotifications(ctx, viewer)
-	if err != nil {
-		return out, err
-	}
 
 	seenWorkspaceIssues := make(map[pgtype.UUID]struct{}, len(wsSummary.ActionRequiredIssueIds)+len(wsRows))
-	for _, issueID := range wsSummary.ActionRequiredIssueIds {
-		if issueID.Valid {
-			seenWorkspaceIssues[issueID] = struct{}{}
+	excludeIssueIDs := make([]pgtype.UUID, 0, len(wsSummary.ActionRequiredIssueIds)+len(wsRows))
+	addExcludedIssue := func(issueID pgtype.UUID) {
+		if !issueID.Valid {
+			return
 		}
+		if _, dup := seenWorkspaceIssues[issueID]; dup {
+			return
+		}
+		seenWorkspaceIssues[issueID] = struct{}{}
+		excludeIssueIDs = append(excludeIssueIDs, issueID)
+	}
+	for _, issueID := range wsSummary.ActionRequiredIssueIds {
+		addExcludedIssue(issueID)
+	}
+	for i := range wsRows {
+		addExcludedIssue(wsRows[i].IssueID)
+	}
+
+	collabRows, err := q.ListAccountActionableCollaborationNotifications(ctx, db.ListAccountActionableCollaborationNotificationsParams{
+		RecipientID:     viewer,
+		ExcludeIssueIds: excludeIssueIDs,
+	})
+	if err != nil {
+		return out, err
 	}
 
 	items := make([]UnifiedActionableItem, 0, len(wsRows)+len(collabRows))
 	for i := range wsRows {
 		row := wsRows[i]
-		if row.IssueID.Valid {
-			seenWorkspaceIssues[row.IssueID] = struct{}{}
-		}
 		wsID := util.UUIDToString(row.WorkspaceID)
 		wsName := row.WorkspaceName
 		wsSlug := row.WorkspaceSlug
@@ -322,20 +335,32 @@ func (s *CollaborationService) UnifiedActionableInbox(ctx context.Context) (Unif
 		})
 	}
 
+	collabNotifs := make([]db.CollaborationNotification, 0, len(collabRows))
+	for i := range collabRows {
+		if _, dup := seenWorkspaceIssues[collabRows[i].CollaborationNotification.IssueID]; dup {
+			continue
+		}
+		collabNotifs = append(collabNotifs, collabRows[i].CollaborationNotification)
+	}
+	infoBatch, err := s.preloadInformationNotificationBatch(ctx, q, collabNotifs)
+	if err != nil {
+		return UnifiedActionableInbox{}, err
+	}
+
 	fences := make(map[pgtype.UUID]*informationState)
 	for i := range collabRows {
 		row := collabRows[i]
 		if _, dup := seenWorkspaceIssues[row.CollaborationNotification.IssueID]; dup {
 			continue
 		}
-		projected, projectErr := s.projectNotification(ctx, q, row.CollaborationNotification, row.IssueTitle, row.IssueStatus, row.WorkspaceName, true, collaborationNotificationState{
+		projected, projectErr := s.projectNotificationWithBatch(ctx, q, row.CollaborationNotification, row.IssueTitle, row.IssueStatus, row.WorkspaceName, true, collaborationNotificationState{
 			workspaceID:    row.WorkspaceID,
 			pinnedAt:       row.PinnedAt,
 			pinRevision:    row.PinRevision,
 			snoozedUntil:   row.SnoozedUntil,
 			snoozeRevision: row.SnoozeRevision,
 			snoozeNote:     row.SnoozeNote,
-		}, fences)
+		}, fences, infoBatch)
 		if projectErr != nil {
 			return UnifiedActionableInbox{}, projectErr
 		}
@@ -408,6 +433,10 @@ func (s *CollaborationService) UnifiedActionableInbox(ctx context.Context) (Unif
 }
 
 func (s *CollaborationService) projectNotification(ctx context.Context, q *db.Queries, notification db.CollaborationNotification, title, issueStatus, workspaceName string, canOpen bool, state collaborationNotificationState, fences map[pgtype.UUID]*informationState) (CollaborationNotificationView, error) {
+	return s.projectNotificationWithBatch(ctx, q, notification, title, issueStatus, workspaceName, canOpen, state, fences, nil)
+}
+
+func (s *CollaborationService) projectNotificationWithBatch(ctx context.Context, q *db.Queries, notification db.CollaborationNotification, title, issueStatus, workspaceName string, canOpen bool, state collaborationNotificationState, fences map[pgtype.UUID]*informationState, infoBatch *informationNotificationBatch) (CollaborationNotificationView, error) {
 	item := CollaborationNotificationView{ID: notification.ID, EventSeq: notification.EventSeq, Kind: notification.Kind, IsMention: notification.IsMention,
 		SourceKind: "issue", CreatedAt: notification.CreatedAt.Time, ReadAt: collaborationContentTime(notification.ReadAt), ArchivedAt: collaborationContentTime(notification.ArchivedAt)}
 	if canOpen && notification.Kind != "removed" {
@@ -434,7 +463,7 @@ func (s *CollaborationService) projectNotification(ctx context.Context, q *db.Qu
 		if notification.RunID.Valid && (notification.Kind == "ai_completed" || notification.Kind == "ai_failed" || notification.Kind == "ai_stopped") {
 			item.RunID = util.UUIDToPtr(notification.RunID)
 		}
-		if err := s.projectInformationNotification(ctx, q, notification, &item, fences); err != nil {
+		if err := s.projectInformationNotificationWithBatch(ctx, q, notification, &item, fences, infoBatch); err != nil {
 			return CollaborationNotificationView{}, err
 		}
 	}
@@ -446,11 +475,19 @@ func (s *CollaborationService) listPinnedNotifications(ctx context.Context, q *d
 	if err != nil {
 		return nil, err
 	}
+	notifs := make([]db.CollaborationNotification, len(rows))
+	for i := range rows {
+		notifs[i] = rows[i].CollaborationNotification
+	}
+	infoBatch, err := s.preloadInformationNotificationBatch(ctx, q, notifs)
+	if err != nil {
+		return nil, err
+	}
 	items := make([]CollaborationNotificationView, 0, len(rows))
 	for _, row := range rows {
-		item, err := s.projectNotification(ctx, q, row.CollaborationNotification, row.IssueTitle, row.IssueStatus, row.WorkspaceName, true, collaborationNotificationState{
+		item, err := s.projectNotificationWithBatch(ctx, q, row.CollaborationNotification, row.IssueTitle, row.IssueStatus, row.WorkspaceName, true, collaborationNotificationState{
 			workspaceID: row.WorkspaceID, pinnedAt: row.PinnedAt, pinRevision: row.PinRevision, snoozeRevision: row.SnoozeRevision,
-		}, fences)
+		}, fences, infoBatch)
 		if err != nil {
 			return nil, err
 		}
