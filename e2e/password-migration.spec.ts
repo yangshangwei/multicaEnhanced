@@ -79,6 +79,7 @@ test.describe("intranet password migration", () => {
           await page.goto("/login");
           await page.locator("#password-username").fill(username);
           await page.locator("#password-value").fill(temporaryPassword);
+          await page.getByRole("checkbox", { name: "Keep signed in" }).uncheck();
           await page.locator('button[type="submit"]').click();
           await expect(page.locator("#password-current")).toBeVisible();
           await expect(page.locator("#password-username")).toHaveCount(0);
@@ -95,6 +96,12 @@ test.describe("intranet password migration", () => {
         expect(response.status()).toBe(200);
         expect((await response.json()).user.id).toBe(userID);
         await expect(page).toHaveURL(new RegExp(`/${workspace.slug}/`), { timeout: 30_000 });
+        if (flow === "temporary recovery") {
+          const cookies = await page.context().cookies();
+          for (const name of ["multica_auth", "multica_csrf", "multica_logged_in"]) {
+            expect.soft(cookies.find((cookie) => cookie.name === name)?.expires, name).toBe(-1);
+          }
+        }
         await page.reload();
         await expect(page).toHaveURL(new RegExp(`/${workspace.slug}/`));
         await expect(page.locator("#password-value")).toHaveCount(0);
