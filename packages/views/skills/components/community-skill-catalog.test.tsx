@@ -209,6 +209,13 @@ describe("CommunitySkillCatalog", () => {
           name: "unslop",
           content: MOCK_DETAIL.content,
           files: MOCK_DETAIL.files,
+          config: expect.objectContaining({
+            origin: expect.objectContaining({
+              type: "github",
+              source_url: MOCK_DETAIL.skill.github_url,
+              commit: MOCK_DETAIL.repo.commit,
+            }),
+          }),
         }),
         { workspaceId: WORKSPACE_ID },
       );

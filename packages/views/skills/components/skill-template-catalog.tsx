@@ -124,7 +124,7 @@ function SkillTemplateCatalogContent({ workspaceId, skills, skillsError, active 
                 <TabsTrigger key={value} value={value} aria-label={sourceLabels[value]} className="min-h-9 flex-none gap-1.5 whitespace-normal px-3 data-active:border-border data-active:bg-muted data-active:font-semibold dark:data-active:bg-muted">
                   {sourceLabels[value]}
                   {value === "community" && (
-                    <Badge variant="secondary" className="h-4 px-1.5 text-[10px] font-semibold">
+                    <Badge variant="secondary" className="h-4 px-1.5 text-micro font-semibold">
                       {t(($) => $.community.badge_open_source)}
                     </Badge>
                   )}
