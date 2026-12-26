@@ -18,6 +18,7 @@ type PasswordSession struct {
 	UserID       string
 	Version      int64
 	Kind         string
+	SessionOnly  bool
 	Setup        bool
 	Change       bool
 	WorkspaceID  string
@@ -109,6 +110,13 @@ func checkPasswordVersion(ctx context.Context, q *db.Queries, userID string, ver
 func CheckPasswordJWT(ctx context.Context, q *db.Queries, claims jwt.MapClaims) (PasswordSession, error) {
 	id, _ := claims["sub"].(string)
 	s := PasswordSession{UserID: id, Version: ClaimVersion(claims), Kind: "jwt"}
+	if value, present := claims["session_only"]; present {
+		var ok bool
+		s.SessionOnly, ok = value.(bool)
+		if !ok {
+			return s, ErrPasswordSession
+		}
+	}
 	if expiry, err := claims.GetExpirationTime(); err == nil && expiry != nil {
 		s.ExpiresAt = expiry.Time
 	}

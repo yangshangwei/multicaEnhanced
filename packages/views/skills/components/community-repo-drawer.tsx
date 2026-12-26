@@ -12,6 +12,7 @@ import {
   Loader2,
   Scale,
   Sparkles,
+  Star,
   UserCheck,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -101,11 +102,7 @@ export function CommunityRepoDrawer({
   } | null>(null);
 
   useEffect(() => {
-    if (!repo) {
-      setSelectedSlug(null);
-      return;
-    }
-    setSelectedSlug(repo.skills[0]?.slug ?? null);
+    setSelectedSlug(null);
     setDetailTab("guide");
     setSelectedAgentIds([]);
     setConflictDialog(null);
@@ -168,11 +165,13 @@ export function CommunityRepoDrawer({
       {
         origin: {
           type: "github",
-          url: activeSkill.github_url,
-          repo: repo.full_name,
+          source_url: activeSkill.github_url,
+          owner: repo.owner,
+          repo: repo.repo,
+          ref: repo.default_branch,
+          path: activeSkill.upstream_path,
           commit: repo.commit,
           license: repo.license,
-          upstream_path: activeSkill.upstream_path,
         },
       },
       {
@@ -372,7 +371,8 @@ export function CommunityRepoDrawer({
                     {repo.license}
                   </Badge>
                   <Badge variant="secondary" className="text-caption tabular-nums">
-                    ★ {repo.stars_label}
+                    <Star className="size-3 fill-current" aria-hidden />
+                    {repo.stars_label}
                   </Badge>
                   <Badge
                     variant={repo.mode === "embedded" ? "secondary" : "outline"}
@@ -413,7 +413,7 @@ export function CommunityRepoDrawer({
                       {t(($) => $.community.open_upstream)}
                     </button>
                   )}
-                  <span className="font-mono text-[11px] text-muted-foreground">
+                  <span className="font-mono text-micro text-muted-foreground">
                     @{repo.commit.slice(0, 7)}
                   </span>
                 </div>
@@ -455,12 +455,12 @@ export function CommunityRepoDrawer({
                             </div>
                           </div>
                           {imported ? (
-                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-[11px] font-medium text-success">
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-micro font-medium text-success">
                               <Check className="size-3" aria-hidden />
                               {t(($) => $.community.status_imported)}
                             </span>
                           ) : (
-                            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+                            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-micro text-muted-foreground">
                               {t(($) => $.community.status_not_imported)}
                             </span>
                           )}
@@ -520,7 +520,7 @@ export function CommunityRepoDrawer({
                         <ol className="space-y-1.5 rounded-lg border bg-muted/30 p-3 text-body text-foreground">
                           {pickLocalizedList(activeSkill.usage_steps, lang).map((step, idx) => (
                             <li key={idx} className="flex items-start gap-2 text-caption leading-relaxed">
-                              <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full bg-primary/12 text-[10px] font-semibold text-primary">
+                              <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full bg-primary/12 text-micro font-semibold text-primary">
                                 {idx + 1}
                               </span>
                               <span>{step}</span>
@@ -530,7 +530,7 @@ export function CommunityRepoDrawer({
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed px-3 py-2 text-caption text-muted-foreground">
-                        <span className="truncate font-mono text-[11px]">
+                        <span className="truncate font-mono text-micro">
                           {repo.full_name}/{activeSkill.upstream_path}
                         </span>
                         <button
@@ -538,7 +538,7 @@ export function CommunityRepoDrawer({
                           onClick={() => openExternal(activeSkill.github_url)}
                           className="inline-flex shrink-0 items-center gap-1 font-medium text-foreground hover:underline"
                         >
-                          GitHub
+                          {t(($) => $.community.view_on_github)}
                           <ExternalLink className="size-3" aria-hidden />
                         </button>
                       </div>
@@ -572,13 +572,13 @@ export function CommunityRepoDrawer({
                           {detailQuery.data?.files && detailQuery.data.files.length > 0 && (
                             <div className="flex flex-wrap gap-1.5">
                               {detailQuery.data.files.map((f) => (
-                                <Badge key={f.path} variant="outline" className="font-mono text-[11px]">
+                                <Badge key={f.path} variant="outline" className="font-mono text-micro">
                                   {f.path}
                                 </Badge>
                               ))}
                             </div>
                           )}
-                          <pre className="max-h-80 overflow-auto rounded-lg border bg-muted/40 p-3 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-foreground">
+                          <pre className="max-h-80 overflow-auto rounded-lg border bg-muted/40 p-3 font-mono text-caption leading-relaxed whitespace-pre-wrap text-foreground">
                             {detailQuery.data?.content || ""}
                           </pre>
                         </>
@@ -601,7 +601,7 @@ export function CommunityRepoDrawer({
                         </div>
                       </div>
                       {detailQuery.data?.license_text ? (
-                        <pre className="max-h-72 overflow-auto rounded-lg border bg-muted/40 p-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap text-muted-foreground">
+                        <pre className="max-h-72 overflow-auto rounded-lg border bg-muted/40 p-3 font-mono text-caption leading-relaxed whitespace-pre-wrap text-muted-foreground">
                           {detailQuery.data.license_text}
                         </pre>
                       ) : (

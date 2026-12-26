@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, Check, Download, HardDrive, Package } from "lucide-react";
+import { ArrowRight, Check, Download, HardDrive, Package, Star } from "lucide-react";
 import type { CommunitySkillRepo, SkillSummary } from "@multica/core/types";
 import { communitySkillCatalogOptions } from "@multica/core/workspace/queries";
 import { Badge } from "@multica/ui/components/ui/badge";
@@ -47,8 +47,8 @@ export function CommunitySkillCatalog({
     enabled: !!workspaceId && active,
   });
 
-  const categories = catalogQuery.data?.categories ?? [];
-  const repos = catalogQuery.data?.repos ?? [];
+  const categories = useMemo(() => catalogQuery.data?.categories ?? [], [catalogQuery.data]);
+  const repos = useMemo(() => catalogQuery.data?.repos ?? [], [catalogQuery.data]);
 
   const filteredRepos = useMemo(
     () => filterCommunityRepos(repos, { category: selectedCategory, search, lang }),
@@ -200,8 +200,9 @@ export function CommunitySkillCatalog({
                           </div>
                         </div>
                       </div>
-                      <Badge variant="secondary" className="shrink-0 text-[11px] tabular-nums">
-                        ★ {repo.stars_label}
+                      <Badge variant="secondary" className="shrink-0 text-micro tabular-nums">
+                        <Star className="size-3 fill-current" aria-hidden />
+                        {repo.stars_label}
                       </Badge>
                     </div>
 
@@ -213,13 +214,13 @@ export function CommunitySkillCatalog({
                       {repo.skills.slice(0, 3).map((sk) => (
                         <span
                           key={sk.slug}
-                          className="rounded border bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] text-foreground"
+                          className="rounded border bg-muted/40 px-1.5 py-0.5 font-mono text-micro text-foreground"
                         >
                           {sk.slug}
                         </span>
                       ))}
                       {repo.skills.length > 3 && (
-                        <span className="rounded border bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                        <span className="rounded border bg-muted/40 px-1.5 py-0.5 font-mono text-micro text-muted-foreground">
                           +{repo.skills.length - 3}
                         </span>
                       )}

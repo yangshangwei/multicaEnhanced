@@ -342,6 +342,7 @@ describe("IssueSurface — table pagination ownership", () => {
       status: "in_progress" as const,
     }));
     const listIssueTableRows = vi.fn(() => never());
+    const workingAgents = Promise.withResolvers<void>();
     setApiInstance({
       // The board pages by category, so every surface stub answers the catalog
       // read. Empty is the real shape for a workspace with no custom statuses:
@@ -363,7 +364,7 @@ describe("IssueSurface — table pagination ownership", () => {
         ),
       ),
       getWorkspaceWorkingAgents: vi.fn(() =>
-        Promise.resolve(
+        workingAgents.promise.then(() =>
           runningIssues.map((issue, index) => ({
             id: `agent-${index}`,
             name: `Agent ${index}`,
@@ -392,10 +393,18 @@ describe("IssueSurface — table pagination ownership", () => {
       </QueryClientProvider>,
     );
 
-    // The first render has not received the independent working-agents query
-    // yet and therefore requests the explicit match-none form. Once that
-    // query resolves, the Table owns a new query key containing the agent id
-    // list and starts the real branch.
+    // Keep the working-agents request pending until the lazy table has
+    // actually mounted, regardless of module load time.
+    await waitFor(() => expect(listIssueTableRows).toHaveBeenCalledTimes(1));
+    expect(listIssueTableRows).toHaveBeenCalledWith(
+      expect.objectContaining({
+        query: expect.objectContaining({
+          filters: expect.objectContaining({ working_issue_ids: [] }),
+        }),
+      }),
+      { workspaceId: "ws-1" },
+    );
+    workingAgents.resolve();
     await waitFor(() => expect(listIssueTableRows).toHaveBeenCalledTimes(2));
     expect(listIssueTableRows).toHaveBeenLastCalledWith(
       expect.objectContaining({

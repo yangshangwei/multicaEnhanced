@@ -96,6 +96,7 @@ func (h *Handler) passwordSessionResponseWithOptions(w http.ResponseWriter, r *h
 		"email":        user.Email.String,
 		"name":         user.Name,
 		"auth_version": c.SessionVersion,
+		"session_only": !persistent,
 		"iat":          now.Unix(),
 		"exp":          now.Add(ttl).Unix(),
 	})
@@ -444,7 +445,7 @@ func (h *Handler) PasswordChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.publishPasswordRevocation(r, session.UserID, revocation)
-	h.passwordSessionResponse(w, r, 200, user, current)
+	h.passwordSessionResponseWithOptions(w, r, 200, user, current, !session.SessionOnly)
 }
 
 func (h *Handler) issuePasswordCLIToken(w http.ResponseWriter, r *http.Request) {

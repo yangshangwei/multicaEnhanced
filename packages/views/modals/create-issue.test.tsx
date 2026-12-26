@@ -482,8 +482,10 @@ vi.mock("../editor", async () => {
   };
 });
 
-vi.mock("../issues/components", () => ({
+vi.mock("../issues/components/status-icon", () => ({
   StatusIcon: ({ status }: { status: string }) => <span data-testid="status-icon">{status}</span>,
+}));
+vi.mock("../issues/components/pickers", () => ({
   StatusPicker: () => <div data-testid="status-picker" />,
   PriorityPicker: () => <div data-testid="priority-picker" />,
   StagePicker: () => <div data-testid="stage-picker" />,

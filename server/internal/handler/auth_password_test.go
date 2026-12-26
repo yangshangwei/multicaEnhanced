@@ -650,6 +650,78 @@ func TestPasswordBlockedAuthenticationCannotSurviveReset(t *testing.T) {
 	}
 }
 
+func TestPasswordChangePreservesSessionPersistence(t *testing.T) {
+	// TTLs are cached, so distinct/equal configurations must run in fresh processes.
+	for _, remember := range []bool{false, true} {
+		t.Run(fmt.Sprintf("remember_me=%t", remember), func(t *testing.T) {
+			passwordTestSetup(t)
+			registered := passwordRegister(t, fmt.Sprintf("rotate%d", time.Now().UnixNano()))
+			dbfx.Exec(t, `UPDATE user_password_credential SET must_change_password=true, session_version=session_version+1 WHERE user_id=$1`, registered.User.ID)
+			var login LoginResponse
+			passwordCall(t, "POST", "/auth/login", map[string]any{
+				"username": registered.User.Username, "password": "correct horse battery staple", "remember_me": remember,
+			}, "", testHandler.PasswordLogin).Want(http.StatusOK).JSON(&login)
+			if !login.User.RequiresPasswordChange {
+				t.Fatal("expected temporary login")
+			}
+			res := passwordCall(t, "POST", "/api/me/password/change", map[string]string{
+				"current_password": "correct horse battery staple", "new_password": "my new password",
+			}, login.Token, testHandler.PasswordChange).Want(http.StatusOK)
+			var cookies int
+			for _, cookie := range res.Result().Cookies() {
+				if cookie.Name == auth.AuthCookieName || cookie.Name == auth.CSRFCookieName {
+					cookies++
+					if (cookie.MaxAge > 0) != remember || !cookie.Expires.IsZero() != remember {
+						t.Errorf("%s persistence changed after password rotation (MaxAge=%d, Expires=%v)", cookie.Name, cookie.MaxAge, cookie.Expires)
+					}
+				}
+			}
+			if cookies != 2 {
+				t.Fatalf("received %d auth and CSRF cookies, want 2", cookies)
+			}
+		})
+	}
+}
+
+func TestPasswordJWTSessionPersistenceClaim(t *testing.T) {
+	passwordTestSetup(t)
+	registered := passwordRegister(t, fmt.Sprintf("claim%d", time.Now().UnixNano()))
+	for _, tc := range []struct {
+		name            string
+		present         bool
+		value           any
+		wantSessionOnly bool
+		wantInvalid     bool
+	}{
+		{name: "legacy missing claim"},
+		{name: "persistent", present: true, value: false},
+		{name: "session only", present: true, value: true, wantSessionOnly: true},
+		{name: "string", present: true, value: "true", wantInvalid: true},
+		{name: "number", present: true, value: float64(1), wantInvalid: true},
+		{name: "null", present: true, wantInvalid: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			claims := jwt.MapClaims{"sub": registered.User.ID, "auth_version": float64(1)}
+			if tc.present {
+				claims["session_only"] = tc.value
+			}
+			session, err := auth.CheckPasswordJWT(t.Context(), testHandler.Queries, claims)
+			if tc.wantInvalid {
+				if !errors.Is(err, auth.ErrPasswordSession) {
+					t.Fatalf("malformed session_only accepted: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("check password JWT: %v", err)
+			}
+			if session.SessionOnly != tc.wantSessionOnly {
+				t.Errorf("SessionOnly = %t, want %t", session.SessionOnly, tc.wantSessionOnly)
+			}
+		})
+	}
+}
+
 func TestPasswordLoginRememberMeSessionDurationAndCookies(t *testing.T) {
 	passwordTestSetup(t)
 	registered := passwordRegister(t, fmt.Sprintf("rem%d", time.Now().UnixNano()))

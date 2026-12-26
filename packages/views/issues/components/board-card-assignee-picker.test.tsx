@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { issueKeys } from "@multica/core/issues/queries";
 import type { Issue, IssueAssigneeType } from "@multica/core/types";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import {
@@ -9,8 +10,11 @@ import {
 import { BoardCardContent } from "./board-card";
 import enIssues from "../../locales/en/issues.json";
 
+const queryClient = vi.hoisted(() => ({ prefetchQuery: vi.fn() }));
+
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-query")>()),
+  useQueryClient: () => queryClient,
   useQuery: () => ({ data: [] }),
 }));
 
@@ -145,6 +149,32 @@ function makeIssue(assigneeType: IssueAssigneeType): Issue {
 beforeEach(() => {
   vi.clearAllMocks();
   viewState.cardProperties.priority = false;
+});
+
+it("prefetches the workspace detail and timeline only for navigable cards outside a drag", () => {
+  const issue = makeIssue("member");
+  const card = (href?: string, isDragging = false) => (
+    <NavigationProvider value={navigation}>
+      <BoardCardContent issue={issue} href={href} isDragging={isDragging} />
+    </NavigationProvider>
+  );
+  const { rerender } = render(card());
+  const press = () => fireEvent.pointerDown(screen.getByText(issue.identifier));
+  press();
+  const href = `/acme/issues/${issue.identifier}`;
+  rerender(card(href, true));
+  press();
+  expect(queryClient.prefetchQuery).not.toHaveBeenCalled();
+
+  rerender(card(href));
+  press();
+  expect(queryClient.prefetchQuery).toHaveBeenCalledTimes(2);
+  expect(queryClient.prefetchQuery).toHaveBeenCalledWith(
+    expect.objectContaining({ queryKey: issueKeys.detail("ws-1", issue.id) }),
+  );
+  expect(queryClient.prefetchQuery).toHaveBeenCalledWith(
+    expect.objectContaining({ queryKey: issueKeys.timeline(issue.id, "ws-1") }),
+  );
 });
 
 describe("BoardCardContent assignee picker", () => {
