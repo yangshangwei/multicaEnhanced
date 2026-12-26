@@ -330,8 +330,10 @@ vi.mock("../common/actor-avatar", () => ({
   ActorAvatar: () => <span data-testid="actor-avatar" />,
 }));
 
-vi.mock("../issues/components", () => ({
+vi.mock("../issues/components/priority-icon", () => ({
   PriorityIcon: ({ priority }: { priority: string }) => <span>{priority}</span>,
+}));
+vi.mock("../issues/components/pickers", () => ({
   PriorityPicker: ({ priority, onUpdate }: any) => (
     <button type="button" data-testid="priority-picker" onClick={() => onUpdate({ priority: "high" })}>
       Priority {priority}
