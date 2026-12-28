@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { RESOURCES } from "@multica/views/locales";
@@ -89,6 +89,11 @@ describe("WindowOverlay password-change credential sync", () => {
         </I18nProvider>
       </QueryClientProvider>,
     );
+
+    // Finish the lazy form import before starting DOM-query deadlines.
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
 
     const currentInput = await screen.findByLabelText("Current password");
     const nextInput = screen.getByLabelText("New password");
