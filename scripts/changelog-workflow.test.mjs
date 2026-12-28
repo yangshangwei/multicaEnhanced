@@ -100,7 +100,7 @@ test("fork publication requires verified backend/frontend manifests but no upstr
 test("an exact tag hold stops both version/latest manifests and dependent fork publication", () => {
   for (const name of ["docker-backend-merge", "docker-web-merge"]) {
     const body = jobs.get(name);
-    assert.match(body, /^ {4}if: \$\{\{ vars\.RELEASE_HOLD_FOR_TAG != github\.ref_name \}\}$/m);
+    assert.match(body, /^ {4}if: \$\{\{ vars\.RELEASE_HOLD_FOR_TAG != \(inputs\.tag \|\| github\.ref_name\) \}\}$/m);
     assert.match(body, /type=raw,value=latest/);
     assert.match(body, /docker buildx imagetools create/);
   }
@@ -230,14 +230,14 @@ test("one generated artifact reaches every consuming build before compilation", 
   assert.match(jobs.get("release"), /if: github.repository_owner == 'multica-ai'/);
   assert.deepEqual(needs("release"), ["verify"]);
   assert.doesNotMatch(jobs.get("release"), /cp .release-changelog|--skip=validate/);
-  assert.deepEqual(needs("desktop"), ["release"]);
+  assert.deepEqual(needs("desktop"), ["verify", "release"]);
 });
 
 test("shared image comparison gates both promotions and publishes only the checked digests", () => {
   const gate = jobs.get("qualified-images");
   assert.ok(gate, "missing shared image comparison gate");
   assert.deepEqual(needs("qualified-images"), ["verify", "changelog", "docker-backend-build", "docker-web-build"]);
-  assert.match(gate, /^ {4}if: \$\{\{ vars\.RELEASE_HOLD_FOR_TAG != github\.ref_name \}\}$/m);
+  assert.match(gate, /^ {4}if: \$\{\{ vars\.RELEASE_HOLD_FOR_TAG != \(inputs\.tag \|\| github\.ref_name\) \}\}$/m);
   for (const setting of ["RELEASE_QUALIFIED_IMAGES", "RELEASE_QUALIFIED_IMAGES_ARTIFACT", "RELEASE_QUALIFIED_CHANGELOG"]) assert.ok(gate.includes(`vars.${setting}`));
   assert.match(gate, /node scripts\/release-images\.mjs gate/);
   assert.doesNotMatch(gate, /continue-on-error|always\(/);
@@ -286,5 +286,166 @@ test("native rehearsal carries exact temporary feed across fresh runners without
     assert.match(body, /rewrite-timestamp=true/);
   }
   assert.match(jobs.get("docker-backend-build"), /DATE=\$\{\{ steps.source.outputs.date \}\}/);
-  assert.match(jobs.get("docker-web-build"), /MULTICA_BUILD_COMMIT=\$\{\{ github.sha \}\}/);
+  assert.match(jobs.get("docker-web-build"), /MULTICA_BUILD_COMMIT=\$\{\{ needs.verify.outputs.source_commit \}\}/);
+});
+
+function verificationStep(name) {
+  const body = jobs.get("verify");
+  const start = body.indexOf(`      - name: ${name}\n`);
+  assert.ok(start >= 0, `missing verification step ${name}`);
+  const step = body.slice(start).split(/\n {6}- (?:name|uses):/, 1)[0];
+  const run = /\n {8}run: \|\n([\s\S]*)/.exec(step)?.[1];
+  assert.ok(run, `missing executable verification step ${name}`);
+  return run.replace(/^ {10}/gm, "");
+}
+
+test("maintenance retry accepts only strict existing fork tags from main", () => {
+  const run = verificationStep("Validate requested release tag");
+  const execute = (tag, overrides = {}) => spawnSync("bash", ["-e", "-c", run], {
+    env: { ...process.env, RELEASE_TAG: tag, GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REF: "refs/heads/main", GITHUB_REPOSITORY_OWNER: "example", ...overrides },
+    encoding: "utf8",
+  });
+  for (const tag of ["v0.0.0", "v1.0.2", "v1.0.2-rc.1"]) assert.equal(execute(tag).status, 0, tag);
+  for (const tag of ["main", "v01.0.2", "v1.0.2-dirty", "v1.0.2-rc.01", "v1.0.2+build", "v1.0.2-", "v1.0.2-rc..1"]) assert.notEqual(execute(tag).status, 0, tag);
+  assert.notEqual(execute("v1.0.2", { GITHUB_REF: "refs/heads/unreviewed" }).status, 0);
+  assert.notEqual(execute("v1.0.2", { GITHUB_REPOSITORY_OWNER: "multica-ai" }).status, 0);
+  assert.equal(execute("v1.0.2", { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/tags/v1.0.2", GITHUB_REPOSITORY_OWNER: "multica-ai" }).status, 0);
+});
+
+function maintenanceFixture(t, change = "allowed") {
+  const fixture = gitFixture(t);
+  git(fixture.cwd, "tag", "-a", "v1.0.2", "-m", "Immutable release", fixture.base);
+  const allowed = join(fixture.cwd, ".github/RELEASING.md");
+  mkdirSync(join(fixture.cwd, ".github"));
+  if (change === "rename") {
+    git(fixture.cwd, "mv", "tracked.txt", ".github/RELEASING.md");
+  } else {
+    writeFileSync(allowed, "Reviewed release maintenance\n");
+    git(fixture.cwd, "add", ".github/RELEASING.md");
+    if (change === "product") {
+      writeFileSync(join(fixture.cwd, "tracked.txt"), "Unreviewed product change\n");
+      git(fixture.cwd, "add", "tracked.txt");
+    }
+  }
+  git(fixture.cwd, "-c", "commit.gpgsign=false", "commit", "-m", "Release maintenance");
+  const maintenance = git(fixture.cwd, "rev-parse", "HEAD");
+  git(fixture.cwd, "init", "--bare", "origin.git");
+  git(fixture.cwd, "remote", "add", "origin", join(fixture.cwd, "origin.git"));
+  git(fixture.cwd, "push", "origin", "main", "--tags");
+  git(fixture.cwd, "fetch", "--no-tags", "origin", "main");
+  git(fixture.cwd, "checkout", "--detach", "v1.0.2");
+  const bin = join(fixture.cwd, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "gh"), `#!${process.execPath}\nconst { appendFileSync } = require('node:fs');\nappendFileSync(process.env.CI_CALLS, JSON.stringify(process.argv.slice(2)) + '\\n');\nprocess.stdout.write(process.env.CI_PAGES);\n`, { mode: 0o755 });
+  const calls = join(fixture.cwd, "ci-calls.txt");
+  writeFileSync(calls, "");
+  const run = verificationStep("Validate immutable release source");
+  const passed = { id: 123, head_sha: fixture.base, head_branch: "main", event: "push", status: "completed", conclusion: "success", head_repository: { full_name: repository } };
+  return {
+    ...fixture, maintenance, calls, passed,
+    execute(overrides = {}, ci = passed) {
+      const output = join(fixture.cwd, "release-output.env");
+      writeFileSync(output, "");
+      const result = spawnSync("bash", ["-e", "-c", run], {
+        cwd: fixture.cwd,
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", RELEASE_TAG: "v1.0.2", GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REPOSITORY: repository, MAINTENANCE_COMMIT: maintenance, GITHUB_OUTPUT: output, CI_CALLS: calls, CI_PAGES: JSON.stringify([{ workflow_runs: ci ? [ci] : [] }]), ...overrides },
+        encoding: "utf8",
+      });
+      return { ...result, output: readFileSync(output, "utf8") };
+    },
+  };
+}
+
+test("maintenance retry binds its checkout, remote tag, reviewed changes and successful original CI", async (t) => {
+  await t.test("reviewed maintenance retains the original full and short source stamps", (t) => {
+    const fixture = maintenanceFixture(t);
+    const result = fixture.execute();
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Verified original source CI run 123/);
+    assert.ok(result.output.includes(`source_commit=${fixture.base}\n`));
+    assert.ok(result.output.includes(`source_short_sha=${fixture.base.slice(0, 7)}\n`));
+    const [args] = readFileSync(fixture.calls, "utf8").trim().split("\n").map(JSON.parse);
+    assert.deepEqual(args.slice(0, 3), ["api", "--paginate", "--slurp"]);
+    assert.ok(args[3].includes(`/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&head_sha=${fixture.base}`));
+    assert.equal(git(fixture.cwd, "rev-parse", "HEAD"), fixture.base);
+    assert.equal(git(fixture.cwd, "rev-parse", "v1.0.2^{commit}"), fixture.base);
+  });
+  for (const change of ["product", "rename"]) await t.test(`${change} changes fail before any CI read or source output`, (t) => {
+    const fixture = maintenanceFixture(t, change);
+    const result = fixture.execute();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Maintenance changes product or undeclared inputs/);
+    assert.equal(result.output, "");
+    assert.equal(readFileSync(fixture.calls, "utf8"), "");
+  });
+  await t.test("missing or mismatched main CI cannot qualify an original source", (t) => {
+    const fixture = maintenanceFixture(t);
+    for (const ci of [null, { ...fixture.passed, head_sha: fixture.maintenance }, { ...fixture.passed, conclusion: "failure" }, { ...fixture.passed, event: "pull_request" }, { ...fixture.passed, head_repository: { full_name: "untrusted/fork" } }]) {
+      const result = fixture.execute({}, ci);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /Successful main CI for the original tagged source required/);
+      assert.equal(result.output, "");
+    }
+  });
+  await t.test("checkout and remote tag drift fail without producing source stamps", (t) => {
+    const fixture = maintenanceFixture(t);
+    git(fixture.cwd, "checkout", "--detach", fixture.maintenance);
+    const checkout = fixture.execute();
+    assert.notEqual(checkout.status, 0);
+    assert.match(checkout.stderr, /Checkout differs from immutable release tag/);
+    assert.equal(checkout.output, "");
+    git(fixture.cwd, "checkout", "--detach", fixture.base);
+    git(fixture.cwd, "push", "--force", "origin", `${fixture.maintenance}:refs/tags/v1.0.2`);
+    const remote = fixture.execute();
+    assert.notEqual(remote.status, 0);
+    assert.match(remote.stderr, /Remote release tag differs from checkout/);
+    assert.equal(remote.output, "");
+  });
+  await t.test("normal tag pushes retain original-source verification without maintenance CI lookup", (t) => {
+    const fixture = maintenanceFixture(t);
+    const result = fixture.execute({ GITHUB_EVENT_NAME: "push" }, null);
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(result.output.includes(`source_commit=${fixture.base}\n`));
+    assert.equal(readFileSync(fixture.calls, "utf8"), "");
+  });
+});
+
+test("maintenance Node verification runs the complete suite then removes its separate checkout", (t) => {
+  const run = verificationStep("Verify changelog generation, publication and release graph");
+  for (const status of [0, 42]) {
+    const directory = mkdtempSync(join(tmpdir(), "multica-maintenance-tests-"));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    mkdirSync(join(directory, "bin"));
+    mkdirSync(join(directory, "node_modules"));
+    mkdirSync(join(directory, "apps/desktop/node_modules"), { recursive: true });
+    mkdirSync(join(directory, ".release-maintenance/apps/desktop"), { recursive: true });
+    const marker = join(directory, "node-call.txt");
+    writeFileSync(join(directory, "bin/node"), `#!/bin/sh\nprintf '%s\\n' "$PWD" "$*" > "$NODE_MARKER"\ntest -L node_modules || exit 44\ntest -L apps/desktop/node_modules || exit 45\nexit "$NODE_STATUS"\n`, { mode: 0o755 });
+    const result = spawnSync("bash", ["-e", "-c", run], { cwd: directory, env: { ...process.env, PATH: `${join(directory, "bin")}:${process.env.PATH}`, GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_WORKSPACE: directory, NODE_MARKER: marker, NODE_STATUS: String(status) }, encoding: "utf8" });
+    assert.equal(result.status, status, result.stderr);
+    const [cwd, args] = readFileSync(marker, "utf8").trim().split("\n");
+    assert.equal(cwd, join(directory, ".release-maintenance"));
+    assert.equal(args, "--test scripts/*changelog*.test.mjs scripts/release-images.test.mjs scripts/release-registry.test.mjs");
+    assert.equal(spawnSync("test", ["-e", join(directory, ".release-maintenance")]).status, 1, "maintenance files must not reach subsequent Go tests");
+  }
+});
+
+test("every release source checkout and image stamp uses the verified tag during maintenance", () => {
+  assert.match(jobs.get("verify"), /ref: \$\{\{ env.RELEASE_SOURCE_REF \}\}/);
+  for (const name of ["changelog", "release", "docker-backend-build", "docker-web-build", "qualified-images", "publish-changelog", "helm-chart", "desktop"]) {
+    assert.match(jobs.get(name), /ref: \$\{\{ needs.verify.outputs.source_commit \}\}/, name);
+    assert.doesNotMatch(jobs.get(name), /ref: \$\{\{ env.RELEASE_SOURCE_REF \}\}/, `${name} must not resolve the tag again after verification`);
+  }
+  for (const name of ["docker-backend-build", "docker-web-build"]) {
+    const body = jobs.get(name);
+    assert.doesNotMatch(body, /github.sha|GITHUB_SHA/);
+    assert.match(body, /COMMIT=\$\{\{ needs.verify.outputs.source_commit \}\}/);
+    assert.match(body, /org.opencontainers.image.revision=\$\{\{ needs.verify.outputs.source_commit \}\}/);
+    assert.match(body, /org.opencontainers.image.version=\$\{\{ needs.verify.outputs.tag_name \}\}/);
+  }
+  assert.match(jobs.get("qualified-images"), /SOURCE_COMMIT: \$\{\{ needs.verify.outputs.source_commit \}\}/);
+  assert.match(jobs.get("qualified-images"), /--commit "\$SOURCE_COMMIT"/);
+  for (const name of ["docker-backend-merge", "docker-web-merge"]) assert.match(jobs.get(name), /type=raw,value=sha-\$\{\{ needs.verify.outputs.source_short_sha \}\}/);
+  assert.match(jobs.get("verify"), /ALLOW_VULN_BYPASS_FOR_TAG != \(inputs.tag \|\| github.ref_name\)/);
+  assert.doesNotMatch(workflow, /git tag |push.*refs\/tags|continue-on-error/);
 });

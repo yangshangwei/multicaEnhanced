@@ -3,12 +3,73 @@
 ## Normal release
 
 Release from a reviewed commit on `main` by creating and pushing a new semantic
-version tag such as `v0.18.4`. The Release workflow intentionally has no manual
-trigger: a tag push is the only event that can publish binaries, Homebrew
-formulae, and container images.
+version tag such as `v0.18.4`. A tag push is the normal publishing trigger.
+The manual trigger is limited to retrying an existing immutable fork tag with
+reviewed release-maintenance changes; it never creates or moves a tag. Canonical
+upstream binary, Homebrew and Helm publishing continues to use tag pushes.
 
 The verification job runs the Go tests and `govulncheck` before any publishing
 job starts. The vulnerability scan is fail-closed by default.
+
+### Retry an immutable fork tag after a packaging or test-harness correction
+
+If an existing tag fails because its archive wrapper or release tests need a
+correction, merge only the approved maintenance files into `main`, then dispatch
+the Release workflow from `main` with that exact existing tag:
+
+```bash
+gh workflow run release.yml --ref main --repo yangshangwei/multicaEnhanced -f tag=v1.0.2
+```
+
+This path is for fork publishing. The workflow rejects canonical upstream
+manual runs, non-`main` dispatches, invalid versions, a missing or changed remote
+tag, and a tagged source outside `main` ancestry. It requires a completed,
+successful push CI run on `main` for the original full tagged source. The
+maintenance commit must descend from that source, remain reachable from `main`,
+and differ only in these files:
+
+- `.github/workflows/release.yml`
+- `.github/RELEASING.md`
+- `scripts/changelog-workflow.test.mjs`
+- `scripts/offline-changelog.test.mjs`
+- `scripts/build-offline-upgrade.sh`
+
+The comparison disables Git replacements and grafts and uses `--no-renames` so
+moving a product file into an allowed path cannot hide its removal. Changes to
+application code, dependencies, runtime scripts or application/upgrade guides
+require a new version tag; this retry is not a way to retrofit them onto an old
+release.
+
+Verification checks out the original tag and installs its frozen dependencies.
+Only the Node release tests run from the separate, checked maintenance commit,
+using those same dependencies; the maintenance checkout is removed afterward.
+Database identity, migrations, every Go race test and the vulnerability scan
+still run against the original tag. Every image build and publication helper
+also checks out that tag. OCI revision/version labels, binary/Web build stamps,
+qualified-image comparison, short-SHA discovery tags and all tag-scoped hold or
+emergency-bypass comparisons use the verified tag source, not the manual run's
+maintenance SHA. The shared serialization, dependency graph and all three
+qualification pins remain mandatory.
+
+For an archive-wrapper repair, use a detached worktree of the original tag and
+overlay only the checked maintenance `scripts/build-offline-upgrade.sh`. Use the
+held native image digests and explicit original `VERSION`/full `COMMIT`; do not
+rebuild application images from maintenance. Record the maintenance commit and
+wrapper SHA-256 beside the source, image and archive evidence. The archive's
+`README.md` and `操作文档.md` must remain byte-for-byte equal to the original tag's
+upgrade guide. Any copied complete operator-document tree must retain the
+original source bytes, with generated entry pages identifying their target.
+Repeat final archive upgrade/restart/restore acceptance and hash the complete
+archive before clearing Hold. The accepted Windows installer remains the raw
+native build from the original tag.
+
+A successful held maintenance run remains unpublished. Continue the normal
+changelog/draft/archive qualification sequence below, retain all pins, then
+rerun the successful maintenance run from its `changelog` job after clearing the
+exact Hold. The dispatch input survives that rerun, so all consumers still use
+the same immutable tag. Do not bypass failed tests, select only publication, or
+move the tag to make a retry pass. Already-public triplets remain immutable and
+the publisher's existing exact-retry rules still apply.
 
 ### Fork tags and imported upstream tags
 

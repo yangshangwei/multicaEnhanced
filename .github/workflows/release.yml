@@ -1,6 +1,12 @@
 name: Release
 
 on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing immutable fork release tag to retry from reviewed main maintenance
+        type: string
+        required: true
   push:
     tags:
       # GitHub Actions uses glob patterns here, not regex. Match versioned
@@ -19,6 +25,10 @@ permissions:
 concurrency:
   group: changelog-release-${{ github.repository }}
   cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  RELEASE_SOURCE_REF: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
 
 jobs:
   verify:
@@ -53,32 +63,81 @@ jobs:
     outputs:
       tag_name: ${{ steps.release_meta.outputs.tag_name }}
       is_stable: ${{ steps.release_meta.outputs.is_stable }}
+      source_commit: ${{ steps.release_meta.outputs.source_commit }}
+      source_short_sha: ${{ steps.release_meta.outputs.source_short_sha }}
     steps:
+      - name: Validate requested release tag
+        shell: bash
+        run: |
+          tag="$RELEASE_TAG"
+          if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]] || [[ "$tag" == *-dirty* ]]; then
+            echo "::error::Release tags must be strict vX.Y.Z or vX.Y.Z-suffix; got '$tag'."
+            exit 1
+          fi
+          if [[ "$tag" == *-* ]]; then
+            IFS=. read -ra identifiers <<< "${tag#*-}"
+            for identifier in "${identifiers[@]}"; do
+              if [[ "$identifier" =~ ^0[0-9]+$ ]]; then
+                echo "::error::Numeric prerelease identifiers cannot contain leading zeroes."
+                exit 1
+              fi
+            done
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] && { [[ "$GITHUB_REF" != refs/heads/main ]] || [[ "$GITHUB_REPOSITORY_OWNER" == multica-ai ]]; }; then
+            echo "::error::Maintenance retry must run from main in a fork repository."
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          ref: ${{ env.RELEASE_SOURCE_REF }}
           fetch-depth: 0
 
-      - name: Validate tag name
+      - name: Validate immutable release source
         id: release_meta
-        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MAINTENANCE_COMMIT: ${{ github.sha }}
         run: |
-          tag="${GITHUB_REF_NAME}"
-          echo "Triggered by tag: $tag"
-          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Release tags must look like vX.Y.Z or vX.Y.Z-suffix; got '$tag'."
-            exit 1
-          fi
-          if [[ "$tag" == *-dirty* ]]; then
-            echo "::error::Refusing to release from dirty tag '$tag'."
-            exit 1
-          fi
-          echo "tag_name=$tag" >> "$GITHUB_OUTPUT"
-          if [[ "$tag" == *-* ]]; then
-            echo "is_stable=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "is_stable=true" >> "$GITHUB_OUTPUT"
-          fi
+          node <<'JS'
+          const { execFileSync } = require('node:child_process');
+          const { appendFileSync } = require('node:fs');
+          const env = { ...process.env, GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null' };
+          delete env.GIT_REPLACE_REF_BASE;
+          delete env.GIT_SHALLOW_FILE;
+          const git = (...args) => execFileSync('git', args, { env, encoding: 'utf8' }).trim();
+          const tag = process.env.RELEASE_TAG;
+          const source = git('rev-parse', '--verify', 'HEAD');
+          if (git('rev-parse', '--verify', '--end-of-options', `refs/tags/${tag}^{commit}`) !== source) throw new Error('Checkout differs from immutable release tag');
+          const refs = new Map(git('ls-remote', '--exit-code', 'origin', `refs/tags/${tag}`, `refs/tags/${tag}^{}`).split('\n').map(line => line.split(/\s+/).reverse()));
+          if ((refs.get(`refs/tags/${tag}^{}`) || refs.get(`refs/tags/${tag}`)) !== source) throw new Error('Remote release tag differs from checkout');
+          git('merge-base', '--is-ancestor', source, 'origin/main');
+          if (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch') {
+            const maintenance = process.env.MAINTENANCE_COMMIT;
+            if (!/^[a-f0-9]{40}$/.test(maintenance || '')) throw new Error('Full maintenance commit required');
+            git('merge-base', '--is-ancestor', source, maintenance);
+            git('merge-base', '--is-ancestor', maintenance, 'origin/main');
+            const allowed = new Set([
+              '.github/workflows/release.yml', '.github/RELEASING.md',
+              'scripts/changelog-workflow.test.mjs', 'scripts/offline-changelog.test.mjs',
+              'scripts/build-offline-upgrade.sh',
+            ]);
+            const changed = git('diff', '--no-renames', '--name-only', source, maintenance).split('\n').filter(Boolean);
+            const rejected = changed.filter(path => !allowed.has(path));
+            if (rejected.length) throw new Error(`Maintenance changes product or undeclared inputs: ${rejected.join(', ')}`);
+            const pages = JSON.parse(execFileSync('gh', ['api', '--paginate', '--slurp',
+              `repos/${process.env.GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&head_sha=${source}&per_page=100`], { env, encoding: 'utf8' }));
+            const passed = pages.flatMap(page => page.workflow_runs || []).find(run =>
+              run.head_sha === source && run.head_branch === 'main' && run.event === 'push' &&
+              run.status === 'completed' && run.conclusion === 'success' &&
+              run.head_repository?.full_name === process.env.GITHUB_REPOSITORY);
+            if (!passed) throw new Error('Successful main CI for the original tagged source required');
+            console.log(`Verified original source CI run ${passed.id}; maintenance ${maintenance}`);
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT, `tag_name=${tag}\nis_stable=${!tag.includes('-')}\nsource_commit=${source}\nsource_short_sha=${git('rev-parse', '--short=7', 'HEAD')}\n`);
+          console.log(`Verified immutable release ${tag} at ${source}`);
+          JS
 
       # The combined offline archive tests run the desktop update-artifacts
       # helper, which imports electron-updater from apps/desktop/node_modules.
@@ -94,13 +153,30 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Checkout reviewed release maintenance
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: .release-maintenance
+          persist-credentials: false
+
       - name: Initialize test-only signing key
         shell: bash
         run: |
           node -e 'const key = require("node:crypto").randomBytes(32).toString("hex"); console.log("::add-mask::" + key); require("node:fs").appendFileSync(process.env.GITHUB_ENV, "JWT_SECRET=" + key + "\n")'
 
       - name: Verify changelog generation, publication and release graph
-        run: node --test scripts/*changelog*.test.mjs scripts/release-images.test.mjs scripts/release-registry.test.mjs
+        shell: bash
+        run: |
+          test_root=.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            trap 'rm -rf .release-maintenance' EXIT
+            ln -s "$GITHUB_WORKSPACE/node_modules" .release-maintenance/node_modules
+            ln -s "$GITHUB_WORKSPACE/apps/desktop/node_modules" .release-maintenance/apps/desktop/node_modules
+            test_root=.release-maintenance
+          fi
+          (cd "$test_root" && node --test scripts/*changelog*.test.mjs scripts/release-images.test.mjs scripts/release-registry.test.mjs)
 
       - name: Setup Go
         uses: actions/setup-go@v5
@@ -146,13 +222,13 @@ jobs:
       - name: Scan Go vulnerabilities
         # Fail closed unless an administrator scopes the documented emergency
         # override to this exact tag. See .github/RELEASING.md.
-        if: ${{ vars.ALLOW_VULN_BYPASS_FOR_TAG != github.ref_name }}
+        if: ${{ vars.ALLOW_VULN_BYPASS_FOR_TAG != (inputs.tag || github.ref_name) }}
         working-directory: server
         run: go tool govulncheck ./...
 
       - name: Record emergency vulnerability-scan bypass
-        if: ${{ vars.ALLOW_VULN_BYPASS_FOR_TAG == github.ref_name }}
-        run: echo "::warning::govulncheck was explicitly skipped for ${GITHUB_REF_NAME}; see .github/RELEASING.md"
+        if: ${{ vars.ALLOW_VULN_BYPASS_FOR_TAG == (inputs.tag || github.ref_name) }}
+        run: echo "::warning::govulncheck was explicitly skipped for ${RELEASE_TAG}; see .github/RELEASING.md"
 
   changelog:
     needs: verify
@@ -161,6 +237,7 @@ jobs:
       - name: Checkout complete fork history
         uses: actions/checkout@v4
         with:
+          ref: ${{ needs.verify.outputs.source_commit }}
           fetch-depth: 0
 
       - name: Setup Node
@@ -223,6 +300,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          ref: ${{ needs.verify.outputs.source_commit }}
           fetch-depth: 0
 
       - name: Setup Go
@@ -269,6 +347,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.source_commit }}
 
       - name: Resolve deterministic build time
         id: source
@@ -293,6 +373,8 @@ jobs:
           labels: |
             org.opencontainers.image.title=Multica Backend
             org.opencontainers.image.description=Multica self-hosted backend
+            org.opencontainers.image.revision=${{ needs.verify.outputs.source_commit }}
+            org.opencontainers.image.version=${{ needs.verify.outputs.tag_name }}
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -317,7 +399,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=release-backend-${{ env.PLATFORM_PAIR }}
           build-args: |
             VERSION=${{ needs.verify.outputs.tag_name }}
-            COMMIT=${{ github.sha }}
+            COMMIT=${{ needs.verify.outputs.source_commit }}
             DATE=${{ steps.source.outputs.date }}
             SOURCE_DATE_EPOCH=${{ steps.source.outputs.epoch }}
           outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/multica-backend,push-by-digest=true,name-canonical=true,push=true,rewrite-timestamp=true
@@ -341,13 +423,15 @@ jobs:
   # locked evidence before either manifest merge or Release publication.
   qualified-images:
     needs: [verify, changelog, docker-backend-build, docker-web-build]
-    if: ${{ vars.RELEASE_HOLD_FOR_TAG != github.ref_name }}
+    if: ${{ vars.RELEASE_HOLD_FOR_TAG != (inputs.tag || github.ref_name) }}
     runs-on: ubuntu-latest
     outputs:
       backend: ${{ steps.compare.outputs.backend }}
       web: ${{ steps.compare.outputs.web }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.source_commit }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -376,9 +460,10 @@ jobs:
           RELEASE_QUALIFIED_IMAGES_ARTIFACT: ${{ vars.RELEASE_QUALIFIED_IMAGES_ARTIFACT }}
           RELEASE_QUALIFIED_CHANGELOG: ${{ vars.RELEASE_QUALIFIED_CHANGELOG }}
           TAG_NAME: ${{ needs.verify.outputs.tag_name }}
+          SOURCE_COMMIT: ${{ needs.verify.outputs.source_commit }}
         run: |
           node scripts/release-images.mjs gate \
-            --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --commit "$GITHUB_SHA" \
+            --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --commit "$SOURCE_COMMIT" \
             --metadata .release-changelog/changelog-metadata.json \
             --changelog .release-changelog/changelog.json --digests .release-digests \
             --output checked-images.json
@@ -393,10 +478,10 @@ jobs:
     needs: [verify, qualified-images]
     # Keep version/latest discovery and the dependent Release unpublished while
     # the exact generated feed is being qualified in an offline upgrade pack.
-    if: ${{ vars.RELEASE_HOLD_FOR_TAG != github.ref_name }}
+    if: ${{ vars.RELEASE_HOLD_FOR_TAG != (inputs.tag || github.ref_name) }}
     runs-on: ubuntu-latest
     concurrency:
-      group: release-docker-backend-${{ github.ref }}
+      group: release-docker-backend-${{ inputs.tag || github.ref_name }}
       cancel-in-progress: true
     steps:
       - name: Setup Docker Buildx
@@ -412,7 +497,7 @@ jobs:
           tags: |
             type=raw,value=latest,enable=${{ needs.verify.outputs.is_stable == 'true' }}
             type=raw,value=${{ needs.verify.outputs.tag_name }}
-            type=sha,prefix=sha-
+            type=raw,value=sha-${{ needs.verify.outputs.source_short_sha }}
 
       - name: Login to GHCR
         uses: docker/login-action@v3
@@ -455,6 +540,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.source_commit }}
 
       - name: Resolve deterministic build time
         id: source
@@ -479,6 +566,8 @@ jobs:
           labels: |
             org.opencontainers.image.title=Multica Web
             org.opencontainers.image.description=Multica self-hosted web frontend
+            org.opencontainers.image.revision=${{ needs.verify.outputs.source_commit }}
+            org.opencontainers.image.version=${{ needs.verify.outputs.tag_name }}
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -504,7 +593,7 @@ jobs:
           build-args: |
             REMOTE_API_URL=http://backend:8080
             NEXT_PUBLIC_APP_VERSION=${{ needs.verify.outputs.tag_name }}
-            MULTICA_BUILD_COMMIT=${{ github.sha }}
+            MULTICA_BUILD_COMMIT=${{ needs.verify.outputs.source_commit }}
             SOURCE_DATE_EPOCH=${{ steps.source.outputs.epoch }}
           outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/multica-web,push-by-digest=true,name-canonical=true,push=true,rewrite-timestamp=true
 
@@ -524,10 +613,10 @@ jobs:
 
   docker-web-merge:
     needs: [verify, qualified-images]
-    if: ${{ vars.RELEASE_HOLD_FOR_TAG != github.ref_name }}
+    if: ${{ vars.RELEASE_HOLD_FOR_TAG != (inputs.tag || github.ref_name) }}
     runs-on: ubuntu-latest
     concurrency:
-      group: release-docker-web-${{ github.ref }}
+      group: release-docker-web-${{ inputs.tag || github.ref_name }}
       cancel-in-progress: true
     steps:
       - name: Setup Docker Buildx
@@ -543,7 +632,7 @@ jobs:
           tags: |
             type=raw,value=latest,enable=${{ needs.verify.outputs.is_stable == 'true' }}
             type=raw,value=${{ needs.verify.outputs.tag_name }}
-            type=sha,prefix=sha-
+            type=raw,value=sha-${{ needs.verify.outputs.source_short_sha }}
 
       - name: Login to GHCR
         uses: docker/login-action@v3
@@ -575,6 +664,8 @@ jobs:
     steps:
       - name: Checkout publication helper
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.source_commit }}
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -607,7 +698,7 @@ jobs:
     if: github.repository_owner == 'multica-ai'
     runs-on: ubuntu-latest
     concurrency:
-      group: release-helm-chart-${{ github.ref }}
+      group: release-helm-chart-${{ inputs.tag || github.ref_name }}
       cancel-in-progress: true
     env:
       CHART_DIR: deploy/helm/multica
@@ -615,6 +706,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.source_commit }}
 
       - name: Setup Helm
         uses: azure/setup-helm@v4
@@ -649,7 +742,7 @@ jobs:
   # can be signed + notarized with Apple Developer credentials that are
   # not (yet) wired into CI.
   desktop:
-    needs: release
+    needs: [verify, release]
     strategy:
       fail-fast: false
       matrix:
@@ -666,6 +759,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          ref: ${{ needs.verify.outputs.source_commit }}
           fetch-depth: 0
 
       - name: Install rpmbuild (Linux)

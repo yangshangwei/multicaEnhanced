@@ -98,6 +98,32 @@ cp docs/offline-upgrade.zh-CN.md "$PACKAGE_DIR/操作文档.md"
 cp scripts/offline-upgrade.sh "$PACKAGE_DIR/offline-upgrade.sh"
 chmod 0755 "$PACKAGE_DIR/offline-upgrade.sh"
 
+# Preserve the release guide's source tree so its relative links stay valid.
+# The archive-root manual uses a small entry page for the same version guide.
+node --input-type=module - "$PACKAGE_DIR" <<'NODE'
+import { copyFileSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, normalize, resolve } from "node:path";
+const destination = resolve(process.argv[2]);
+const manual = readFileSync("docs/offline-upgrade.zh-CN.md", "utf8");
+const guides = new Set([...manual.matchAll(/\]\((releases\/[^)#]+)(?:#[^)]*)?\)/g)].map((match) => match[1]));
+for (const guide of guides) {
+  if (!/^releases\/v[0-9]+\.[0-9]+\.[0-9]+-upgrade\.zh-CN\.md$/.test(guide)) throw new Error("Invalid release guide path");
+  const source = join("docs", guide);
+  const content = readFileSync(source, "utf8");
+  const inventory = /```text\r?\n([\s\S]*?)```/.exec(content)?.[1].trim().split(/\r?\n/);
+  if (!inventory?.includes(source)) throw new Error("Release guide must declare its documentation inventory");
+  for (const file of inventory) {
+    if (!file || isAbsolute(file) || normalize(file) !== file || file.split(/[\\/]/).includes("..") || !lstatSync(file).isFile()) throw new Error("Invalid operator documentation file: " + file);
+    const target = join(destination, file);
+    mkdirSync(dirname(target), { recursive: true });
+    copyFileSync(file, target);
+  }
+  const entry = join(destination, guide);
+  mkdirSync(dirname(entry), { recursive: true });
+  writeFileSync(entry, content.split(/\r?\n/)[0] + "\n\n[完整升级说明](../" + source + ")\n");
+}
+NODE
+
 cat >>"$PACKAGE_DIR/MANIFEST.txt" <<MANIFEST
 
 package:

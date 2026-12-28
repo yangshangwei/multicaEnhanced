@@ -26,6 +26,17 @@ function offlineFixture(t, directory) {
   cpSync(resolve(scripts, "../docs/mcp-catalog-publishing.md"), join(cwd, "docs/mcp-catalog-publishing.md"));
   cpSync(resolve(scripts, "../docs/admin-resource-publishing.zh-CN.md"), join(cwd, "docs/admin-resource-publishing.zh-CN.md"));
   cpSync(resolve(scripts, "../docs/mcp-intranet-setup.md"), join(cwd, "docs/mcp-intranet-setup.md"));
+  const manual = readFileSync(join(cwd, "docs/offline-upgrade.zh-CN.md"), "utf8");
+  for (const match of manual.matchAll(/\]\((releases\/[^)#]+)(?:#[^)]*)?\)/g)) {
+    const guide = join("docs", match[1]);
+    const content = readFileSync(resolve(scripts, "..", guide), "utf8");
+    const inventory = /```text\r?\n([\s\S]*?)```/.exec(content)?.[1].trim().split(/\r?\n/);
+    assert.ok(inventory?.includes(guide), "release guide declares its source inventory");
+    for (const file of inventory) {
+      mkdirSync(dirname(join(cwd, file)), { recursive: true });
+      cpSync(resolve(scripts, "..", file), join(cwd, file));
+    }
+  }
   const fake = join(cwd, "bin/docker");
   writeFileSync(fake, `#!${process.execPath}
 import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -158,6 +169,23 @@ test("upgrade archive includes publication tools and upgrade performs the handof
   const listing = spawnSync("tar", ["-tzf", join(fixture.cwd, "upgrade", archive)], { encoding: "utf8" });
   for (const file of ["changelog/changelog.json", "scripts/changelog-lib.mjs", "scripts/install-changelog.mjs", "install-changelog.sh", "initialize-platform-admin.sh", "scripts/admin-init-compose.mjs", "docker-compose.resource-publishing.yml", "admin-resource-publishing.zh-CN.md", "mcp-catalog-publishing.md", "mcp-intranet-setup.md", "docs/admin-resource-publishing.zh-CN.md", "docs/mcp-catalog-publishing.md", "mcp-templates/README.txt", "skill-templates/README.txt"]) assert.ok(listing.stdout.includes(file), `archive omitted ${file}`);
   const packageDir = join(fixture.cwd, "upgrade", archive.slice(0, -7));
+  const manual = readFileSync(join(fixture.cwd, "docs/offline-upgrade.zh-CN.md"), "utf8");
+  for (const match of manual.matchAll(/\]\((releases\/[^)#]+)(?:#[^)]*)?\)/g)) {
+    const guide = join("docs", match[1]);
+    const original = readFileSync(join(fixture.cwd, guide), "utf8");
+    assert.equal(readFileSync(join(packageDir, guide), "utf8"), original, "full release guide keeps its source bytes");
+    assert.match(readFileSync(join(packageDir, match[1]), "utf8"), new RegExp("\\.\\./docs/" + match[1]));
+    const inventory = /```text\r?\n([\s\S]*?)```/.exec(original)[1].trim().split(/\r?\n/);
+    for (const file of inventory) {
+      assert.equal(readFileSync(join(packageDir, file), "utf8"), readFileSync(join(fixture.cwd, file), "utf8"));
+      if (!file.endsWith(".md")) continue;
+      for (const link of readFileSync(join(packageDir, file), "utf8").matchAll(/\]\(([^)]+)\)/g)) {
+        const target = link[1].split("#")[0];
+        if (!target || /^[a-z]+:/i.test(target)) continue;
+        assert.ok(existsSync(resolve(packageDir, dirname(file), target)), file + " has a broken operator link: " + target);
+      }
+    }
+  }
   for (const file of ["README.md", "操作文档.md", "admin-resource-publishing.zh-CN.md", "mcp-catalog-publishing.md", "mcp-intranet-setup.md", "docs/admin-resource-publishing.zh-CN.md", "docs/mcp-catalog-publishing.md"]) {
     const content = readFileSync(join(packageDir, file), "utf8");
     if (file === "README.md" || file === "操作文档.md") assert.equal(content, readFileSync(join(fixture.cwd, "docs/offline-upgrade.zh-CN.md"), "utf8"));
