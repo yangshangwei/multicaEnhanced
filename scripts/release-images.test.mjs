@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { devNull } from "node:os";
 import { join } from "node:path";
-import { scratch, scripts, seed } from "./changelog-test-helpers.mjs";
+import { scratch, scripts, seed, git, gitFixture } from "./changelog-test-helpers.mjs";
 import { installImageBoundary, registerImage } from "./release-image-test-helpers.mjs";
 import { createHash } from "node:crypto";
 import test from "node:test";
@@ -147,6 +147,119 @@ test("qualification origin rejects other workflows, repositories, heads and unsu
   validateArtifactOrigin(artifact, run, workflow, expected);
   for (const changes of [{ head_sha: "f".repeat(40) }, { repository: { id: 30, full_name: "evil/repo" } }, { head_repository: { id: 30, full_name: "evil/repo" } }, { path: ".github/workflows/other.yml" }, { workflow_id: 50 }, { event: "pull_request" }, { status: "in_progress" }, { conclusion: "failure" }, { conclusion: "skipped" }]) assert.throws(() => validateArtifactOrigin(artifact, { ...run, ...changes }, workflow, expected));
   for (const changes of [{ id: 11 }, { name: "another" }, { expired: true }, { workflow_run: { ...artifact.workflow_run, id: 21 } }, { workflow_run: { ...artifact.workflow_run, head_repository_id: 31 } }]) assert.throws(() => validateArtifactOrigin({ ...artifact, ...changes }, run, workflow, expected));
+});
+
+
+function maintenanceOriginFixture(t, change) {
+  const f = gitFixture(t);
+  rmSync(f.history);
+  const source = f.base;
+  const tag = "v0.9.2";
+  git(f.cwd, "tag", tag, source);
+  mkdirSync(join(f.cwd, ".github"), { recursive: true });
+  writeFileSync(join(f.cwd, ".github/RELEASING.md"), "reviewed release maintenance\n");
+  change?.(f);
+  git(f.cwd, "add", "--all");
+  git(f.cwd, "-c", "commit.gpgsign=false", "commit", "-m", "Maintain release qualification");
+  const maintenance = git(f.cwd, "rev-parse", "HEAD");
+  const origin = scratch(t);
+  git(origin, "init", "--bare", "--initial-branch=main");
+  git(f.cwd, "remote", "add", "origin", origin);
+  git(f.cwd, "push", "origin", "main", `refs/tags/${tag}`);
+  git(f.cwd, "checkout", "--detach", source);
+  const path = ".github/workflows/release-image-qualification.yml";
+  return { ...f, source, maintenance, tag,
+    artifact: { id: 10, name: `release-qualified-images-${tag}`, expired: false,
+      workflow_run: { id: 20, head_sha: maintenance, repository_id: 30, head_repository_id: 30 } },
+    runInfo: { id: 20, head_sha: maintenance, head_branch: "main",
+      repository: { id: 30, full_name: repository }, head_repository: { id: 30, full_name: repository },
+      event: "workflow_dispatch", status: "completed", conclusion: "success", path, workflow_id: 40 },
+    workflow: { id: 40, path },
+    expected: { repository, tag, commit: source, artifactID: "10", cwd: f.cwd },
+  };
+}
+
+test("qualification accepts reviewed main maintenance while keeping the original tagged source", (t) => {
+  const f = maintenanceOriginFixture(t);
+  validateArtifactOrigin(f.artifact, f.runInfo, f.workflow, f.expected);
+  assert.notEqual(f.source, f.maintenance);
+  assert.equal(git(f.cwd, "rev-parse", "HEAD"), f.source, "origin checks must not change the source checkout");
+});
+
+test("maintenance qualification rejects product edits and product renames", async (t) => {
+  for (const rename of [false, true]) await t.test(rename ? "rename" : "edit", (t) => {
+    const f = maintenanceOriginFixture(t, (f) => {
+      if (rename) {
+        mkdirSync(join(f.cwd, "scripts"));
+        git(f.cwd, "mv", "tracked.txt", "scripts/release-images.mjs");
+      } else writeFileSync(join(f.cwd, "tracked.txt"), "changed product\n");
+    });
+    assert.throws(() => validateArtifactOrigin(f.artifact, f.runInfo, f.workflow, f.expected), /product or undeclared/);
+  });
+});
+
+test("maintenance origin requires matching artifact head, main and original checkout/tag", async (t) => {
+  for (const mismatch of ["artifact-head", "branch", "checkout", "tag", "main-ancestry", "repository", "failed"]) await t.test(mismatch, (t) => {
+    const f = maintenanceOriginFixture(t);
+    if (mismatch === "artifact-head") f.artifact.workflow_run.head_sha = f.source;
+    if (mismatch === "branch") f.runInfo.head_branch = "release-maintenance";
+    if (mismatch === "checkout") git(f.cwd, "checkout", "--detach", f.maintenance);
+    if (mismatch === "tag") git(f.cwd, "tag", "-f", f.tag, f.maintenance);
+    if (mismatch === "main-ancestry") git(f.cwd, "update-ref", "refs/remotes/origin/main", f.source);
+    if (mismatch === "repository") f.runInfo.head_repository.full_name = "other/repository";
+    if (mismatch === "failed") f.runInfo.conclusion = "failure";
+    assert.throws(() => validateArtifactOrigin(f.artifact, f.runInfo, f.workflow, f.expected));
+  });
+});
+
+test("a legacy graft cannot make unrelated maintenance an original-source descendant", (t) => {
+  const f = maintenanceOriginFixture(t);
+  git(f.cwd, "checkout", "--orphan", "unrelated");
+  mkdirSync(join(f.cwd, ".github"), { recursive: true });
+  writeFileSync(join(f.cwd, ".github/RELEASING.md"), "same allowed maintenance\n");
+  git(f.cwd, "add", "--all");
+  git(f.cwd, "-c", "commit.gpgsign=false", "commit", "-m", "Unrelated maintenance");
+  const unrelated = git(f.cwd, "rev-parse", "HEAD");
+  git(f.cwd, "update-ref", "refs/remotes/origin/main", unrelated);
+  git(f.cwd, "checkout", "--detach", f.source);
+  writeFileSync(join(f.cwd, ".git/info/grafts"), `${unrelated} ${f.source}\n`);
+  f.runInfo.head_sha = unrelated;
+  f.artifact.workflow_run.head_sha = unrelated;
+  assert.throws(() => validateArtifactOrigin(f.artifact, f.runInfo, f.workflow, f.expected));
+});
+
+
+test("qualification workflow has draft access and stamps the original checkout", (t) => {
+  const workflow = readFileSync(join(scripts, "../.github/workflows/release-image-qualification.yml"), "utf8");
+  assert.match(workflow, /permissions:\n(?:[^\n]*\n)*?  contents: write/);
+  assert.match(workflow, /ref: refs\/tags\/\$\{\{ inputs.tag \}\}/);
+  assert.match(workflow, /SOURCE_COMMIT: \$\{\{ steps.source.outputs.commit \}\}/);
+  assert.match(workflow, /--commit "\$SOURCE_COMMIT"/);
+  assert.doesNotMatch(workflow, /--commit "\$GITHUB_SHA"/);
+  const program = /node <<'JS'\n([\s\S]*?)\n {10}JS/.exec(workflow)?.[1].replace(/^ {10}/gm, "");
+  assert.ok(program, "the producer must verify tag and maintenance before binding metadata");
+  const f = maintenanceOriginFixture(t);
+  const output = join(f.cwd, "producer-output");
+  const run = spawnSync(process.execPath, ["-e", program], { cwd: f.cwd,
+    env: { ...process.env, TAG_NAME: f.tag, MAINTENANCE_COMMIT: f.maintenance,
+      GITHUB_REF: "refs/heads/main", GITHUB_OUTPUT: output }, encoding: "utf8" });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(readFileSync(output, "utf8"), `commit=${f.source}\n`);
+});
+
+test("qualification workflow rejects product maintenance, non-main dispatch and moved remote tags", async (t) => {
+  const workflow = readFileSync(join(scripts, "../.github/workflows/release-image-qualification.yml"), "utf8");
+  const program = /node <<'JS'\n([\s\S]*?)\n {10}JS/.exec(workflow)[1].replace(/^ {10}/gm, "");
+  for (const mismatch of ["product", "branch", "remote-tag"]) await t.test(mismatch, (t) => {
+    const f = maintenanceOriginFixture(t, mismatch === "product" ? (f) => writeFileSync(join(f.cwd, "tracked.txt"), "changed product\n") : undefined);
+    if (mismatch === "remote-tag") git(f.cwd, "push", "--force", "origin", `${f.maintenance}:refs/tags/${f.tag}`);
+    const output = join(f.cwd, "producer-output");
+    const run = spawnSync(process.execPath, ["-e", program], { cwd: f.cwd,
+      env: { ...process.env, TAG_NAME: f.tag, MAINTENANCE_COMMIT: f.maintenance,
+        GITHUB_REF: mismatch === "branch" ? "refs/heads/feature" : "refs/heads/main", GITHUB_OUTPUT: output }, encoding: "utf8" });
+    assert.notEqual(run.status, 0);
+    assert.equal(existsSync(output), false, "unverified source must not become usable producer output");
+  });
 });
 
 

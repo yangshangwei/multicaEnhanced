@@ -33,6 +33,9 @@ and differ only in these files:
 - `scripts/changelog-workflow.test.mjs`
 - `scripts/offline-changelog.test.mjs`
 - `scripts/build-offline-upgrade.sh`
+- `.github/workflows/release-image-qualification.yml`
+- `scripts/release-images.mjs`
+- `scripts/release-images.test.mjs`
 
 The comparison disables Git replacements and grafts and uses `--no-renames` so
 moving a product file into an allowed path cannot hide its removal. Changes to
@@ -43,8 +46,9 @@ release.
 Verification checks out the original tag and installs its frozen dependencies.
 Only the Node release tests run from the separate, checked maintenance commit,
 using those same dependencies; the maintenance checkout is removed afterward.
-Database identity, migrations, every Go race test and the vulnerability scan
-still run against the original tag. Every image build and publication helper
+Database identity, migrations, Go verification and the vulnerability scan
+remain bound to the original tag. A narrowly checked source-keyed Go reuse is
+available below; omitting that proof keeps the complete Go race run. Every image build and publication helper
 also checks out that tag. OCI revision/version labels, binary/Web build stamps,
 qualified-image comparison, short-SHA discovery tags and all tag-scoped hold or
 emergency-bypass comparisons use the verified tag source, not the manual run's
@@ -62,6 +66,52 @@ original source bytes, with generated entry pages identifying their target.
 Repeat final archive upgrade/restart/restore acceptance and hash the complete
 archive before clearing Hold. The accepted Windows installer remains the raw
 native build from the original tag.
+
+The optional `verified_run` input can avoid repeating an already executed full
+Go race run when only these eight release/test/archive files changed. Supply an
+actual completed Release run from this repository; for example, the original
+v1.0.2 full verification can be reused with:
+
+```bash
+gh workflow run release.yml --ref main --repo yangshangwei/multicaEnhanced \
+  -f tag=v1.0.2 -f verified_run=52306851170
+```
+
+The guard verifies the exact repository, Release workflow ID/path, completed
+successful run and successful `verify` job. Its original `Run tests` and
+`Scan Go vulnerabilities` steps must both have executed successfully, and the
+workflow at that run's own immutable head must require the actual
+`bash scripts/test-go.sh --race` and `go tool govulncheck ./...` commands without
+`continue-on-error`. A vulnerability bypass or a previously skipped Go step is
+not reusable. The original run's head must be the source itself or approved
+maintenance reachable from `main`, with the same eight-path comparison and no
+product or dependency changes.
+
+It downloads the unique, unexpired `release-changelog` artifact from that run,
+requires the exact triplet, validates repository/tag/full source and cumulative
+release identity, checks feed/Markdown hashes, and matches the metadata bytes to
+the independent current-tag `RELEASE_QUALIFIED_CHANGELOG` hash lock. Only then
+does it emit `reuse_go_tests=true` and skip the duplicate `Run tests` step. The
+new maintenance Node suite, test wrapper, database preconditions, actual database
+identity/migrations, and a fresh vulnerability scan still execute; reuse forces
+the fresh scan even if an emergency bypass variable is configured. Missing
+`verified_run` runs all Go tests. Any supplied bad run, origin, step, source,
+artifact or pin fails verification instead of silently falling back or skipping
+unchecked tests. Retain the reused run and verify-job IDs with release evidence.
+
+The qualification producer needs `contents: write` so its Actions token can
+read this repository's still-draft changelog metadata. That permission does not
+make it a publisher: it only validates and retains its single internal image
+qualification manifest, and never uploads Release assets or promotes images.
+Dispatch reviewed qualification maintenance from `main`; it checks out the
+original tag, verifies the maintenance head's ancestry and the same eight paths,
+and records the actual producer head separately from the application source.
+The main image gate checks out the full original source with complete history,
+overlays only the byte-checked maintenance `release-images.mjs`, then restores
+that original helper and removes the maintenance checkout on success or failure.
+All tag, metadata/image pins and runtime image comparisons still apply before
+promotion. Do not change accepted archive, feed or installer bytes to resolve a
+producer-permission or provenance-helper correction.
 
 A successful held maintenance run remains unpublished. Continue the normal
 changelog/draft/archive qualification sequence below, retain all pins, then

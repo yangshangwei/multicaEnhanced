@@ -18,6 +18,12 @@ const OCI_CONFIG = "application/vnd.oci.image.config.v1+json";
 const OCI_EMPTY = "application/vnd.oci.empty.v1+json";
 const ATTESTATION = "application/vnd.docker.attestation.manifest.v1+json";
 const PRODUCER = ".github/workflows/release-image-qualification.yml";
+const MAINTENANCE_PATHS = new Set([
+  ".github/workflows/release.yml", ".github/RELEASING.md",
+  "scripts/changelog-workflow.test.mjs", "scripts/offline-changelog.test.mjs",
+  "scripts/build-offline-upgrade.sh", PRODUCER,
+  "scripts/release-images.mjs", "scripts/release-images.test.mjs",
+]);
 const requireValue = (condition, message) => { if (!condition) throw new Error(message); };
 const json = (bytes) => JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 const run = (command, args, options = {}) => execFileSync(command, args, { maxBuffer: 16 * 1024 * 1024, timeout: 300_000, ...options });
@@ -233,9 +239,20 @@ function tagCommit(repository, tag) {
 
 export function validateArtifactOrigin(artifact, runInfo, workflow, expected) {
   requireValue(artifact.name === `release-qualified-images-${expected.tag}` && artifact.expired === false && Number.isSafeInteger(artifact.id) && artifact.id === Number(expected.artifactID), "qualified artifact identity differs or expired");
-  requireValue(Number.isSafeInteger(runInfo.id) && artifact.workflow_run?.id === runInfo.id && artifact.workflow_run?.head_sha === expected.commit && runInfo.head_sha === expected.commit, "qualified artifact run/source differs");
+  requireValue(Number.isSafeInteger(runInfo.id) && artifact.workflow_run?.id === runInfo.id && COMMIT.test(runInfo.head_sha ?? "") && artifact.workflow_run?.head_sha === runInfo.head_sha, "qualified artifact run/source differs");
   requireValue(runInfo.repository?.full_name === expected.repository && runInfo.head_repository?.full_name === expected.repository && artifact.workflow_run?.repository_id === runInfo.repository.id && artifact.workflow_run?.head_repository_id === runInfo.repository.id, "qualified artifact repository differs");
   requireValue(runInfo.event === "workflow_dispatch" && runInfo.status === "completed" && runInfo.conclusion === "success" && runInfo.path === PRODUCER && workflow.path === PRODUCER && runInfo.workflow_id === workflow.id, "qualified artifact workflow did not succeed");
+  if (runInfo.head_sha !== expected.commit) {
+    requireValue(runInfo.head_branch === "main" && COMMIT.test(expected.commit ?? ""), "qualified maintenance producer must run from main");
+    const git = (...args) => run("git", args, { env: immutableGitEnvironment(), cwd: expected.cwd }).toString("utf8").trim();
+    requireValue(git("rev-parse", "--verify", "HEAD") === expected.commit &&
+      git("rev-parse", "--verify", "--end-of-options", `refs/tags/${expected.tag}^{commit}`) === expected.commit,
+    "qualified maintenance checkout/tag differs from original source");
+    git("merge-base", "--is-ancestor", expected.commit, runInfo.head_sha);
+    git("merge-base", "--is-ancestor", runInfo.head_sha, "origin/main");
+    const changed = git("diff", "--no-renames", "--name-only", expected.commit, runInfo.head_sha).split("\n").filter(Boolean);
+    requireValue(changed.every(path => MAINTENANCE_PATHS.has(path)), "qualified maintenance changes product or undeclared inputs");
+  }
 }
 
 function downloadQualification(options) {

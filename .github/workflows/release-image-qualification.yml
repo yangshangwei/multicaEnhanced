@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Immutable release tag (dispatch this workflow at that tag)
+        description: Existing immutable release tag (dispatch at that tag or reviewed main maintenance)
         type: string
         required: true
       manifest:
@@ -15,22 +15,73 @@ on:
         required: true
 
 permissions:
-  contents: read
+  # Draft Release assets require push access even when the only operation is a download.
+  contents: write
 
 jobs:
   record:
     runs-on: ubuntu-latest
     steps:
+      - name: Validate requested tag
+        env:
+          TAG_NAME: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]
+          [[ "$TAG_NAME" != *-dirty* ]]
+          if [[ "$TAG_NAME" == *-* ]]; then
+            IFS=. read -ra identifiers <<< "${TAG_NAME#*-}"
+            for identifier in "${identifiers[@]}"; do
+              [[ ! "$identifier" =~ ^0[0-9]+$ ]]
+            done
+          fi
       - uses: actions/checkout@v4
         with:
+          ref: refs/tags/${{ inputs.tag }}
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Validate original source and reviewed maintenance
+        id: source
+        env:
+          TAG_NAME: ${{ inputs.tag }}
+          MAINTENANCE_COMMIT: ${{ github.sha }}
+        run: |
+          node <<'JS'
+          const { execFileSync } = require('node:child_process');
+          const { appendFileSync } = require('node:fs');
+          const env = { ...process.env, GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null' };
+          delete env.GIT_REPLACE_REF_BASE;
+          delete env.GIT_SHALLOW_FILE;
+          const git = (...args) => execFileSync('git', args, { env, encoding: 'utf8' }).trim();
+          const tag = process.env.TAG_NAME;
+          const source = git('rev-parse', '--verify', 'HEAD');
+          if (git('rev-parse', '--verify', '--end-of-options', `refs/tags/${tag}^{commit}`) !== source) throw new Error('Checkout differs from immutable tag');
+          const refs = new Map(git('ls-remote', '--exit-code', 'origin', `refs/tags/${tag}`, `refs/tags/${tag}^{}`).split('\n').map(line => line.split(/\s+/).reverse()));
+          if ((refs.get(`refs/tags/${tag}^{}`) || refs.get(`refs/tags/${tag}`)) !== source) throw new Error('Remote tag differs from original source');
+          git('merge-base', '--is-ancestor', source, 'origin/main');
+          const maintenance = process.env.MAINTENANCE_COMMIT;
+          if (maintenance !== source) {
+            if (process.env.GITHUB_REF !== 'refs/heads/main' || !/^[a-f0-9]{40}$/.test(maintenance || '')) throw new Error('Maintenance qualification must run from main');
+            git('merge-base', '--is-ancestor', source, maintenance);
+            git('merge-base', '--is-ancestor', maintenance, 'origin/main');
+            const allowed = new Set([
+              '.github/workflows/release.yml', '.github/RELEASING.md',
+              'scripts/changelog-workflow.test.mjs', 'scripts/offline-changelog.test.mjs',
+              'scripts/build-offline-upgrade.sh', '.github/workflows/release-image-qualification.yml',
+              'scripts/release-images.mjs', 'scripts/release-images.test.mjs',
+            ]);
+            const changed = git('diff', '--no-renames', '--name-only', source, maintenance).split('\n').filter(Boolean);
+            if (changed.some(path => !allowed.has(path))) throw new Error('Maintenance changes product or undeclared inputs');
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT, `commit=${source}\n`);
+          console.log(`Verified qualification source ${source} with producer ${maintenance}`);
+          JS
       - name: Bind manifest to immutable source and locked changelog
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ inputs.tag }}
+          SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
           MANIFEST_JSON: ${{ inputs.manifest }}
           RELEASE_QUALIFIED_CHANGELOG: ${{ vars.RELEASE_QUALIFIED_CHANGELOG }}
         run: |
@@ -38,7 +89,7 @@ jobs:
           node -e 'require("node:fs").writeFileSync(".qualification/input.json", process.env.MANIFEST_JSON)'
           gh release download "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --pattern changelog-metadata.json --dir .qualification
           node scripts/release-images.mjs qualify \
-            --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --commit "$GITHUB_SHA" \
+            --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --commit "$SOURCE_COMMIT" \
             --metadata .qualification/changelog-metadata.json \
             --input .qualification/input.json --output .qualification/qualified-images.json
       - uses: actions/upload-artifact@v4

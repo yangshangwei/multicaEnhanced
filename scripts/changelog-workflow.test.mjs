@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -29,7 +29,7 @@ test("release verification prepares its declared database before running require
   assert.match(body, /REDIS_TEST_URL: redis:\/\/localhost:6379\/1/);
   const identityCheck = body.indexOf("SELECT current_database()");
   const migration = body.indexOf("go -C server run ./cmd/migrate up");
-  const tests = body.indexOf("bash scripts/test-go.sh --race");
+  const tests = body.indexOf("bash scripts/test-go.sh --race", body.indexOf("- name: Run tests"));
   assert.ok(identityCheck > 0 && identityCheck < migration && migration < tests,
     "the selected database must be verified and migrated before Go tests");
   assert.match(body, /TASK_DATABASE_NAME: multica_release_test/);
@@ -262,7 +262,8 @@ test("shared image comparison gates both promotions and publishes only the check
 test("qualified-image producer only uploads a checked single manifest from an immutable checkout", () => {
   const producer = readFileSync(resolve(scripts, "../.github/workflows/release-image-qualification.yml"), "utf8");
   assert.match(producer, /workflow_dispatch:/);
-  assert.doesNotMatch(producer, /push:|contents: write|packages: write|gh release upload|imagetools create/);
+  assert.doesNotMatch(producer, /push:|packages: write|gh release upload|imagetools create/);
+  assert.match(producer, /^ {2}contents: write$/m, "draft metadata requires the producer to have write-scoped contents access");
   assert.match(producer, /node scripts\/release-images\.mjs qualify/);
   assert.match(producer, /RELEASE_QUALIFIED_CHANGELOG: \$\{\{ vars\.RELEASE_QUALIFIED_CHANGELOG \}\}/);
   assert.match(producer, /path: .qualification\/qualified-images\.json/);
@@ -289,8 +290,8 @@ test("native rehearsal carries exact temporary feed across fresh runners without
   assert.match(jobs.get("docker-web-build"), /MULTICA_BUILD_COMMIT=\$\{\{ needs.verify.outputs.source_commit \}\}/);
 });
 
-function verificationStep(name) {
-  const body = jobs.get("verify");
+function verificationStep(name, job = "verify") {
+  const body = jobs.get(job);
   const start = body.indexOf(`      - name: ${name}\n`);
   assert.ok(start >= 0, `missing verification step ${name}`);
   const step = body.slice(start).split(/\n {6}- (?:name|uses):/, 1)[0];
@@ -447,5 +448,278 @@ test("every release source checkout and image stamp uses the verified tag during
   assert.match(jobs.get("qualified-images"), /--commit "\$SOURCE_COMMIT"/);
   for (const name of ["docker-backend-merge", "docker-web-merge"]) assert.match(jobs.get(name), /type=raw,value=sha-\$\{\{ needs.verify.outputs.source_short_sha \}\}/);
   assert.match(jobs.get("verify"), /ALLOW_VULN_BYPASS_FOR_TAG != \(inputs.tag \|\| github.ref_name\)/);
-  assert.doesNotMatch(workflow, /git tag |push.*refs\/tags|continue-on-error/);
+  assert.doesNotMatch(workflow, /git tag |git push .*refs\/tags|^\s+continue-on-error:/m);
+});
+
+function verifiedGoFixture(t, options = {}) {
+  const fixture = gitFixture(t);
+  mkdirSync(join(fixture.cwd, ".github/workflows"), { recursive: true });
+  mkdirSync(join(fixture.cwd, "scripts"));
+  const originalWorkflow = options.command ? workflow.replace("run: bash scripts/test-go.sh --race", `run: ${options.command}`) : workflow;
+  writeFileSync(join(fixture.cwd, ".github/workflows/release.yml"), originalWorkflow);
+  cpSync(join(scripts, "changelog-lib.mjs"), join(fixture.cwd, "scripts/changelog-lib.mjs"));
+  git(fixture.cwd, "add", ".github/workflows/release.yml", "scripts/changelog-lib.mjs");
+  git(fixture.cwd, "-c", "commit.gpgsign=false", "commit", "-m", "Tagged release");
+  const source = git(fixture.cwd, "rev-parse", "HEAD");
+  git(fixture.cwd, "tag", "-a", "v1.0.2", "-m", "Immutable release", source);
+  if (options.change === "rename") git(fixture.cwd, "mv", "tracked.txt", ".github/RELEASING.md");
+  else {
+    writeFileSync(join(fixture.cwd, ".github/RELEASING.md"), "Release maintenance\n");
+    git(fixture.cwd, "add", ".github/RELEASING.md");
+    if (options.change === "product") {
+      writeFileSync(join(fixture.cwd, "tracked.txt"), "Product changed\n");
+      git(fixture.cwd, "add", "tracked.txt");
+    }
+  }
+  git(fixture.cwd, "-c", "commit.gpgsign=false", "commit", "-m", "Reviewed maintenance");
+  const maintenance = git(fixture.cwd, "rev-parse", "HEAD");
+  git(fixture.cwd, "init", "--bare", "origin.git");
+  git(fixture.cwd, "remote", "add", "origin", join(fixture.cwd, "origin.git"));
+  git(fixture.cwd, "push", "origin", "main", "--tags");
+  git(fixture.cwd, "fetch", "--no-tags", "origin", "main");
+  git(fixture.cwd, "checkout", "--detach", source);
+  symlinkSync(resolve(scripts, "../node_modules"), join(fixture.cwd, "node_modules"), "dir");
+  const bin = join(fixture.cwd, "bin");
+  const artifactSource = join(fixture.cwd, "original-artifact");
+  mkdirSync(bin);
+  mkdirSync(artifactSource);
+  const boundary = join(fixture.cwd, "boundary.json");
+  const downloadMarker = join(fixture.cwd, "download-dir.txt");
+  writeFileSync(join(bin, "gh"), `#!${process.execPath}
+const { cpSync, readFileSync, readdirSync, writeFileSync } = require('node:fs');
+const { join } = require('node:path');
+const args = process.argv.slice(2);
+const state = JSON.parse(readFileSync(process.env.GH_BOUNDARY));
+if (args[0] === 'api') {
+  const path = args.at(-1);
+  let value;
+  if (path.endsWith('/actions/runs/77')) value = state.run;
+  else if (path.endsWith('/actions/workflows/release.yml')) value = state.workflow;
+  else if (path.includes('/jobs?')) value = [{ jobs: state.jobs }];
+  else if (path.includes('/artifacts?')) value = [{ artifacts: state.artifacts }];
+  else throw new Error('Unexpected API request');
+  process.stdout.write(JSON.stringify(value));
+} else if (args[0] === 'run' && args[1] === 'download') {
+  const directory = args[args.indexOf('--dir') + 1];
+  writeFileSync(process.env.DOWNLOAD_MARKER, directory);
+  for (const name of readdirSync(process.env.ARTIFACT_SOURCE)) cpSync(join(process.env.ARTIFACT_SOURCE, name), join(directory, name));
+} else throw new Error('Unexpected gh invocation');
+`, { mode: 0o755 });
+  const entry = { id: `fork:${repository}:v1.0.2`, version: "v1.0.2", title: "Multica v1.0.2", source: "fork", status: "published", commit: source, base_commit: fixture.base, published_at: "2026-12-28T12:00:00Z", sections: [] };
+  const feed = Buffer.from(JSON.stringify({ schema_version: 1, generated_at: entry.published_at, releases: [entry] }) + "\n");
+  const markdown = Buffer.from("# Multica v1.0.2\n");
+  const sha = bytes => createHash("sha256").update(bytes).digest("hex");
+  const metadata = { schema_version: 1, repository, version: entry.version, status: entry.status, commit: source, base_commit: fixture.base, published_at: entry.published_at, release_sha256: sha(JSON.stringify(entry)), feed_sha256: sha(feed), markdown_sha256: sha(markdown) };
+  const originalFiles = { "changelog-metadata.json": Buffer.from(JSON.stringify(metadata) + "\n"), "changelog.json": feed, "changelog.md": markdown };
+  const state = {
+    run: { id: 77, repository: { full_name: repository }, head_repository: { full_name: repository }, workflow_id: 42, path: ".github/workflows/release.yml", event: "workflow_dispatch", head_branch: "main", head_sha: maintenance, status: "completed", conclusion: "success" },
+    workflow: { id: 42 },
+    jobs: [{ id: 55, name: "verify", run_id: 77, head_sha: maintenance, status: "completed", conclusion: "success", steps: [
+      { name: "Run tests", status: "completed", conclusion: "success" },
+      { name: "Scan Go vulnerabilities", status: "completed", conclusion: "success" },
+      { name: "Record emergency vulnerability-scan bypass", status: "completed", conclusion: "skipped" },
+    ] }],
+    artifacts: [{ id: 66, name: "release-changelog", expired: false, workflow_run: { id: 77, head_sha: maintenance } }],
+  };
+  return {
+    ...fixture, source, maintenance, metadata, originalFiles,
+    execute({ mutate = () => {}, files = {}, pin, runID = "77", sourceCommit = source } = {}) {
+      const data = structuredClone(state);
+      mutate(data);
+      writeFileSync(boundary, JSON.stringify(data));
+      for (const name of readdirSync(artifactSource)) rmSync(join(artifactSource, name));
+      const content = { ...originalFiles, ...files };
+      for (const [name, bytes] of Object.entries(content)) if (bytes !== null) writeFileSync(join(artifactSource, name), bytes);
+      rmSync(downloadMarker, { force: true });
+      const output = join(fixture.cwd, "reuse-output.env");
+      writeFileSync(output, "");
+      const actualPin = pin === "updated" ? `v1.0.2:${sha(content["changelog-metadata.json"])}` : pin ?? `v1.0.2:${sha(originalFiles["changelog-metadata.json"])}`;
+      const result = spawnSync("bash", ["-e", "-c", verificationStep("Validate prior original-source Go verification")], {
+        cwd: fixture.cwd, encoding: "utf8",
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", VERIFIED_RUN: runID, SOURCE_COMMIT: sourceCommit, GITHUB_REPOSITORY: repository, RELEASE_TAG: "v1.0.2", QUALIFIED_CHANGELOG_PIN: actualPin, GITHUB_OUTPUT: output, GH_BOUNDARY: boundary, ARTIFACT_SOURCE: artifactSource, DOWNLOAD_MARKER: downloadMarker },
+      });
+      if (existsSync(downloadMarker)) assert.equal(existsSync(readFileSync(downloadMarker, "utf8")), false, "downloaded original evidence must be removed on success and failure");
+      return { ...result, output: readFileSync(output, "utf8") };
+    },
+  };
+}
+
+test("original-source Go reuse requires executed race/vulnerability evidence and the independently pinned triplet", async (t) => {
+  await t.test("full original verification from approved maintenance is reusable", (t) => {
+    const fixture = verifiedGoFixture(t);
+    const result = fixture.execute();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.output, "reuse_go_tests=true\nverified_run=77\nverified_job=55\n");
+    assert.match(result.stdout, new RegExp(fixture.source));
+    const originalTag = fixture.execute({ mutate(data) {
+      data.run.head_sha = fixture.source;
+      data.run.event = "push";
+      data.run.head_branch = "v1.0.2";
+      data.jobs[0].head_sha = fixture.source;
+      data.artifacts[0].workflow_run.head_sha = fixture.source;
+    } });
+    assert.equal(originalTag.status, 0, originalTag.stderr);
+  });
+  await t.test("invalid origin, workflow, source and job evidence emits no reuse output", (t) => {
+    const fixture = verifiedGoFixture(t);
+    const mutations = [
+      data => { data.run.repository.full_name = "other/repository"; },
+      data => { data.run.head_repository.full_name = "other/repository"; },
+      data => { data.run.workflow_id = 99; },
+      data => { data.run.path = ".github/workflows/untrusted.yml"; },
+      data => { data.run.status = "in_progress"; },
+      data => { data.run.conclusion = "failure"; },
+      data => { data.run.event = "pull_request"; },
+      data => { data.run.head_branch = "unreviewed"; },
+      data => { data.run.head_sha = "a".repeat(40); },
+      data => { data.jobs[0].conclusion = "failure"; },
+      data => { data.jobs[0].run_id = 99; },
+      data => { data.jobs[0].head_sha = fixture.source; },
+      data => { data.jobs[0].steps = data.jobs[0].steps.filter(step => step.name !== "Run tests"); },
+      data => { data.jobs[0].steps[0].conclusion = "skipped"; },
+      data => { data.jobs[0].steps[1].conclusion = "skipped"; },
+      data => { data.jobs[0].steps[2].conclusion = "success"; },
+      data => { data.artifacts[0].expired = true; },
+      data => { data.artifacts.push(structuredClone(data.artifacts[0])); },
+      data => { data.artifacts[0].workflow_run.id = 99; },
+      data => { data.artifacts[0].workflow_run.head_sha = fixture.source; },
+    ];
+    for (const mutate of mutations) {
+      const result = fixture.execute({ mutate });
+      assert.notEqual(result.status, 0, result.stdout);
+      assert.equal(result.output, "");
+    }
+    for (const runID of ["", "0", "77;echo bad", "9007199254740992"]) assert.notEqual(fixture.execute({ runID }).status, 0);
+    assert.notEqual(fixture.execute({ sourceCommit: fixture.maintenance }).status, 0);
+  });
+  await t.test("missing files, independent pin and altered content cannot authorize reuse", (t) => {
+    const fixture = verifiedGoFixture(t);
+    const attempts = [
+      { pin: "" }, { pin: "v1.0.2:" + "a".repeat(64) },
+      { files: { "unexpected.json": "{}" } }, { files: { "changelog.md": null } },
+      { files: { "changelog.json": "{}" } }, { files: { "changelog.md": "altered" } },
+      ...[{ version: "v1.0.1" }, { commit: fixture.maintenance }, { repository: "other/repository" }, { release_sha256: "a".repeat(64) }].map(change => ({ files: { "changelog-metadata.json": JSON.stringify({ ...fixture.metadata, ...change }) + "\n" }, pin: "updated" })),
+    ];
+    for (const attempt of attempts) {
+      const result = fixture.execute(attempt);
+      assert.notEqual(result.status, 0, result.stdout);
+      assert.equal(result.output, "");
+    }
+  });
+  for (const change of ["product", "rename"]) await t.test(`original ${change} changes cannot be reused as release maintenance`, (t) => {
+    const fixture = verifiedGoFixture(t, { change });
+    const result = fixture.execute();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Verified run changes product or undeclared release inputs/);
+    assert.equal(result.output, "");
+  });
+  await t.test("a success-labelled step must still contain the real race test command", (t) => {
+    const fixture = verifiedGoFixture(t, { command: "echo unchecked" });
+    const result = fixture.execute();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Original workflow does not require Run tests/);
+    assert.equal(result.output, "");
+  });
+});
+
+test("Go reuse leaves the original full-test path and a fresh vulnerability scan mandatory", () => {
+  const body = jobs.get("verify");
+  assert.match(workflow, /verified_run:\n {8}description:[\s\S]*?type: string\n {8}default: ""/);
+  assert.match(body, /if: github.event_name == 'workflow_dispatch' && inputs.verified_run != ''/);
+  assert.match(body, /- name: Run tests\n {8}if: steps.verified_go.outputs.reuse_go_tests != 'true'\n {8}run: bash scripts\/test-go.sh --race/);
+  assert.match(body, /if: \$\{\{ steps.verified_go.outputs.reuse_go_tests == 'true' \|\| vars.ALLOW_VULN_BYPASS_FOR_TAG != \(inputs.tag \|\| github.ref_name\) \}\}/);
+  assert.match(body, /if: \$\{\{ steps.verified_go.outputs.reuse_go_tests != 'true' && vars.ALLOW_VULN_BYPASS_FOR_TAG == \(inputs.tag \|\| github.ref_name\) \}\}/);
+  assert.ok(body.indexOf("Validate immutable release source") < body.indexOf("Validate prior original-source Go verification"), "source and successful main CI must be checked before reuse");
+  for (const name of ["Verify Go test wrapper", "Verify database test preconditions", "Verify test database identity and run migrations"]) {
+    const section = body.slice(body.indexOf(`- name: ${name}`)).split(/\n {6}- name:/, 1)[0];
+    assert.doesNotMatch(section, /reuse_go_tests|if:/, `${name} must still execute`);
+  }
+});
+
+function qualificationMaintenanceFixture(t, change = "allowed") {
+  const fixture = gitFixture(t);
+  mkdirSync(join(fixture.cwd, "scripts"));
+  const script = marker => `import {writeFileSync} from 'node:fs';\nwriteFileSync(process.env.GATE_MARKER, '${marker}');\nprocess.exit(Number(process.env.GATE_STATUS));\n`;
+  const original = script("original");
+  const maintenanceHelper = script("maintenance");
+  writeFileSync(join(fixture.cwd, "scripts/release-images.mjs"), original);
+  git(fixture.cwd, "add", "scripts/release-images.mjs");
+  git(fixture.cwd, "-c", "commit.gpgsign=false", "commit", "-m", "Original image gate");
+  const source = git(fixture.cwd, "rev-parse", "HEAD");
+  git(fixture.cwd, "tag", "-a", "v1.0.2", "-m", "Immutable release", source);
+  writeFileSync(join(fixture.cwd, "scripts/release-images.mjs"), maintenanceHelper);
+  git(fixture.cwd, "add", "scripts/release-images.mjs");
+  if (change === "product") {
+    writeFileSync(join(fixture.cwd, "tracked.txt"), "Product changed\n");
+    git(fixture.cwd, "add", "tracked.txt");
+  }
+  git(fixture.cwd, "-c", "commit.gpgsign=false", "commit", "-m", "Image gate maintenance");
+  const maintenance = git(fixture.cwd, "rev-parse", "HEAD");
+  git(fixture.cwd, "init", "--bare", "origin.git");
+  git(fixture.cwd, "remote", "add", "origin", join(fixture.cwd, "origin.git"));
+  git(fixture.cwd, "push", "origin", "main", "--tags");
+  git(fixture.cwd, "fetch", "--no-tags", "origin", "main");
+  git(fixture.cwd, "checkout", "--detach", source);
+  const checkout = join(fixture.cwd, ".release-maintenance");
+  const marker = join(fixture.cwd, "gate-marker.txt");
+  return {
+    ...fixture, source, maintenance, original, checkout, marker,
+    execute({ event = "workflow_dispatch", status = 0, tampered = false } = {}) {
+      if (event === "workflow_dispatch") {
+        mkdirSync(join(checkout, "scripts"), { recursive: true });
+        writeFileSync(join(checkout, "scripts/release-images.mjs"), maintenanceHelper + (tampered ? "// Unexpected change\n" : ""));
+      }
+      const result = spawnSync("bash", ["-e", "-c", verificationStep("Compare both rebuilt images with accepted archive inputs", "qualified-images")], {
+        cwd: fixture.cwd, encoding: "utf8",
+        env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GITHUB_EVENT_NAME: event, SOURCE_COMMIT: source, MAINTENANCE_COMMIT: maintenance, TAG_NAME: "v1.0.2", GITHUB_REPOSITORY: repository, GATE_MARKER: marker, GATE_STATUS: String(status) },
+      });
+      assert.equal(readFileSync(join(fixture.cwd, "scripts/release-images.mjs"), "utf8"), original, "original helper must be restored after maintenance gate execution");
+      assert.equal(existsSync(checkout), false, "the maintenance checkout must be removed");
+      assert.equal(git(fixture.cwd, "rev-parse", "HEAD"), source);
+      return result;
+    },
+  };
+}
+
+test("qualified-image maintenance overlays only its verified helper and restores the original tag checkout", async (t) => {
+  for (const status of [0, 42]) await t.test(`gate exit ${status} preserves original helper and cleanup`, (t) => {
+    const fixture = qualificationMaintenanceFixture(t);
+    const result = fixture.execute({ status });
+    assert.equal(result.status, status, result.stderr);
+    assert.equal(readFileSync(fixture.marker, "utf8"), "maintenance");
+  });
+  await t.test("automatic releases run the original helper without any maintenance overlay", (t) => {
+    const fixture = qualificationMaintenanceFixture(t);
+    const result = fixture.execute({ event: "push" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(fixture.marker, "utf8"), "original");
+  });
+  await t.test("product maintenance and altered helper bytes cannot reach the image gate", (t) => {
+    for (const [change, tampered] of [["product", false], ["allowed", true]]) {
+      const fixture = qualificationMaintenanceFixture(t, change);
+      const result = fixture.execute({ tampered });
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /maintenance changes product|helper differs from reviewed maintenance/);
+      assert.equal(existsSync(fixture.marker), false);
+    }
+  });
+});
+
+test("all maintenance guards share only the eight declared release/test/archive paths", () => {
+  const allowed = [
+    ".github/workflows/release.yml", ".github/RELEASING.md", "scripts/changelog-workflow.test.mjs",
+    "scripts/offline-changelog.test.mjs", "scripts/build-offline-upgrade.sh",
+    ".github/workflows/release-image-qualification.yml", "scripts/release-images.mjs", "scripts/release-images.test.mjs",
+  ].sort();
+  for (const [job, name] of [["verify", "Validate immutable release source"], ["verify", "Validate prior original-source Go verification"], ["qualified-images", "Compare both rebuilt images with accepted archive inputs"]]) {
+    const run = verificationStep(name, job);
+    const set = /const allowed = new Set\(\[([\s\S]*?)\]\)/.exec(run)?.[1];
+    assert.ok(set, name);
+    const paths = [...set.matchAll(/'([^']+)'/g)].map(match => match[1]).sort();
+    assert.deepEqual(paths, allowed, name);
+    assert.match(run, /'diff', '--no-renames', '--name-only'/, name);
+  }
+  const gate = jobs.get("qualified-images");
+  assert.match(gate, /ref: \$\{\{ needs.verify.outputs.source_commit \}\}\n {10}fetch-depth: 0/);
+  assert.match(gate, /Checkout reviewed image qualification maintenance[\s\S]*?ref: \$\{\{ github.sha \}\}/);
 });

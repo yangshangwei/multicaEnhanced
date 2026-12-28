@@ -7,6 +7,10 @@ on:
         description: Existing immutable fork release tag to retry from reviewed main maintenance
         type: string
         required: true
+      verified_run:
+        description: Optional completed Release run with full original-source Go verification and locked changelog
+        type: string
+        default: ""
   push:
     tags:
       # GitHub Actions uses glob patterns here, not regex. Match versioned
@@ -65,6 +69,7 @@ jobs:
       is_stable: ${{ steps.release_meta.outputs.is_stable }}
       source_commit: ${{ steps.release_meta.outputs.source_commit }}
       source_short_sha: ${{ steps.release_meta.outputs.source_short_sha }}
+      reuse_go_tests: ${{ steps.verified_go.outputs.reuse_go_tests }}
     steps:
       - name: Validate requested release tag
         shell: bash
@@ -121,7 +126,8 @@ jobs:
             const allowed = new Set([
               '.github/workflows/release.yml', '.github/RELEASING.md',
               'scripts/changelog-workflow.test.mjs', 'scripts/offline-changelog.test.mjs',
-              'scripts/build-offline-upgrade.sh',
+              'scripts/build-offline-upgrade.sh', '.github/workflows/release-image-qualification.yml',
+              'scripts/release-images.mjs', 'scripts/release-images.test.mjs',
             ]);
             const changed = git('diff', '--no-renames', '--name-only', source, maintenance).split('\n').filter(Boolean);
             const rejected = changed.filter(path => !allowed.has(path));
@@ -178,6 +184,91 @@ jobs:
           fi
           (cd "$test_root" && node --test scripts/*changelog*.test.mjs scripts/release-images.test.mjs scripts/release-registry.test.mjs)
 
+      - name: Validate prior original-source Go verification
+        id: verified_go
+        if: github.event_name == 'workflow_dispatch' && inputs.verified_run != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERIFIED_RUN: ${{ inputs.verified_run }}
+          SOURCE_COMMIT: ${{ steps.release_meta.outputs.source_commit }}
+          QUALIFIED_CHANGELOG_PIN: ${{ vars.RELEASE_QUALIFIED_CHANGELOG }}
+        run: |
+          node <<'JS'
+          const { execFileSync } = require('node:child_process');
+          const { createHash } = require('node:crypto');
+          const { appendFileSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync } = require('node:fs');
+          const { tmpdir } = require('node:os');
+          const { join } = require('node:path');
+          const { parse } = require('yaml');
+          (async () => {
+            const { artifactRepository, parseFeed } = await import('./scripts/changelog-lib.mjs');
+            const env = { ...process.env, GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null' };
+            delete env.GIT_REPLACE_REF_BASE;
+            delete env.GIT_SHALLOW_FILE;
+            const execute = (...args) => execFileSync(args[0], args.slice(1), { env, encoding: 'utf8' }).trim();
+            const git = (...args) => execute('git', ...args);
+            const api = path => JSON.parse(execute('gh', 'api', path));
+            const pages = path => JSON.parse(execute('gh', 'api', '--paginate', '--slurp', path));
+            const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+            const runID = process.env.VERIFIED_RUN;
+            const source = process.env.SOURCE_COMMIT;
+            const repository = process.env.GITHUB_REPOSITORY;
+            const tag = process.env.RELEASE_TAG;
+            if (!/^[1-9][0-9]*$/.test(runID || '') || !Number.isSafeInteger(Number(runID))) throw new Error('Positive verified Release run ID required');
+            if (!/^[a-f0-9]{40}$/.test(source || '') || git('rev-parse', 'HEAD') !== source) throw new Error('Verified Go checkout differs from original source');
+            const run = api(`repos/${repository}/actions/runs/${runID}`);
+            const workflow = api(`repos/${repository}/actions/workflows/release.yml`);
+            if (run.id !== Number(runID) || run.repository?.full_name !== repository || run.head_repository?.full_name !== repository || run.workflow_id !== workflow.id || run.path !== '.github/workflows/release.yml' || run.status !== 'completed' || run.conclusion !== 'success') throw new Error('Verified run is not a completed successful Release in this repository');
+            if (!['push', 'workflow_dispatch'].includes(run.event) || (run.event === 'workflow_dispatch' ? run.head_branch !== 'main' : run.head_branch !== tag)) throw new Error('Verified run has an unsupported source event');
+            if (!/^[a-f0-9]{40}$/.test(run.head_sha || '')) throw new Error('Verified run lacks a full source commit');
+            git('merge-base', '--is-ancestor', source, 'origin/main');
+            git('merge-base', '--is-ancestor', source, run.head_sha);
+            git('merge-base', '--is-ancestor', run.head_sha, 'origin/main');
+            const allowed = new Set([
+              '.github/workflows/release.yml', '.github/RELEASING.md',
+              'scripts/changelog-workflow.test.mjs', 'scripts/offline-changelog.test.mjs',
+              'scripts/build-offline-upgrade.sh', '.github/workflows/release-image-qualification.yml',
+              'scripts/release-images.mjs', 'scripts/release-images.test.mjs',
+            ]);
+            const changed = git('diff', '--no-renames', '--name-only', source, run.head_sha).split('\n').filter(Boolean);
+            if (changed.some(path => !allowed.has(path))) throw new Error('Verified run changes product or undeclared release inputs');
+            const original = parse(git('show', `${run.head_sha}:.github/workflows/release.yml`));
+            for (const [name, command] of [['Run tests', 'bash scripts/test-go.sh --race'], ['Scan Go vulnerabilities', 'go tool govulncheck ./...']]) {
+              const steps = original.jobs?.verify?.steps?.filter(step => step.name === name) || [];
+              if (steps.length !== 1 || steps[0].run?.trim() !== command || steps[0]['continue-on-error']) throw new Error(`Original workflow does not require ${name}`);
+            }
+            const jobs = pages(`repos/${repository}/actions/runs/${runID}/jobs?filter=all&per_page=100`).flatMap(page => page.jobs || []);
+            const verified = jobs.filter(job => job.name === 'verify' && job.run_id === Number(runID) && job.head_sha === run.head_sha && job.status === 'completed' && job.conclusion === 'success').sort((left, right) => right.id - left.id)[0];
+            if (!verified) throw new Error('Completed successful original verify job required');
+            for (const name of ['Run tests', 'Scan Go vulnerabilities']) {
+              const steps = verified.steps.filter(step => step.name === name);
+              if (steps.length !== 1 || steps[0].status !== 'completed' || steps[0].conclusion !== 'success') throw new Error(`Original ${name} did not execute successfully`);
+            }
+            if (verified.steps.some(step => step.name === 'Record emergency vulnerability-scan bypass' && step.conclusion !== 'skipped')) throw new Error('Original vulnerability bypass cannot authorize Go verification reuse');
+            const artifacts = pages(`repos/${repository}/actions/runs/${runID}/artifacts?per_page=100`).flatMap(page => page.artifacts || []).filter(artifact => artifact.name === 'release-changelog' && artifact.expired === false);
+            if (artifacts.length !== 1 || artifacts[0].workflow_run?.id !== Number(runID) || artifacts[0].workflow_run?.head_sha !== run.head_sha) throw new Error('Unique original release-changelog artifact required');
+            const directory = mkdtempSync(join(tmpdir(), 'multica-verified-go-'));
+            try {
+              execute('gh', 'run', 'download', runID, '--repo', repository, '--name', 'release-changelog', '--dir', directory);
+              const names = readdirSync(directory).sort();
+              if (JSON.stringify(names) !== JSON.stringify(['changelog-metadata.json', 'changelog.json', 'changelog.md']) || names.some(name => !lstatSync(join(directory, name)).isFile())) throw new Error('Original artifact must contain exactly the changelog triplet');
+              const metadataBytes = readFileSync(join(directory, 'changelog-metadata.json'));
+              if (process.env.QUALIFIED_CHANGELOG_PIN !== `${tag}:${sha(metadataBytes)}`) throw new Error('Original changelog does not match the independent tag hash lock');
+              const metadata = JSON.parse(metadataBytes);
+              const feedBytes = readFileSync(join(directory, 'changelog.json'));
+              const markdown = readFileSync(join(directory, 'changelog.md'));
+              if (metadata.schema_version !== 1 || metadata.repository !== artifactRepository(repository) || metadata.version !== tag || metadata.commit !== source || metadata.feed_sha256 !== sha(feedBytes) || metadata.markdown_sha256 !== sha(markdown)) throw new Error('Original changelog source or content hashes differ');
+              const feed = parseFeed(feedBytes, repository);
+              const entry = feed.releases.find(release => release.id === `fork:${metadata.repository}:${tag}`);
+              if (!entry || ['version', 'status', 'commit', 'base_commit', 'published_at'].some(key => entry[key] !== metadata[key]) || metadata.release_sha256 !== sha(JSON.stringify(entry))) throw new Error('Original changelog release identity differs from locked metadata');
+              appendFileSync(process.env.GITHUB_OUTPUT, `reuse_go_tests=true\nverified_run=${runID}\nverified_job=${verified.id}\n`);
+              console.log(`Reusing executed original-source Go race verification from Release ${runID}, verify job ${verified.id}, source ${source}`);
+            } finally {
+              rmSync(directory, { recursive: true, force: true });
+            }
+          })().catch(error => { console.error(error.message); process.exitCode = 1; });
+          JS
+
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
@@ -217,17 +308,18 @@ jobs:
           SQL
 
       - name: Run tests
+        if: steps.verified_go.outputs.reuse_go_tests != 'true'
         run: bash scripts/test-go.sh --race
 
       - name: Scan Go vulnerabilities
         # Fail closed unless an administrator scopes the documented emergency
         # override to this exact tag. See .github/RELEASING.md.
-        if: ${{ vars.ALLOW_VULN_BYPASS_FOR_TAG != (inputs.tag || github.ref_name) }}
+        if: ${{ steps.verified_go.outputs.reuse_go_tests == 'true' || vars.ALLOW_VULN_BYPASS_FOR_TAG != (inputs.tag || github.ref_name) }}
         working-directory: server
         run: go tool govulncheck ./...
 
       - name: Record emergency vulnerability-scan bypass
-        if: ${{ vars.ALLOW_VULN_BYPASS_FOR_TAG == (inputs.tag || github.ref_name) }}
+        if: ${{ steps.verified_go.outputs.reuse_go_tests != 'true' && vars.ALLOW_VULN_BYPASS_FOR_TAG == (inputs.tag || github.ref_name) }}
         run: echo "::warning::govulncheck was explicitly skipped for ${RELEASE_TAG}; see .github/RELEASING.md"
 
   changelog:
@@ -432,6 +524,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.verify.outputs.source_commit }}
+          fetch-depth: 0
+      - name: Checkout reviewed image qualification maintenance
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: .release-maintenance
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -461,7 +561,35 @@ jobs:
           RELEASE_QUALIFIED_CHANGELOG: ${{ vars.RELEASE_QUALIFIED_CHANGELOG }}
           TAG_NAME: ${{ needs.verify.outputs.tag_name }}
           SOURCE_COMMIT: ${{ needs.verify.outputs.source_commit }}
+          MAINTENANCE_COMMIT: ${{ github.sha }}
         run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            trap 'gate_status=$?; git restore --source="$SOURCE_COMMIT" -- scripts/release-images.mjs || gate_status=$?; rm -rf .release-maintenance; exit "$gate_status"' EXIT
+            node <<'JS'
+          const { execFileSync } = require('node:child_process');
+          const { copyFileSync, lstatSync, readFileSync } = require('node:fs');
+          const env = { ...process.env, GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null' };
+          delete env.GIT_REPLACE_REF_BASE;
+          delete env.GIT_SHALLOW_FILE;
+          const git = (...args) => execFileSync('git', args, { env });
+          const source = process.env.SOURCE_COMMIT;
+          const maintenance = process.env.MAINTENANCE_COMMIT;
+          if (!/^[a-f0-9]{40}$/.test(source || '') || !/^[a-f0-9]{40}$/.test(maintenance || '') || git('rev-parse', 'HEAD').toString().trim() !== source) throw new Error('Image qualification checkout differs from original source');
+          git('merge-base', '--is-ancestor', source, maintenance);
+          git('merge-base', '--is-ancestor', maintenance, 'origin/main');
+          const allowed = new Set([
+            '.github/workflows/release.yml', '.github/RELEASING.md',
+            'scripts/changelog-workflow.test.mjs', 'scripts/offline-changelog.test.mjs',
+            'scripts/build-offline-upgrade.sh', '.github/workflows/release-image-qualification.yml',
+            'scripts/release-images.mjs', 'scripts/release-images.test.mjs',
+          ]);
+          const changed = git('diff', '--no-renames', '--name-only', source, maintenance).toString().trim().split('\n').filter(Boolean);
+          if (changed.some(path => !allowed.has(path))) throw new Error('Image qualification maintenance changes product or undeclared inputs');
+          const helper = '.release-maintenance/scripts/release-images.mjs';
+          if (!lstatSync(helper).isFile() || !readFileSync(helper).equals(git('show', `${maintenance}:scripts/release-images.mjs`))) throw new Error('Image qualification helper differs from reviewed maintenance');
+          copyFileSync(helper, 'scripts/release-images.mjs');
+          JS
+          fi
           node scripts/release-images.mjs gate \
             --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --commit "$SOURCE_COMMIT" \
             --metadata .release-changelog/changelog-metadata.json \
