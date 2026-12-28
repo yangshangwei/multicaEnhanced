@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" href="data:," />
+  <title>任务搜索 · UI 预览</title>
+  <style>
+    @import url("../../../packages/ui/styles/tokens.css");
+    :root { color-scheme: light; font-family: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Microsoft YaHei", sans-serif; font-synthesis: none; }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--foreground); background: var(--app-shell); font-size: 14px; }
+    button, input, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    button:focus-visible, select:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+    button { border: 0; background: transparent; }
+    .icon { width: 16px; height: 16px; flex: 0 0 auto; stroke: currentColor; stroke-width: 1.6; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+    .review-bar { height: 46px; display: flex; align-items: center; gap: 18px; padding: 0 22px; background: var(--surface); border-bottom: 1px solid var(--surface-border); font-size: 12px; }
+    .review-bar strong { font-weight: 600; }
+    .review-bar button { min-height: 30px; padding: 0 10px; border: 1px solid var(--surface-border); border-radius: 6px; }
+    .review-bar span { color: var(--muted-foreground); margin-left: auto; }
+    body[data-capture="true"] .review-bar { display: none; }
+    .shell { height: calc(100dvh - 46px); min-height: 590px; display: flex; }
+    body[data-capture="true"] .shell { height: 100dvh; }
+    .sidebar { width: 198px; flex-shrink: 0; padding: 18px 12px 14px; display: flex; flex-direction: column; }
+    .workspace { display: flex; align-items: center; gap: 9px; margin: 0 6px 22px; font-weight: 600; font-size: 13px; }
+    .workspace .logo { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; background: var(--primary); color: var(--primary-foreground); font-weight: 650; }
+    .workspace .icon:last-child { width: 13px; height: 13px; color: var(--muted-foreground); margin-left: auto; }
+    .nav { display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; margin-bottom: 3px; padding: 0 10px; border-radius: 7px; color: var(--muted-foreground); text-align: left; font-size: 13px; }
+    .nav:hover { background: var(--surface-hover); }
+    .nav.active { background: var(--sidebar-accent); color: var(--foreground); font-weight: 600; }
+    .nav .shortcut { margin-left: auto; font-size: 11px; }
+    .nav .nav-count { margin-left: auto; font-size: 12px; }
+    .nav-label { margin: 24px 10px 9px; color: var(--muted-foreground); font-size: 11px; }
+    .sidebar-bottom { margin-top: auto; }
+    .profile { display: flex; align-items: center; gap: 9px; margin: 13px 9px 0; font-size: 12px; }
+    .profile small { display: block; color: var(--muted-foreground); margin-top: 3px; font-size: 11px; }
+    .content { flex: 1; min-width: 0; padding: 9px 9px 9px 0; }
+    .page { height: 100%; display: flex; flex-direction: column; border: 1px solid var(--surface-border); border-radius: 12px; background: var(--page-canvas); overflow: hidden; box-shadow: var(--surface-shadow); }
+    .page-header { height: 48px; flex-shrink: 0; display: flex; align-items: center; gap: 10px; padding: 0 22px; border-bottom: 1px solid var(--border); }
+    .page-header > .icon { color: var(--muted-foreground); }
+    h1 { font-size: 14px; font-weight: 600; margin: 0; }
+    .help { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--muted-foreground); color: var(--muted-foreground); font-size: 10px; }
+    .tagline { margin-left: 6px; color: var(--muted-foreground); font-size: 12px; }
+    .header-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+    .button { height: 30px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 9px; border: 1px solid var(--surface-border); border-radius: 6px; background: var(--surface); font-size: 12px; white-space: nowrap; }
+    .button.primary { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+    .button.ghost { background: transparent; border-color: transparent; color: var(--muted-foreground); }
+    .toolbar { min-height: 56px; flex-shrink: 0; display: flex; align-items: center; gap: 18px; padding: 9px 22px; }
+    .tabs { display: flex; gap: 3px; align-items: center; white-space: nowrap; }
+    .tab { min-height: 30px; padding: 0 10px; border-radius: 6px; color: var(--muted-foreground); font-size: 12px; }
+    .tab.active { background: var(--surface-selected); color: var(--foreground); font-weight: 600; }
+    .tab:hover { background: var(--surface-hover); }
+    .tab.active:hover { color: var(--foreground); font-weight: 600; }
+    .tab.add { display: flex; color: var(--faint-foreground); padding: 0 8px; }
+    .controls { display: flex; align-items: center; gap: 7px; margin-left: auto; }
+    .search { width: 278px; height: 34px; display: flex; align-items: center; gap: 9px; padding: 0 10px; background: var(--surface); border: 1px solid var(--input); border-radius: 7px; }
+    .search:focus-within, .search.has-query { border-color: var(--ring); box-shadow: 0 0 0 2px color-mix(in oklch, var(--ring) 11%, transparent); }
+    .search > .icon { color: var(--muted-foreground); }
+    .search input { width: 100%; min-width: 0; padding: 0; background: transparent; border: 0; outline: 0; font-size: 13px; }
+    .search input::placeholder { color: var(--muted-foreground); }
+    input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; }
+    .clear { width: 25px; height: 26px; padding: 4px; display: grid; place-items: center; border-radius: 4px; color: var(--muted-foreground); flex-shrink: 0; }
+    .clear:hover { background: var(--surface-hover); }
+    .clear[hidden] { display: none; }
+    .clear .icon { width: 14px; height: 14px; }
+    .controls .button { color: var(--muted-foreground); }
+    .controls .button .icon { width: 14px; height: 14px; }
+    .mode { display: inline-flex; align-items: center; gap: 6px; position: relative; }
+    .mode select { border: 0; outline: 0; background: transparent; appearance: none; padding-right: 14px; cursor: pointer; font-size: 12px; }
+    .mode > .chevron { position: absolute; right: 5px; width: 10px; pointer-events: none; }
+    .results-bar { display: flex; align-items: center; gap: 9px; min-height: 36px; padding: 0 24px 8px; color: var(--muted-foreground); font-size: 12px; }
+    .result-count { color: var(--foreground); font-weight: 500; }
+    .results-bar .hint { margin-left: auto; font-size: 11px; }
+    .chip { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 7px; border: 1px solid var(--surface-border); border-radius: 5px; background: var(--surface); font-size: 11px; }
+    .chip button { padding: 0; height: 14px; display: flex; }
+    .chip .icon { width: 12px; height: 12px; }
+    .filter-wrap { position: relative; }
+    .filter-menu { z-index: 5; position: absolute; top: 37px; right: 0; width: 190px; padding: 8px; border: 1px solid var(--surface-border); border-radius: 9px; background: var(--surface); box-shadow: var(--menu-shadow); }
+    .filter-menu[hidden] { display: none; }
+    .filter-menu strong { display: block; font-weight: 500; padding: 6px 8px; font-size: 12px; }
+    .filter-menu label { display: flex; align-items: center; gap: 8px; padding: 7px 8px; font-size: 12px; cursor: pointer; }
+    .filter-menu input { accent-color: var(--primary); }
+    .surface { flex: 1; min-height: 0; overflow: auto; }
+    .board { display: grid; grid-template-columns: repeat(5, minmax(180px, 1fr)); gap: 12px; height: 100%; padding: 2px 20px 20px; }
+    .column { min-width: 0; background: var(--muted); border-radius: 9px; padding: 9px; }
+    .column-header { display: flex; align-items: center; gap: 7px; height: 29px; margin: 0 1px 10px; font-size: 12px; font-weight: 500; }
+    .status-dot { width: 11px; height: 11px; border: 1.6px solid var(--faint-foreground); border-radius: 50%; flex-shrink: 0; }
+    .status-dot.todo { border-style: dashed; }
+    .status-dot.progress { border-color: var(--warning-foreground); background: color-mix(in oklch, var(--warning) 32%, transparent); }
+    .status-dot.review { border-color: var(--info-foreground); background: color-mix(in oklch, var(--info) 17%, transparent); }
+    .status-dot.done { border-color: var(--success-foreground); background: var(--success); }
+    .column-header .count { font-weight: 400; color: var(--muted-foreground); font-size: 11px; }
+    .column-header .more { margin-left: auto; color: var(--faint-foreground); font-size: 15px; }
+    .column-header .icon { width: 13px; height: 13px; color: var(--faint-foreground); }
+    .card { padding: 12px; background: var(--surface); border: 1px solid var(--surface-border); border-radius: 7px; margin-bottom: 9px; box-shadow: var(--surface-shadow); }
+    .card-top { display: flex; align-items: center; gap: 6px; margin-bottom: 9px; }
+    .identifier { color: var(--muted-foreground); font-size: 11px; font-family: var(--font-mono, monospace); white-space: nowrap; }
+    .priority-icon { width: 14px; height: 14px; color: var(--muted-foreground); flex-shrink: 0; }
+    .priority-icon.high { color: var(--warning-foreground); }
+    .card-title { margin: 0; line-height: 21px; font-size: 14px; font-weight: 500; }
+    mark { color: inherit; background: color-mix(in oklch, var(--brand) 14%, transparent); border-radius: 2px; padding: 1px 0; }
+    .card-project { display: flex; width: fit-content; align-items: center; gap: 4px; margin-top: 11px; padding: 3px 6px; border-radius: 4px; background: var(--muted); color: var(--muted-foreground); font-size: 11px; }
+    .card-project .icon { width: 11px; height: 11px; }
+    .card-bottom { display: flex; align-items: center; gap: 6px; margin-top: 14px; font-size: 11px; color: var(--muted-foreground); }
+    .avatar { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: color-mix(in srgb, var(--brand) 12%, var(--surface)); color: var(--info-foreground); font-size: 11px; flex-shrink: 0; }
+    .avatar.agent { color: var(--success-foreground); background: color-mix(in srgb, var(--success) 12%, var(--surface)); }
+    .card-bottom time { margin-left: auto; font-size: 11px; }
+    .column-empty { padding: 20px 0; text-align: center; color: var(--muted-foreground); font-size: 11px; }
+    .table-wrap { padding: 0 22px; }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    thead { color: var(--muted-foreground); font-size: 12px; background: var(--muted); }
+    th { text-align: left; font-weight: 400; height: 37px; }
+    td { height: 57px; border-bottom: 1px solid var(--border); font-size: 12px; padding-right: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    th:first-child { border-radius: 6px 0 0 6px; }
+    th:last-child { border-radius: 0 6px 6px 0; }
+    .table-check { width: 36px; text-align: center; }
+    .table-check input { accent-color: var(--primary); width: 13px; height: 13px; }
+    .table-title { font-size: 14px; font-weight: 450; }
+    .person { display: flex; align-items: center; gap: 6px; }
+    .status-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; }
+    .priority { display: flex; align-items: center; gap: 5px; color: var(--muted-foreground); font-size: 11px; }
+    .table-footer { padding: 16px 4px; color: var(--muted-foreground); font-size: 11px; }
+    .list { padding: 0 22px; }
+    .list-group { display: flex; align-items: center; gap: 7px; height: 36px; background: var(--muted); padding: 0 10px; border-radius: 5px; font-size: 12px; margin-top: 8px; }
+    .list-row { display: flex; align-items: center; gap: 12px; min-height: 47px; padding: 0 12px; border-bottom: 1px solid var(--border); }
+    .list-row .table-title { flex: 1; min-width: 0; }
+    .list-row .identifier { width: 81px; }
+    .list-row .person { width: 110px; color: var(--muted-foreground); font-size: 12px; }
+    .empty { display: flex; height: 100%; min-height: 330px; align-items: center; justify-content: center; flex-direction: column; padding-bottom: 70px; }
+    .empty-icon { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 13px; background: var(--muted); color: var(--faint-foreground); margin-bottom: 18px; }
+    .empty-icon .icon { width: 23px; height: 23px; }
+    .empty h2 { margin: 0 0 9px; font-size: 16px; font-weight: 500; }
+    .empty p { margin: 0 0 22px; color: var(--muted-foreground); font-size: 13px; }
+    .empty .button { padding: 0 13px; height: 33px; }
+    .page-footer { min-height: 32px; display: flex; align-items: center; gap: 6px; padding: 0 22px; color: var(--muted-foreground); font-size: 10px; border-top: 1px solid var(--border); }
+    .page-footer .icon { width: 12px; height: 12px; }
+    .page-footer span:last-child { margin-left: auto; }
+    @media (max-width: 1200px) { .toolbar { flex-wrap: wrap; gap: 9px; } .controls { flex: 1; } .search { flex: 1; } .tagline { display: none; } }
+    @media (max-width: 760px) { .sidebar { display: none; } .content { padding: 6px; } .toolbar, .page-header { padding-left: 14px; padding-right: 14px; } .controls { width: 100%; } .review-bar { gap: 5px; padding: 0 8px; } .review-bar span { display: none; } .review-bar strong { font-size: 11px; } .review-bar button { font-size: 10px; padding: 0 5px; } .board { width: 1080px; } .table-wrap { min-width: 960px; } .tabs .tab { padding: 0 8px; font-size: 11px; } .search { min-width: 0; width: auto; } .controls .button { padding: 0 7px; } .results-bar .hint { display: none; } .header-actions .ghost { display: none; } }
+  </style>
+</head>
+<body>
+  <div class="review-bar">
+    <strong>任务搜索 · UI 预览</strong>
+    <button type="button" data-scenario="title">标题查询</button>
+    <button type="button" data-scenario="number">编号查询</button>
+    <button type="button" data-scenario="empty">无结果</button>
+    <button type="button" data-scenario="default">未输入</button>
+    <span>演示数据 · 可以输入关键词、切换页面和视图</span>
+  </div>
+  <div class="shell">
+    <aside class="sidebar" aria-label="主导航">
+      <div class="workspace"><span class="logo">M</span><span>星河研发</span><i data-icon="chevron"></i></div>
+      <button class="nav" type="button"><i data-icon="search"></i>全局搜索<span class="shortcut">⌘ K</span></button>
+      <button class="nav" type="button"><i data-icon="plus-square"></i>新建任务<span class="shortcut">C</span></button>
+      <div style="height:16px"></div>
+      <button class="nav" type="button"><i data-icon="inbox"></i>收件箱<span class="nav-count">8</span></button>
+      <button class="nav" type="button"><i data-icon="chat"></i>聊天</button>
+      <button class="nav" type="button" data-page="my"><i data-icon="user"></i>我的任务</button>
+      <div class="nav-label">工作空间</div>
+      <button class="nav" type="button" data-page="issues"><i data-icon="tasks"></i>任务</button>
+      <button class="nav" type="button"><i data-icon="project"></i>项目</button>
+      <button class="nav" type="button"><i data-icon="bolt"></i>自动化</button>
+      <button class="nav" type="button"><i data-icon="agent"></i>智能体</button>
+      <button class="nav" type="button"><i data-icon="squad"></i>AI小队</button>
+      <div class="nav-label">配置</div>
+      <button class="nav" type="button"><i data-icon="monitor"></i>运行时</button>
+      <button class="nav" type="button"><i data-icon="book"></i>Skill</button>
+      <div class="sidebar-bottom">
+        <button class="nav" type="button"><i data-icon="settings"></i>设置</button>
+        <div class="profile"><span class="avatar">林</span><div>林知远<small>个人账号</small></div></div>
+      </div>
+    </aside>
+    <main class="content">
+      <div class="page">
+        <header class="page-header">
+          <i data-icon="tasks"></i><h1 id="page-title">任务</h1><span class="help" aria-label="任务指南">?</span>
+          <span class="tagline" id="tagline">和团队、智能体一起推进工作</span>
+          <div class="header-actions"><button class="button ghost" type="button"><i data-icon="squad"></i>协作</button><button class="button primary" type="button"><i data-icon="plus"></i>新建任务</button></div>
+        </header>
+        <div class="toolbar">
+          <div class="tabs" id="tabs" aria-label="任务范围"></div>
+          <div class="controls">
+            <label class="search" id="search-wrap"><i data-icon="search"></i><input id="search" type="search" placeholder="搜索标题或任务编号…" aria-label="搜索标题或任务编号" autocomplete="off" /><button class="clear" id="clear" type="button" aria-label="清空搜索" hidden><i data-icon="close"></i></button></label>
+            <div class="filter-wrap"><button class="button" id="filter" type="button" aria-expanded="false" aria-controls="filter-menu"><i data-icon="filter"></i>筛选</button><div class="filter-menu" id="filter-menu" hidden><strong>状态</strong><div id="status-options"></div></div></div>
+            <button class="button" type="button"><i data-icon="sliders"></i>显示</button>
+            <label class="mode button"><i data-icon="board" id="view-icon"></i><select id="view" aria-label="任务视图"><option value="board">看板</option><option value="list">列表</option><option value="table">表格</option><option value="swimlane">泳道</option></select><i data-icon="chevron" class="chevron"></i></label>
+          </div>
+        </div>
+        <div class="results-bar" id="results" aria-live="polite"></div>
+        <div class="surface" id="surface"></div>
+        <footer class="page-footer"><i data-icon="check"></i><span>已同步</span><span>星河研发</span></footer>
+      </div>
+    </main>
+  </div>
+  <script>
+    const paths = {
+      search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/>',
+      close: '<path d="m6 6 12 12M6 18 18 6"/>',
+      chevron: '<path d="m7 10 5 5 5-5"/>',
+      plus: '<path d="M12 5v14M5 12h14"/>',
+      'plus-square': '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M12 7v10M7 12h10"/>',
+      tasks: '<path d="m3 6 1.5 1.5L7 5M10 6h11M3 12h4M10 12h11M3 18h4M10 18h11"/>',
+      inbox: '<path d="m4 4-2 10v6h20v-6L20 4Z"/><path d="M2 14h6l2 3h4l2-3h6"/>',
+      chat: '<path d="M21 11a9 9 0 0 1-9 9H4l-3 2 2-6A9 9 0 1 1 21 11Z"/>',
+      user: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="9" r="3"/><path d="M6 18c.5-5 11.5-5 12 0"/>',
+      project: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 9v11"/>',
+      bolt: '<path d="m13 2-9 12h7l-1 8 10-12h-7Z"/>',
+      agent: '<rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 7V3M9 3h6M1 12h3M20 12h3M8 12v3M16 12v3M9 17h6"/>',
+      squad: '<circle cx="8" cy="8" r="3"/><circle cx="18" cy="9" r="2"/><path d="M2 21v-4a6 6 0 0 1 12 0v4M16 14a4 4 0 0 1 6 4v3"/>',
+      monitor: '<rect x="3" y="3" width="18" height="13" rx="2"/><path d="M8 21h8M12 16v5"/>',
+      book: '<path d="M3 4h7l2 2 2-2h7v16h-7l-2 2-2-2H3ZM12 6v16"/>',
+      settings: '<path d="m10 3-1 3-3 1-3 3 2 2-2 3 3 3 3-1 1 4h4l1-4 3 1 3-3-2-3 2-2-3-3-3-1-1-3Z"/><circle cx="12" cy="12" r="3"/>',
+      filter: '<path d="M3 5h18l-7 8v6l-4 2v-8Z"/>',
+      sliders: '<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="var(--surface)"/><circle cx="15" cy="12" r="2" fill="var(--surface)"/><circle cx="8" cy="18" r="2" fill="var(--surface)"/>',
+      board: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/>',
+      table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M10 4v16"/>',
+      list: '<path d="M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1"/>',
+      check: '<path d="m5 12 4 4L19 6"/>',
+    };
+    const icon = (name, extra = '') => `<svg class="icon ${extra}" viewBox="0 0 24 24" aria-hidden="true">${paths[name] || paths.tasks}</svg>`;
+    const escapeHtml = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[char]));
+    const statuses = [{key:'backlog',label:'待规划'}, {key:'todo',label:'待办'}, {key:'progress',label:'进行中'}, {key:'review',label:'待验收'}, {key:'done',label:'已完成'}];
+    const data = [
+      {id:'MUL-4797',title:'修复登录失败后的重试策略',status:'progress',priority:'high',actor:'林知远',project:'身份认证',time:'12 分钟前',mine:true,created:false,agent:false},
+      {id:'MUL-4803',title:'优化登录页面的输入校验',status:'todo',priority:'normal',actor:'周宁',project:'身份认证',time:'25 分钟前',mine:false,created:false,agent:false},
+      {id:'MUL-4812',title:'支持登录时记住密码',status:'todo',priority:'high',actor:'开发智能体',project:'身份认证',time:'38 分钟前',mine:true,created:true,agent:true},
+      {id:'MUL-4786',title:'完善登录失败的错误提示',status:'review',priority:'normal',actor:'林知远',project:'身份认证',time:'1 小时前',mine:true,created:true,agent:false},
+      {id:'MUL-4768',title:'补充登录流程的回归测试',status:'backlog',priority:'normal',actor:'测试智能体',project:'身份认证',time:'2 小时前',mine:true,created:false,agent:true},
+      {id:'MUL-4759',title:'统一网页与桌面端登录体验',status:'done',priority:'normal',actor:'林知远',project:'身份认证',time:'昨天',mine:true,created:true,agent:false},
+      {id:'MUL-4794',title:'完善桌面端的连接恢复提示',status:'progress',priority:'normal',actor:'林知远',project:'桌面体验',time:'45 分钟前',mine:true,created:true,agent:false},
+      {id:'MUL-4790',title:'优化收件箱未读消息同步',status:'todo',priority:'high',actor:'开发智能体',project:'团队协作',time:'2 小时前',mine:true,created:true,agent:true},
+      {id:'MUL-2479',title:'完善任务预算的统计展示',status:'review',priority:'normal',actor:'林知远',project:'任务管理',time:'昨天',mine:true,created:false,agent:false},
+      {id:'MUL-4820',title:'支持项目按负责人筛选',status:'todo',priority:'normal',actor:'陈默',project:'任务管理',time:'3 小时前',mine:false,created:false,agent:false},
+      {id:'MUL-4774',title:'优化智能体执行状态展示',status:'progress',priority:'high',actor:'开发智能体',project:'智能体',time:'昨天',mine:true,created:false,agent:true},
+      {id:'MUL-4735',title:'调整工作空间成员邀请流程',status:'done',priority:'normal',actor:'周宁',project:'团队协作',time:'2 天前',mine:false,created:false,agent:false},
+    ];
+    const params = new URLSearchParams(location.search);
+    document.body.dataset.capture = params.get('capture') === '1' ? 'true' : 'false';
+    let page = params.get('page') === 'my' ? 'my' : 'issues';
+    let view = params.get('view') || (page === 'my' ? 'table' : 'board');
+    let scope = 'all';
+    let query = params.has('query') ? params.get('query') : (page === 'my' ? '479' : '登录');
+    const selectedStatuses = new Set();
+    const searchInput = document.getElementById('search');
+    const highlight = text => {
+      const tokens = query.trim().split(/\s+/).filter(Boolean);
+      if (!tokens.length) return escapeHtml(text);
+      const pattern = tokens.map(token => token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+      return text.split(new RegExp(`(${pattern})`, 'ig')).map(part => tokens.some(token => token.toLowerCase() === part.toLowerCase()) ? `<mark>${escapeHtml(part)}</mark>` : escapeHtml(part)).join('');
+    };
+    const priorityIcon = issue => `<svg class="priority-icon ${issue.priority}" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 12v-2M6 12V7M10 12V4M14 12V2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
+    const avatar = issue => `<span class="avatar ${issue.agent ? 'agent' : ''}">${issue.agent ? icon('agent') : escapeHtml(issue.actor[0])}</span>`;
+    const card = issue => `<article class="card"><div class="card-top">${priorityIcon(issue)}<span class="identifier">${highlight(issue.id)}</span></div><h2 class="card-title">${highlight(issue.title)}</h2><div class="card-project">${icon('project')}${escapeHtml(issue.project)}</div><div class="card-bottom">${avatar(issue)}<span>${escapeHtml(issue.actor)}</span><time>${issue.time}</time></div></article>`;
+    const statusBadge = issue => `<span class="status-badge"><span class="status-dot ${issue.status}"></span>${statuses.find(status => status.key === issue.status).label}</span>`;
+    function getIssues() {
+      const trimmed = query.trim().toLowerCase();
+      const tokens = trimmed.split(/\s+/).filter(Boolean);
+      return data.filter(issue => {
+        if (page === 'my' && !issue.mine) return false;
+        if (scope === 'members' && issue.agent) return false;
+        if (scope === 'agents' && !issue.agent) return false;
+        if (scope === 'assigned' && (issue.actor !== '林知远' || issue.agent)) return false;
+        if (scope === 'created' && !issue.created) return false;
+        if (selectedStatuses.size && !selectedStatuses.has(issue.status)) return false;
+        return !trimmed || tokens.every(token => issue.title.toLowerCase().includes(token)) || issue.id.toLowerCase().includes(trimmed);
+      });
+    }
+    function renderSurface(issues) {
+      if (!issues.length) return `<section class="empty"><div class="empty-icon">${icon('search')}</div><h2>没有找到匹配的任务</h2><p>试试其他标题关键词或任务编号。</p><button class="button" type="button" id="empty-clear">${icon('close')}清空搜索</button></section>`;
+      if (view === 'board' || view === 'swimlane') {
+        const groups = view === 'swimlane' ? [...new Set(issues.map(issue => issue.actor))].map(actor => ({key:actor,label:actor})) : statuses;
+        return `<div class="board" ${view === 'swimlane' ? `style="grid-template-columns:repeat(${groups.length},minmax(220px,1fr))"` : ''}>${groups.map(group => {
+          const rows = issues.filter(issue => view === 'swimlane' ? issue.actor === group.key : issue.status === group.key);
+          return `<section class="column"><div class="column-header"><span class="status-dot ${group.key}"></span>${escapeHtml(group.label)}<span class="count">${rows.length}</span><span class="more">···</span>${icon('plus')}</div>${rows.map(card).join('') || '<div class="column-empty">暂无任务</div>'}</section>`;
+        }).join('')}</div>`;
+      }
+      if (view === 'list') return `<div class="list">${statuses.map(status => {
+        const rows = issues.filter(issue => issue.status === status.key);
+        return rows.length ? `<div class="list-group"><span class="status-dot ${status.key}"></span>${status.label}<span style="color:var(--muted-foreground)">${rows.length}</span></div>${rows.map(issue => `<div class="list-row">${priorityIcon(issue)}<span class="identifier">${highlight(issue.id)}</span><span class="table-title">${highlight(issue.title)}</span><span class="person">${avatar(issue)}${escapeHtml(issue.actor)}</span></div>`).join('')}` : '';
+      }).join('')}</div>`;
+      return `<div class="table-wrap"><table aria-label="搜索结果"><colgroup><col style="width:36px"><col style="width:108px"><col><col style="width:100px"><col style="width:90px"><col style="width:135px"><col style="width:112px"><col style="width:90px"></colgroup><thead><tr><th class="table-check"><input type="checkbox" aria-label="选择全部任务"></th><th>任务编号</th><th>标题</th><th>状态</th><th>优先级</th><th>负责人</th><th>项目</th><th>更新于</th></tr></thead><tbody>${issues.map(issue => `<tr><td class="table-check"><input type="checkbox" aria-label="选择 ${escapeHtml(issue.id)}"></td><td><span class="identifier">${highlight(issue.id)}</span></td><td class="table-title">${highlight(issue.title)}</td><td>${statusBadge(issue)}</td><td><span class="priority">${priorityIcon(issue)}${issue.priority === 'high' ? '高' : '中'}</span></td><td><span class="person">${avatar(issue)}${escapeHtml(issue.actor)}</span></td><td style="color:var(--muted-foreground)">${escapeHtml(issue.project)}</td><td style="color:var(--muted-foreground);font-size:11px">${issue.time}</td></tr>`).join('')}</tbody></table><div class="table-footer">共 ${issues.length} 个${query.trim() ? '匹配' : ''}任务</div></div>`;
+    }
+    function render() {
+      const issues = getIssues();
+      document.getElementById('page-title').textContent = page === 'my' ? '我的任务' : '任务';
+      document.getElementById('tagline').textContent = page === 'my' ? '' : '和团队、智能体一起推进工作';
+      document.querySelectorAll('[data-page]').forEach(button => { const active = button.dataset.page === page; button.classList.toggle('active', active); button.setAttribute('aria-current', active ? 'page' : 'false'); });
+      const scopes = page === 'my' ? [['all','全部'],['assigned','已分配'],['created','我创建的'],['agents','我的智能体和AI小队']] : [['all','全部'],['members','成员'],['agents','智能体']];
+      document.getElementById('tabs').innerHTML = scopes.map(([key,label]) => `<button type="button" class="tab ${scope === key ? 'active' : ''}" data-scope="${key}" aria-pressed="${scope === key}">${label}</button>`).join('') + `<button class="tab add" type="button" aria-label="新建视图">${icon('plus')}</button>`;
+      searchInput.value = query;
+      document.getElementById('clear').hidden = !query;
+      document.getElementById('search-wrap').classList.toggle('has-query', !!query.trim());
+      document.getElementById('view').value = view;
+      document.getElementById('view-icon').outerHTML = icon(view === 'swimlane' ? 'board' : view).replace('<svg ', '<svg id="view-icon" ');
+      document.getElementById('results').innerHTML = `<span class="result-count">${issues.length} 个${query.trim() ? '匹配' : ''}任务</span>${query.trim() ? '<span>·</span><span>标题 / 任务编号</span>' : ''}${selectedStatuses.size ? `<span class="chip">状态：${[...selectedStatuses].map(key => statuses.find(status => status.key === key).label).join('、')}<button type="button" id="clear-statuses" aria-label="清空状态筛选">${icon('close')}</button></span>` : ''}<span class="hint">${page === 'my' ? '与你相关的任务' : '当前工作空间'}</span>`;
+      document.getElementById('surface').innerHTML = renderSurface(issues);
+      document.querySelectorAll('#status-options input').forEach(input => { input.checked = selectedStatuses.has(input.value); });
+      document.querySelectorAll('[data-scope]').forEach(button => button.addEventListener('click', () => { scope = button.dataset.scope; render(); }));
+      document.getElementById('empty-clear')?.addEventListener('click', clearSearch);
+      document.getElementById('clear-statuses')?.addEventListener('click', () => { selectedStatuses.clear(); document.querySelectorAll('#status-options input').forEach(input => { input.checked = false; }); render(); });
+    }
+    function clearSearch() { clearTimeout(debounce); query = ''; render(); searchInput.focus(); }
+    function scenario(name) { clearTimeout(debounce); selectedStatuses.clear(); scope = 'all'; page = name === 'number' ? 'my' : 'issues'; view = name === 'number' ? 'table' : 'board'; query = {title:'登录',number:'479',empty:'不存在的任务',default:''}[name]; render(); }
+    document.querySelectorAll('[data-icon]').forEach(element => { element.outerHTML = icon(element.dataset.icon, element.className).replace('<svg ', element.id ? `<svg id="${element.id}" ` : '<svg '); });
+    document.getElementById('status-options').innerHTML = statuses.map(status => `<label><input type="checkbox" value="${status.key}"><span class="status-dot ${status.key}"></span>${status.label}</label>`).join('');
+    let debounce;
+    searchInput.addEventListener('input', () => { clearTimeout(debounce); const value = searchInput.value; debounce = setTimeout(() => { query = value; render(); }, 200); });
+    searchInput.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); clearSearch(); } });
+    document.getElementById('clear').addEventListener('click', clearSearch);
+    document.getElementById('view').addEventListener('change', event => { view = event.target.value; render(); });
+    document.querySelectorAll('[data-page]').forEach(button => button.addEventListener('click', () => { clearTimeout(debounce); page = button.dataset.page; query = ''; scope = 'all'; selectedStatuses.clear(); render(); }));
+    document.querySelectorAll('[data-scenario]').forEach(button => button.addEventListener('click', () => scenario(button.dataset.scenario)));
+    document.getElementById('filter').addEventListener('click', () => { const menu = document.getElementById('filter-menu'); menu.hidden = !menu.hidden; document.getElementById('filter').setAttribute('aria-expanded', String(!menu.hidden)); });
+    document.querySelectorAll('#status-options input').forEach(input => input.addEventListener('change', () => { input.checked ? selectedStatuses.add(input.value) : selectedStatuses.delete(input.value); render(); }));
+    document.addEventListener('click', event => { if (!event.target.closest('.filter-wrap')) { document.getElementById('filter-menu').hidden = true; document.getElementById('filter').setAttribute('aria-expanded', 'false'); } });
+    render();
+    window.previewReady = true;
+  </script>
+</body>
+</html>

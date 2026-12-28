@@ -29,8 +29,9 @@ export interface IssueSurfaceProps {
   createDefaults?: IssueCreateDefaults;
   /** Defaults for unconstrained creation; explicit scope, view and action choices win. */
   fallbackCreateDefaults?: IssueCreateDefaults;
-  /** Server-owned membership search shared by non-Table issue surfaces. */
+  /** Server-owned membership search; a change callback controls all view modes. */
   search?: string;
+  onSearchChange?: (query: string) => void;
   /** Additional server-owned filters supplied by the enclosing product scope. */
   queryFilters?: Pick<IssueTableFilters, "iteration_ids" | "include_no_iteration">;
   /** Product-specific filter control rendered beside the shared issue controls. */

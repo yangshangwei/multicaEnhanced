@@ -181,9 +181,9 @@ GROUP BY GROUPING SETS (%s)`, strings.Join(markerCases, " "), strings.Join(value
 	return responses, total, true
 }
 
-func (h *Handler) issueTableFacetQuery(w http.ResponseWriter, r *http.Request, requestQuery issueTableQuerySpec, facet issueTableFacetSpec) (issueTableFacetResponse, bool) {
+func (h *Handler) issueTableFacetQuery(w http.ResponseWriter, r *http.Request, requestQuery issueTableQuerySpec, facet issueTableFacetSpec, searchPrefix string) (issueTableFacetResponse, bool) {
 	response := issueTableFacetResponse{Kind: facet.Kind, PropertyID: facet.PropertyID, Values: []issueTableFacetValueResponse{}}
-	compiled, ok := h.compileIssueTableQuery(w, r, issueTableQueryWithoutFacet(requestQuery, facet))
+	compiled, ok := h.compileIssueTableQuery(w, r, issueTableQueryWithoutFacet(requestQuery, facet), &searchPrefix)
 	if !ok {
 		return response, false
 	}
@@ -366,7 +366,7 @@ func (h *Handler) ListIssueTableFacets(w http.ResponseWriter, r *http.Request) {
 	}()
 	h = snapshot
 
-	base, ok := h.compileIssueTableQuery(w, r, request.Query)
+	base, ok := h.compileIssueTableQuery(w, r, request.Query, nil)
 	if !ok {
 		return
 	}
@@ -422,7 +422,7 @@ func (h *Handler) ListIssueTableFacets(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for _, index := range individualIndexes {
-		resolved, ok := h.issueTableFacetQuery(w, r, request.Query, normalizedFacets[index])
+		resolved, ok := h.issueTableFacetQuery(w, r, request.Query, normalizedFacets[index], base.searchPrefix)
 		if !ok {
 			return
 		}

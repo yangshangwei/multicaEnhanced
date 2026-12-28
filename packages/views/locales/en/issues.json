@@ -1,4 +1,13 @@
 {
+  "search": {
+    "results": "Matching issues: {{count}}",
+    "fields": "Title / issue ID",
+    "searching": "Searching…",
+    "unavailable": "Search results unavailable",
+    "retry": "Retry search",
+    "empty_title": "No matching issues",
+    "empty_hint": "Try another title keyword or issue ID."
+  },
   "taskKnowledge": {
     "title": "Knowledge prepared for this run",
     "triggerLabel": "Task knowledge",

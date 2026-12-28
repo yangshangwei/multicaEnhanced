@@ -1,5 +1,7 @@
 "use client";
 
+import { HighlightText } from "../../search/highlight-text";
+
 import { useCallback, memo } from "react";
 import { IssueCalendarDate } from "./issue-calendar-date";
 import { AppLink } from "../../navigation";
@@ -56,6 +58,7 @@ function PickerWrapper({ children, className }: { children: React.ReactNode; cla
 
 export const BoardCardContent = memo(function BoardCardContent({
   issue,
+  searchQuery = "",
   editable = false,
   href,
   isDragging = false,
@@ -63,6 +66,7 @@ export const BoardCardContent = memo(function BoardCardContent({
   project,
 }: {
   issue: Issue;
+  searchQuery?: string;
   editable?: boolean;
   href?: string;
   isDragging?: boolean;
@@ -204,7 +208,7 @@ export const BoardCardContent = memo(function BoardCardContent({
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
           {priorityIconNode}
-          <p className="text-caption text-muted-foreground truncate">{issue.identifier}</p>
+          <p className="text-caption text-muted-foreground truncate"><HighlightText text={issue.identifier} query={searchQuery} /></p>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           <IssueReminderBadge issueId={issue.id} />
@@ -222,9 +226,9 @@ export const BoardCardContent = memo(function BoardCardContent({
             onFocus={prefetchHandlers.onFocus}
             className="rounded-sm hover:underline focus-visible:outline-2 focus-visible:outline-ring"
           >
-            {issue.title}
+            <HighlightText text={issue.title} query={searchQuery} />
           </AppLink>
-        ) : issue.title}
+        ) : <HighlightText text={issue.title} query={searchQuery} />}
       </p>
 
       {showDescription && (() => {
@@ -359,12 +363,14 @@ const animateLayoutChanges: AnimateLayoutChanges = (args) => {
 
 export const DraggableBoardCard = memo(function DraggableBoardCard({
   issue,
+  searchQuery,
   childProgress,
   project,
   disableSorting,
   reorder,
 }: {
   issue: Issue;
+  searchQuery?: string;
   childProgress?: ChildProgress;
   project?: Project;
   disableSorting?: boolean;
@@ -399,6 +405,7 @@ export const DraggableBoardCard = memo(function DraggableBoardCard({
         className={`group/card relative ${isDragging ? "opacity-30" : ""}`}
       >
         <BoardCardContent
+          searchQuery={searchQuery}
           href={p.issueDetail(issue.id)}
           issue={issue}
           editable

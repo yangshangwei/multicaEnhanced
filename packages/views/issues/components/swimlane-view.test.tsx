@@ -362,6 +362,7 @@ function makeServerBranches(
     issues,
     pagination,
     total: issues.length,
+    isTotalKnown: true,
     isLoading: false,
     isRefreshing: false,
     isError: false,

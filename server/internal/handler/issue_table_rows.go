@@ -255,7 +255,7 @@ func (h *Handler) ListIssueTableRows(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "parent_id requires hierarchy.enabled=true")
 		return
 	}
-	compiled, ok := h.compileIssueTableQuery(w, r, request.Query)
+	compiled, ok := h.compileIssueTableQuery(w, r, request.Query, nil)
 	if !ok {
 		return
 	}
@@ -484,7 +484,10 @@ SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority,
 	}
 	committed = true
 
-	prefix := baseHandler.getIssuePrefix(r.Context(), compiled.workspaceID)
+	prefix := compiled.searchPrefix
+	if prefix == "" {
+		prefix = baseHandler.getIssuePrefix(r.Context(), compiled.workspaceID)
+	}
 	labelsByIssue := baseHandler.labelsByIssue(r.Context(), compiled.workspaceID, issueIDs)
 	// One Resolver for the page — see newStatusCategoryFiller. (MUL-6243)
 	fillTableRow := baseHandler.newStatusCategoryFiller(r.Context(), compiled.workspaceID)

@@ -22,6 +22,7 @@ import type { Issue, IssueStatusCategory, Project } from "@multica/core/types";
 import { useViewStore } from "@multica/core/issues/stores/view-store-context";
 import { StatusHeading } from "./status-heading";
 import { ListRow, DraggableListRow, type ChildProgress } from "./list-row";
+import { HighlightText } from "../../search/highlight-text";
 import { adjacentOrder, type OrderDirection } from "../utils/adjacent-order";
 import { useReorderAnnouncement } from "./reorder-controls";
 import { useDragSettle } from "./use-drag-settle";
@@ -71,6 +72,7 @@ function buildListGroups(visibleStatuses: IssueStatusCategory[]): BoardColumnGro
 
 function ListViewImpl({
   issues,
+  searchQuery,
   visibleStatuses,
   childProgressMap = EMPTY_PROGRESS_MAP,
   projectMap,
@@ -80,6 +82,7 @@ function ListViewImpl({
   onCreateIssue,
 }: {
   issues: Issue[];
+  searchQuery?: string;
   visibleStatuses: IssueStatusCategory[];
   childProgressMap?: Map<string, ChildProgress>;
   projectMap?: Map<string, Project>;
@@ -402,6 +405,7 @@ function ListViewImpl({
         const isExpanded = expandedStatuses.includes(status);
         return (
           <StatusAccordionItem
+            searchQuery={searchQuery}
             key={status}
             status={status}
             issueIds={columns[statusGroupId(status)] ?? EMPTY_IDS}
@@ -449,8 +453,8 @@ function ListViewImpl({
       <DragOverlay dropAnimation={null}>
         {activeIssue ? (
           <div className="max-w-2xl rotate-1 cursor-grabbing opacity-90 shadow-lg shadow-black/10 rounded-md border border-border bg-card px-4 py-2">
-            <span className="text-caption text-muted-foreground mr-2">{activeIssue.identifier}</span>
-            <span className="text-body">{activeIssue.title}</span>
+            <span className="text-caption text-muted-foreground mr-2"><HighlightText text={activeIssue.identifier} query={searchQuery ?? ""} /></span>
+            <span className="text-body"><HighlightText text={activeIssue.title} query={searchQuery ?? ""} /></span>
           </div>
         ) : null}
       </DragOverlay>
@@ -460,6 +464,7 @@ function ListViewImpl({
 
 function StatusAccordionItem({
   status,
+  searchQuery,
   issueIds,
   issueMap,
   childProgressMap,
@@ -475,6 +480,7 @@ function StatusAccordionItem({
   orderPending,
 }: {
   status: IssueStatusCategory;
+  searchQuery?: string;
   issueIds: string[];
   issueMap: Map<string, Issue>;
   childProgressMap: Map<string, ChildProgress>;
@@ -540,6 +546,7 @@ function StatusAccordionItem({
   const itemContent = (index: number, issue: Issue) =>
     dragEnabled ? (
       <DraggableListRow
+        searchQuery={searchQuery}
         issue={issue}
         childProgress={childProgressMap.get(issue.id)}
         project={
@@ -559,6 +566,7 @@ function StatusAccordionItem({
       />
     ) : (
       <ListRow
+        searchQuery={searchQuery}
         issue={issue}
         childProgress={childProgressMap.get(issue.id)}
         project={

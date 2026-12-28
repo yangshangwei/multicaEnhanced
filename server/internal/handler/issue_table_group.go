@@ -756,7 +756,7 @@ func (h *Handler) ListIssueTableGroups(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	compiled, ok := h.compileIssueTableQuery(w, r, request.Query)
+	compiled, ok := h.compileIssueTableQuery(w, r, request.Query, nil)
 	if !ok {
 		return
 	}
@@ -777,7 +777,11 @@ func (h *Handler) ListIssueTableGroups(w http.ResponseWriter, r *http.Request) {
 	groupExpr := group.expression(addArg)
 	groupSortExpr := group.sortExpression()
 	orderExpr := group.orderExpression(addArg)
-	contextExpr := group.contextExpression(addArg, h.getIssuePrefix(r.Context(), compiled.workspaceID))
+	prefix := compiled.searchPrefix
+	if prefix == "" {
+		prefix = h.getIssuePrefix(r.Context(), compiled.workspaceID)
+	}
+	contextExpr := group.contextExpression(addArg, prefix)
 	cursorPredicate := "TRUE"
 	if cursor != nil {
 		if cursor.GroupOrder == nil || cursor.GroupSortKey == nil || cursor.GroupCursorKey == nil {

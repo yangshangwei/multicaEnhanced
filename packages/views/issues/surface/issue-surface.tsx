@@ -28,6 +28,7 @@ import {
 import type { Issue } from "@multica/core/types";
 import { BoardView } from "../components/board-view";
 import { IssuesHeader } from "../components/issues-header";
+import { IssueSearchEmpty, IssueSearchError, IssueSearchSummary } from "../components/issue-search-state";
 import { ListView } from "../components/list-view";
 
 const BatchActionToolbar = lazy(() =>
@@ -84,6 +85,7 @@ export function IssueSurface({
   createDefaults,
   fallbackCreateDefaults,
   search,
+  onSearchChange,
   queryFilters,
   scopeFilter,
   scopeSummary,
@@ -181,6 +183,7 @@ export function IssueSurface({
         createDefaults={createDefaults}
         fallbackCreateDefaults={fallbackCreateDefaults}
         search={search}
+        onSearchChange={onSearchChange}
         queryFilters={queryFilters}
         scopeFilter={scopeFilter}
         scopeSummary={scopeSummary}
@@ -207,6 +210,7 @@ function IssueSurfaceContent({
   createDefaults,
   fallbackCreateDefaults,
   search,
+  onSearchChange,
   queryFilters,
   scopeFilter,
   scopeSummary,
@@ -229,6 +233,7 @@ function IssueSurfaceContent({
     createDefaults,
     fallbackCreateDefaults,
     search,
+    onSearchChange,
     queryFilters,
   });
   const viewBaseline = useViewBaseline();
@@ -279,8 +284,9 @@ function IssueSurfaceContent({
       controller.viewMode === "table");
   // Table owns its search input and recovery. Keep it mounted while a search
   // is active even if the scope count changes to zero during that search.
-  const hasTableSearch = controller.viewMode === "table" && !!controller.tableSearch.trim();
-  const scopeIsEmpty = isScopeEmpty === true && !hasTableSearch;
+  const hasSearch = (onSearchChange || controller.viewMode === "table") &&
+    (!!controller.tableSearch.trim() || !!controller.tableQuerySpec.search?.trim());
+  const scopeIsEmpty = isScopeEmpty === true && !hasSearch;
   const hideEmptyProjectHeader = scopeIsEmpty && scope.type === "project" &&
     (!scope.actorKind || scope.actorKind === "all") && !viewBaseline &&
     !controller.hasActiveFilters && !controller.isLoading && !controller.isStatusCatalogError &&
@@ -319,6 +325,9 @@ function IssueSurfaceContent({
             }
           />
         )}
+        {onSearchChange && controller.viewMode !== "table" && !controller.isSearchError && (
+          <IssueSearchSummary query={search ?? ""} total={controller.searchTotal} pending={controller.isSearchPending} />
+        )}
         {controller.collaborationAction && <SourceCollaborationActionDialog action={controller.collaborationAction} close={controller.dismissCollaborationAction} />}
         {controller.ganttRecovery.failed && controller.ganttRecovery.hasData && (
           <GanttLoadNotice recovery={controller.ganttRecovery} />
@@ -331,6 +340,8 @@ function IssueSurfaceContent({
           <StatusCatalogErrorState onRetry={controller.retryStatusCatalog} />
         ) : controller.ganttRecovery.failed && !controller.ganttRecovery.hasData ? (
           <GanttLoadNotice recovery={controller.ganttRecovery} />
+        ) : controller.isSearchError ? (
+          <IssueSearchError onRetry={controller.retrySearch} />
         ) : controller.isLoading ? (
           renderLoading ? (
             renderLoading(renderContext)
@@ -346,7 +357,9 @@ function IssueSurfaceContent({
           // agents-working chip drops you into most often (MUL-5525). This
           // branch precedes `renderEmpty` on purpose: every surface's own empty
           // copy describes the unfiltered case.
-          controller.hasActiveFilters ? (
+          onSearchChange && search?.trim() && controller.isEmptyReadSuccessful && !controller.isSearchPending ? (
+            <IssueSearchEmpty onClear={() => onSearchChange("")} />
+          ) : controller.hasActiveFilters ? (
             <FilteredEmptyState onClearScopeFilter={onClearScopeFilter} />
           ) : renderEmpty ? (
             renderEmpty(renderContext)
@@ -370,6 +383,7 @@ function IssueSurfaceContent({
           <div className={cn("flex flex-col flex-1 min-h-0", contentClassName)}>
             {controller.viewMode === "board" && (
               <BoardView
+                searchQuery={controller.tableQuerySpec.search}
                 issues={issues}
                 visibleStatuses={controller.visibleStatuses}
                 hiddenStatuses={controller.hiddenStatuses}
@@ -384,6 +398,7 @@ function IssueSurfaceContent({
             )}
             {controller.viewMode === "list" && (
               <ListView
+                searchQuery={controller.tableQuerySpec.search}
                 issues={issues}
                 visibleStatuses={controller.visibleStatuses}
                 childProgressMap={controller.childProgressMap}
@@ -404,6 +419,7 @@ function IssueSurfaceContent({
                     : undefined}
                   childProgressMap={controller.childProgressMap}
                   search={controller.tableSearch}
+                  hideSearch={onSearchChange !== undefined}
                   onSearchChange={controller.setTableSearch}
                   onLoadedIssuesChange={handleTableLoadedIssuesChange}
                   onCreateIssue={openCreateIssue}
@@ -420,6 +436,7 @@ function IssueSurfaceContent({
             {controller.viewMode === "swimlane" && (
               <Suspense fallback={<PageLoading />}>
                 <SwimLaneView
+                  searchQuery={controller.tableQuerySpec.search}
                   issues={issues}
                   unfilteredIssues={swimlaneIssues}
                   activeFilters={controller.activeFilters}

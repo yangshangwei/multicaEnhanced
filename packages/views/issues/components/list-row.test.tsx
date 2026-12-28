@@ -104,6 +104,19 @@ function makeIssue(overrides: Partial<Issue> = {}): Issue {
 
 // Timer dwell/cancel matrix lives in packages/core/hooks/use-intent-prefetch.test.ts.
 describe("ListRow intent prefetch wiring", () => {
+  it("highlights identifier and title matches without changing their navigation text", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(
+      <QueryClientProvider client={qc}>
+        <WorkspaceSlugProvider slug="acme"><NavigationProvider value={makeAdapter()}>
+          <ListRow issue={makeIssue({ title: "Login retry for 479", identifier: "MUL-4797" })} searchQuery="login 479" />
+        </NavigationProvider></WorkspaceSlugProvider>
+      </QueryClientProvider>,
+    );
+    expect(Array.from(view.container.querySelectorAll("mark"), (mark) => mark.textContent)).toEqual(["479", "Login", "479"]);
+    expect(screen.getByRole("link", { name: /MUL-4797.*Login retry for 479/i })).toHaveAttribute("href", "/acme/issues/issue-42");
+  });
+
   it("prefetches issue detail and timeline on focus/pointerDown", () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const prefetchSpy = vi.spyOn(qc, "prefetchQuery").mockResolvedValue(undefined);

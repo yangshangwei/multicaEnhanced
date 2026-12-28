@@ -67,6 +67,7 @@ interface UseIssueSurfaceControllerInput {
   createDefaults?: IssueCreateDefaults;
   fallbackCreateDefaults?: IssueCreateDefaults;
   search?: string;
+  onSearchChange?: (query: string) => void;
   queryFilters?: Pick<IssueTableFilters, "iteration_ids" | "include_no_iteration">;
 }
 
@@ -115,6 +116,13 @@ export interface IssueSurfaceController {
     childProgressMap: Map<string, ChildProgress>;
   }>;
   tableSearch: string;
+  /** Exact searched total from the active status/group Query owner. */
+  searchTotal?: number;
+  /** The raw query or its authoritative result is still settling. */
+  isSearchPending: boolean;
+  /** The current controlled search's authoritative status-facet read failed. */
+  isSearchError: boolean;
+  retrySearch: () => void;
   /** Canonical server-owned Table membership. */
   tableQuerySpec: IssueTableQuerySpec;
   /** Exact disjunctive counts for the active server-backed filter submenu. */
@@ -215,6 +223,7 @@ export function useIssueSurfaceController({
   createDefaults,
   fallbackCreateDefaults,
   search = "",
+  onSearchChange,
   queryFilters,
 }: UseIssueSurfaceControllerInput): IssueSurfaceController {
   const wsId = useWorkspaceId();
@@ -351,7 +360,7 @@ export function useIssueSurfaceController({
       : grouping;
   const usesGantt = effectiveViewMode === "gantt" && !!projectId;
   const usesTable = effectiveViewMode === "table";
-  const activeSearch = usesTable ? tableSearch : search;
+  const activeSearch = usesTable && !onSearchChange ? tableSearch : search;
   const debouncedActiveSearch = useDebouncedTableSearch(activeSearch);
   const usesServerStatusSurface =
     effectiveViewMode === "list" ||
@@ -879,6 +888,22 @@ export function useIssueSurfaceController({
   });
 
   const { ganttWorkingScopeIssues: _ganttWorkingScope, ...surfaceData } = data;
+  const isSearchPending =
+    activeSearch.trim() !== debouncedActiveSearch ||
+    statusFilterUnresolved || data.isLoading || data.isRefreshing;
+  const isSearchError = !!onSearchChange && !!activeSearch.trim() &&
+    activeSearch.trim() === debouncedActiveSearch &&
+    usesServerStatusSurface && tableFacetsQuery.isError;
+  const searchTotal = isSearchPending
+    ? undefined
+    : usesServerStatusSurface && tableFacetsQuery.isSuccess &&
+      !tableFacetsQuery.isPlaceholderData &&
+      !Object.values(serverStatusBranches.pagination).some((branch) => branch.isError)
+      ? serverStatusBranches.total
+      : usesServerGroupSurface && serverGroupBranches.isTotalKnown &&
+        !serverGroupBranches.isError
+        ? serverGroupBranches.total
+        : undefined;
 
   return {
     collaborationAction,
@@ -904,20 +929,25 @@ export function useIssueSurfaceController({
     // cleared query is waiting to re-fetch the unsearched window.
     isEmpty:
       data.isEmpty &&
-      !data.isRefreshing &&
-      !(usesTable && (tableSearch.trim() || debouncedActiveSearch)),
+      !data.isRefreshing && !isSearchError &&
+      !(usesTable && (activeSearch.trim() || debouncedActiveSearch)) &&
+      !(onSearchChange && activeSearch.trim() !== debouncedActiveSearch),
     isEmptyReadSuccessful:
       data.isEmpty &&
       !data.isRefreshing &&
       (usesServerStatusSurface
         ? tableFacetsQuery.isSuccess && !tableFacetsQuery.isPlaceholderData
-        : usesServerGroupSurface && !serverGroupBranches.isError),
+        : usesServerGroupSurface && serverGroupBranches.isTotalKnown && !serverGroupBranches.isError),
     isStatusCatalogError: data.isStatusCatalogError,
     retryStatusCatalog: catalog.retry,
     sort,
     actions,
     selection,
-    tableSearch,
+    tableSearch: onSearchChange ? search : tableSearch,
+    searchTotal,
+    isSearchPending,
+    isSearchError,
+    retrySearch: () => { void tableFacetsQuery.refetch(); },
     tableQuerySpec,
     tableFacetCounts:
       usesServerStatusSurface ||
@@ -927,7 +957,7 @@ export function useIssueSurfaceController({
     facetCountsExact:
       !usesTable && !usesServerStatusSurface && !usesServerGroupSurface,
     setActiveTableFacet: requestActiveTableFacet,
-    setTableSearch,
+    setTableSearch: onSearchChange ?? setTableSearch,
     openCreateIssue,
     moveIssue,
     exportTableIssues,

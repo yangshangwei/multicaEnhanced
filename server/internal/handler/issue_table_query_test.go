@@ -160,6 +160,7 @@ func TestIssueTableExplicitEmptyAssigneesMatchesNone(t *testing.T) {
 		w,
 		newRequest(http.MethodPost, "/api/issues/table/rows", nil),
 		withEmpty,
+		nil,
 	)
 	if !ok {
 		t.Fatalf("compile failed: %d %s", w.Code, w.Body.String())
@@ -200,7 +201,7 @@ func TestIssueTableIterationFilterCompilesAndValidates(t *testing.T) {
 	}
 
 	w := httptest.NewRecorder()
-	compiled, ok := testHandler.compileIssueTableQuery(w, newRequest(http.MethodPost, "/api/issues/table/rows", nil), withIDs)
+	compiled, ok := testHandler.compileIssueTableQuery(w, newRequest(http.MethodPost, "/api/issues/table/rows", nil), withIDs, nil)
 	if !ok {
 		t.Fatalf("compile failed: %d %s", w.Code, w.Body.String())
 	}
@@ -211,7 +212,7 @@ func TestIssueTableIterationFilterCompilesAndValidates(t *testing.T) {
 	withNoIteration := base
 	withNoIteration.Filters.IncludeNoIteration = true
 	w = httptest.NewRecorder()
-	compiled, ok = testHandler.compileIssueTableQuery(w, newRequest(http.MethodPost, "/api/issues/table/rows", nil), withNoIteration)
+	compiled, ok = testHandler.compileIssueTableQuery(w, newRequest(http.MethodPost, "/api/issues/table/rows", nil), withNoIteration, nil)
 	if !ok {
 		t.Fatalf("compile include-no-iteration failed: %d %s", w.Code, w.Body.String())
 	}
@@ -222,7 +223,7 @@ func TestIssueTableIterationFilterCompilesAndValidates(t *testing.T) {
 	empty := base
 	empty.Filters.IterationIDs = []string{}
 	w = httptest.NewRecorder()
-	compiled, ok = testHandler.compileIssueTableQuery(w, newRequest(http.MethodPost, "/api/issues/table/rows", nil), empty)
+	compiled, ok = testHandler.compileIssueTableQuery(w, newRequest(http.MethodPost, "/api/issues/table/rows", nil), empty, nil)
 	if !ok {
 		t.Fatalf("compile empty iteration filter failed: %d %s", w.Code, w.Body.String())
 	}
@@ -233,7 +234,7 @@ func TestIssueTableIterationFilterCompilesAndValidates(t *testing.T) {
 	bad := base
 	bad.Filters.IterationIDs = []string{"not-a-uuid"}
 	w = httptest.NewRecorder()
-	if _, ok := testHandler.compileIssueTableQuery(w, newRequest(http.MethodPost, "/api/issues/table/rows", nil), bad); ok || w.Code != http.StatusBadRequest {
+	if _, ok := testHandler.compileIssueTableQuery(w, newRequest(http.MethodPost, "/api/issues/table/rows", nil), bad, nil); ok || w.Code != http.StatusBadRequest {
 		t.Fatalf("invalid iteration UUID accepted: ok=%v status=%d body=%s", ok, w.Code, w.Body.String())
 	}
 }
@@ -332,6 +333,7 @@ func TestIssueTableProjectScopeAssigneeTypes(t *testing.T) {
 		w,
 		newRequest(http.MethodPost, "/api/issues/table/rows", nil),
 		spec,
+		nil,
 	)
 	if !ok {
 		t.Fatalf("compile failed: %d %s", w.Code, w.Body.String())
@@ -350,6 +352,7 @@ func TestIssueTableProjectScopeAssigneeTypes(t *testing.T) {
 		w,
 		newRequest(http.MethodPost, "/api/issues/table/rows", nil),
 		bad,
+		nil,
 	); ok {
 		t.Fatal("invalid assignee_types must be rejected on project scope")
 	}
@@ -384,6 +387,7 @@ func TestIssueTableWorkingIssueIDsAreExplicitAndAssigneeIndependent(t *testing.T
 		w,
 		newRequest(http.MethodPost, "/api/issues/table/rows", nil),
 		withEmpty,
+		nil,
 	)
 	if !ok {
 		t.Fatalf("compile empty filter: %d %s", w.Code, w.Body.String())
@@ -401,6 +405,7 @@ func TestIssueTableWorkingIssueIDsAreExplicitAndAssigneeIndependent(t *testing.T
 		w,
 		newRequest(http.MethodPost, "/api/issues/table/rows", nil),
 		withIssue,
+		nil,
 	)
 	if !ok {
 		t.Fatalf("compile issue filter: %d %s", w.Code, w.Body.String())

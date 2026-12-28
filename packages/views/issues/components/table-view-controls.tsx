@@ -57,6 +57,7 @@ import { useIssueSurfaceSelection } from "../surface/selection-context";
 import { LabelPicker } from "./pickers";
 import type { IssueTableDisplayRow } from "./table-view-model";
 import { IssueAgentActivityIndicator } from "./issue-agent-activity-indicator";
+import { HighlightText } from "../../search/highlight-text";
 
 export type ColumnLabelKey =
   | "title"
@@ -365,36 +366,56 @@ export const TableIssueSearch = memo(function TableIssueSearch({
   onChange,
   placeholder,
   clearLabel,
+  className,
+  inputClassName,
+  clearClassName,
 }: {
   value: string;
   onChange: (value: string) => void;
   placeholder: string;
   clearLabel: string;
+  className?: string;
+  inputClassName?: string;
+  clearClassName?: string;
 }) {
+  const inputRef = useRef<HTMLInputElement>(null);
   return (
-    <div className="relative w-56 shrink-0">
+    <div className={cn("relative w-56 shrink-0", className)}>
       <Search
         aria-hidden
         className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
       />
       <Input
+        ref={inputRef}
         type="text"
         role="searchbox"
         inputMode="search"
         value={value}
         onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          const composing = event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229;
+          if (event.key === "Escape" && value && !composing) {
+            event.preventDefault();
+            event.stopPropagation();
+            onChange("");
+          }
+        }}
         aria-label={placeholder}
         placeholder={placeholder}
-        className="h-7 pl-7 pr-7 text-label"
+        className={cn("h-7 pl-7 pr-7 text-label", inputClassName)}
       />
+      {/* Layout centering keeps Button's active translate from replacing the hit target's vertical alignment. */}
       {value && (
         <Button
           type="button"
           variant="ghost"
           size="icon-xs"
           aria-label={clearLabel}
-          onClick={() => onChange("")}
-          className="absolute right-0.5 top-0.5 text-muted-foreground"
+          onClick={() => {
+            onChange("");
+            inputRef.current?.focus();
+          }}
+          className={cn("absolute inset-y-0 right-0.5 z-10 my-auto text-muted-foreground", clearClassName)}
         >
           <X className="size-3" />
         </Button>
@@ -405,6 +426,7 @@ export const TableIssueSearch = memo(function TableIssueSearch({
 
 export const InlineTitle = memo(function InlineTitle({
   row,
+  searchQuery = "",
   editing,
   onEditingChange,
   onUpdate,
@@ -416,6 +438,7 @@ export const InlineTitle = memo(function InlineTitle({
   createSubIssueLabel,
 }: {
   row: Extract<IssueTableDisplayRow, { kind: "issue" }>;
+  searchQuery?: string;
   /** Rename state is owned by the table (one editor at a time) so it also
    *  survives cell remounts and drives the structure freeze. */
   editing: boolean;
@@ -497,7 +520,7 @@ export const InlineTitle = memo(function InlineTitle({
         <span className="w-4 shrink-0" />
       )}
       <span className="w-16 shrink-0 text-label tabular-nums text-muted-foreground">
-        {row.issue.identifier}
+        <HighlightText text={row.issue.identifier} query={searchQuery} />
       </span>
       <IssueAgentActivityIndicator issueId={row.issue.id} />
       {editing ? (
@@ -527,7 +550,7 @@ export const InlineTitle = memo(function InlineTitle({
               onOpen(event);
             }}
           >
-            {row.issue.title}
+            <HighlightText text={row.issue.title} query={searchQuery} />
           </button>
           {/* Lifted out of the flex flow, the way SidebarMenuAction is. Laid
             * out inline these two reserved ~40px of the title column for

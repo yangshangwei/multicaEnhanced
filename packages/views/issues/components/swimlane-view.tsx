@@ -611,6 +611,7 @@ function buildServerLanes(
 
 function SwimLaneViewImpl({
   issues,
+  searchQuery,
   unfilteredIssues,
   activeFilters: activeFiltersProp,
   visibleStatuses = ALL_STATUSES,
@@ -623,6 +624,7 @@ function SwimLaneViewImpl({
   groupBranches,
 }: {
   issues: Issue[];
+  searchQuery?: string;
   /**
    * Status-unfiltered companion set used for parent metadata lookup and
    * status totals. Lane discovery still drives off the visible `issues`
@@ -1422,6 +1424,7 @@ function SwimLaneViewImpl({
   const renderLane = (index: number, lane: LaneGroup) => (
     <div className={index === 0 ? undefined : "pt-4"}>
       <DraggableSwimLane
+        searchQuery={searchQuery}
         lane={lane}
         grouping={swimlaneGrouping}
         isCollapsed={collapsedLanes.has(lane.key)}
@@ -1591,6 +1594,7 @@ function SwimLaneViewImpl({
         {activeIssue ? (
           <div className="w-[280px] rotate-2 scale-105 cursor-grabbing opacity-90 shadow-lg shadow-black/10">
             <BoardCardContent
+              searchQuery={searchQuery}
               issue={activeIssue}
               childProgress={childProgressMap.get(activeIssue.id)}
               project={
@@ -1622,6 +1626,7 @@ function SwimLaneViewImpl({
  */
 function DraggableSwimLane({
   lane,
+  searchQuery,
   grouping,
   isCollapsed,
   onToggleCollapse,
@@ -1640,6 +1645,7 @@ function DraggableSwimLane({
   laneReorder,
 }: {
   lane: LaneGroup;
+  searchQuery?: string;
   grouping: SwimlaneGrouping;
   isCollapsed: boolean;
   onToggleCollapse: () => void;
@@ -1753,6 +1759,7 @@ function DraggableSwimLane({
             const issueIds = localCells[lane.key]?.[status] ?? [];
             return (
               <SwimLaneCell
+                searchQuery={searchQuery}
                 key={cId}
                 cellId={cId}
                 issueIds={issueIds}
@@ -1782,6 +1789,7 @@ function DraggableSwimLane({
 
 function SwimLaneCell({
   cellId: cId,
+  searchQuery,
   issueIds,
   issueMap,
   childProgressMap,
@@ -1796,6 +1804,7 @@ function SwimLaneCell({
   page,
 }: {
   cellId: string;
+  searchQuery?: string;
   issueIds: string[];
   issueMap: Map<string, Issue>;
   childProgressMap: Map<string, ChildProgress>;
@@ -1854,6 +1863,7 @@ function SwimLaneCell({
         <SortableContext items={issueIds} strategy={verticalListSortingStrategy}>
           {resolvedIssues.map((issue, index) => (
             <DraggableBoardCard
+              searchQuery={searchQuery}
               key={issue.id}
               issue={issue}
               reorder={onOrderMove && !readOnly ? {

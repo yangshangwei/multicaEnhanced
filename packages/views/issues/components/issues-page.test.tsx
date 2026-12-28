@@ -17,6 +17,7 @@ import enMyIssues from "../../locales/en/my-issues.json";
 
 const TEST_RESOURCES = { en: { common: enCommon, issues: enIssues, layout: enLayout, collaboration: enCollaboration, "my-issues": enMyIssues } };
 const mockOpenCreation = vi.hoisted(() => vi.fn());
+const mockWorkspaceId = vi.hoisted(() => ({ current: "ws-1" }));
 vi.mock("../../collaboration/source-bridge", () => ({
   SourceCollaborationCreation: ({ workspaceId, renderTrigger }: {
     workspaceId: string;
@@ -28,7 +29,7 @@ vi.mock("../../collaboration/source-bridge", () => ({
   SourceCollaborationActionDialog: () => null,
 }));
 vi.mock("@multica/core/hooks", () => ({
-  useWorkspaceId: () => "ws-1",
+  useWorkspaceId: () => mockWorkspaceId.current,
 }));
 
 // ---------------------------------------------------------------------------
@@ -143,6 +144,7 @@ const mockListIssueTableRows = vi.hoisted(() =>
     const status = request.group_key?.replace(/^status(_category)?:/, "");
     const response = await mockListIssues({
       status,
+      ...(request.query.search ? { search: request.query.search } : {}),
       limit: 50,
       offset: 0,
       ...(request.query.scope.assignee_types
@@ -186,6 +188,7 @@ const mockListIssueTableFacets = vi.hoisted(() =>
             status,
             response: await mockListIssues({
               status,
+              ...(request.query.search ? { search: request.query.search } : {}),
               limit: 50,
               offset: 0,
               ...(request.query.scope.assignee_types
@@ -313,7 +316,7 @@ vi.mock("@multica/core/issues/config", () => ({
 
 // Mock view store
 const mockViewState = {
-  viewMode: "board" as "board" | "list" | "table",
+  viewMode: "board" as "board" | "list" | "table" | "swimlane",
   grouping: "status" as "status" | "assignee",
   statusFilters: [] as string[],
   priorityFilters: [] as string[],
@@ -366,6 +369,7 @@ const mockViewState = {
 
 vi.mock("@multica/core/issues/stores/view-store", async (importOriginal) => ({
   TABLE_SYSTEM_COLUMNS: (await importOriginal<typeof import("@multica/core/issues/stores/view-store")>()).TABLE_SYSTEM_COLUMNS,
+  SWIMLANE_GROUPINGS: (await importOriginal<typeof import("@multica/core/issues/stores/view-store")>()).SWIMLANE_GROUPINGS,
   useClearFiltersOnWorkspaceChange: () => {},
   PROPERTY_VIEW_PREFIX: "property:",
   propertyIdFromViewKey: (key: string) =>
@@ -673,14 +677,15 @@ function renderWithQuery(ui: React.ReactElement) {
       mutations: { retry: false },
     },
   });
-  const result = render(
+  const wrap = (content: React.ReactElement) => (
     <I18nProvider locale="en" resources={TEST_RESOURCES}>
       <QueryClientProvider client={qc}>
-        {ui}
+        {content}
       </QueryClientProvider>
-    </I18nProvider>,
+    </I18nProvider>
   );
-  return { ...result, queryClient: qc };
+  const result = render(wrap(ui));
+  return { ...result, queryClient: qc, rerender: (content: React.ReactElement) => result.rerender(wrap(content)) };
 }
 
 // ---------------------------------------------------------------------------
@@ -689,6 +694,7 @@ function renderWithQuery(ui: React.ReactElement) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockWorkspaceId.current = "ws-1";
   vi.stubGlobal(
     "IntersectionObserver",
     class {
@@ -723,6 +729,100 @@ beforeEach(() => {
   useActiveIssueViewStore.setState({ active: {} });
   useCreateModeStore.getState().setLastMode("agent");
   myIssuesViewStore.setState({ scope: "assigned" });
+});
+
+describe("Issues and My Issues page search", () => {
+  const pages = [{ name: "Issues", Page: IssuesPage }, { name: "My Issues", Page: MyIssuesPage }];
+
+  it.each(pages)("keeps one query across every $name mode and scope, and resets it for a new workspace", async ({ Page }) => {
+    const view = renderWithQuery(<Page />);
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "no matching task" } });
+    await screen.findByRole("heading", { name: enIssues.search.empty_title });
+
+    for (const mode of ["board", "list", "table", "swimlane"] as const) {
+      mockViewState.viewMode = mode;
+      view.rerender(<Page />);
+      await waitFor(() => expect(screen.getAllByRole("searchbox")).toHaveLength(1));
+      expect(screen.getByRole("searchbox")).toHaveValue("no matching task");
+      await screen.findByRole("heading", { name: enIssues.search.empty_title });
+    }
+
+    if (Page === MyIssuesPage) {
+      act(() => myIssuesViewStore.getState().setScope("created"));
+    } else {
+      mockScope = "members";
+      view.rerender(<Page />);
+    }
+    expect(screen.getByRole("searchbox")).toHaveValue("no matching task");
+    mockWorkspaceId.current = "ws-2";
+    view.rerender(<Page />);
+    expect(screen.getByRole("searchbox")).toHaveValue("");
+  });
+
+  it.each(pages)("keeps $name search-empty recovery ahead of filter recovery and clears only the query", async ({ Page }) => {
+    mockViewState.priorityFilters = ["urgent"];
+    renderWithQuery(<Page />);
+    await screen.findByText(enIssues.filtered_empty.title);
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "nothing" } });
+    await screen.findByRole("heading", { name: enIssues.search.empty_title });
+    expect(screen.queryByText(enIssues.filtered_empty.title)).not.toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: enIssues.table.search_clear })[0]!);
+    expect(screen.getByRole("searchbox")).toHaveValue("");
+    expect(screen.getByRole("searchbox")).toHaveFocus();
+    await screen.findByText(enIssues.filtered_empty.title);
+    expect(mockViewState.priorityFilters).toEqual(["urgent"]);
+    expect(mockViewState.clearFilters).not.toHaveBeenCalled();
+  });
+
+  it.each(pages)("does not claim zero matches when a $name searched read fails", async ({ Page }) => {
+    mockListIssues.mockRejectedValue(new Error("Search unavailable"));
+    mockViewState.priorityFilters = ["urgent"];
+    renderWithQuery(<Page />);
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "failed query" } });
+    await screen.findByText(enIssues.search.unavailable);
+    expect(screen.queryByRole("heading", { name: enIssues.search.empty_title })).not.toBeInTheDocument();
+    expect(screen.queryByText("Matching issues: 0")).not.toBeInTheDocument();
+    expect(screen.getByRole("searchbox")).toHaveValue("failed query");
+  });
+
+  it.each(pages)("removes cached search-empty content after a $name refresh fails", async ({ Page }) => {
+    mockViewState.priorityFilters = ["urgent"];
+    const { queryClient } = renderWithQuery(<Page />);
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "cached zero" } });
+    await screen.findByRole("heading", { name: enIssues.search.empty_title });
+    mockListIssues.mockRejectedValue(new Error("Refresh unavailable"));
+    await act(async () => { await queryClient.refetchQueries({ queryKey: ["issues", "ws-1", "table-query", "facets"] }); });
+    await screen.findByText(enIssues.search.unavailable);
+    expect(screen.queryByRole("heading", { name: enIssues.search.empty_title })).not.toBeInTheDocument();
+    expect(screen.queryByText(enIssues.filtered_empty.title)).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: enIssues.welcome.title })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Your work, all in one place" })).not.toBeInTheDocument();
+    expect(screen.getByRole("searchbox")).toHaveValue("cached zero");
+    const retry = screen.getByRole("button", { name: enIssues.search.retry });
+    mockListIssues.mockResolvedValue({ issues: [], total: 0 });
+    fireEvent.click(retry);
+    await screen.findByRole("heading", { name: enIssues.search.empty_title });
+    expect(screen.getByRole("searchbox")).toHaveValue("cached zero");
+    expect(mockViewState.priorityFilters).toEqual(["urgent"]);
+  });
+
+  it("forwards the settled title query to server membership and highlights the matching title", async () => {
+    mockListIssues.mockImplementation((params: { status?: string; search?: string }) => {
+      const query = params.search?.trim().toLowerCase() ?? "";
+      const issues = mockIssues.filter((issue) => issue.status === params.status &&
+        (!query || issue.title.toLowerCase().includes(query) || issue.identifier.toLowerCase().includes(query)));
+      return Promise.resolve({ issues, total: issues.length });
+    });
+    const view = renderWithQuery(<IssuesPage />);
+    await screen.findByText("Implement auth");
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "  auth  " } });
+    await screen.findByText("Matching issues: 1");
+    expect(mockListIssueTableRows).toHaveBeenCalledWith(expect.objectContaining({
+      query: expect.objectContaining({ search: "auth" }),
+    }));
+    expect(screen.queryByText("Design landing page")).not.toBeInTheDocument();
+    expect(view.container.querySelector("mark")).toHaveTextContent("auth");
+  });
 });
 
 describe("IssuesPage (shared)", () => {

@@ -1062,6 +1062,7 @@ export function IssuesHeader({
   tableFacetCounts,
   onTableFacetChange,
   scopeFilter,
+  searchControl,
   saveViewScope = { kind: "workspace" },
 }: {
   scopedIssues: Issue[];
@@ -1079,6 +1080,7 @@ export function IssuesHeader({
   onTableFacetChange?: (facet: IssueTableFacetSpec | null) => void;
   /** A product-specific membership filter, such as a project's iteration scope. */
   scopeFilter?: ReactNode;
+  searchControl?: ReactNode;
   /** Where "save as view" files the view. /issues keeps the workspace
    *  default; the project-detail fallback passes its project scope; `null`
    *  hides the save affordance entirely. */
@@ -1221,6 +1223,7 @@ export function IssuesHeader({
         />
 
         <div className="flex max-w-full flex-wrap items-center justify-end gap-1">
+          {searchControl}
           {agentRunningFilter && (
             <span className="mr-1 hidden text-caption text-muted-foreground md:inline">
               {t(($) => $.agent_activity.filter_active_label)}

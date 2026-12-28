@@ -70,7 +70,7 @@ func TestTriageBoundaryFormalCollectionsAndExplicitSearch(t *testing.T) {
 	var compiled issueTableSQL
 	testutil.Call(t, func(w http.ResponseWriter, r *http.Request) {
 		var ok bool
-		compiled, ok = testHandler.compileIssueTableQuery(w, r, spec)
+		compiled, ok = testHandler.compileIssueTableQuery(w, r, spec, nil)
 		if ok {
 			w.WriteHeader(200)
 		}

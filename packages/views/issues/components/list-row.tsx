@@ -33,6 +33,7 @@ import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { useT } from "../../i18n";
 import { ReorderControls, type ReorderOptions } from "./reorder-controls";
 import { IssueReminderBadge } from "./issue-reminder-badge";
+import { HighlightText } from "../../search/highlight-text";
 
 export interface ChildProgress {
   done: number;
@@ -41,6 +42,7 @@ export interface ChildProgress {
 
 function ListRowContent({
   issue,
+  searchQuery = "",
   childProgress,
   project,
   isDragging,
@@ -51,6 +53,7 @@ function ListRowContent({
   reorder,
 }: {
   issue: Issue;
+  searchQuery?: string;
   childProgress?: ChildProgress;
   project?: Project;
   isDragging?: boolean;
@@ -123,7 +126,7 @@ function ListRowContent({
           {...prefetchHandlers}
         >
           <span className="w-16 shrink-0 text-label tabular-nums text-muted-foreground">
-            {issue.identifier}
+            <HighlightText text={issue.identifier} query={searchQuery} />
           </span>
           <IssueMicroProgress
             issueId={issue.id}
@@ -132,7 +135,7 @@ function ListRowContent({
           />
 
           <span className="flex min-w-0 sm:min-w-[180px] flex-1 items-center gap-1.5 overflow-hidden">
-            <span className="min-w-0 truncate font-normal">{issue.title}</span>
+            <span className="min-w-0 truncate font-normal"><HighlightText text={issue.title} query={searchQuery} /></span>
             {/* List sections are categories, so a custom status needs to name
                 itself on the row. Silent for built-ins. (MUL-6243) */}
             <CustomStatusChip status={issue.status} className="shrink-0" />
@@ -205,15 +208,18 @@ function ListRowContent({
 
 export const ListRow = memo(function ListRow({
   issue,
+  searchQuery,
   childProgress,
   project,
 }: {
   issue: Issue;
+  searchQuery?: string;
   childProgress?: ChildProgress;
   project?: Project;
 }) {
   return (
     <ListRowContent
+      searchQuery={searchQuery}
       issue={issue}
       childProgress={childProgress}
       project={project}
@@ -233,12 +239,14 @@ const stopDrag = (e: React.SyntheticEvent) => {
 
 export const DraggableListRow = memo(function DraggableListRow({
   issue,
+  searchQuery,
   childProgress,
   project,
   disableSorting,
   reorder,
 }: {
   issue: Issue;
+  searchQuery?: string;
   childProgress?: ChildProgress;
   project?: Project;
   disableSorting?: boolean;
@@ -264,6 +272,7 @@ export const DraggableListRow = memo(function DraggableListRow({
 
   return (
     <ListRowContent
+      searchQuery={searchQuery}
       issue={issue}
       childProgress={childProgress}
       project={project}

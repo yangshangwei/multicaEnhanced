@@ -1542,7 +1542,17 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("top_level_only") == "true" {
 		where = append(where, "i.parent_issue_id IS NULL")
 	}
-	where = appendIssueTableSearchFilter(where, addArg, r.URL.Query().Get("q"))
+	searchQuery := r.URL.Query().Get("q")
+	searchPrefix := ""
+	if strings.TrimSpace(searchQuery) != "" {
+		workspace, err := h.Queries.GetWorkspace(ctx, wsUUID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to resolve issue identifiers")
+			return
+		}
+		searchPrefix = issuePrefixForWorkspace(workspace)
+	}
+	where = appendIssueTableSearchFilter(where, addArg, searchQuery, searchPrefix)
 	if scheduledFilter.Valid {
 		where = append(where, "(i.start_date IS NOT NULL OR i.due_date IS NOT NULL)")
 	}
@@ -1692,7 +1702,10 @@ LIMIT %s OFFSET %s`, whereSql, orderBy, limitRef, offsetRef)
 		total = int64(len(issues))
 	}
 
-	prefix := h.getIssuePrefix(ctx, wsUUID)
+	prefix := searchPrefix
+	if prefix == "" {
+		prefix = h.getIssuePrefix(ctx, wsUUID)
+	}
 	ids := make([]pgtype.UUID, 0, len(issues))
 	for i, issue := range issues {
 		if !references[i] {
@@ -1798,9 +1811,9 @@ func appendIssueDateFilter(where []string, addArg func(any) string, filter *issu
 // appendIssueTableSearchFilter adds a quick identity search to the ordinary
 // ListIssues window. Unlike the ranked global search endpoint, this predicate
 // preserves the table's active filters, explicit sort, total, and pagination.
-// Every word must appear in the title; a complete identifier (or bare issue
-// number) also matches the immutable numeric issue number.
-func appendIssueTableSearchFilter(where []string, addArg func(any) string, raw string) []string {
+// Every word must appear in the title; identifier fragments match the same
+// effective prefix and number shown in issue responses.
+func appendIssueTableSearchFilter(where []string, addArg func(any) string, raw, prefix string) []string {
 	query := strings.TrimSpace(raw)
 	if query == "" {
 		return where
@@ -1816,12 +1829,11 @@ func appendIssueTableSearchFilter(where []string, addArg func(any) string, raw s
 		}
 		ors = append(ors, "("+strings.Join(titleMatches, " AND ")+")")
 	}
-	if number, ok := parseQueryNumber(query); ok {
-		ors = append(ors, fmt.Sprintf("i.number = %s", addArg(number)))
-	}
-	if len(ors) == 0 {
-		return where
-	}
+	ors = append(ors, fmt.Sprintf(
+		"(%s::text || '-' || i.number::text) LIKE %s",
+		addArg(strings.ToLower(prefix)),
+		addArg("%"+escapeLike(strings.ToLower(query))+"%"),
+	))
 	return append(where, "("+strings.Join(ors, " OR ")+")")
 }
 

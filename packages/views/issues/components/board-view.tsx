@@ -248,6 +248,7 @@ const EMPTY_IDS: string[] = [];
 
 function BoardViewImpl({
   issues,
+  searchQuery,
   visibleStatuses,
   hiddenStatuses,
   onMoveIssue,
@@ -259,6 +260,7 @@ function BoardViewImpl({
   groupBranches,
 }: {
   issues: Issue[];
+  searchQuery?: string;
   visibleStatuses: IssueStatusCategory[];
   hiddenStatuses: IssueStatusCategory[];
   onMoveIssue: (issueId: string, updates: DragMoveUpdates, onSettled?: (error?: unknown) => void) => void;
@@ -757,6 +759,7 @@ function BoardViewImpl({
           groups.map((group) =>
             isStatusGroup(group) ? (
               <ServerPaginatedBoardColumn
+                searchQuery={searchQuery}
                 key={group.id}
                 group={group}
                 issueIds={columns[group.id] ?? EMPTY_IDS}
@@ -773,6 +776,7 @@ function BoardViewImpl({
             ) : (
               groupPagination?.[group.id] ? (
                 <ServerPaginatedBoardColumn
+                  searchQuery={searchQuery}
                   key={group.id}
                   group={group}
                   issueIds={columns[group.id] ?? EMPTY_IDS}
@@ -788,6 +792,7 @@ function BoardViewImpl({
                 />
               ) : (
                 <BoardColumn
+                  searchQuery={searchQuery}
                   key={group.id}
                   group={group}
                   issueIds={columns[group.id] ?? EMPTY_IDS}
@@ -828,6 +833,7 @@ function BoardViewImpl({
         {activeIssue ? (
           <div style={{ width: BOARD_CARD_WIDTH }} className="rotate-1 cursor-grabbing opacity-90 shadow-lg shadow-black/10">
             <BoardCardContent
+              searchQuery={searchQuery}
               issue={activeIssue}
               childProgress={childProgressMap.get(activeIssue.id)}
               project={
@@ -846,6 +852,7 @@ function BoardViewImpl({
 
 const ServerPaginatedBoardColumn = memo(function ServerPaginatedBoardColumn({
   group,
+  searchQuery,
   issueIds,
   issueMap,
   childProgressMap,
@@ -858,6 +865,7 @@ const ServerPaginatedBoardColumn = memo(function ServerPaginatedBoardColumn({
   orderPending,
 }: {
   group: BoardColumnGroup;
+  searchQuery?: string;
   issueIds: string[];
   issueMap: Map<string, Issue>;
   childProgressMap?: Map<string, ChildProgress>;
@@ -881,6 +889,7 @@ const ServerPaginatedBoardColumn = memo(function ServerPaginatedBoardColumn({
   ) : undefined;
   return (
     <BoardColumn
+      searchQuery={searchQuery}
       group={group}
       issueIds={issueIds}
       issueMap={issueMap}

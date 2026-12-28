@@ -735,6 +735,53 @@ describe("useIssueSurfaceController", () => {
     expect(result.current.isEmpty).toBe(false);
   });
 
+  it("keeps a controlled page query in every mode and forwards table edits to its owner", async () => {
+    const store = getIssueSurfaceViewStore("project:p1");
+    const onSearchChange = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ search }) =>
+        useIssueSurfaceController({
+          scope: { type: "project", projectId: "p1" },
+          modes: ["board", "list", "table", "swimlane"],
+          search,
+          onSearchChange,
+        }),
+      { wrapper: makeWrapper(qc, "project:p1"), initialProps: { search: "  Release train  " } },
+    );
+
+    for (const mode of ["board", "list", "table", "swimlane"] as const) {
+      act(() => store.getState().setViewMode(mode));
+      expect(result.current.tableQuerySpec.search).toBe("Release train");
+      expect(result.current.tableSearch).toBe("  Release train  ");
+    }
+
+    act(() => result.current.setTableSearch("479"));
+    expect(onSearchChange).toHaveBeenLastCalledWith("479");
+    expect(result.current.tableQuerySpec.search).toBe("Release train");
+    rerender({ search: "479" });
+    await waitFor(() => expect(result.current.tableQuerySpec.search).toBe("479"));
+  });
+
+  it("takes searched totals from the authoritative facet and suppresses them while the raw query changes", async () => {
+    const store = getIssueSurfaceViewStore("project:p1");
+    store.getState().setViewMode("list");
+    const issue = makeIssue({ id: "one-loaded", status: "todo", title: "Release train" });
+    listIssues.mockImplementation((params) => Promise.resolve({ issues: params?.status === "todo" ? [issue] : [], total: 1 }));
+    listIssueTableFacets.mockResolvedValue({
+      query_fingerprint: "test", total: 99,
+      facets: [{ kind: "status", values: [{ key: "todo", count: 99 }] }],
+    });
+    const { result, rerender } = renderHook(
+      ({ search }) => useIssueSurfaceController({ scope: { type: "project", projectId: "p1" }, modes: ["list"], search, onSearchChange: vi.fn() }),
+      { wrapper: makeWrapper(qc, "project:p1"), initialProps: { search: "Release" } },
+    );
+    await waitFor(() => expect(result.current.searchTotal).toBe(99));
+    expect(result.current.surfaceIssues).toHaveLength(1);
+    rerender({ search: "different" });
+    expect(result.current.isSearchPending).toBe(true);
+    expect(result.current.searchTotal).toBeUndefined();
+  });
+
   it("loads only the Table facet whose filter submenu is active", async () => {
     const store = getIssueSurfaceViewStore("project:p1");
     store.getState().setViewMode("table");

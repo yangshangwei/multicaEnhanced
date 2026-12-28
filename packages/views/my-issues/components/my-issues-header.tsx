@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Network } from "lucide-react";
 import { Button } from "@multica/ui/components/ui/button";
 import {
@@ -53,6 +53,7 @@ export function MyIssuesHeader({
   facetCountsExact = true,
   tableFacetCounts,
   onTableFacetChange,
+  searchControl,
 }: {
   allIssues: Issue[];
   /** See IssueSurfaceController.workingAgents. My Issues used to ask the
@@ -66,6 +67,7 @@ export function MyIssuesHeader({
   facetCountsExact?: boolean;
   tableFacetCounts?: IssueTableFacetsResponse;
   onTableFacetChange: (facet: IssueTableFacetSpec | null) => void;
+  searchControl?: ReactNode;
 }) {
   const { t } = useT("my-issues");
   const { t: tIssues } = useT("issues");
@@ -113,7 +115,7 @@ export function MyIssuesHeader({
     <>
     <div className={cn("min-h-12 shrink-0 py-2 [-webkit-overflow-scrolling:touch]", PAGE_GUTTER)}>
       <div className="flex w-full min-w-0 flex-wrap items-start justify-between gap-2">
-        <div className="hidden min-w-0 flex-1 md:block">
+        <div className="hidden min-w-0 flex-1 md:block md:min-w-[min(28rem,100%)]">
           <ViewBar
             wsId={wsId}
             scope={{ scope_type: "my" }}
@@ -140,7 +142,8 @@ export function MyIssuesHeader({
           onSelectView={(view) => setActive(view.id)}
         />
 
-        <div className="flex max-w-full flex-wrap items-center justify-end gap-1">
+        <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1">
+          {searchControl}
           {agentRunningFilter && (
             <span className="mr-1 hidden text-caption text-muted-foreground md:inline">
               {tIssues(($) => $.agent_activity.filter_active_label)}

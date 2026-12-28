@@ -1,4 +1,13 @@
 {
+  "search": {
+    "results": "{{count}} 个匹配任务",
+    "fields": "标题 / 任务编号",
+    "searching": "正在搜索…",
+    "unavailable": "暂时无法读取搜索结果",
+    "retry": "重试搜索",
+    "empty_title": "没有找到匹配的任务",
+    "empty_hint": "试试其他标题关键词或任务编号。"
+  },
   "taskKnowledge": {
     "title": "本次参考知识",
     "triggerLabel": "任务知识",

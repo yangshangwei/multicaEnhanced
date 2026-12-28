@@ -156,10 +156,11 @@ type issueTableFacetsRequest struct {
 }
 
 type issueTableSQL struct {
-	where       string
-	args        []any
-	fingerprint string
-	workspaceID pgtype.UUID
+	where        string
+	args         []any
+	fingerprint  string
+	workspaceID  pgtype.UUID
+	searchPrefix string
 }
 
 type issueTableCursor struct {
@@ -402,7 +403,7 @@ func appendIssueTableInvolvedPredicate(where []string, addArg func(any) string, 
 )`, ref))
 }
 
-func (h *Handler) compileIssueTableQuery(w http.ResponseWriter, r *http.Request, spec issueTableQuerySpec) (issueTableSQL, bool) {
+func (h *Handler) compileIssueTableQuery(w http.ResponseWriter, r *http.Request, spec issueTableQuerySpec, resolvedSearchPrefix *string) (issueTableSQL, bool) {
 	workspaceID := h.resolveWorkspaceID(r)
 	workspaceUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace_id")
 	if !ok {
@@ -665,12 +666,26 @@ func (h *Handler) compileIssueTableQuery(w http.ResponseWriter, r *http.Request,
 	if spec.Filters.IncludeSubIssues != nil && !*spec.Filters.IncludeSubIssues {
 		where = append(where, "i.parent_issue_id IS NULL")
 	}
-	where = appendIssueTableSearchFilter(where, addArg, spec.Search)
+	searchPrefix := ""
+	if strings.TrimSpace(spec.Search) != "" {
+		if resolvedSearchPrefix != nil {
+			searchPrefix = *resolvedSearchPrefix
+		} else {
+			workspace, err := h.Queries.GetWorkspace(r.Context(), workspaceUUID)
+			if err != nil {
+				writeIssueTableQueryFailure(w, r, "failed to resolve issue identifiers")
+				return issueTableSQL{}, false
+			}
+			searchPrefix = issuePrefixForWorkspace(workspace)
+		}
+	}
+	where = appendIssueTableSearchFilter(where, addArg, spec.Search, searchPrefix)
 
 	return issueTableSQL{
-		where:       strings.Join(where, " AND "),
-		args:        args,
-		fingerprint: fingerprint,
-		workspaceID: workspaceUUID,
+		where:        strings.Join(where, " AND "),
+		args:         args,
+		fingerprint:  fingerprint,
+		workspaceID:  workspaceUUID,
+		searchPrefix: searchPrefix,
 	}, true
 }

@@ -99,6 +99,7 @@ export interface BoardColumnGroup {
 
 export const BoardColumn = memo(function BoardColumn({
   group,
+  searchQuery,
   issueIds,
   issueMap,
   childProgressMap,
@@ -113,6 +114,7 @@ export const BoardColumn = memo(function BoardColumn({
   hasMore,
 }: {
   group: BoardColumnGroup;
+  searchQuery?: string;
   issueIds: string[];
   issueMap: Map<string, Issue>;
   childProgressMap?: Map<string, ChildProgress>;
@@ -186,6 +188,7 @@ export const BoardColumn = memo(function BoardColumn({
     // height math stays correct.
     <div className={index === 0 ? undefined : "pt-2"}>
       <DraggableBoardCard
+        searchQuery={searchQuery}
         issue={issue}
         childProgress={childProgressMap?.get(issue.id)}
         project={

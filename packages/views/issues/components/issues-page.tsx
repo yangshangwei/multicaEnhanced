@@ -1,5 +1,6 @@
 "use client";
 
+import { useState, type ReactNode } from "react";
 import { ListTodo, Plus, UsersRound } from "lucide-react";
 import { Button } from "@multica/ui/components/ui/button";
 import { DOCS_SLUGS } from "@multica/core/docs";
@@ -22,6 +23,7 @@ import type { IssueSurfaceController } from "../surface/use-issue-surface-contro
 import { useViewBaseline } from "../surface/view-baseline-context";
 import { IssueWelcome } from "./issue-welcome";
 import { IssuesHeader } from "./issues-header";
+import { TableIssueSearch } from "./table-view-controls";
 
 function NewIssueAction({ compact = false }: { compact?: boolean }) {
   const { t } = useT("layout");
@@ -116,6 +118,7 @@ function IssuesSurfaceHeader({
   facetCountsExact,
   tableFacetCounts,
   onTableFacetChange,
+  searchControl,
 }: {
   issues: Issue[];
   workingAgents: WorkingAgentSummary[] | undefined;
@@ -123,6 +126,7 @@ function IssuesSurfaceHeader({
   facetCountsExact: boolean;
   tableFacetCounts?: IssueTableFacetsResponse;
   onTableFacetChange: (facet: IssueTableFacetSpec | null) => void;
+  searchControl?: ReactNode;
 }) {
   const dateFilter = useViewStore((s) => s.dateFilter);
   const setDateFilter = useViewStore((s) => s.setDateFilter);
@@ -137,15 +141,17 @@ function IssuesSurfaceHeader({
       facetCountsExact={facetCountsExact}
       tableFacetCounts={tableFacetCounts}
       onTableFacetChange={onTableFacetChange}
+      searchControl={searchControl}
     />
   );
 }
 
-export function IssuesPage() {
+function IssuesPageContent() {
   const { t } = useT("issues");
   const wsId = useWorkspaceId();
   const paths = useWorkspacePaths();
   const scope = useIssuesScope("issues");
+  const [search, setSearch] = useState("");
 
   return (
     <div className="flex flex-1 min-h-0 flex-col">
@@ -161,6 +167,8 @@ export function IssuesPage() {
       />
 
       <IssueSurface
+        search={search}
+        onSearchChange={setSearch}
         scope={{ type: "workspace", actorKind: scope }}
         modes={["board", "list", "table", "swimlane"]}
         batchToolbar="list"
@@ -172,6 +180,17 @@ export function IssuesPage() {
             facetCountsExact={controller.facetCountsExact}
             tableFacetCounts={controller.tableFacetCounts}
             onTableFacetChange={controller.setActiveTableFacet}
+            searchControl={
+              <TableIssueSearch
+                value={search}
+                onChange={setSearch}
+                placeholder={t(($) => $.table.search_placeholder)}
+                clearLabel={t(($) => $.table.search_clear)}
+                className="mr-1 w-full min-w-0 max-w-full sm:w-64"
+                inputClassName="h-8 max-md:h-11 max-md:text-title-sm max-md:pr-11 pointer-coarse:h-11 pointer-coarse:pr-11"
+                clearClassName="max-md:size-11 max-md:right-0 pointer-coarse:size-11 pointer-coarse:right-0"
+              />
+            }
           />
         )}
         renderEmpty={({ controller }) => <IssuesEmpty controller={controller} />}
@@ -181,4 +200,9 @@ export function IssuesPage() {
       />
     </div>
   );
+}
+
+export function IssuesPage() {
+  const wsId = useWorkspaceId();
+  return <IssuesPageContent key={wsId} />;
 }

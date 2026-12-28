@@ -149,6 +149,8 @@ import {
 } from "./table-view-export";
 import type { ChildProgress } from "./list-row";
 import { ListLoadMoreFooter } from "./list-load-more-footer";
+import { IssueSearchEmpty, IssueSearchSummary } from "./issue-search-state";
+import { HighlightText } from "../../search/highlight-text";
 
 export {
   InlineTitle,
@@ -170,6 +172,7 @@ type TableViewProps = {
   renderEmpty?: () => ReactNode;
   childProgressMap: Map<string, ChildProgress>;
   search: string;
+  hideSearch?: boolean;
   onSearchChange: (query: string) => void;
   onLoadedIssuesChange: (issues: Issue[]) => void;
   onCreateIssue: (defaults: IssueCreateDefaults) => void;
@@ -301,6 +304,7 @@ const SORTABLE_COLUMNS: Partial<Record<TableSystemColumnKey, SortField>> = {
  * change.
  */
 type TableViewMeta = {
+  searchQuery: string;
   openCollaboration?: (action: SourceCollaborationAction) => void;
   projectMap: Map<string, Project>;
   statusLabel: (key: string) => string;
@@ -553,6 +557,7 @@ function IssueTableIssueCell({
       return (
         <InlineTitle
           row={issueRow}
+          searchQuery={meta.searchQuery}
           editing={!issue.collaboration && editorOpen}
           onEditingChange={onTitleEditingChange}
           onUpdate={onUpdate}
@@ -566,7 +571,7 @@ function IssueTableIssueCell({
       );
     case "identifier":
       return (
-        <span className="text-label tabular-nums text-muted-foreground">{issue.identifier}</span>
+        <span className="text-label tabular-nums text-muted-foreground"><HighlightText text={issue.identifier} query={meta.searchQuery} /></span>
       );
     case "status":
       return (
@@ -728,6 +733,7 @@ export function TableView({
   renderEmpty,
   childProgressMap,
   search,
+  hideSearch = false,
   onSearchChange,
   onLoadedIssuesChange,
   onCreateIssue,
@@ -1624,6 +1630,7 @@ export function TableView({
   // table.options.meta at render time. What must NOT change per render are
   // the column defs' component identities below.
   const viewMeta: TableViewMeta = {
+    searchQuery: serverQuery.search ?? "",
     openCollaboration: actions?.openCollaboration,
     projectMap: groupProjectMap,
     statusLabel: resolveStatusLabel,
@@ -1805,6 +1812,13 @@ export function TableView({
       !rootBranch.error &&
       !rootBranch.placeholder &&
       rootBranch.total === 0;
+  const searchPending = search.trim() !== (serverQuery.search?.trim() ?? "") ||
+    !!loadingTable || !!refreshingTable;
+  const searchedTotal = searchPending ? undefined : usesServerGrouping
+    ? serverGroupsQuery.isSuccess && !serverGroupsQuery.isPlaceholderData
+      ? serverGroupsQuery.data.pages[0]?.total : undefined
+    : rootBranch && rootBranch.headUpdatedAt > 0 && !rootBranch.error && !rootBranch.placeholder
+      ? rootBranch.total : undefined;
 
   const sortableColumnIds = useMemo(
     () => visibleColumnConfigs.map((column) => column.key),
@@ -1877,13 +1891,14 @@ export function TableView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {hideSearch && <IssueSearchSummary query={search} total={searchedTotal} pending={searchPending} />}
       <div className="flex shrink-0 items-center gap-2 border-b px-3 py-1.5">
-        <TableIssueSearch
+        {!hideSearch && <TableIssueSearch
           value={search}
           onChange={onSearchChange}
           placeholder={t(($) => $.table.search_placeholder)}
           clearLabel={t(($) => $.table.search_clear)}
-        />
+        />}
         {refreshingTable && <PageLoading compact />}
         <span className="mr-auto" />
         <DropdownMenu>
@@ -1922,7 +1937,9 @@ export function TableView({
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      <DndContext
+      {hideSearch && search.trim() && isConfirmedEmpty && !searchPending ? (
+        <IssueSearchEmpty onClear={() => onSearchChange("")} />
+      ) : <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
         // Columns only ever swap sideways, so the header should not follow the
@@ -1952,7 +1969,7 @@ export function TableView({
             className="min-h-0 flex-1"
           />
         </SortableContext>
-      </DndContext>
+      </DndContext>}
     </div>
   );
 }
