@@ -37,7 +37,9 @@ interface SpatialStageConfig {
   };
 }
 
-const SPATIAL_STAGE_CONFIG: Record<SpatialDesktopSkin, SpatialStageConfig> = {
+type OpticalSpatialSkin = Exclude<SpatialDesktopSkin, "soft-spatial">;
+
+const SPATIAL_STAGE_CONFIG: Record<OpticalSpatialSkin, SpatialStageConfig> = {
   prism: {
     stageBackground:
       "radial-gradient(circle at 20% 20%, rgba(56, 189, 248, 0.45), transparent 55%), radial-gradient(circle at 85% 80%, rgba(139, 92, 246, 0.42), transparent 55%), linear-gradient(135deg, #0b1428 0%, #172a4f 52%, #dce9fa 100%)",
@@ -200,11 +202,13 @@ function SpatialDarkMotif({ skin }: { skin: SpatialDesktopSkin }) {
           />
         </>
       );
+    default:
+      return null;
   }
 }
 
 /** Dual-polarity spatial preview: ambient optical stage + diagonal Night/Day split. */
-function SpatialSkinPreview({ skin }: { skin: SpatialDesktopSkin }) {
+function SpatialSkinPreview({ skin }: { skin: OpticalSpatialSkin }) {
   const config = SPATIAL_STAGE_CONFIG[skin];
   const lightTexture =
     skin === "vanguard"
@@ -494,7 +498,67 @@ function ClassicSkinPreview({
   );
 }
 
+function SoftSpatialSkinPreview({ dark }: { dark: boolean }) {
+  const polarity = (mode: "day" | "night") => (
+    <span className="flex items-center gap-1.5 rounded-full border border-[var(--surface-border)] bg-[var(--surface-raised)] px-2 py-1 shadow-surface">
+      <span className="size-1.5 rounded-full bg-[var(--brand)]" />
+      <span className="h-1 w-10 rounded-full bg-[var(--muted-foreground)] opacity-45" />
+      <span className="ml-auto text-[5px] font-semibold tracking-widest text-[var(--muted-foreground)]">{mode}</span>
+    </span>
+  );
+
+  const desktop = (mode: "day" | "night", isDark: boolean) => (
+    <span
+      data-skin-preview="soft-spatial"
+      data-polarity={mode}
+      className={`absolute inset-0 flex flex-col rounded-[calc(var(--radius)+2px)] border border-white/35 p-1.5 shadow-floating ${isDark ? "dark" : ""}`}
+      style={{ background: "var(--page-canvas)" }}
+    >
+      {polarity(mode)}
+      <span className="mt-1.5 flex min-h-0 flex-1 gap-1.5">
+        <span className="flex w-[27%] flex-col gap-1 rounded-[12px] border border-[var(--surface-border)] bg-[var(--sidebar)] p-1.5 shadow-surface">
+          <span className="mb-0.5 h-1 w-4/5 rounded-full bg-[var(--muted-foreground)] opacity-40" />
+          <span className="flex items-center gap-1 rounded-lg border border-[var(--skin-selection-line)] bg-[var(--surface-selected)] px-1.5 py-1">
+            <span className="size-1.5 rounded-full bg-[var(--brand)]" />
+            <span className="h-1 w-4 rounded-full bg-[var(--brand)] opacity-60" />
+          </span>
+          <span className="h-1 w-3/5 rounded-full bg-[var(--muted-foreground)] opacity-25" />
+        </span>
+        <span className="flex flex-1 flex-col gap-1.5 rounded-[12px] border border-[var(--surface-border)] bg-[var(--surface)] p-1.5 shadow-floating">
+          <span className="h-1.5 w-2/3 rounded-full bg-[var(--foreground)] opacity-75" />
+          <span className="h-1 w-2/5 rounded-full bg-[var(--muted-foreground)] opacity-40" />
+          <span className="mt-auto grid grid-cols-2 gap-1.5">
+            <span className="h-4 rounded-lg border border-[var(--surface-border)] bg-[var(--surface-raised)] shadow-surface" />
+            <span className="h-4 rounded-lg border border-[var(--surface-border)] bg-[var(--surface-raised)] shadow-surface" />
+          </span>
+        </span>
+      </span>
+    </span>
+  );
+
+  return (
+    <span
+      aria-hidden="true"
+      data-skin-stage="soft-spatial"
+      data-skin-preview="soft-spatial"
+      className={`relative block aspect-[16/10] overflow-hidden rounded-[calc(var(--radius)+2px)] p-2 ${dark ? "dark" : ""}`}
+      style={{
+        background:
+          "radial-gradient(ellipse at 14% 18%, rgba(255,255,255,.78), transparent 56%), radial-gradient(ellipse at 86% 84%, rgba(157,166,192,.3), transparent 61%), var(--skin-glass-base)",
+      }}
+    >
+      <span className="relative block size-full overflow-hidden rounded-[calc(var(--radius)+3px)] border border-white/55 shadow-floating">
+        {desktop("night", true)}
+        <span className="absolute inset-0 z-10" style={{ clipPath: "polygon(65% 0%, 100% 0%, 100% 100%, 45% 100%)" }}>
+          {desktop("day", false)}
+        </span>
+      </span>
+    </span>
+  );
+}
+
 function SkinPreview({ skin, dark }: { skin: DesktopSkin; dark: boolean }) {
+  if (skin === "soft-spatial") return <SoftSpatialSkinPreview dark={dark} />;
   if (isSpatialDesktopSkin(skin)) {
     return <SpatialSkinPreview skin={skin} />;
   }
@@ -613,7 +677,9 @@ export function AppearanceSettingsTab({ introduction }: SettingsIntroductionProp
               <div className="mt-2.5 grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-3">
                 {group.options.map((option) => {
                   const spatialOption = isSpatialDesktopSkin(option) ? option : null;
-                  const spatialConfig = spatialOption ? SPATIAL_STAGE_CONFIG[spatialOption] : null;
+                  const spatialConfig = spatialOption && spatialOption !== "soft-spatial"
+                    ? SPATIAL_STAGE_CONFIG[spatialOption]
+                    : null;
                   return (
                     <label
                       key={option}
@@ -637,10 +703,12 @@ export function AppearanceSettingsTab({ introduction }: SettingsIntroductionProp
                         <span id={`${id}-${option}-name`} className="min-w-0 flex-1 break-words text-body font-medium">
                           {t(($) => $.desktop.appearance.skins[option].name)}
                         </span>
-                        {spatialOption && spatialConfig && (
+                        {spatialOption && (
                           <span
-                            className="shrink-0 rounded px-1.5 py-0.5 text-micro font-semibold leading-3.5"
-                            style={spatialConfig.tagStyle}
+                            className={spatialConfig
+                              ? "shrink-0 rounded px-1.5 py-0.5 text-micro font-semibold leading-3.5"
+                              : "shrink-0 rounded border border-brand/20 bg-brand/10 px-1.5 py-0.5 text-micro font-semibold leading-3.5 text-brand"}
+                            style={spatialConfig?.tagStyle}
                           >
                             {t(($) => $.desktop.appearance.skins[spatialOption].tag)}
                           </span>

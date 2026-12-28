@@ -129,4 +129,16 @@ describe("desktop-only skin integration", () => {
       }
     }
   });
+
+  it.each(["light", "dark"])("keeps Soft Spatial %s chrome readable over ambient tints", (mode) => {
+    const color = colors("soft-spatial", mode);
+    const tint = color("--skin-glass-shell");
+    const alpha = parseInt(tint.slice(7, 9), 16) / 255;
+    for (const background of ["--skin-glass-blue", "--skin-glass-pink", "--skin-glass-base"]) {
+      const painted = blend(rgb(tint), rgb(color(background)), alpha);
+      for (const ink of ["--foreground", "--muted-foreground", "--brand"]) {
+        expect(ratio(rgb(color(ink)), painted), `${ink} over ${background}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
 });

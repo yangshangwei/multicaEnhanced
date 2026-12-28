@@ -5,6 +5,7 @@ export const SPATIAL_DESKTOP_SKINS = [
   "hologram",
   "titanium",
   "nebula",
+  "soft-spatial",
 ] as const;
 
 export const CLASSIC_DESKTOP_SKINS = [
@@ -78,6 +79,7 @@ export const DESKTOP_CANVAS_COLORS: Record<DesktopSkin, Record<ResolvedColorMode
   hologram: { light: "#f4faf7", dark: "#0b1814" },
   titanium: { light: "#f5f7fa", dark: "#1e232b" },
   nebula: { light: "#faf8fe", dark: "#0f0b1d" },
+  "soft-spatial": { light: "#f4f3f5", dark: "#1f1e24" },
   graphite: { light: "#fafbfc", dark: "#1e2127" },
   paper: { light: "#faf7f0", dark: "#2a251f" },
   grove: { light: "#f5f8f2", dark: "#1b3328" },

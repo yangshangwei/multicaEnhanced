@@ -57,7 +57,7 @@ describe("desktop appearance preferences", () => {
     expect((await loadAppearancePreferenceStore(file)).get().colorMode).toBe("light");
   });
 
-  it("accepts all eleven skins and independent color modes at the IPC boundary", () => {
+  it("accepts all twelve skins and independent color modes at the IPC boundary", () => {
     for (const skin of DESKTOP_SKINS) expect(parseAppearancePatch({ skin })).toEqual({ skin });
     for (const colorMode of ["light", "dark", "system"]) expect(parseAppearancePatch({ colorMode })).toEqual({ colorMode });
     for (const value of [null, [], {}, "paper", { skin: "custom" }, { colorMode: "auto" }, { skin: "nord", unknown: true }, { skin: undefined }]) expect(parseAppearancePatch(value)).toBeNull();
