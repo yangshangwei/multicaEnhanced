@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -451,12 +451,27 @@ test("every release source checkout and image stamp uses the verified tag during
   assert.doesNotMatch(workflow, /git tag |git push .*refs\/tags|^\s+continue-on-error:/m);
 });
 
+function recordedVerificationStep(name) {
+  const body = jobs.get("verify");
+  const start = body.indexOf(`      - name: ${name}\n`);
+  assert.ok(start >= 0, `missing original verification step ${name}`);
+  const step = body.slice(start).split(/\n {6}- (?:name|uses):/, 1)[0];
+  const command = /^ {8}run: (.+)$/m.exec(step)?.[1];
+  assert.ok(command && command !== "|", `expected scalar original command for ${name}`);
+  const continued = /^ {8}continue-on-error: (.+)$/m.exec(step)?.[1];
+  return { name, run: command, ...(continued === undefined ? {} : { "continue-on-error": continued === "true" ? true : continued === "false" ? false : continued }) };
+}
+
 function verifiedGoFixture(t, options = {}) {
   const fixture = gitFixture(t);
   mkdirSync(join(fixture.cwd, ".github/workflows"), { recursive: true });
   mkdirSync(join(fixture.cwd, "scripts"));
-  const originalWorkflow = options.command ? workflow.replace("run: bash scripts/test-go.sh --race", `run: ${options.command}`) : workflow;
-  writeFileSync(join(fixture.cwd, ".github/workflows/release.yml"), originalWorkflow);
+  // Treat the external YAML parser as a boundary: JSON is valid YAML, and the
+  // recorded commands/continue-on-error fields still come from the real workflow.
+  const steps = ["Run tests", "Scan Go vulnerabilities"].map(recordedVerificationStep);
+  if (options.command !== undefined) steps[0].run = options.command;
+  if (options.continueOnError !== undefined) steps[0]["continue-on-error"] = options.continueOnError;
+  writeFileSync(join(fixture.cwd, ".github/workflows/release.yml"), JSON.stringify({ jobs: { verify: { steps } } }));
   cpSync(join(scripts, "changelog-lib.mjs"), join(fixture.cwd, "scripts/changelog-lib.mjs"));
   git(fixture.cwd, "add", ".github/workflows/release.yml", "scripts/changelog-lib.mjs");
   git(fixture.cwd, "-c", "commit.gpgsign=false", "commit", "-m", "Tagged release");
@@ -478,7 +493,10 @@ function verifiedGoFixture(t, options = {}) {
   git(fixture.cwd, "push", "origin", "main", "--tags");
   git(fixture.cwd, "fetch", "--no-tags", "origin", "main");
   git(fixture.cwd, "checkout", "--detach", source);
-  symlinkSync(resolve(scripts, "../node_modules"), join(fixture.cwd, "node_modules"), "dir");
+  const yaml = join(fixture.cwd, "node_modules/yaml");
+  mkdirSync(yaml, { recursive: true });
+  writeFileSync(join(yaml, "package.json"), JSON.stringify({ name: "yaml", main: "index.cjs" }));
+  writeFileSync(join(yaml, "index.cjs"), "exports.parse = JSON.parse;\n");
   const bin = join(fixture.cwd, "bin");
   const artifactSource = join(fixture.cwd, "original-artifact");
   mkdirSync(bin);
@@ -614,11 +632,13 @@ test("original-source Go reuse requires executed race/vulnerability evidence and
     assert.equal(result.output, "");
   });
   await t.test("a success-labelled step must still contain the real race test command", (t) => {
-    const fixture = verifiedGoFixture(t, { command: "echo unchecked" });
-    const result = fixture.execute();
-    assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /Original workflow does not require Run tests/);
-    assert.equal(result.output, "");
+    for (const options of [{ command: "echo unchecked" }, { continueOnError: true }]) {
+      const fixture = verifiedGoFixture(t, options);
+      const result = fixture.execute();
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /Original workflow does not require Run tests/);
+      assert.equal(result.output, "");
+    }
   });
 });
 
