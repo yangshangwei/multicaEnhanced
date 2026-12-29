@@ -2,15 +2,17 @@
 
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, Check, Download, HardDrive, Package, Star } from "lucide-react";
+import { ArrowRight, Check, Download, HardDrive, Star } from "lucide-react";
 import type { CommunitySkillRepo, SkillSummary } from "@multica/core/types";
 import { communitySkillCatalogOptions } from "@multica/core/workspace/queries";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
+import { IconTile } from "../../common/icon-tile";
 import { PageLoading } from "../../common/page-loading";
 import { useT } from "../../i18n";
+import { getCommunityRepoPresentation } from "../lib/community-repo-presentation";
 import {
   countImportedSkillsInRepo,
   filterCommunityRepos,
@@ -171,6 +173,7 @@ export function CommunitySkillCatalog({
           {filteredRepos.map((repo) => {
             const importedCount = countImportedSkillsInRepo(repo, skills);
             const selected = repo.id === activeRepoId;
+            const presentation = getCommunityRepoPresentation(repo);
             return (
               <li key={repo.id} className="min-w-0">
                 <article
@@ -186,9 +189,7 @@ export function CommunitySkillCatalog({
                   >
                     <div className="flex w-full min-w-0 items-start justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2.5">
-                        <span className="flex size-8 shrink-0 items-center justify-center rounded-md border bg-muted text-muted-foreground">
-                          <Package className="size-4" aria-hidden />
-                        </span>
+                        <IconTile icon={presentation.icon} tone={presentation.tone} />
                         <div className="min-w-0">
                           <div className="truncate text-title-sm font-medium" title={repo.full_name}>
                             {repo.full_name}
