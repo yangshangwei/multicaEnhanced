@@ -1580,6 +1580,11 @@
           "tag": "全息光谱",
           "description": "深空紫韵玻璃与 1px 全息光谱干涉描边。"
         },
+        "soft-spatial": {
+          "name": "柔和空间 Soft Spatial",
+          "tag": "柔光陶瓷",
+          "description": "珍珠灰陶瓷表面、柔和环境光与轻盈圆角，浅色和深色都保留清晰层次。"
+        },
         "graphite": {
           "name": "石墨 Graphite",
           "description": "冷灰与炭黑，层次利落。"

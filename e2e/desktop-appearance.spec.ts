@@ -14,7 +14,7 @@ type AppearanceWindow = Window & typeof globalThis & { desktopAPI: { appearance:
 
 const expectedSkins = [
   "prism", "obsidian", "vanguard", "hologram", "titanium", "nebula",
-  "graphite", "paper", "grove", "nord", "glass",
+  "soft-spatial", "graphite", "paper", "grove", "nord", "glass",
 ] as const satisfies readonly DesktopSkin[];
 
 // Real production renderer/preload + appearance IPC/store. Unrelated native
@@ -138,6 +138,16 @@ test("desktop skin matrix, independent modes, persisted native windows and real 
     await page.getByRole("link", { name: "工作空间设置", exact: true }).and(page.locator('[data-sidebar="menu-button"]')).click();
     await page.getByRole("tab", { name: "外观", exact: true }).click();
     await expect(page.getByRole("radio")).toHaveCount(expectedSkins.length);
+    const softSpatial = page.getByRole("radio", { name: "柔和空间 Soft Spatial" });
+    await expect(softSpatial).toHaveAccessibleDescription("珍珠灰陶瓷表面、柔和环境光与轻盈圆角，浅色和深色都保留清晰层次。");
+    await softSpatial.click();
+    await expect(page.locator("html")).toHaveAttribute("data-desktop-skin", "soft-spatial");
+    await expect(detail.locator("html")).toHaveAttribute("data-desktop-skin", "soft-spatial");
+    await expect(page.locator("html")).toHaveClass(/dark/);
+    await capture(page, "soft-spatial-dark-appearance");
+    await apply("soft-spatial", "light");
+    await capture(page, "soft-spatial-light-appearance");
+    await apply("soft-spatial", "dark");
     await page.getByRole("radio", { name: /暖纸/ }).click();
     await expect(page.locator("html")).toHaveAttribute("data-desktop-skin", "paper");
     await expect(page.locator("html")).toHaveClass(/dark/);

@@ -42,9 +42,10 @@ describe("AppearanceSettingsTab", () => {
     expect(screen.getByRole("group", { name: "皮肤" })).toBeInTheDocument();
     expect(screen.getByText("次世代空间系")).toBeInTheDocument();
     expect(screen.getByText("经典系")).toBeInTheDocument();
-    expect(screen.getAllByRole("radio")).toHaveLength(11);
+    expect(screen.getAllByRole("radio")).toHaveLength(12);
     expect(screen.getByRole("radio", { name: "石墨 Graphite" })).toBeChecked();
     expect(screen.getByRole("radio", { name: "棱镜白昼空间 Prism" })).toHaveAccessibleDescription("日间冰晶光学玻璃，夜间苍穹光波导折射。");
+    expect(screen.getByRole("radio", { name: "柔和空间 Soft Spatial" })).toHaveAccessibleDescription("珍珠灰陶瓷表面、柔和环境光与轻盈圆角，浅色和深色都保留清晰层次。");
     expect(screen.getByRole("radio", { name: "暖纸 Paper" })).toHaveAccessibleDescription("温暖纸色与陶土点缀，阅读舒适。");
     expect(screen.getByRole("combobox", { name: "明暗模式" })).toHaveTextContent("跟随系统");
     expect(screen.getByText(/窗口不会透出桌面壁纸/)).toBeInTheDocument();
@@ -52,9 +53,9 @@ describe("AppearanceSettingsTab", () => {
 
   it("renders dual-polarity spatial stages distinct from flat classic previews", () => {
     const { container } = renderTab("zh-Hans");
-    expect(container.querySelectorAll("[data-skin-stage]")).toHaveLength(6);
-    expect(container.querySelectorAll('[data-polarity="night"]')).toHaveLength(6);
-    expect(container.querySelectorAll('[data-polarity="day"]')).toHaveLength(6);
+    expect(container.querySelectorAll("[data-skin-stage]")).toHaveLength(7);
+    expect(container.querySelectorAll('[data-polarity="night"]')).toHaveLength(7);
+    expect(container.querySelectorAll('[data-polarity="day"]')).toHaveLength(7);
     expect(screen.getByText("光学玻璃 · 昼夜双态")).toBeInTheDocument();
     expect(screen.getByText("实色扁平 · 纯净阅读")).toBeInTheDocument();
     expect(screen.getByText("光学折射")).toBeInTheDocument();
@@ -64,15 +65,16 @@ describe("AppearanceSettingsTab", () => {
     let finish!: () => void;
     mocks.setSkin.mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
     renderTab();
-    const paper = screen.getByRole("radio", { name: "Paper" });
-    paper.focus();
-    fireEvent.click(paper);
-    expect(mocks.setSkin).toHaveBeenCalledWith("paper");
+    const softSpatial = screen.getByRole("radio", { name: "Soft Spatial" });
+    expect(softSpatial).toHaveAccessibleDescription("Pearl-gray surfaces, soft ambient light, and generous rounded corners in both color modes.");
+    softSpatial.focus();
+    fireEvent.click(softSpatial);
+    expect(mocks.setSkin).toHaveBeenCalledWith("soft-spatial");
     expect(mocks.setTheme).not.toHaveBeenCalled();
     expect(mocks.saved).not.toHaveBeenCalled();
-    expect(paper).not.toBeDisabled();
-    expect(paper).toHaveAttribute("aria-disabled", "true");
-    expect(paper).toHaveFocus();
+    expect(softSpatial).not.toBeDisabled();
+    expect(softSpatial).toHaveAttribute("aria-disabled", "true");
+    expect(softSpatial).toHaveFocus();
     fireEvent.click(screen.getByRole("radio", { name: "Nord" }));
     expect(mocks.setSkin).toHaveBeenCalledTimes(1);
     await act(async () => finish());

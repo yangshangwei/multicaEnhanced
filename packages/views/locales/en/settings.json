@@ -1583,6 +1583,11 @@
           "tag": "Spectrum",
           "description": "Deep latent-space violet glass framed by 1px holographic spectrum lines."
         },
+        "soft-spatial": {
+          "name": "Soft Spatial",
+          "tag": "Soft ceramic",
+          "description": "Pearl-gray surfaces, soft ambient light, and generous rounded corners in both color modes."
+        },
         "graphite": {
           "name": "Graphite",
           "description": "Cool gray, charcoal, and crisp layers."

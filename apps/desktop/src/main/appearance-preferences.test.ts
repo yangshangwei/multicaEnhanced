@@ -19,10 +19,10 @@ describe("desktop appearance preferences", () => {
     const store = await loadAppearancePreferenceStore(file);
     expect(store.get()).toEqual({ skin: "prism", colorMode: "system" });
     await store.migrateLegacy("dark");
-    await store.set({ skin: "paper" });
+    await store.set({ skin: "soft-spatial" });
     const restored = await loadAppearancePreferenceStore(file);
     await restored.migrateLegacy("light");
-    expect(restored.get()).toEqual({ skin: "paper", colorMode: "dark" });
+    expect(restored.get()).toEqual({ skin: "soft-spatial", colorMode: "dark" });
     expect(JSON.parse(await readFile(file, "utf8"))).toEqual(restored.get());
   });
 
@@ -57,7 +57,7 @@ describe("desktop appearance preferences", () => {
     expect((await loadAppearancePreferenceStore(file)).get().colorMode).toBe("light");
   });
 
-  it("accepts all eleven skins and independent color modes at the IPC boundary", () => {
+  it("accepts all twelve skins and independent color modes at the IPC boundary", () => {
     for (const skin of DESKTOP_SKINS) expect(parseAppearancePatch({ skin })).toEqual({ skin });
     for (const colorMode of ["light", "dark", "system"]) expect(parseAppearancePatch({ colorMode })).toEqual({ colorMode });
     for (const value of [null, [], {}, "paper", { skin: "custom" }, { colorMode: "auto" }, { skin: "nord", unknown: true }, { skin: undefined }]) expect(parseAppearancePatch(value)).toBeNull();

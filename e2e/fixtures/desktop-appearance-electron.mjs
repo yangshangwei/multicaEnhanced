@@ -17,6 +17,8 @@ fixture = fixture.replace('require("./desktop-appearance-bootstrap.cjs")', `requ
 const ready = 'app.whenReady().then(async () => {';
 if (!fixture.includes(ready)) throw new Error('Native fixture ready hook changed');
 fixture = fixture.replace(ready, `${ready}
+  // The detail preload synchronously requests its optional cached data before first paint.
+  ipcMain.on(ISSUE_WINDOW_CONSUME_SEED_CHANNEL, (event) => { event.returnValue = null; });
   ipcMain.handle('window:open-issue', (_event, request) => {
     const context = parseIssueWindowRequest(request);
     if (!context) throw new Error('Invalid fixture detail destination');
@@ -35,5 +37,6 @@ fixture = fixture.replace('await window.loadURL(rendererUrl);', "window.once('re
 const outfile = path.join(profile, 'appearance-acceptance.cjs');
 buildSync({stdin: {contents: `
 import { parseIssueWindowRequest, encodeIssueWindowArgument } from ${JSON.stringify(path.join(desktop, 'src/shared/issue-window.ts'))};
+import { ISSUE_WINDOW_CONSUME_SEED_CHANNEL } from ${JSON.stringify(path.join(desktop, 'src/shared/issue-window-seed.ts'))};
 ${fixture}`, loader: 'ts', resolveDir: desktop}, bundle: true, platform: 'node', format: 'cjs', external: ['electron', bootstrap], outfile, logLevel: 'error'});
 createRequire(import.meta.url)(outfile);
