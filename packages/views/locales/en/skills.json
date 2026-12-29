@@ -687,6 +687,7 @@
     "skill_count": "{{count}} skills",
     "imported_count": "{{count}} imported",
     "inspect_and_assign": "Inspect & assign",
+    "resize_drawer": "Resize details drawer. Drag or use arrow keys; double-click to reset.",
     "mode_embedded": "Offline built-in",
     "mode_github_import": "Live GitHub import",
     "open_github_repo": "Open GitHub repo",

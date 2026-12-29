@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
@@ -67,6 +67,8 @@ import {
 import { isNameConflictError } from "../lib/utils";
 
 const COMMUNITY_ONLINE_IMPORT_TIMEOUT_MS = 4000;
+const COMMUNITY_DRAWER_DEFAULT_WIDTH = 768;
+const COMMUNITY_DRAWER_MIN_WIDTH = 480;
 
 interface CommunityImportOutcome {
   skill: Skill;
@@ -96,10 +98,86 @@ export function CommunityRepoDrawer({
   const [detailTab, setDetailTab] = useState<"guide" | "source" | "license">("guide");
   const [selectedAgentIds, setSelectedAgentIds] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const [drawerWidth, setDrawerWidth] = useState(COMMUNITY_DRAWER_DEFAULT_WIDTH);
+  const [viewportWidth, setViewportWidth] = useState(COMMUNITY_DRAWER_DEFAULT_WIDTH);
+  const [resizing, setResizing] = useState(false);
+  const resizeRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startWidth: number;
+    handle: HTMLDivElement;
+  } | null>(null);
   const [conflictDialog, setConflictDialog] = useState<{
     existing: SkillSummary;
     renameValue: string;
   } | null>(null);
+
+  const maxDrawerWidth = viewportWidth < 640 ? viewportWidth : viewportWidth - 32;
+  const minDrawerWidth = Math.min(COMMUNITY_DRAWER_MIN_WIDTH, maxDrawerWidth);
+  const renderedDrawerWidth = Math.min(maxDrawerWidth, Math.max(minDrawerWidth, drawerWidth));
+
+  const releaseResize = useCallback(() => {
+    const drag = resizeRef.current;
+    resizeRef.current = null;
+    if (drag?.handle.hasPointerCapture(drag.pointerId)) {
+      drag.handle.releasePointerCapture(drag.pointerId);
+    }
+  }, []);
+
+  useEffect(() => {
+    const updateViewport = () => setViewportWidth(window.innerWidth);
+    updateViewport();
+    window.addEventListener("resize", updateViewport);
+    return () => window.removeEventListener("resize", updateViewport);
+  }, []);
+
+  useEffect(() => {
+    setResizing(false);
+    return releaseResize;
+  }, [repo?.id, releaseResize]);
+
+  function startResize(event: PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    releaseResize();
+    event.currentTarget.focus();
+    resizeRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startWidth: renderedDrawerWidth,
+      handle: event.currentTarget,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setResizing(true);
+  }
+
+  function moveResize(event: PointerEvent<HTMLDivElement>) {
+    const drag = resizeRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    setDrawerWidth(Math.min(maxDrawerWidth, Math.max(minDrawerWidth,
+      Math.round(drag.startWidth + drag.startX - event.clientX),
+    )));
+  }
+
+  function endResize(event: PointerEvent<HTMLDivElement>) {
+    if (resizeRef.current?.pointerId !== event.pointerId) return;
+    releaseResize();
+    setResizing(false);
+  }
+
+  function resizeWithKeyboard(event: KeyboardEvent<HTMLDivElement>) {
+    const step = event.shiftKey ? 64 : 32;
+    let nextWidth: number;
+    switch (event.key) {
+      case "ArrowLeft": nextWidth = renderedDrawerWidth + step; break;
+      case "ArrowRight": nextWidth = renderedDrawerWidth - step; break;
+      case "Home": nextWidth = minDrawerWidth; break;
+      case "End": nextWidth = maxDrawerWidth; break;
+      default: return;
+    }
+    event.preventDefault();
+    setDrawerWidth(Math.min(maxDrawerWidth, Math.max(minDrawerWidth, nextWidth)));
+  }
 
   useEffect(() => {
     setSelectedSlug(null);
@@ -358,8 +436,31 @@ export function CommunityRepoDrawer({
         <SheetContent
           side="right"
           showMaximizeButton={false}
-          className="flex w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-[38rem]"
+          data-resizing={resizing}
+          style={{ width: renderedDrawerWidth, maxWidth: "100vw" }}
+          className="flex flex-col gap-0 overflow-hidden p-0 data-[resizing=true]:select-none data-[resizing=true]:transition-none data-[resizing=true]:[&_*]:cursor-col-resize"
         >
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={t(($) => $.community.resize_drawer)}
+            aria-valuemin={minDrawerWidth}
+            aria-valuemax={maxDrawerWidth}
+            aria-valuenow={renderedDrawerWidth}
+            aria-keyshortcuts="ArrowLeft ArrowRight Home End"
+            title={t(($) => $.community.resize_drawer)}
+            tabIndex={0}
+            onPointerDown={startResize}
+            onPointerMove={moveResize}
+            onPointerUp={endResize}
+            onPointerCancel={endResize}
+            onLostPointerCapture={endResize}
+            onKeyDown={resizeWithKeyboard}
+            onDoubleClick={() => setDrawerWidth(COMMUNITY_DRAWER_DEFAULT_WIDTH)}
+            className="group absolute inset-y-0 left-0 z-20 hidden w-3 touch-none cursor-col-resize items-center justify-start outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:flex"
+          >
+            <span aria-hidden className="ml-0.5 h-8 w-1 rounded-full bg-border transition-colors group-hover:bg-brand group-focus-visible:bg-brand" />
+          </div>
           {repo && activeSkill && (
             <>
               <SheetHeader className="border-b border-surface-border px-5 py-4 pr-12">
@@ -472,12 +573,13 @@ export function CommunityRepoDrawer({
 
                 <section className="px-5 py-4">
                   <Tabs
+                    className="min-w-0 flex-col"
                     value={detailTab}
                     onValueChange={(v) => {
                       if (v === "guide" || v === "source" || v === "license") setDetailTab(v);
                     }}
                   >
-                    <TabsList variant="line" className="mb-4 w-full justify-start gap-4 border-b p-0">
+                    <TabsList variant="line" className="mb-4 w-full flex-wrap justify-start gap-x-4 gap-y-2 border-b p-0 data-[orientation=horizontal]:h-auto">
                       <TabsTrigger value="guide" className="gap-1.5 px-1 pb-2 text-caption">
                         <Sparkles className="size-3.5" aria-hidden />
                         {t(($) => $.community.tab_guide)}

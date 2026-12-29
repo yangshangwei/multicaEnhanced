@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { WorkspaceSlugProvider } from "@multica/core/paths";
@@ -140,6 +140,16 @@ function renderCatalog(
   );
 }
 
+function mockPointerCapture(element: HTMLElement) {
+  const captured = new Set<number>();
+  Object.assign(element, {
+    setPointerCapture: vi.fn((id: number) => captured.add(id)),
+    hasPointerCapture: vi.fn((id: number) => captured.has(id)),
+    releasePointerCapture: vi.fn((id: number) => captured.delete(id)),
+  });
+  return captured;
+}
+
 describe("CommunitySkillCatalog", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -156,6 +166,76 @@ describe("CommunitySkillCatalog", () => {
 
   afterEach(() => {
     cleanup();
+  });
+
+  it("resizes the drawer from its left edge without losing source or agent selection", async () => {
+    const user = userEvent.setup();
+    renderCatalog();
+    await user.click(await screen.findByText("backnotprop/pstack"));
+    const drawer = screen.getByRole("dialog");
+    const handle = screen.getByRole("separator", { name: /Resize details drawer/i });
+    mockPointerCapture(handle);
+    expect(drawer.style.width).toBe("768px");
+    expect(drawer.style.maxWidth).toBe("100vw");
+
+    await user.click(await screen.findByRole("button", { name: "Kepler" }));
+    const sourceTab = screen.getByRole("tab", { name: /SKILL.md Source/i });
+    await user.click(sourceTab);
+
+    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 500 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 300 });
+    fireEvent.pointerUp(handle, { pointerId: 1 });
+    expect(drawer.style.width).toBe("968px");
+    expect(sourceTab).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("button", { name: "Kepler" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("dialog")).toBe(drawer);
+
+    fireEvent.keyDown(handle, { key: "ArrowRight" });
+    expect(drawer.style.width).toBe("936px");
+    fireEvent.keyDown(handle, { key: "Home" });
+    expect(drawer.style.width).toBe("480px");
+    fireEvent.keyDown(handle, { key: "End" });
+    expect(handle).toHaveAttribute("aria-valuenow", String(window.innerWidth - 32));
+    fireEvent.doubleClick(handle);
+    expect(drawer.style.width).toBe("768px");
+
+    fireEvent.pointerDown(handle, { pointerId: 2, button: 0, clientX: 500 });
+    fireEvent.pointerCancel(handle, { pointerId: 2 });
+    fireEvent.pointerMove(handle, { pointerId: 2, clientX: 300 });
+    expect(drawer.style.width).toBe("768px");
+    expect(drawer).toHaveAttribute("data-resizing", "false");
+  });
+
+  it("keeps a resized width within the viewport and releases a drag when the drawer closes", async () => {
+    const viewportDescriptor = Object.getOwnPropertyDescriptor(window, "innerWidth")!;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
+    try {
+      const user = userEvent.setup();
+      renderCatalog();
+      await user.click(await screen.findByText("backnotprop/pstack"));
+      const drawer = screen.getByRole("dialog");
+      const handle = screen.getByRole("separator", { name: /Resize details drawer/i });
+      const captured = mockPointerCapture(handle);
+      fireEvent.keyDown(handle, { key: "End" });
+      expect(drawer.style.width).toBe("1168px");
+
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: 700 });
+      fireEvent(window, new Event("resize"));
+      expect(drawer.style.width).toBe("668px");
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
+      fireEvent(window, new Event("resize"));
+      expect(drawer.style.width).toBe("1168px");
+
+      fireEvent.pointerDown(handle, { pointerId: 3, button: 0, clientX: 500 });
+      expect(captured.has(3)).toBe(true);
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(captured.size).toBe(0);
+      await user.click(screen.getByText("backnotprop/pstack"));
+      expect(screen.getByRole("dialog").style.width).toBe("1168px");
+    } finally {
+      Object.defineProperty(window, "innerWidth", viewportDescriptor);
+    }
   });
 
   it("prefers online GitHub import with short timeout and assigns to selected agent", async () => {

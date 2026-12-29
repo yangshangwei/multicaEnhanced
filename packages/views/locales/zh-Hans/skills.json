@@ -662,6 +662,7 @@
     "skill_count": "含 {{count}} 个 Skills",
     "imported_count": "已导入 {{count}} 个",
     "inspect_and_assign": "查看与分配",
+    "resize_drawer": "拖动或按方向键调整抽屉宽度，双击恢复默认宽度。",
     "mode_embedded": "离线内置",
     "mode_github_import": "GitHub 实时导入",
     "open_github_repo": "在 GitHub 查看仓库",
