@@ -1,4 +1,5 @@
 import { openNewCollaborationIssue } from "./sidebar-navigation";
+import { collaborationEventTimeout } from "./collaboration-notifications";
 import { selectCollaborationSource } from "./collaboration-editing";
 import { closeCommentHistory, commentMenuItem, openCommentHistory } from "./collaboration-comment-menu";
 import { revealCollaborationDisclosure } from "./collaboration-disclosures";
@@ -337,7 +338,7 @@ export async function exerciseRetainedAttachments(author: RetainedSession, reade
     method: "POST", headers: { "Idempotency-Key": randomUUID() }, body: observations(await readIssue(fixture.creator, fixture.issueId)),
   });
   expect(removalReceipt.code).toBe("participant_removed");
-  await expect(reader.page.getByRole("dialog")).toHaveCount(0);
+  await expect(reader.page.getByRole("dialog")).toHaveCount(0, { timeout: collaborationEventTimeout });
   await expect(reader.page.getByRole("heading", { name: fixture.title, exact: true })).toHaveCount(0);
   await expect(reader.page.getByText(bytes.toString(), { exact: true })).toHaveCount(0);
   await expect(reader.page.getByText("You no longer have access to this issue.", { exact: true })).toBeVisible();

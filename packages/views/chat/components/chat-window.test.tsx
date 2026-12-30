@@ -28,10 +28,14 @@ function TestChatLauncher() {
   );
 }
 
-const requests = vi.hoisted(() => ({ sessions: vi.fn(), messages: vi.fn() }));
+const requests = vi.hoisted(() => ({ sessions: vi.fn(), messages: vi.fn(), pending: vi.fn(), send: vi.fn() }));
 vi.mock("@multica/core/api", async (importOriginal) => ({
   ...await importOriginal<typeof import("@multica/core/api")>(),
-  api: { listChatSessions: requests.sessions, listChatMessagesPage: requests.messages, listChatDraftRestores: vi.fn().mockResolvedValue([]) },
+  api: {
+    listChatSessions: requests.sessions, listChatMessagesPage: requests.messages,
+    listChatDraftRestores: vi.fn().mockResolvedValue([]), getPendingChatTask: requests.pending,
+    sendChatMessage: requests.send,
+  },
 }));
 vi.mock("@multica/core/chat", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/chat")>();
@@ -65,7 +69,7 @@ vi.mock("@multica/core/logger", async (importOriginal) => {
 vi.mock("./use-chat-project-context-support", () => ({ useChatProjectContextSupport: () => true }));
 vi.mock("./use-chat-context-items", () => ({ useChatContextItems: () => [] }));
 vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
-vi.mock("./chat-message-list", () => ({ ChatMessageList: ({ messages }: { messages: { id: string; content: string }[] }) => <div>{messages.map((message) => <p key={message.id}>{message.content}</p>)}</div>, ChatMessageSkeleton: () => <p>Loading messages</p> }));
+vi.mock("./chat-message-list", () => ({ ChatMessageList: ({ messages }: { messages: { id: string; content: string }[] }) => <div>{messages.map((message) => <p key={message.id} data-testid={message.id}>{message.content}</p>)}</div>, ChatMessageSkeleton: () => <p>Loading messages</p> }));
 vi.mock("./chat-empty-state", () => ({ EmptyState: () => <p>Start a conversation</p> }));
 vi.mock("./new-chat-button", () => ({ AgentPicker: () => <button type="button">Choose an agent</button> }));
 vi.mock("../../editor", async () => ({
@@ -81,6 +85,7 @@ vi.mock("../../editor", async () => ({
       focus: () => ref.current?.focus(),
       blur: () => ref.current?.blur(),
       getMarkdown: () => ref.current?.value ?? "",
+      clearContent: () => { if (ref.current) ref.current.value = ""; },
       hasActiveUploads: () => false,
       flushPendingUpdate: () => null,
       adoptContent: (text: string) => { if (ref.current) ref.current.value = text; },
@@ -122,7 +127,13 @@ function renderChat(withProject = false, cold = false) {
   return { ...view, client };
 }
 
-beforeEach(() => { useChatStore.setState(initialStore, true); requests.sessions.mockReset(); requests.messages.mockReset(); });
+beforeEach(() => {
+  useChatStore.setState(initialStore, true);
+  requests.sessions.mockReset();
+  requests.messages.mockReset();
+  requests.pending.mockReset();
+  requests.send.mockReset();
+});
 afterEach(() => { for (const client of clients.splice(0)) client.clear(); vi.restoreAllMocks(); });
 
 describe("ChatWindow visibility and focus", () => {
@@ -278,6 +289,59 @@ describe("Chat history query recovery", () => {
 
 // Real QueryClient owns the cold/cached retry lifecycle; page tests only check wiring.
 describe("Chat message query recovery", () => {
+  it.each([false, true])("keeps one bubble per send and Stop when history arrives before the receipt (repeated text: %s)", async (repeated) => {
+    const user = userEvent.setup();
+    const { client } = renderChat();
+    const sessionId = "session-1";
+    const text = "Retain this sending message";
+    const receipt = { message_id: "message-1", task_id: "task-1", created_at: "2026-10-11T00:00:00Z" };
+    const echoed = {
+      id: receipt.message_id, chat_session_id: sessionId, role: "user", content: text,
+      task_id: receipt.task_id, created_at: receipt.created_at,
+    };
+    const history = repeated ? [{ ...echoed, id: "earlier-message", task_id: "earlier-task" }] : [];
+    const initialPage = { messages: history, has_more: false, limit: 50, next_cursor: null };
+    const expectedCount = history.length + 1;
+    let accept!: (value: typeof receipt) => void;
+    requests.send.mockReturnValue(new Promise<typeof receipt>((resolve) => { accept = resolve; }));
+    requests.messages.mockResolvedValue(initialPage);
+    requests.pending.mockResolvedValue({});
+    act(() => {
+      client.setQueryData(chatKeys.sessions("ws-1"), [{ id: sessionId, agent_id: "agent-1", title: "Existing conversation", status: "active", has_unread: false }]);
+      client.setQueryData(chatKeys.pendingTask(sessionId), {});
+      client.setQueryData(chatKeys.messagesPage(sessionId), { pages: [initialPage], pageParams: [null] });
+      useChatStore.getState().setActiveSession(sessionId);
+    });
+    await user.click(screen.getByRole("button", { name: "Ask Multica" }));
+    await user.type(screen.getByRole("textbox", { name: "Chat message" }), text);
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(screen.getAllByText(text, { selector: "p" })).toHaveLength(expectedCount));
+
+    await act(async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: chatKeys.messagesPage(sessionId) }),
+        client.invalidateQueries({ queryKey: chatKeys.pendingTask(sessionId) }),
+      ]);
+    });
+    expect(screen.getAllByText(text, { selector: "p" })).toHaveLength(expectedCount);
+    expect(screen.getByRole("button", { name: /^Stop/ })).toBeInTheDocument();
+    expect(requests.send).toHaveBeenCalledTimes(1);
+    expect(requests.messages).toHaveBeenCalledTimes(1);
+    expect(requests.pending).toHaveBeenCalledTimes(1);
+
+    // Realtime can write the user message before the send request resolves.
+    const updatedPage = { ...initialPage, messages: [...history, echoed] };
+    requests.messages.mockResolvedValue(updatedPage);
+    act(() => {
+      client.setQueryData(chatKeys.messagesPage(sessionId), { pages: [updatedPage], pageParams: [null] });
+    });
+    expect(await screen.findByTestId(receipt.message_id)).toHaveTextContent(text);
+    expect(screen.getAllByText(text, { selector: "p" })).toHaveLength(expectedCount);
+    expect(screen.getByRole("button", { name: /^Stop/ })).toBeInTheDocument();
+    await act(async () => { accept(receipt); });
+    expect(screen.getAllByText(text, { selector: "p" })).toHaveLength(expectedCount);
+  });
+
   it.each([false, true])("retries messages without replacing the draft (cached: %s)", async (cached) => {
     const user = userEvent.setup();
     const { client } = renderChat();

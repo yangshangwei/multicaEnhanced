@@ -562,7 +562,7 @@ export function GlobalRailDispatchPulse({ workspace, activeWorkspace }: Dispatch
                         data-pulse-severity={snapshot.severity}
                         aria-label={label}
                         title={label}
-                        className="group/rail-btn relative inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-hidden transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring max-lg:size-10 [@media(any-pointer:coarse)]:size-10"
+                        className="group/rail-btn relative inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-hidden transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring max-lg:size-11 [@media(any-pointer:coarse)]:size-11"
                       />
                     }
                   />

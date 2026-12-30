@@ -6,7 +6,7 @@ import { join } from "node:path";
 import pg from "pg";
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { TestApiClient } from "./fixtures";
-import { nativeScreenshot, openDesktop } from "./fixtures/collaboration-native";
+import { nativeScreenshot, openDesktop, selectDesktopWorkspace } from "./fixtures/collaboration-native";
 import { iterationOptOut } from "./fixtures/iterations-i1";
 import { openHelpMenu, openSidebarNavigation, switchToFullMode } from "./fixtures/sidebar-navigation";
 import { collaborationMessagesTab, ensureInboxAllView } from "./fixtures/collaboration-notifications";
@@ -21,13 +21,14 @@ type IconGeometry = { name: string; targetWidth: number; targetHeight: number; i
 
 const copy = {
   en: { navigation: "Application navigation", create: "New Issue", chat: "AI Chat", inbox: "Inbox",
-    myIssues: "My Issues", issues: "Workspace issues", projects: "Projects", agents: "Agents", more: "More navigation",
-    settings: "Settings", help: "Help", docs: "Docs", changelog: "Changelog", feedback: "Feedback", switchWorkspace: "Switch workspace", startWork: "Start work", collaboration: "Start collaboration",
-    current: "Current handling", resources: "Resources & connections", work: "Work", iterations: "Iterations", triage: "Triage", introduction: "Current page introduction" },
-  "zh-Hans": { navigation: "应用导航", create: "新建任务", chat: "AI 对话", inbox: "收件箱",
-    myIssues: "我的任务", issues: "任务", projects: "项目", agents: "智能体", more: "更多入口",
-    settings: "设置", help: "帮助", docs: "使用文档", changelog: "变更说明", feedback: "意见反馈", switchWorkspace: "切换工作空间", startWork: "开始工作", collaboration: "发起协作",
-    current: "当前处理", resources: "资源与连接", work: "工作", iterations: "迭代", triage: "分拣台", introduction: "当前页面介绍" },
+    myIssues: "My Issues", issues: "Issues", projects: "Projects", agents: "Agents", more: "More",
+    settings: "Workspace settings", help: "Help", docs: "Docs", changelog: "Changelog", feedback: "Feedback",
+    startWork: "Start work", collaboration: "Start collaboration", directory: "Collaboration", knowledge: "Knowledge",
+    launcher: "Ask Multica", createWorkspace: "Create workspace", current: "Current handling", resources: "Resources & connections",
+    iterations: "Iterations", triage: "Triage", introduction: "Current page introduction" },
+  "zh-Hans": { navigation: "应用导航", inbox: "收件箱", directory: "协作空间", knowledge: "知识库",
+    launcher: "问 Multica", createWorkspace: "创建工作空间", help: "帮助", docs: "使用文档",
+    changelog: "变更说明", feedback: "意见反馈", introduction: "当前页面介绍" },
 } as const;
 
 function navigation(page: Page, locale: Locale = "en") {
@@ -178,8 +179,21 @@ async function expectPaintedControl(control: Locator) {
   expect(geometry.right).toBeLessThanOrEqual(geometry.viewport.width);
   expect(geometry.bottom).toBeLessThanOrEqual(geometry.viewport.height);
   if (!geometry.disabled) expect(geometry.hit).toBe(true);
-  if (geometry.coarse) expect(geometry.height).toBeGreaterThanOrEqual(44);
+  if (geometry.coarse) {
+    expect(geometry.width, control.toString()).toBeGreaterThanOrEqual(44);
+    expect(geometry.height, control.toString()).toBeGreaterThanOrEqual(44);
+  }
   return geometry;
+}
+
+function railControls(page: Page, workspace: Workspace, locale: Locale) {
+  const text = copy[locale];
+  const nav = navigation(page, locale);
+  return [
+    ...[text.inbox, text.directory, text.knowledge].map((name) => nav.getByRole("link", { name, exact: true })),
+    ...[workspace.name, text.createWorkspace, text.launcher, "Rail viewer"].map((name) => nav.getByRole("button", { name, exact: true })),
+    nav.getByRole("button", { name: locale === "en" ? /^Dispatch status · / : /^调度状态 · / }),
+  ];
 }
 
 async function expectCommonEntries(page: Page, workspace: Workspace, locale: Locale = "en") {
@@ -188,20 +202,12 @@ async function expectCommonEntries(page: Page, workspace: Workspace, locale: Loc
   await expect(rail(page)).toBeVisible();
   await expectWidth(page, 64);
   await expect(toggle(page)).toHaveCount(1);
-  const controls = [nav.getByRole("button", { name: text.create, exact: true }),
-    nav.getByRole("link", { name: text.chat, exact: true }),
-    nav.getByRole("link", { name: text.inbox, exact: true }),
-    ...[text.myIssues, text.issues, text.projects, text.agents].map((name) => nav.getByRole("link", { name, exact: true })),
-    nav.getByRole("button", { name: text.more, exact: true }),
-    nav.getByRole("link", { name: text.settings, exact: true }),
-    nav.getByRole("button", { name: "Rail viewer", exact: true })];
+  await expect(nav.locator('[data-sidebar="context-panel"]')).toHaveCount(0);
   const dimensions = [];
-  for (const control of controls) dimensions.push(await expectPaintedControl(control));
-  for (const [label, section] of [[text.chat, "chat"], [text.myIssues, "my-issues"], [text.issues, "issues"], [text.projects, "projects"], [text.agents, "agents"], [text.settings, "settings"]]) {
-    await expect(nav.getByRole("link", { name: label, exact: true })).toHaveAttribute("href", new RegExp(`/${workspace.slug}/${section}$`));
-  }
-  await expect(nav.getByRole("link", { name: text.chat, exact: true })).toHaveAccessibleDescription(new RegExp(workspace.name));
-  await expect(nav.getByRole("button", { name: text.create, exact: true })).toHaveAccessibleDescription(new RegExp(workspace.name));
+  for (const control of railControls(page, workspace, locale)) dimensions.push(await expectPaintedControl(control));
+  await expect(nav.getByRole("button", { name: workspace.name, exact: true })).toHaveAttribute("aria-current", "location");
+  await expect(nav.getByRole("link", { name: text.directory, exact: true })).toHaveAttribute("href", /\/account\?view=current$/);
+  await expect(nav.getByRole("link", { name: text.knowledge, exact: true })).toHaveAttribute("href", /\/account\?view=knowledge$/);
   await expect(nav.getByRole("link", { name: text.inbox, exact: true })).toHaveCount(1);
   await expect(nav.getByRole("link", { name: text.inbox, exact: true })).toHaveAttribute("href", new RegExp(`/account\\?view=inbox&workspace=${workspace.id}$`));
   await expect(nav.getByRole("link", { name: /^(Collaboration notifications|协作通知)$/ })).toHaveCount(0);
@@ -243,13 +249,8 @@ async function expectRailHelp(page: Page, locale: Locale = "en") {
   return { before, after, items };
 }
 
-async function coarseRailGeometry(page: Page) {
-  const nav = navigation(page);
-  const controls = [nav.getByRole("button", { name: copy.en.create, exact: true }),
-    ...[copy.en.chat, copy.en.inbox, copy.en.myIssues, copy.en.issues, copy.en.projects, copy.en.agents, copy.en.settings]
-      .map((name) => nav.getByRole("link", { name, exact: true })),
-    nav.getByRole("button", { name: copy.en.more, exact: true }),
-    nav.getByRole("button", { name: "Rail viewer", exact: true })];
+async function coarseRailGeometry(page: Page, workspace: Workspace) {
+  const controls = railControls(page, workspace, "en");
   const targets = [];
   const icons: IconGeometry[] = [];
   for (const control of controls) {
@@ -265,10 +266,11 @@ async function coarseRailGeometry(page: Page) {
         dy: icon.top + icon.height / 2 - target.top - target.height / 2 };
     }));
   }
-  const scroll = await page.locator('[data-slot="sidebar-content"]').evaluate((element) => ({
+  const scroll = await page.locator('[data-sidebar-scope="workspace-rail"]').evaluate((element) => ({
     top: element.scrollTop, scrollHeight: element.scrollHeight, clientHeight: element.clientHeight,
     overflowY: getComputedStyle(element).overflowY,
   }));
+  expect(scroll.overflowY).toBe("auto");
   return { targets, icons, scroll, help: await expectRailHelp(page) };
 }
 
@@ -355,54 +357,72 @@ for (const platform of ["Web", "Desktop"] as const) {
       }
       await expect(page.getByText(fixture.source.title, { exact: true }).last()).toBeVisible();
       await expectWidth(page, 300);
-      await switchToFullMode(page);
+      const nav = navigation(page);
+      const more = nav.getByRole("button", { name: copy.en.more, exact: true });
+      const issuesLink = nav.getByRole("link", { name: copy.en.issues, exact: true });
+      const chat = nav.getByRole("link", { name: copy.en.chat, exact: true });
+      const create = nav.getByRole("button", { name: copy.en.create, exact: true });
+      await expect(issuesLink).toHaveAttribute("aria-current", "location");
+      await expect(create).toHaveAccessibleDescription(fixture.second.name);
+      await expect(chat).toHaveAccessibleDescription(fixture.second.name);
+      for (const [label, section] of [[copy.en.chat, "chat"], [copy.en.myIssues, "my-issues"], [copy.en.issues, "issues"],
+        [copy.en.projects, "projects"], [copy.en.agents, "agents"], [copy.en.settings, "settings"]]) {
+        const link = nav.getByRole("link", { name: label, exact: true });
+        await expect(link).toHaveAttribute("href", new RegExp(`/${fixture.second.slug}/${section}$`));
+        await expectPaintedControl(link);
+      }
       await expect(toggle(page)).toHaveCount(1);
       await toggle(page).click();
       geometry.common = await expectCommonEntries(page, fixture.second);
       if (native) geometry.native = await nativeToolbarGeometry(page);
-      const nav = navigation(page);
-      const more = nav.getByRole("button", { name: copy.en.more, exact: true });
       const inbox = nav.getByRole("link", { name: copy.en.inbox, exact: true });
       await expect(inbox).toHaveAccessibleDescription("1 item needs your action");
       await expect(inbox.getByLabel("1 item needs your action", { exact: true })).toBeVisible();
-      await expect(nav.getByRole("link", { name: copy.en.issues, exact: true })).toHaveAttribute("aria-current", "location");
+      await expect(create).toHaveCount(0);
       await capture(page, native, info, `${platform.toLowerCase()}-rail-light`);
 
       // Real Tab traversal establishes focus-visible before expecting Base UI's tooltip.
-      const chat = nav.getByRole("link", { name: copy.en.chat, exact: true });
-      await chat.focus();
+      const launcher = nav.getByRole("button", { name: copy.en.launcher, exact: true });
+      await launcher.focus();
       await page.keyboard.press("Shift+Tab");
       await page.keyboard.press("Tab");
-      await expect(chat).toBeFocused();
-      const chatTooltip = page.locator('[data-slot="tooltip-content"][data-open]')
-        .filter({ hasText: `${copy.en.chat} · ${fixture.second.name}` });
+      await expect(launcher).toBeFocused();
+      const chatTooltip = page.locator('[data-slot="tooltip-content"][data-open]').filter({ hasText: copy.en.launcher });
       await expect(chatTooltip).toBeVisible();
-      await expect(chatTooltip).toHaveText(`${copy.en.chat} · ${fixture.second.name}`);
+      await page.keyboard.press("Enter");
+      await expect(launcher).toHaveAttribute("aria-expanded", "true");
+      await expect(page.locator("#floating-chat-window")).toHaveAttribute("aria-hidden", "false");
+      await expectWidth(page, 64);
+      await launcher.click();
+      await expect(launcher).toHaveAttribute("aria-expanded", "false");
+
+      // Workspace destinations and the More panel live beside the fixed rail.
+      await toggle(page).press("Enter");
+      await expectWidth(page, 300);
       await chat.click();
       await expect(page.getByRole("heading", { name: "AI Chat", exact: true })).toBeVisible();
       await expect(chat).toHaveAttribute("aria-current", "page");
-      await expectWidth(page, 64);
-
-      // Common entries are reachable even though the full AI group starts closed.
       const agents = nav.getByRole("link", { name: copy.en.agents, exact: true });
       await agents.click();
       await expect(agents).toHaveAttribute("aria-current", "page");
       await expect(nav.getByRole("link", { name: copy.en.projects, exact: true })).toBeVisible();
       await more.focus();
       await page.keyboard.press("Enter");
-      const resources = page.getByRole("menuitem", { name: copy.en.resources, exact: true });
+      const panel = page.getByRole("dialog", { name: copy.en.more, exact: true });
+      await expect(panel.getByRole("textbox", { name: "Search features" })).toBeFocused();
+      const resources = panel.getByRole("region", { name: copy.en.resources, exact: true });
       await expect(resources).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(more).toBeFocused();
       await more.click();
-      await resources.hover();
-      const mcp = page.getByRole("menuitem", { name: "MCP", exact: true });
+      const mcp = resources.getByRole("link", { name: "MCP", exact: true });
+      await expect(mcp).toHaveAttribute("href", new RegExp(`/${fixture.second.slug}/mcp$`));
       await expect(mcp).toBeVisible();
       await capture(page, native, info, `${platform.toLowerCase()}-rail-more`);
       await mcp.click();
-      await expect(page.getByRole("menu")).toHaveCount(0);
+      await expect(panel).toBeHidden();
       await expect(more).toHaveAttribute("aria-current", "location");
-      await expectWidth(page, 64);
+      await expectWidth(page, 300);
       if (!native) await expect(page).toHaveURL(`/${fixture.second.slug}/mcp`);
 
       // Disabled workspace features do not acquire a shortcut through More.
@@ -410,12 +430,13 @@ for (const platform of ["Web", "Desktop"] as const) {
         .toMatchObject({ supported: true, manual: true, enabled: false });
       expect(await fixture.api.requestJSON("/api/triage/settings")).toMatchObject({ enabled: false });
       await more.click();
-      await expect(page.getByRole("menuitem", { name: copy.en.resources, exact: true })).toBeVisible();
-      const work = page.getByRole("menuitem", { name: copy.en.work, exact: true });
-      await expect(work).toHaveCount(0);
-      await expect(page.getByRole("menuitem", { name: copy.en.iterations, exact: true })).toHaveCount(0);
-      await expect(page.getByRole("menuitem", { name: copy.en.triage, exact: true })).toHaveCount(0);
+      await expect(mcp).toHaveAttribute("aria-current", "page");
+      await expect(panel.getByRole("link", { name: copy.en.iterations, exact: true })).toHaveCount(0);
+      await expect(panel.getByRole("link", { name: copy.en.triage, exact: true })).toHaveCount(0);
       await page.keyboard.press("Escape");
+      await expect(more).toBeFocused();
+      await toggle(page).click();
+      await expectWidth(page, 64);
 
       await setTheme(page, "dark", Boolean(native));
       await expectCommonEntries(page, fixture.second);
@@ -427,24 +448,32 @@ for (const platform of ["Web", "Desktop"] as const) {
       await collaborationMessagesTab(page).click();
       await expect(collaborationMessagesTab(page)).toHaveAttribute("aria-selected", "true");
       await expect(collaborationMessagesTab(page)).toHaveAccessibleName("Collaboration 3");
-      if (!native) await collapseAfterWebScopeChange(page);
+      await expect(nav.locator('[data-sidebar="context-panel"]')).toHaveCount(0);
       await expect(inbox).toHaveAttribute("aria-current", "page");
       await expect(inbox.getByLabel("1 item needs your action", { exact: true })).toBeVisible();
       await expectWidth(page, 64);
 
-      // Creating from account scope keeps the original workspace handoff.
+      // Inbox is rail-only on wide screens. Its compact sheet previews the workspace.
+      await resize(page, native, native ? 900 : 390, native ? 1000 : 844, native ? 2 : 1);
+      await openSidebarNavigation(page);
+      await expect(create).toHaveAccessibleDescription(fixture.second.name);
       const ordinary = page.getByRole("dialog", { name: /^(New Issue|Quick create issue)$/ });
-      await nav.getByRole("button", { name: copy.en.create, exact: true }).click();
+      await create.click();
       await expect(ordinary).toHaveCount(1);
       await expect(ordinary).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(ordinary).toHaveCount(0);
-      if (!native) await collapseAfterWebScopeChange(page);
-      await expect(nav.getByRole("link", { name: copy.en.issues, exact: true })).toHaveAttribute("aria-current", "page");
-      await expectWidth(page, 64);
-
-      await more.click();
-      await page.getByRole("menuitem", { name: copy.en.collaboration, exact: true }).click();
+      await resize(page, native, 1440, 960);
+      await openSidebarNavigation(page);
+      await expectWidth(page, 300);
+      await expect(issuesLink).toHaveAttribute("aria-current", "page");
+      await expect(issuesLink).toHaveAttribute("href", new RegExp(`/${fixture.second.slug}/issues$`));
+      await switchToFullMode(page);
+      const directory = nav.getByRole("link", { name: copy.en.directory, exact: true });
+      await directory.click();
+      await expect(directory).toHaveAttribute("aria-current", "location");
+      const startCollaboration = nav.getByRole("button", { name: copy.en.collaboration, exact: true });
+      await startCollaboration.click();
       const collaboration = page.getByRole("dialog", { name: "New collaboration issue", exact: true });
       await expect(collaboration).toBeVisible();
       await expect(collaboration.getByRole("button", { name: "Source workspace", exact: true })).toHaveAttribute("data-source-workspace-id", fixture.second.id);
@@ -458,18 +487,17 @@ for (const platform of ["Web", "Desktop"] as const) {
       await expect(collaboration.getByRole("textbox", { name: "Title", exact: true })).toHaveValue(responsiveDraft);
       await collaboration.getByRole("button", { name: "Close", exact: true }).click();
       await expect(collaboration).toBeHidden();
-      await expect(more).toBeFocused();
-
-      // Selecting a workspace uses the same directory, without expanding the rail.
-      await nav.getByRole("button", { name: copy.en.switchWorkspace, exact: true }).click();
-      await page.getByRole("menuitem").filter({ hasText: fixture.first.name }).click();
-      await expect(nav.getByRole("link", { name: copy.en.issues, exact: true })).toHaveAttribute("href", new RegExp(`/${fixture.first.slug}/issues$`));
-      if (!native) await collapseAfterWebScopeChange(page);
+      await expect(startCollaboration).toBeFocused();
+      await toggle(page).click();
       await expectWidth(page, 64);
-      await nav.getByRole("button", { name: copy.en.switchWorkspace, exact: true }).click();
-      await page.getByRole("menuitem").filter({ hasText: fixture.second.name }).click();
-      await expect(nav.getByRole("link", { name: copy.en.issues, exact: true })).toHaveAttribute("href", new RegExp(`/${fixture.second.slug}/issues$`));
-      if (!native) await collapseAfterWebScopeChange(page);
+
+      // Desktop keeps a single provider. A Web workspace switch mounts a new shell.
+      for (const workspace of [fixture.first, fixture.second]) {
+        await selectDesktopWorkspace(page, workspace);
+        await expect(inbox).toHaveAttribute("href", new RegExp(`/account\\?view=inbox&workspace=${workspace.id}$`));
+        if (!native) await collapseAfterWebScopeChange(page);
+        await expectWidth(page, 64);
+      }
       await toggle(page).click();
       await expectWidth(page, 300);
       expect(await page.evaluate(() => localStorage.getItem("sidebar_width"))).toBe("300");
@@ -493,20 +521,18 @@ for (const platform of ["Web", "Desktop"] as const) {
         await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
         await expect.poll(() => page.evaluate(() => matchMedia("(any-pointer: coarse)").matches)).toBe(true);
         await expectWidth(page, 64);
-        const coarse = await coarseRailGeometry(page);
+        const coarse = await coarseRailGeometry(page, fixture.second);
         geometry.coarse = coarse;
         coarseIcons = coarse.icons;
         await info.attach("rail-coarse-geometry.json", { body: JSON.stringify({ platform, ...coarse }), contentType: "application/json" });
         await capture(page, native, info, `${platform.toLowerCase()}-rail-coarse-short`);
-        const coarseMore = navigation(page).getByRole("button", { name: copy.en.more, exact: true });
-        await coarseMore.scrollIntoViewIfNeeded();
-        await coarseMore.click();
-        await expect(page.getByRole("menuitem", { name: copy.en.resources, exact: true })).toBeVisible();
-        await toggle(page).focus();
         await toggle(page).press("Enter");
         await expectWidth(page, 300);
-        await expect(page.getByRole("menu")).toHaveCount(0);
-        await expect(page.locator('[data-sidebar-more="navigation"]')).toHaveCount(0);
+        const resourceGroup = nav.getByRole("button", { name: copy.en.resources, exact: true });
+        await resourceGroup.scrollIntoViewIfNeeded();
+        await expectPaintedControl(resourceGroup);
+        await resourceGroup.press("Enter");
+        await expect(nav.getByRole("link", { name: "MCP", exact: true })).toBeVisible();
         await toggle(page).click();
         await expectWidth(page, 64);
       } finally {
@@ -522,9 +548,12 @@ for (const platform of ["Web", "Desktop"] as const) {
       const compact = await openSidebarNavigation(page);
       await expect(compact.getByRole("group", { name: copy.en.startWork, exact: true })).toBeVisible();
       await expect(compact.getByRole("button", { name: copy.en.create, exact: true })).toHaveAccessibleDescription(fixture.second.name);
-      await expect(compact.getByRole("button", { name: copy.en.switchWorkspace, exact: true })).toHaveAccessibleDescription(fixture.second.name);
-      await expect(compact.getByRole("button", { name: copy.en.collaboration, exact: true })).toBeVisible();
-      await expect(compact.getByRole("button", { name: copy.en.more, exact: true })).toHaveCount(0);
+      await expect(compact.getByRole("button", { name: fixture.second.name, exact: true })).toHaveAttribute("aria-current", "location");
+      await expect(more).toHaveCount(0);
+      await directory.click();
+      await expect(page.locator('[data-slot="sidebar"][data-mobile="true"]')).toBeHidden();
+      await expect(page.getByRole("heading", { name: copy.en.current, exact: true })).toBeVisible();
+      await openSidebarNavigation(page);
       const compactCollaboration = compact.getByRole("button", { name: copy.en.collaboration, exact: true });
       await compactCollaboration.click();
       await expect(collaboration).toBeVisible();
@@ -534,12 +563,11 @@ for (const platform of ["Web", "Desktop"] as const) {
       await expect(collaboration).toBeHidden();
       await expect(compact).toBeVisible();
       await expect(compactCollaboration).toBeFocused();
-      const expand = compact.getByRole("button", { name: "Expand collaboration navigation", exact: true });
-      await expand.click();
+      await expect(compact.getByRole("link", { name: copy.en.current, exact: true })).toHaveAttribute("aria-current", "page");
       await capture(page, native, info, `${platform.toLowerCase()}-rail-compact-full`);
-      await compact.getByRole("link", { name: copy.en.current, exact: true }).click();
+      await compact.getByRole("link", { name: "Participating", exact: true }).click();
       await expect(page.locator('[data-slot="sidebar"][data-mobile="true"]')).toBeHidden();
-      await expect(page.getByRole("heading", { name: copy.en.current, exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Participating", exact: true })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
       await fixture.api.requestJSON("/api/me", { method: "PATCH", body: { language: "zh-Hans" } });
@@ -559,7 +587,10 @@ for (const platform of ["Web", "Desktop"] as const) {
       geometry.chinese = await expectCommonEntries(page, fixture.second, "zh-Hans");
       await capture(page, native, info, `${platform.toLowerCase()}-rail-zh`);
       await info.attach("rail-geometry.json", { body: JSON.stringify({ platform, ...geometry }), contentType: "application/json" });
-      expect(coarseIcons.length).toBeGreaterThan(0);
+      expect(coarseIcons.map((icon) => icon.name)).toEqual([
+        copy.en.inbox, copy.en.directory, copy.en.knowledge, copy.en.createWorkspace, copy.en.launcher,
+        expect.stringMatching(/^Dispatch status · /),
+      ]);
       expect(coarseIcons.filter((icon) => Math.abs(icon.dx) > 1 || Math.abs(icon.dy) > 1
         || Math.abs(icon.iconWidth - 16) > 1 || Math.abs(icon.iconHeight - 16) > 1),
       "Coarse 44px targets must retain centered 16px navigation icons").toEqual([]);

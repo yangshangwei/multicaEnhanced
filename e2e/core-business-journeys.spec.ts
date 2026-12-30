@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { expect, type Page } from "@playwright/test";
 import { issueDetailButton } from "./fixtures/issue-detail";
 import {
-  authenticate, call, callJSON, createAgent, executionLog, issueTasks, join, openAs, openIssue, SimulatedDaemon, sql, test,
+  authenticate, call, callJSON, createAgent, issueTasks, join, openAs, openExecutionTrace, openIssue, SimulatedDaemon, sql, test,
   type InboxItem, type Issue,
 } from "./fixtures/core-journeys";
 
@@ -12,8 +12,8 @@ import {
 // and My Issues + search (G4). Assertions check the browser and the server.
 type Member = { id: string; user_id: string; role: string };
 
-function executionBanner(page: Page, agentName: string) {
-  return page.getByRole("button", { name: /Trace$/ }).filter({ hasText: agentName });
+function agentActivity(page: Page, agentName: string, status: "queued" | "working") {
+  return page.getByRole("button", { name: agentName + " is " + status, exact: true });
 }
 
 test.use({ locale: "en-US", viewport: { width: 1440, height: 1000 }, trace: "retain-on-failure", screenshot: "only-on-failure" });
@@ -38,25 +38,25 @@ test.describe("G1 agent execution loop", () => {
     await confirmation.getByRole("button", { name: "Confirm assignment", exact: true }).click();
     expect((await assigned).ok()).toBe(true);
     await expect.poll(async () => (await issueTasks(issue.id)).map((t) => t.status)).toEqual(["queued"]);
-    const log = executionLog(page);
-    const banner = executionBanner(page, agent.name);
-    await expect(banner.getByText("Queued", { exact: true })).toBeVisible();
+    await expect(agentActivity(page, agent.name, "queued")).toBeVisible();
 
     // Claim → start → progress/messages → complete, with no page reload.
     const claimed = await daemon.claim();
     const [queued] = await issueTasks(issue.id);
     expect(claimed?.id).toBe(queued!.id);
     await daemon.start(claimed!.id);
-    await expect(banner).toContainText(/Stage \d+\/\d+/);
+    const working = agentActivity(page, agent.name, "working");
+    await expect(working).toBeVisible();
+    const trace = await openExecutionTrace(page);
+    await expect(trace.getByRole("button", { name: /^1\. Understand & explore/ })).toBeVisible();
     await daemon.progress(claimed!.id, "Reading the issue");
     await daemon.messages(claimed!.id, "Simulated agent transcript line");
     const reply = `Core loop finished ${randomUUID().slice(0, 8)}`;
     await daemon.complete(claimed!.id, reply);
 
     await expect(page.getByText(reply, { exact: true })).toBeVisible();
-    await expect(banner).toBeHidden();
-    await log.getByRole("button", { name: "Show past runs (1)", exact: true }).click();
-    await expect(log.locator(".sr-only", { hasText: "Completed" })).toHaveCount(1);
+    await expect(working).toBeHidden();
+    await expect(trace.getByText("Completed", { exact: true })).toHaveCount(1);
     expect((await issueTasks(issue.id)).map((t) => t.status)).toEqual(["completed"]);
     const comments = await sql<{ content: string }>(
       "SELECT content FROM comment WHERE issue_id = $1 AND author_type = 'agent' AND author_id = $2", [issue.id, agent.id]);
@@ -77,38 +77,32 @@ test.describe("G1 agent execution loop", () => {
     await expect.poll(async () => (await issueTasks(issue.id)).length).toBe(1);
     await authenticate(page, owner);
     await openIssue(page, owner.workspace, issue);
-    const log = executionLog(page);
-
     const first = await daemon.claim();
     await daemon.start(first!.id);
     await daemon.fail(first!.id, "Simulated agent error");
-    await log.getByRole("button", { name: "Show past runs (1)", exact: true }).click();
-    // The past row explains the failure with the localized reason, not raw error text.
-    await expect(log.locator(".sr-only", { hasText: "Agent execution error" })).toHaveCount(1);
-    await expect(log.getByText("Simulated agent error")).toHaveCount(0);
+    const trace = await openExecutionTrace(page);
+    const failureReason = trace.getByText("Agent execution error", { exact: true });
+    await expect(failureReason).toBeVisible();
+    await expect(trace.getByText("Simulated agent error")).toHaveCount(0);
     // A non-retryable failure must not schedule an automatic retry.
     expect((await issueTasks(issue.id)).map((t) => t.status)).toEqual(["failed"]);
     await expect.poll(async () => (await callJSON<InboxItem[]>(owner, "/api/inbox"))
       .filter((item) => item.issue_id === issue.id && item.type === "task_failed").length).toBe(1);
 
-    // Row actions are revealed on hover, as for a pointer user.
-    const runRow = (text: string) => log.locator("div.group\\/execution-log-row").filter({ has: page.locator(".sr-only", { hasText: text }) });
     const rerun = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/issues/${issue.id}/rerun` && r.request().method() === "POST");
-    await runRow("Agent execution error").hover();
-    await runRow("Agent execution error").getByRole("button", { name: "Retry task", exact: true }).click();
+    await failureReason.locator("..").getByRole("button", { name: "Retry", exact: true }).click();
     expect((await rerun).ok()).toBe(true);
     await expect.poll(async () => (await issueTasks(issue.id)).map((t) => t.status)).toEqual(["failed", "queued"]);
     const [failed, retry] = await issueTasks(issue.id);
     // A manual retry is a new run that records which run it repeats.
     expect(retry!.rerun_of_task_id).toBe(failed!.id);
-    const banner = executionBanner(page, agent.name);
-    await expect(banner.getByText("Queued", { exact: true })).toBeVisible();
-    await banner.click();
-    await page.getByRole("button", { name: "Stop", exact: true }).click();
+    const queued = agentActivity(page, agent.name, "queued");
+    await expect(queued).toBeVisible();
+    await trace.getByRole("button", { name: "Stop", exact: true }).click();
     const confirm = page.getByRole("alertdialog", { name: "Stop this task?", exact: true });
     await confirm.getByRole("button", { name: "Stop task", exact: true }).click();
     await expect.poll(async () => (await issueTasks(issue.id)).map((t) => t.status)).toEqual(["failed", "cancelled"]);
-    await expect(banner).toBeHidden();
+    await expect(queued).toBeHidden();
     expect(await daemon.claim()).toBeNull();
   });
 });

@@ -2,7 +2,7 @@ import { withHumanDeliveryContract } from "../collaboration/test-server";
 import { parseCollaborationIssue } from "../collaboration/schema";
 // @vitest-environment node
 import { afterEach, expect, it, vi } from "vitest";
-import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { InfiniteQueryObserver, QueryClient, QueryObserver } from "@tanstack/react-query";
 import { ApiClient, setApiInstance } from "../api";
 import { clearCollaborationAccess, collaborationAccessEpoch, collaborationIssueAccessDenied, collaborationKeys, collaborationScope, protectCollaborationRead } from "../collaboration/access";
 import { collaborationIssueOptions } from "../collaboration/queries";
@@ -96,6 +96,66 @@ it("refreshes source windows from issue events without copying a collaboration D
     expect(f.client.getQueryData(key)).toEqual({ source: true });
   }
   expect(f.client.getQueryState(other)?.isInvalidated).toBe(false);
+});
+
+async function startNotificationPaging(direction: "next" | "previous" = "next") {
+  const f = setup();
+  const queryKey = [...collaborationKeys.notifications(f.scope), { view: "archived" }];
+  const pages: number[] = [];
+  const held = Promise.withResolvers<void>();
+  const observer = new InfiniteQueryObserver(f.client, {
+    queryKey,
+    initialPageParam: 1,
+    queryFn: async ({ pageParam, signal }) => {
+      const revision = pages.push(pageParam);
+      if (revision === 2) await held.promise;
+      signal.throwIfAborted();
+      return { page: pageParam, revision };
+    },
+    getNextPageParam: (last) => last.page === 1 ? 2 : undefined,
+    getPreviousPageParam: (first) => first.page === 1 ? 0 : undefined,
+  });
+  cleanups.push(observer.subscribe(() => {}));
+  await observer.refetch();
+  const page = direction === "next" ? observer.fetchNextPage() : observer.fetchPreviousPage();
+  f.emit("collaboration:workbench_changed", {});
+  return { ...f, observer, pages, release: async () => { held.resolve(); await page; } };
+}
+
+it("lets notification paging finish before refreshing both pages once for a burst of events", async () => {
+  const f = await startNotificationPaging();
+  try {
+    f.emit("collaboration:workbench_changed", {});
+    expect(f.observer.getCurrentResult().isFetchingNextPage).toBe(true);
+    expect(f.pages).toEqual([1, 2]);
+  } finally {
+    await f.release();
+  }
+  await vi.waitFor(() => expect(f.observer.getCurrentResult().data?.pages).toEqual([
+    { page: 1, revision: 3 }, { page: 2, revision: 4 },
+  ]));
+  expect(f.pages).toEqual([1, 2, 1, 2]);
+});
+
+it("does not replay a deferred notification refresh from an obsolete account binding", async () => {
+  const f = await startNotificationPaging("previous");
+  try {
+    expect(f.observer.getCurrentResult().isFetchingPreviousPage).toBe(true);
+    f.rebind();
+  } finally {
+    await f.release();
+  }
+  expect(f.pages).toEqual([1, 0]);
+  expect(f.observer.getCurrentResult().data?.pages.map(({ page }) => page)).toEqual([0, 1]);
+});
+
+it("cancels a pending notification page immediately on access loss without replaying its deferred refresh", async () => {
+  const f = await startNotificationPaging();
+  clearCollaborationAccess(f.client, f.scope, issueId);
+  expect(f.observer.getCurrentResult().data).toBeUndefined();
+  await f.release();
+  expect(f.pages).toEqual([1, 2]);
+  expect(f.observer.getCurrentResult().data).toBeUndefined();
 });
 
 it("accepts only empty account invalidations and fences obsolete sessions", () => {

@@ -243,9 +243,7 @@ export async function checkVisibleLists(session: HandoffSession, fixture: Offlin
     expect(emptyCurrent.items).toEqual([]);
   }
   const navigation = await openSidebarNavigation(session.page);
-  await navigation.getByRole("button", { name: "Collaboration", exact: true }).click();
-  await session.page.getByRole("dialog", { name: "Collaboration", exact: true })
-    .getByRole("link", { name: "Participating", exact: true }).click();
+  await navigation.getByRole("link", { name: "Participating", exact: true }).click();
   await expect(region.getByRole("link", { name: new RegExp(fixture.title) })).toHaveCount(1);
   await region.getByRole("link", { name: new RegExp(fixture.title) }).click();
   await expect(session.page.getByRole("heading", { name: fixture.title, exact: true })).toBeVisible();
@@ -365,12 +363,18 @@ export async function exerciseOfflineHandoff(fixture: OfflineHandoffFixture, cli
   await expect(collaborationMessagesTab(fresh.page)).toHaveAttribute("aria-selected", "true");
   const denial = fresh.page.locator('[data-tab-scroll-root="account-detail"]').getByText("You no longer have access to this issue.", { exact: true });
   await expect(denial).toBeVisible();
-  // Observe the settled denied view across a bounded interval; the canonical
-  // realtime test owns exact subscription counts and access recovery.
-  await denial.evaluate(async (element) => {
-    await new Promise<void>((resolve) => setTimeout(resolve, 1000));
-    if (!element.isConnected) throw new Error("The denied detail was remounted during the stability observation");
-  });
+  // The first denial clears the list and can remount the detail as the
+  // redacted list returns. Require a full second with a stable node and no
+  // further issue or notification reads after that initial revalidation.
+  await expect(async () => {
+    const reads = deniedReads.length;
+    const connected = await denial.evaluate(async (element) => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 1000));
+      return element.isConnected;
+    });
+    expect(connected, "The denied detail was remounted during the stability observation").toBe(true);
+    expect(deniedReads).toHaveLength(reads);
+  }).toPass({ timeout: 5_000 });
   await expect(denial).toBeVisible();
   await expect(fresh.page.getByRole("heading", { name: fixture.title, exact: true })).toHaveCount(0);
   await expect(fresh.page.getByText("Retained discussion available after offline assignment and notification archive.", { exact: true })).toHaveCount(0);

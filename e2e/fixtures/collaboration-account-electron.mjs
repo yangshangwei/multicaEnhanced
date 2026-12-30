@@ -32,16 +32,24 @@ const source = ts.createSourceFile("index.ts", readFileSync(path.join(desktop, "
 const functionNames = [
   "sendMainRendererMessage", "focusMainWindow", "ensureMainWindow",
   "dispatchToMainRenderer", "handleDeepLink", "loadRenderer", "installWindowShortcutHandler",
+  "deletePendingIssueSeed", "requestIssueWindowSeed",
 ];
 const functions = functionNames.map((name) => {
   const node = source.statements.find((statement) => ts.isFunctionDeclaration(statement) && statement.name?.text === name);
   assert(node, `Production function ${name} is required`);
   return node.getText(source);
 });
+const seedState = ["pendingIssueSeeds", "nextSeedRequestId"].map((name) => {
+  const node = source.statements.find((statement) => ts.isVariableStatement(statement)
+    && statement.declarationList.declarations.some((declaration) => declaration.name.getText(source) === name));
+  assert(node, `Production variable ${name} is required`);
+  return node.getText(source);
+});
 const channels = new Set([
   '"window:open-account"', '"window:open-issue"', '"window:close"',
   '"file:download-url"',
   "MAIN_RENDERER_CHANNEL_STATE_CHANNEL", "AUTH_SESSION_STATE_CHANNEL",
+  "ISSUE_WINDOW_CONSUME_SEED_CHANNEL",
 ]);
 const registrations = [];
 function visit(node) {
@@ -61,6 +69,7 @@ const imports = [
   "./external-url",
   "./renderer-web-preferences", "./auth-session-coordinator",
   "../shared/auth-session", "../shared/main-renderer-messages", "../shared/account-navigation", "../shared/issue-window",
+  "../shared/issue-window-seed",
 ];
 const nativeImports = source.statements.filter((node) => ts.isImportDeclaration(node) && imports.includes(node.moduleSpecifier.text))
   .map((node) => node.getText(source).replace(node.moduleSpecifier.getText(source), JSON.stringify(path.resolve(desktop, "src/main", node.moduleSpecifier.text))));
@@ -83,6 +92,7 @@ buildSync({
       let appearance;
       let authSessionGeneration = 0;
       const issueWindows = new Set();
+      ${seedState.join("\n")}
       const mainRendererMessages = new MainRendererMessageQueue();
       const authSessionCoordinator = new AuthSessionCoordinator((window) => {
         if (!window.isDestroyed()) window.destroy();
@@ -123,13 +133,19 @@ buildSync({
         else loadRenderer(mainWindow);
         return mainWindow;
       }
-      function createIssueWindow(context) {
+      function createIssueWindow(context, seed) {
         if (serverSwitch.blocked) return;
         evidence.nativeIssueRequests.push(context);
         const window = newWindow(context);
         issueWindows.add(window);
         authSessionCoordinator.registerIssueWindow(window);
+        const wcId = window.webContents.id;
+        if (seed) {
+          const timer = setTimeout(() => deletePendingIssueSeed(wcId), 15_000);
+          pendingIssueSeeds.set(wcId, { seed, timer });
+        }
         window.on('closed', () => {
+          deletePendingIssueSeed(wcId);
           issueWindows.delete(window);
           authSessionCoordinator.unregisterIssueWindow(window);
         });

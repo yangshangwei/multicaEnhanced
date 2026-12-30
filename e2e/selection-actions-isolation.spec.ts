@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
-import { expect, type ConsoleMessage, type Page, type Request } from "@playwright/test";
+import { expect, type ConsoleMessage, type Locator, type Page, type Request } from "@playwright/test";
 import { createAgent, SimulatedDaemon, type Actor, type Workspace } from "./fixtures/core-journeys";
 import { p1DB } from "./fixtures/project-p1";
 import { test } from "./fixtures/project-p1-desktop";
@@ -17,15 +17,18 @@ const toolbar = (page: Page) => page.getByRole("toolbar", { name: "Actions for s
 const askDialog = (page: Page) => page.getByRole("dialog", { name: "Ask about this", exact: true });
 const resume = (page: Page) => page.getByRole("button", { name: "Resume unfinished action", exact: true });
 
+function workspaceRailEntry(scope: Page | Locator, workspace: Workspace, includeHidden = false) {
+  return scope.getByRole("button", { name: workspace.name, exact: true, includeHidden })
+    .and(scope.locator(`[data-sidebar="rail-workspace"][data-workspace-slug="${workspace.slug}"]`));
+}
+
 async function switchWorkspace(page: Page, from: Workspace, to: Workspace) {
   const navigation = await openSidebarNavigation(page);
-  const picker = navigation.getByRole("button", { name: "Switch workspace", exact: true });
-  await expect(picker).toHaveAccessibleDescription(from.name);
-  await picker.click();
-  await page.getByRole("menuitem").filter({ hasText: to.name }).click();
+  await expect(workspaceRailEntry(navigation, from)).toHaveAttribute("aria-current", "location");
+  await workspaceRailEntry(navigation, to).click();
   // Returning to a workspace may reopen its pending modal and correctly hide
   // the background navigation from the accessibility tree.
-  await expect(page.getByRole("button", { name: "Switch workspace", exact: true, includeHidden: true })).toHaveAccessibleDescription(to.name);
+  await expect(workspaceRailEntry(page, to, true)).toHaveAttribute("aria-current", "location");
 }
 
 test.setTimeout(180_000);
@@ -84,7 +87,7 @@ test("native Ask retains an in-flight upload in its original workspace and acros
     // Refresh membership before starting the upload; never reload an in-flight draft.
     await page.reload();
     const navigation = await openSidebarNavigation(page);
-    await expect(navigation.getByRole("button", { name: "Switch workspace", exact: true })).toHaveAccessibleDescription(workspace.name);
+    await expect(workspaceRailEntry(navigation, workspace)).toHaveAttribute("aria-current", "location");
     await navigation.getByRole("link", { name: "AI Chat", exact: true }).click();
     await page.getByText(original.title, { exact: true }).first().click();
     page.on("request", observeWrite);

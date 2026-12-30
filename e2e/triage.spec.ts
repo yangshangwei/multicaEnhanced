@@ -143,7 +143,9 @@ test("triage welcome keeps its actions reachable in both languages and themes", 
         for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }, { width: 390, height: 844 }, { width: 320, height: 568 }]) {
           await page.setViewportSize(viewport);
           await welcome.evaluate((element) => { element.scrollTop = 0; });
+          await page.evaluate(() => document.fonts.ready);
           await expect(create).toBeInViewport();
+          await expect(welcome.locator("figure")).toBeVisible();
           const metrics = await welcome.evaluate((element) => {
             const figure = element.querySelector("figure");
             if (!figure) throw new Error("Welcome example missing");
@@ -155,7 +157,6 @@ test("triage welcome keeps its actions reachable in both languages and themes", 
           layouts.push({ locale, theme, ...viewport, ...metrics });
           expect(metrics.overflow).toBe(false);
           expect(parseFloat(metrics.exampleRadius)).toBeGreaterThan(0);
-          await page.evaluate(() => document.fonts.ready);
           await page.screenshot({ path: info.outputPath(`welcome-${locale}-${theme}-${viewport.width}.png`), animations: "disabled" });
           if (viewport.width === 390) {
             await welcome.locator("figcaption").scrollIntoViewIfNeeded();

@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { saveMemoryInUI, seedMemoryIssue } from "./fixtures/collaboration-memory";
+import { collaborationEventTimeout } from "./fixtures/collaboration-notifications";
 import { revealCollaborationDisclosure } from "./fixtures/collaboration-disclosures";
 import type { CollaborationIssue } from "@multica/core/collaboration";
 
@@ -65,7 +66,7 @@ test("shared context keeps concurrent edits, restores versions, and permits hist
     expect(accepted.request().postDataJSON()).toEqual({ expected_version: "2", content: merged });
     expect(accepted.request().headers()["idempotency-key"]).not.toBe(refused.request().headers()["idempotency-key"]);
     await expect(panel.getByLabel("Handoff notes (Markdown)", { exact: true })).toHaveCount(0);
-    await expect(otherPanel.getByText("Creator draft must survive another participant's update.", { exact: false })).toBeVisible();
+    await expect(otherPanel.getByText("Creator draft must survive another participant's update.", { exact: false })).toBeVisible({ timeout: collaborationEventTimeout });
     await panel.getByRole("button", { name: "Version history", exact: true }).click();
     await panel.getByRole("button", { name: "Restore v1", exact: true }).click();
     const restore = page.getByRole("alertdialog", { name: "Restore v1?", exact: true });

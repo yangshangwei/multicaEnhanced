@@ -181,6 +181,27 @@ describe("ComposioTab", () => {
     expect(mockReplace).toHaveBeenCalledWith("/acme/settings?tab=integrations");
   });
 
+  it.each([
+    ["connected=notion", mockToastSuccess, enSettings.composio.toast_connected],
+    ["error=composio_connect_failed", mockToastError, enSettings.composio.toast_connect_failed],
+  ] as const)("waits for lazy settings translations before consuming %s", async (param, toast, message) => {
+    searchParamsRef.current = new URLSearchParams(`tab=integrations&${param}`);
+    let loadSettings!: (bundle: typeof enSettings) => void;
+    const settings = new Promise<typeof enSettings>((resolve) => { loadSettings = resolve; });
+    render(
+      <I18nProvider locale="en" resources={{ en: { common: enCommon } }} namespaceLoader={() => settings}>
+        <ComposioTab />
+      </I18nProvider>,
+    );
+    expect(toast).not.toHaveBeenCalled();
+    expect(mockReplace).not.toHaveBeenCalled();
+
+    loadSettings(enSettings);
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(message));
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(mockReplace).toHaveBeenCalledWith("/acme/settings?tab=integrations");
+  });
+
   it("fires the success callback exactly once under StrictMode double-invoke", async () => {
     searchParamsRef.current = new URLSearchParams("tab=integrations&connected=notion");
     renderTabStrict();

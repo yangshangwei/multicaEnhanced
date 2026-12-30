@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { expect, type Page, type Response } from "@playwright/test";
 import { inboxPath } from "../packages/core/paths/account";
 import {
-  API_BASE, authenticate, callJSON, createAgent, executionLog, openIssue, SimulatedDaemon, sql, test,
+  API_BASE, authenticate, callJSON, createAgent, openExecutionTrace, openIssue, SimulatedDaemon, sql, test,
   type Actor, type InboxItem, type Issue,
 } from "./fixtures/core-journeys";
 
@@ -339,6 +339,7 @@ test("G7 an agent-mode quick create files the issue and notifies the requester; 
   // Failure: the run completes without filing anything. Its output is the CLI
   // error, which becomes the reason on a failed inbox row with no issue.
   const duplicatePrompt = `File it again: CSV export drops the header row ${randomUUID().slice(0, 6)}`;
+  await page.goto(`/${owner.workspace.slug}/issues`, { waitUntil: "domcontentloaded" });
   const { task_id: failedTaskId } = await quickCreate(page, agent, duplicatePrompt);
   expect((await daemon.claim())?.id).toBe(failedTaskId);
   await daemon.start(failedTaskId);
@@ -367,14 +368,13 @@ test("G8 a running task streams its transcript, leaves the issue status alone an
   await expect.poll(async () => (await queueRows("issue_id", issue.id)).map((row) => row.status)).toEqual(["queued"]);
   await authenticate(page, owner);
   await openIssue(page, owner.workspace, issue);
-  const log = executionLog(page);
   const claimed = await daemon.claim();
   await daemon.start(claimed!.id);
-  const running = log.locator("div.group\\/execution-log-row").filter({ has: page.locator(".sr-only", { hasText: "Working" }) });
-  await page.getByRole("tab", { name: "Properties", exact: true }).click();
+  const trace = await openExecutionTrace(page);
+  const running = trace.getByText("Working", { exact: true });
   await expect(running).toHaveCount(1);
 
-  // Transcript: persisted per task and shown live in the running row's dialog.
+  // Transcript: persisted per task and shown live in the trace's full log.
   const firstLine = `Reading the issue and its comments ${randomUUID().slice(0, 6)}`;
   await streamTaskMessage(owner, claimed!.id, 1, firstLine);
   // Progress is accepted, but ReportProgress only broadcasts task:progress
@@ -382,8 +382,7 @@ test("G8 a running task streams its transcript, leaves the issue status alone an
   await daemon.progress(claimed!.id, "Reading the issue");
   const transcript = () => callJSON<Array<{ seq: number; type: string; content: string }>>(owner, `/api/tasks/${claimed!.id}/messages`);
   expect((await transcript()).map(({ seq, type, content }) => ({ seq, type, content }))).toEqual([{ seq: 1, type: "text", content: firstLine }]);
-  await running.hover();
-  await running.getByRole("button", { name: "View transcript", exact: true }).click();
+  await trace.getByRole("button", { name: "Full log", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Agent Execution Transcript", exact: true });
   await expect(dialog.getByText(firstLine)).toBeVisible();
   const secondLine = `Drafting the change ${randomUUID().slice(0, 6)}`;
@@ -394,11 +393,13 @@ test("G8 a running task streams its transcript, leaves the issue status alone an
 
   // Starting a run does not move the issue: status changes come only from the agent's CLI.
   expect(await issueStatus(owner, issue.id)).toBe("todo");
+  const properties = page.getByRole("tab", { name: "Properties", exact: true });
+  await properties.click();
   await expect(issueDetailButton(page, "Todo")).toBeVisible();
 
-  // Stop the running task from the row, behind its confirmation.
-  await running.hover();
-  await running.getByRole("button", { name: "Cancel task", exact: true }).click();
+  // Stop the running task from the trace, behind its confirmation.
+  await openExecutionTrace(page);
+  await trace.getByRole("button", { name: "Stop", exact: true }).click();
   const confirm = page.getByRole("alertdialog", { name: "Stop this task?", exact: true });
   await expect(confirm).toContainText("Running work may take a few seconds to fully halt.");
   const cancelled = page.waitForResponse((response) => isPost(response, `/api/issues/${issue.id}/tasks/${claimed!.id}/cancel`));
@@ -425,7 +426,8 @@ test("G8 a running task streams its transcript, leaves the issue status alone an
   expect(await daemon.claim()).toBeNull();
   await page.reload();
   await expect(page.getByRole("button", { name: issue.title, exact: true })).toBeVisible({ timeout: 30_000 });
-  await log.getByRole("button", { name: "Show past runs (1)", exact: true }).click();
-  await expect(log.locator(".sr-only", { hasText: "Cancelled" })).toHaveCount(1);
+  await openExecutionTrace(page);
+  await expect(trace.getByText(/^Cancelled(?: ·|$)/)).toHaveCount(1);
+  await properties.click();
   await expect(issueDetailButton(page, "Todo")).toBeVisible();
 });

@@ -266,15 +266,25 @@ test("P1-L13 loss of timezone write permission preserves readable project and lo
     await p1Authenticate(settingsPage, p1.api);
     await openPlanningSettings(settingsPage, p1);
     await choosePlanningTimezone(settingsPage, "UTC");
-    await p1DB("UPDATE member SET role='member' WHERE workspace_id=$1 AND user_id=$2", [p1.workspace.id, p1.owner.id]);
-    demoted = true;
-    const failure = settingsPage.waitForResponse((r) => r.request().method() === "PUT" && r.url().endsWith("/planning-timezone"));
-    await settingsPage.getByRole("button", { name: "Save timezone", exact: true }).click();
-    const response = await failure;
+    const path = `/api/workspaces/${p1.workspace.id}/planning-timezone`;
+    // A membership refetch can hide Save before the click. Revoke only once
+    // the browser submits the write, before forwarding it to the real API.
+    await settingsPage.route(`**${path}`, async (route) => {
+      if (route.request().method() === "PUT") {
+        await p1DB("UPDATE member SET role='member' WHERE workspace_id=$1 AND user_id=$2", [p1.workspace.id, p1.owner.id]);
+        demoted = true;
+      }
+      await route.continue();
+    });
+    const [response] = await Promise.all([
+      settingsPage.waitForResponse((r) => r.request().method() === "PUT" && new URL(r.url()).pathname === path),
+      settingsPage.getByRole("button", { name: "Save timezone", exact: true }).click(),
+    ]);
+    expect(response.request().postDataJSON()).toEqual({ planning_timezone: "UTC" });
     expect(response.status()).toBe(403);
     expect(await response.json()).toMatchObject({ code: "project_permission_denied" });
     await expect(planningTimezoneValue(settingsPage)).toHaveText("UTC");
-    expect(await p1.api.requestJSON(`/api/workspaces/${p1.workspace.id}/planning-timezone`)).toMatchObject({ planning_timezone: null, effective_timezone: "Asia/Shanghai" });
+    expect(await p1.api.requestJSON(path)).toMatchObject({ planning_timezone: null, effective_timezone: "Asia/Shanghai" });
     await expect(composer(page).locator('[contenteditable="true"]')).toContainText("My draft must survive an operation denial");
     await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
     expect((await p1.api.requestJSON<P1Project>(`/api/projects/${project.id}`)).id).toBe(project.id);
@@ -335,17 +345,25 @@ for (const [revocation, revoke] of Object.entries(revocations)) {
       await page.routeWebSocket(/\/ws(?:\?|$)/, (socket) => socket.close());
       await p1Authenticate(page, member.api);
       await openProject(page, p1, project);
+      const refresh = page.locator("section").filter({ has: page.getByRole("heading", { name: "Overview", exact: true }) })
+        .getByRole("button", { name: "Refresh", exact: true });
+      await expect(page.getByText("Protected project goal", { exact: true })).toBeVisible();
+      // Let the staggered workspace refresh finish before it can replace the
+      // manual overview read or report the revocation through another query.
+      await page.waitForLoadState("networkidle");
+      await expect(refresh).toBeEnabled();
       context.on("request", (request) => {
         const { pathname } = new URL(request.url());
         if (pathname.startsWith("/api/")) requests.push({ at: Date.now(), path: pathname.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, ":id") });
       });
       expect((await revoke(p1, member)).status).toBe(204);
       const revokedAt = Date.now();
+      const overviewPath = `/api/projects/${project.id}/overview`;
       const [denial] = await Promise.all([
-        page.waitForResponse((r) => r.url().endsWith(`/api/projects/${project.id}/overview`) && r.status() === 404),
-        page.locator("section").filter({ has: page.getByRole("heading", { name: "Overview", exact: true }) })
-          .getByRole("button", { name: "Refresh", exact: true }).click(),
+        page.waitForResponse((r) => r.request().method() === "GET" && new URL(r.url()).pathname === overviewPath),
+        refresh.click(),
       ]);
+      expect(denial.status()).toBe(404);
       expect(await denial.json()).toMatchObject({ code: "workspace_access_denied" });
       await expect(page.getByText("Protected project goal", { exact: true })).toHaveCount(0);
       await page.waitForTimeout(20_000 - (Date.now() - revokedAt));

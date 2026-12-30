@@ -1,7 +1,7 @@
 import { expect, test as webTest, type Page } from "@playwright/test";
 import { p1Session } from "./fixtures/project-p1";
 import { test as desktopTest } from "./fixtures/project-p1-desktop";
-import { openIssue } from "./fixtures/selection-actions";
+import { openIssue, selectExcerpt } from "./fixtures/selection-actions";
 
 const excerpt = "Selected requirement";
 const omitted = "This part must stay in the source";
@@ -9,22 +9,10 @@ const sourceTitle = "Recent issue actions source";
 const draftTitle = "Reviewed requirement from selection";
 
 async function dragExcerpt(page: Page) {
-  const paragraph = page.locator('[data-selection-source="issue_description"] [contenteditable="true"] p').filter({ hasText: excerpt });
-  await expect(paragraph).toHaveText(excerpt);
-  await paragraph.scrollIntoViewIfNeeded();
-  const bounds = await paragraph.evaluate((element) => {
-    const range = document.createRange();
-    range.selectNodeContents(element);
-    const rect = range.getBoundingClientRect();
-    return { left: rect.left, right: rect.right, center: rect.top + rect.height / 2 };
-  });
-  await page.mouse.move(bounds.left + 1, bounds.center);
-  await page.mouse.down();
-  await page.mouse.move(bounds.right - 1, bounds.center, { steps: 16 });
-  await page.mouse.up();
-  await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe(excerpt);
+  const source = page.locator('[data-selection-source="issue_description"]');
+  await expect(source.locator('[contenteditable="true"] p').filter({ hasText: excerpt })).toHaveText(excerpt);
+  await selectExcerpt(page, source, excerpt);
   const toolbar = page.getByRole("toolbar", { name: "Actions for selected text", exact: true });
-  await expect(toolbar).toBeVisible();
   await toolbar.getByRole("button", { name: "Create issue", exact: true }).click();
 }
 

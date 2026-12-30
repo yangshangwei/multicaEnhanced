@@ -1071,6 +1071,8 @@ describe("useChatController durable draft restores (#5219)", () => {
 // to an agent, so only `activeSessionId` can answer it.
 describe("useChatController.handleSend — compose target tracking", () => {
   beforeEach(() => {
+    h.queryClient.getQueryData.mockReset();
+    h.pendingTask = null;
     h.store.setActiveSession.mockClear();
     h.createSessionMutate.mockClear();
     h.createSessionMutate.mockResolvedValue({ id: "new-session" });

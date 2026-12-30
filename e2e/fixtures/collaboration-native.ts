@@ -70,12 +70,14 @@ export async function deepLink(app: ElectronApplication, path: string) {
     .desktopAccountAcceptance.deepLink(`multica://account${value.slice("/account".length)}`), path);
 }
 
-/** Select through the sidebar's explicit workspace directory in either scope. */
-export async function selectDesktopWorkspace(page: Page, workspace: { name: string }) {
+/** Select through the global workspace rail in either scope. */
+export async function selectDesktopWorkspace(page: Page, workspace: { name: string; slug: string }) {
   const navigation = page.getByRole("navigation", { name: "Application navigation", exact: true });
   if (!await navigation.isVisible()) await page.locator('[data-slot="sidebar-trigger"]:visible').first().click();
-  await navigation.getByRole("button", { name: "Switch workspace", exact: true }).click();
-  await page.getByRole("menuitem").filter({ hasText: workspace.name }).click();
+  const entry = navigation.getByRole("button", { name: workspace.name, exact: true })
+    .and(navigation.locator(`[data-sidebar="rail-workspace"][data-workspace-slug="${workspace.slug}"]`));
+  await entry.click();
+  await expect(entry).toHaveAttribute("aria-current", "location");
 }
 
 export async function nativeScreenshot(app: ElectronApplication, page: Page, path: string) {
@@ -161,12 +163,19 @@ export async function captureNativeSection(app: ElectronApplication, page: Page,
           diagnostic.offsets = offsets;
           let coveredThrough = 0;
           for (const [part, offset] of offsets.entries()) {
-            const scrollRequest = await focus.evaluate((element, { position, selector }) => {
+            const scrollRequest = await focus.evaluate(async (element, { position, selector }) => {
               const root = element.closest<HTMLElement>(selector)!;
               const before = root.scrollTop;
-              const delta = element.getBoundingClientRect().top - root.getBoundingClientRect().top - 12 + position;
-              root.scrollTop += element.getBoundingClientRect().top - root.getBoundingClientRect().top - 12 + position;
-              return { before, requestedTop: before + delta, immediateTop: root.scrollTop, requestedOffset: position };
+              const delta = () => element.getBoundingClientRect().top - root.getBoundingClientRect().top - 12 + position;
+              const requestedTop = before + delta();
+              root.scrollTop = requestedTop;
+              const immediateTop = root.scrollTop;
+              // Zoom can move content above this section without changing its size.
+              // Align to its painted position before checking gap-free coverage.
+              await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+              const correction = delta();
+              if (Math.abs(correction) > 1) root.scrollTop += correction;
+              return { before, requestedTop, immediateTop, correction, requestedOffset: position };
             }, { position: offset, selector: rootSelector });
             await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
             const geometry = await measure();

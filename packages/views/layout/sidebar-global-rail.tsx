@@ -53,7 +53,7 @@ import type { SidebarContextMode } from "./sidebar-navigation-model";
 const EMPTY_INBOX_SUMMARY: Awaited<ReturnType<typeof api.getInboxUnreadSummary>> = [];
 
 const railButtonBase =
-  "group/rail-btn relative inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-hidden transition-colors hover:not-data-active:bg-sidebar-accent/70 hover:not-data-active:text-sidebar-accent-foreground data-active:bg-surface data-active:text-sidebar-accent-foreground data-active:shadow-2xs data-active:ring-1 data-active:ring-sidebar-border data-active:hover:bg-surface focus-visible:ring-2 focus-visible:ring-sidebar-ring max-lg:size-10 [@media(any-pointer:coarse)]:size-10";
+  "group/rail-btn relative inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-hidden transition-colors hover:not-data-active:bg-sidebar-accent/70 hover:not-data-active:text-sidebar-accent-foreground data-active:bg-surface data-active:text-sidebar-accent-foreground data-active:shadow-2xs data-active:ring-1 data-active:ring-sidebar-border data-active:hover:bg-surface focus-visible:ring-2 focus-visible:ring-sidebar-ring max-lg:size-11 [@media(any-pointer:coarse)]:size-11";
 
 function RailActiveIndicator({ active, tone = "brand" }: { active: boolean; tone?: "brand" | "workspace" }) {
   if (!active) return null;
@@ -137,7 +137,7 @@ function WorkspaceRailButton({
             onPointerDown={prefetchHandlers.onPointerDown}
             onFocus={prefetchHandlers.onFocus}
             className={cn(
-              "relative inline-flex size-9 shrink-0 items-center justify-center rounded-lg outline-hidden transition-colors hover:not-data-active:bg-sidebar-accent/70 data-active:bg-surface data-active:ring-1 data-active:ring-sidebar-border data-active:shadow-2xs data-active:hover:bg-surface focus-visible:ring-2 focus-visible:ring-sidebar-ring max-lg:size-10 [@media(any-pointer:coarse)]:size-10",
+              "relative inline-flex size-9 shrink-0 items-center justify-center rounded-lg outline-hidden transition-colors hover:not-data-active:bg-sidebar-accent/70 data-active:bg-surface data-active:ring-1 data-active:ring-sidebar-border data-active:shadow-2xs data-active:hover:bg-surface focus-visible:ring-2 focus-visible:ring-sidebar-ring max-lg:size-11 [@media(any-pointer:coarse)]:size-11",
             )}
           />
         }
@@ -423,7 +423,7 @@ export function SidebarGlobalRail({
                 aria-label={t(($) => $.sidebar.create_workspace)}
                 title={t(($) => $.sidebar.create_workspace)}
                 onClick={() => navigation.push(paths.newWorkspace())}
-                className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-dashed border-sidebar-border text-muted-foreground outline-hidden transition-colors hover:border-sidebar-foreground/30 hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring max-lg:size-10 [@media(any-pointer:coarse)]:size-10"
+                className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-dashed border-sidebar-border text-muted-foreground outline-hidden transition-colors hover:border-sidebar-foreground/30 hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring max-lg:size-11 [@media(any-pointer:coarse)]:size-11"
               />
             }
           >
@@ -447,12 +447,12 @@ export function SidebarGlobalRail({
       {activeWorkspace && <WorkspaceNotificationRealtime scope={scope} />}
 
       {!hasExternalTrigger && !isCompact && !railOnly && (
-        <div className="mb-2 flex h-8 shrink-0 items-center justify-center">
+        <div className="mb-2 flex h-8 shrink-0 items-center justify-center [@media(any-pointer:coarse)]:h-11">
           <Tooltip>
             <TooltipTrigger
               data-slot="sidebar-trigger"
               render={
-                <SidebarTrigger className="hidden size-8 lg:inline-flex [@media(any-pointer:coarse)]:size-10" />
+                <SidebarTrigger className="hidden size-8 lg:inline-flex [@media(any-pointer:coarse)]:size-11" />
               }
             />
             <TooltipContent side="right">{ui(($) => $.toggle_sidebar)}</TooltipContent>

@@ -341,7 +341,7 @@ export function AppContent({ onServerEditorOpenChange }: { onServerEditorOpenCha
   //   un-onboarded (any wsCount):
   //     pending invites on email     → /invitations overlay
   //     no invites                   → /onboarding overlay
-  //   onboarded + no workspace       → /workspaces/new overlay
+  //   onboarded + no workspace       → account fallback above
   //
   // V3 invariant: `onboarded_at != null` is the only path into the
   // dashboard. CreateWorkspace does not mark onboarded; only Step 3's
@@ -350,7 +350,8 @@ export function AppContent({ onServerEditorOpenChange }: { onServerEditorOpenCha
   // /onboarding — we also clear the active workspace so the dashboard
   // doesn't render under the overlay with stale workspace context.
   useEffect(() => {
-    if (!user || restricted || !workspaceListReady || activeScope === "account") return undefined;
+    // The layout effect can select the account tab before this effect runs.
+    if (!user || restricted || !workspaceListReady || useTabStore.getState().activeScope === "account") return undefined;
     const { overlay, open } = useWindowOverlayStore.getState();
     if (overlay) return undefined;
     if (hasOnboarded && wsCount > 0) return undefined;

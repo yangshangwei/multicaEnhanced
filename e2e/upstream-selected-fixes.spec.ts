@@ -4,7 +4,6 @@ import { test, expect, type Locator, type Page, type Response } from "@playwrigh
 import pg from "pg";
 import { TestApiClient } from "./fixtures";
 
-type Workspace = { id: string; slug: string };
 type Issue = { id: string; title: string; description?: string };
 type Comment = { id: string; content: string };
 type InboxNotification = {
@@ -15,7 +14,7 @@ type InboxNotification = {
   archived: boolean;
   details: { comment_id?: string } | null;
 };
-type Scenario = { api: TestApiClient; workspace: Workspace; suffix: string };
+type Scenario = Awaited<ReturnType<typeof createScenario>>;
 
 async function withDatabase<T>(run: (client: pg.Client) => Promise<T>): Promise<T> {
   const databaseUrl = process.env.DATABASE_URL;
@@ -29,7 +28,7 @@ async function withDatabase<T>(run: (client: pg.Client) => Promise<T>): Promise<
   }
 }
 
-async function createScenario(label: string): Promise<Scenario> {
+async function createScenario(label: string) {
   const suffix = Date.now().toString(36) + "-" + randomUUID().slice(0, 8);
   const api = new TestApiClient();
   await api.login("e2e-upstream-" + suffix + "@multica.ai", "Upstream fixes owner");
@@ -196,13 +195,12 @@ test.describe("selectively merged upstream regressions", () => {
     }
   });
 
-  test("keeps one usable Inbox sidebar toggle in split view and a way back at compact widths", async ({ page }, info) => {
+  test("keeps the Inbox rail usable in split view and a way back at compact widths", async ({ page }, info) => {
     const scenario = await createScenario("Inbox navigation");
     try {
       const { issue, comment } = await createCommentNotification(scenario, "Navigation remains available.");
       await authenticateBrowser(page, scenario.api);
-      // Between lg and xl, both panes and the header nav triggers are visible.
-      // A desktop-only 1440px check would miss the original duplicate.
+      // Between lg and xl, both panes share the fixed Inbox rail.
       await page.setViewportSize({ width: 1100, height: 900 });
       await page.goto("/" + scenario.workspace.slug + "/inbox", { waitUntil: "domcontentloaded" });
       const row = notificationRow(page, issue.title);
@@ -211,15 +209,12 @@ test.describe("selectively merged upstream regressions", () => {
       await expect(page.locator("#comment-body-" + comment.id)).toContainText("Navigation remains available.");
       await expect(row).toBeVisible();
       const triggers = page.locator('[data-sidebar="trigger"]:visible');
-      await expect(triggers).toHaveCount(1);
-      const sidebar = page.locator('[data-slot="sidebar"][data-side="left"][data-state]');
-      const before = await sidebar.getAttribute("data-state");
-      expect(["expanded", "collapsed"]).toContain(before);
-      if (before !== "expanded" && before !== "collapsed") throw new Error("Sidebar state is unavailable");
-      await triggers.click();
-      await expect(sidebar).toHaveAttribute("data-state", before === "collapsed" ? "expanded" : "collapsed");
-      await triggers.click();
-      await expect(sidebar).toHaveAttribute("data-state", before);
+      const navigation = page.getByRole("navigation", { name: "Application navigation", exact: true });
+      await expect(triggers).toHaveCount(0);
+      await expect(navigation).toHaveCount(1);
+      await expect(navigation.getByRole("link", { name: "Inbox", exact: true })).toHaveAttribute("aria-current", "page");
+      await expect(navigation.getByRole("button", { name: scenario.workspace.name, exact: true })).toBeVisible();
+      await expect(navigation.locator('[data-sidebar="context-panel"]')).toHaveCount(0);
       await page.screenshot({ path: info.outputPath("inbox-split-1100.png"), animations: "disabled" });
 
       for (const width of [851, 390]) {

@@ -14,17 +14,23 @@ type Native = Awaited<ReturnType<typeof openDesktop>>;
 const navigation = (page: Page) => page.getByRole("navigation", { name: "Application navigation", exact: true });
 const customizeSidebarButton = (page: Page) =>
   navigation(page).getByRole("button", { name: "Customize sidebar", exact: true });
+async function closeSidebarMenu(page: Page) {
+  // Finish restoring focus before opening another menu, especially after a native reload.
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(customizeSidebarButton(page)).toBeFocused();
+}
 async function mode(page: Page, value: "Simple" | "Full") {
   await customizeSidebarButton(page).click();
   const item = page.getByRole("menuitemradio", { name: value, exact: true });
   await item.click();
   await expect(item).toHaveAttribute("aria-checked", "true");
-  await page.keyboard.press("Escape");
+  await closeSidebarMenu(page);
 }
 async function expectMode(page: Page, value: "Simple" | "Full") {
   await customizeSidebarButton(page).click();
   await expect(page.getByRole("menuitemradio", { name: value, exact: true })).toHaveAttribute("aria-checked", "true");
-  await page.keyboard.press("Escape");
+  await closeSidebarMenu(page);
 }
 
 async function actor(label: string) {
@@ -78,7 +84,8 @@ async function login(page: Page, account: Actor) {
 }
 
 async function logout(page: Page) {
-  await openAccountMenu(page);
+  const account = await openAccountMenu(page);
+  await expect(account).toHaveAttribute("aria-expanded", "true");
   await page.getByRole("menuitem", { name: "Log out", exact: true }).click();
   await expect(navigation(page)).toBeHidden();
   await expect.poll(() => page.evaluate(() => localStorage.getItem("multica_token"))).toBeNull();

@@ -6,6 +6,7 @@ import type {
   ChatQuickActionsPendingState,
   ChatSession,
 } from "../types/chat";
+import type { PendingChatSend } from "./pending";
 
 /**
  * How long a quick-actions pending marker may stay unresolved before a client
@@ -40,6 +41,7 @@ export const chatKeys = {
   messagesPage: (sessionId: string) => [...chatKeys.messagesPageAll(), sessionId] as const,
   pendingTaskAll: () => ["chat", "pending-task"] as const,
   pendingTask: (sessionId: string) => [...chatKeys.pendingTaskAll(), sessionId] as const,
+  pendingSend: (wsId: string, sessionId: string) => [...chatKeys.all(wsId), "pending-send", sessionId] as const,
   /** Client-only marker: this session's last turn awaits a quick-actions supplement. */
   quickActionsPendingAll: () => ["chat", "quick-actions-pending"] as const,
   quickActionsPending: (sessionId: string) =>
@@ -174,6 +176,16 @@ export function pendingChatTaskOptions(sessionId: string, wsId?: string) {
     queryKey: chatKeys.pendingTask(sessionId),
     queryFn: ({ signal }) => api.getPendingChatTask(sessionId, wsId ? { workspaceId: wsId, signal } : { signal }),
     enabled: !!sessionId,
+    staleTime: Infinity,
+  });
+}
+
+/** A client-owned submission awaiting its POST response. Never fetched. */
+export function pendingChatSendOptions(wsId: string, sessionId: string) {
+  return queryOptions({
+    queryKey: chatKeys.pendingSend(wsId, sessionId),
+    queryFn: async (): Promise<PendingChatSend | null> => null,
+    enabled: false,
     staleTime: Infinity,
   });
 }

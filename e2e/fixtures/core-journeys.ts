@@ -155,6 +155,15 @@ export async function openIssue(page: Page, workspace: Workspace, issue: Issue) 
   await expect(page.getByRole("button", { name: issue.title, exact: true })).toBeVisible({ timeout: 30_000 });
 }
 
-export function executionLog(page: Page) {
-  return page.locator("div.\\@container\\/execution-log");
+export async function openExecutionTrace(page: Page) {
+  const sidebarToggle = page.getByRole("button", { name: "Toggle right sidebar", exact: true });
+  await expect(sidebarToggle).toBeVisible();
+  if (await sidebarToggle.getAttribute("aria-expanded") === "false") {
+    await sidebarToggle.click();
+  }
+  const tab = page.getByRole("tablist", { name: "Issue sidebar panels", exact: true })
+    .getByRole("tab", { name: "Live trace", exact: true });
+  await tab.click();
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+  return page.locator('[class~="@container/trace"]');
 }

@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { isCancelledError, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { collaborationAccessEpoch, collaborationIssueAccessDenied, collaborationKeys, clearCollaborationAccess, clearCollaborationProjection, isCollaborationScopeCurrent, type CollaborationScope } from "../collaboration/access";
 import { collaborationIssueRecoveryOptions } from "../collaboration/queries";
@@ -54,16 +54,37 @@ export function bindCollaborationRealtime(client: QueryClient, scope: Collaborat
     seen.set(issueId, next);
     return true;
   };
+  const deferredPages = new WeakSet<Promise<unknown>>();
   const refreshAccount = () => {
     if (!current()) return;
     void client.invalidateQueries({ queryKey: ["inbox-entry", scope.apiScope, scope.userId] });
     void client.invalidateQueries({ queryKey: ["inbox-actionable", scope.apiScope, scope.userId] });
     invalidatePersonalWorkQueries(client, scope);
     invalidateCollaborationSourceViews(client, scope);
-    void client.invalidateQueries({ predicate: (query) => {
-      const key = query.queryKey;
-      return key[0] === "collaboration" && key[1] === scope.apiScope && key[2] === scope.userId && key[3] !== "issue";
-    } });
+    // A refetch would cancel the user's next/previous page. Refresh the
+    // complete notification list once that page has joined the chain.
+    const cache = client.getQueryCache();
+    const paging = cache.findAll({
+      queryKey: collaborationKeys.notifications(scope),
+      fetchStatus: "fetching",
+      predicate: (query) => !!query.state.fetchMeta?.fetchMore,
+    });
+    void client.invalidateQueries({
+      queryKey: collaborationKeys.scope(scope),
+      predicate: (query) => query.queryKey[3] !== "issue" && !paging.includes(query),
+    });
+    for (const query of paging) {
+      const page = query.promise;
+      if (!page || deferredPages.has(page)) continue;
+      deferredPages.add(page);
+      const refresh = () => {
+        if (!current() || cache.get(query.queryHash) !== query || query.promise !== page) return;
+        void client.invalidateQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false });
+      };
+      void page.then(refresh, (error) => {
+        if (!isCancelledError(error)) refresh();
+      });
+    }
   };
   const refreshSourceViews = (id: string) => {
     invalidatePersonalWorkQueries(client, scope);

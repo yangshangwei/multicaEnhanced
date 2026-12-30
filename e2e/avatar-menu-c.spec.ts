@@ -15,6 +15,10 @@ type Locale = "en" | "zh-Hans";
 type Platform = "Web" | "Desktop";
 type Profile = { id: string; name: string; timezone: string | null };
 type AppearanceWindow = Window & { desktopAPI: { appearance: AppearanceAPI } };
+const expectedSkins = [
+  "prism", "obsidian", "vanguard", "hologram", "titanium", "nebula",
+  "soft-spatial", "graphite", "paper", "grove", "nord", "glass",
+] as const satisfies readonly DesktopSkin[];
 const navigation = (page: Page) => page.getByRole("navigation", { name: /^(Application navigation|应用导航)$/ });
 const accountButton = (page: Page) => navigation(page).getByRole("button").filter({ has: page.locator('[data-slot="avatar"]') });
 const sidebarToggle = (page: Page) => page.locator('[data-slot="sidebar-trigger"]:visible').first();
@@ -238,33 +242,31 @@ async function verifyIdentityEmail(menu: Locator, locale: Locale, name: string, 
   return geometry;
 }
 
-async function verifyThemeText(menu: Locator, info: TestInfo, name: string) {
+async function verifyThemeIcons(menu: Locator, info: TestInfo, name: string) {
   const geometry = await menu.getByRole("menuitemradio").evaluateAll((items) => items.map((item) => {
     const box = item.getBoundingClientRect();
-    const walker = document.createTreeWalker(item, NodeFilter.SHOW_TEXT);
-    const textRects: DOMRect[] = [];
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (!node.textContent?.trim()) continue;
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      textRects.push(...range.getClientRects());
-    }
-    return { label: item.textContent?.trim(), item: { left: box.left, right: box.right, top: box.top, bottom: box.bottom },
-      text: textRects.length ? { left: Math.min(...textRects.map((rect) => rect.left)), right: Math.max(...textRects.map((rect) => rect.right)),
-        top: Math.min(...textRects.map((rect) => rect.top)), bottom: Math.max(...textRects.map((rect) => rect.bottom)) } : null };
+    const icon = item.querySelector(":scope > svg");
+    if (!icon || !icon.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) throw new Error("Missing visible theme icon");
+    const rect = icon.getBoundingClientRect();
+    const x = box.left + box.width / 2, y = box.top + box.height / 2;
+    return { label: item.getAttribute("aria-label"), title: item.getAttribute("title"),
+      left: box.left, right: box.right, width: box.width, height: box.height,
+      iconWidth: rect.width, iconHeight: rect.height, dx: rect.left + rect.width / 2 - x, dy: rect.top + rect.height / 2 - y,
+      hit: item.contains(document.elementFromPoint(x, y)) };
   }));
-  // Preserve the measured failure before asserting so a crowded label can be
-  // diagnosed from actual text geometry rather than a screenshot impression.
-  await info.attach(`${name}-theme-text`, { body: JSON.stringify(geometry, null, 2), contentType: "application/json" });
+  await info.attach(`${name}-theme-icons`, { body: JSON.stringify(geometry, null, 2), contentType: "application/json" });
   expect(geometry).toHaveLength(3);
   for (const [index, row] of geometry.entries()) {
-    expect(row.text, `${row.label} must paint text`).not.toBeNull();
-    expect(row.text!.left - row.item.left, `${row.label} left text inset`).toBeGreaterThanOrEqual(2);
-    expect(row.item.right - row.text!.right, `${row.label} right text inset`).toBeGreaterThanOrEqual(2);
-    expect(row.text!.top, `${row.label} text top`).toBeGreaterThanOrEqual(row.item.top);
-    expect(row.text!.bottom, `${row.label} text bottom`).toBeLessThanOrEqual(row.item.bottom);
+    expect(row.title).toBe(row.label);
+    expect(row.hit, row.label ?? "Theme option").toBe(true);
+    expect(row.iconWidth).toBeGreaterThan(0);
+    expect(row.iconHeight).toBe(row.iconWidth);
+    expect(Math.abs(row.dx)).toBeLessThanOrEqual(1);
+    expect(Math.abs(row.dy)).toBeLessThanOrEqual(1);
+    expect(row.width - row.iconWidth).toBeGreaterThanOrEqual(4);
+    expect(row.height - row.iconHeight).toBeGreaterThanOrEqual(4);
     const next = geometry[index + 1];
-    if (next?.text) expect(row.text!.right, `${row.label} must not overlap ${next.label}`).toBeLessThanOrEqual(next.text.left);
+    if (next) expect(row.right).toBeLessThanOrEqual(next.left);
   }
 }
 
@@ -375,7 +377,7 @@ for (const platform of ["Web", "Desktop"] as const) {
       await expect(panel(page).getByRole("tab", { name: "Appearance", exact: true })).toHaveCount(native ? 1 : 0);
       if (native) {
         await panel(page).getByRole("tab", { name: "Appearance", exact: true }).click();
-        await expect(panel(page).getByRole("radio")).toHaveCount(11);
+        await expect(panel(page).getByRole("radio")).toHaveCount(expectedSkins.length);
       }
       await closePanel(page); expect(page.url()).toBe(originalUrl);
       await expect(accountButton(page)).toBeFocused();
@@ -389,7 +391,9 @@ for (const platform of ["Web", "Desktop"] as const) {
       await expect(panel(page)).toBeVisible(); await expect(record).not.toContainText("Press keys");
       await closePanel(page); expect(page.url()).toBe(originalUrl);
       if (native) expect(await page.locator("[data-tab-id]").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-tab-id")))).toEqual(originalTabs);
-      await expect(navigation(page).getByRole("button", { name: "Switch workspace", exact: true })).toContainText(fixture.workspace.name);
+      const currentWorkspace = navigation(page).getByRole("button", { name: fixture.workspace.name, exact: true });
+      await expect(currentWorkspace).toHaveAttribute("data-workspace-slug", fixture.workspace.slug);
+      await expect(currentWorkspace).toHaveAttribute("aria-current", "location");
 
       // Close immediately after typing: the latest keystroke must survive debounce cancellation.
       await openSection(page, "profile");
@@ -510,7 +514,9 @@ for (const platform of ["Web", "Desktop"] as const) {
       // to verify the genuine empty directory through fresh client bootstrap.
       await page.reload({ waitUntil: "domcontentloaded" });
       await expectAccountScope(page, native);
-      await expect(navigation(page).getByText("Choose a workspace to access its issues and resources.", { exact: true })).toBeVisible();
+      const directory = navigation(page).getByRole("group", { name: "Workspaces", exact: true });
+      await expect(directory.getByRole("button", { name: "Create workspace", exact: true })).toBeVisible();
+      await expect(directory.locator('[data-sidebar="rail-workspace"]')).toHaveCount(0);
       await expectAccountScope(page, native);
       let accountName = uncertainName;
       for (const state of ["empty", "pending", "failed"] as const) {
@@ -636,7 +642,9 @@ for (const platform of ["Web", "Desktop"] as const) {
               for (const label of [c.light, c.dark, c.system]) {
                 const radio = menu.getByRole("menuitemradio", { name: label, exact: true });
                 await radio.scrollIntoViewIfNeeded(); await expect(radio).toBeInViewport({ ratio: 1 });
-                expect((await radio.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+                const target = await radio.boundingBox();
+                expect(target!.height).toBeGreaterThanOrEqual(44);
+                expect(target!.width).toBeGreaterThanOrEqual(44);
               }
               await menu.getByRole("menuitem", { name: c.logout, exact: true }).scrollIntoViewIfNeeded();
               await expect(menu.getByRole("menuitem", { name: c.logout, exact: true })).toBeInViewport({ ratio: 1 });
@@ -644,7 +652,7 @@ for (const platform of ["Web", "Desktop"] as const) {
             }
             identityChecks.push({ locale, theme, size, ...await verifyIdentityEmail(menu, locale, fixture.name, displayEmail) });
             await settled(page);
-            await verifyThemeText(menu, info, `${platform}-${locale}-${theme}-${size}-menu`);
+            await verifyThemeIcons(menu, info, `${platform}-${locale}-${theme}-${size}-menu`);
             await capture(page, native, info, `${platform}-${locale}-${theme}-${size}-menu`, menu);
             await menu.getByRole("menuitem", { name: c.settings, exact: true }).click();
             await expect(panel(page)).toBeVisible(); await expect(page.getByRole("dialog")).toHaveCount(1);
@@ -659,7 +667,7 @@ for (const platform of ["Web", "Desktop"] as const) {
       }
       if (native) {
         await resize(page, native, 1440, 960);
-        for (const skin of ["graphite", "paper", "grove", "nord", "glass"] as const satisfies readonly DesktopSkin[]) {
+        for (const skin of expectedSkins) {
           for (const colorMode of ["light", "dark"] as const) {
             await page.evaluate(async (patch) => { await (window as unknown as AppearanceWindow).desktopAPI.appearance.set(patch); }, { skin, colorMode });
             await expect(page.locator("html")).toHaveAttribute("data-desktop-skin", skin);
@@ -667,7 +675,7 @@ for (const platform of ["Web", "Desktop"] as const) {
             const menu = await verifyRoot(page, "zh-Hans");
             identityChecks.push({ locale: "zh-Hans", skin, theme: colorMode, size: "wide", ...await verifyIdentityEmail(menu, "zh-Hans", fixture.name, displayEmail) });
             await settled(page);
-            await verifyThemeText(menu, info, `${platform}-${skin}-${colorMode}-menu`);
+            await verifyThemeIcons(menu, info, `${platform}-${skin}-${colorMode}-menu`);
             await capture(page, native, info, `${platform}-${skin}-${colorMode}-menu`, menu);
             await menu.getByRole("menuitem", { name: copy["zh-Hans"].settings, exact: true }).click();
             await capture(page, native, info, `${platform}-${skin}-${colorMode}-preferences`, panel(page));
@@ -689,7 +697,7 @@ for (const platform of ["Web", "Desktop"] as const) {
       expect(runtime.errors).toEqual([]); if (native) expect(native.errors).toEqual([]);
       expect((await fixture.api.requestJSON<Profile & { email: string | null }>("/api/me")).email).toBe(displayEmail);
       await info.attach("identity-email-checks", { body: JSON.stringify({ ...emailFixture, checks: identityChecks }, null, 2), contentType: "application/json" });
-      writeFileSync(info.outputPath("visual-scope.json"), JSON.stringify({ platform, identityEmail: emailFixture, locales: ["en", "zh-Hans"], themes: ["light", "dark"], sizes: ["wide", "rail", "390px", "320px", "390x500", ...(native ? ["200% native zoom"] : [])], nativeSkins: native ? ["graphite", "paper", "grove", "nord", "glass"] : [], errors: runtime.errors, limits: "Built Web and real Electron renderer/preload/native appearance controller; not an installed full-Main package or other OS." }, null, 2));
+      writeFileSync(info.outputPath("visual-scope.json"), JSON.stringify({ platform, identityEmail: emailFixture, locales: ["en", "zh-Hans"], themes: ["light", "dark"], sizes: ["wide", "rail", "390px", "320px", "390x500", ...(native ? ["200% native zoom"] : [])], nativeSkins: native ? expectedSkins : [], errors: runtime.errors, limits: "Built Web and real Electron renderer/preload/native appearance controller; not an installed full-Main package or other OS." }, null, 2));
     } catch (error) {
       if (runtime) await failureDiagnostics(runtime, info, "visual");
       throw error;

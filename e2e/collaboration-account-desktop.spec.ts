@@ -14,7 +14,7 @@ import { createCollaborationWithInitialFields, exerciseCollaborationDiscussion, 
 import { attachRecordedChild, detachRecordedChild,  recordedAccountPath,
   removeRecordViewer, seedCollaborationRecordJourney } from "./fixtures/collaboration-records";
 import { revealCollaborationDisclosure } from "./fixtures/collaboration-disclosures";
-import { collaborationMessagesTab, expectNotificationWindowPath, openCollaborationNotifications, notificationList, notificationPath, notificationViews } from "./fixtures/collaboration-notifications";
+import { collaborationEventTimeout, collaborationMessagesTab, expectNotificationWindowPath, openCollaborationNotifications, notificationList, notificationPath, notificationViews } from "./fixtures/collaboration-notifications";
 
 // Existing-record tests use a DB seed; the named creation/attachment test below
 // uses the actual gated creation API and an explicitly enabled isolated server.
@@ -234,11 +234,16 @@ async function copyNativeAccountLink(app: ElectronApplication, page: Page, expec
     // Re-establish only this readiness precondition within the original budget;
     // the clipboard click below still happens exactly once.
     await expect.poll(async () => {
+      await page.bringToFront();
       await app.evaluate(({ app }) => app.focus({ steal: true }));
       const visibility = await window.evaluate((target) => {
         const before = { visible: target.isVisible(), minimized: target.isMinimized() };
         if (before.minimized) target.restore();
-        if (!target.isVisible()) target.show();
+        // A visible popup may still sit behind its opener on macOS.
+        if (!before.visible || !target.isFocused()) {
+          target.show();
+          target.moveTop();
+        }
         target.focus();
         target.webContents.focus();
         return { before, after: { visible: target.isVisible(), minimized: target.isMinimized() } };
@@ -507,7 +512,7 @@ test("Desktop child links, recorded pages and result notifications survive popou
     for (const page of [restarted.page, popup]) {
       // Sections can each report the loss briefly before the page-level state replaces them.
       const lost = page.getByText("You no longer have access to this issue.", { exact: true });
-      await expect(lost).toHaveCount(1);
+      await expect(lost).toHaveCount(1, { timeout: collaborationEventTimeout });
       await expect(lost).toBeVisible();
       await expect(page.getByText(records.input, { exact: true })).toHaveCount(0);
       await expect(page.getByRole("region", { name: "Run records", exact: true })).toHaveCount(0);
@@ -581,12 +586,12 @@ test("Desktop account links retain one tab across workspaces, popouts and restar
     const page = native.page;
     await native.start();
     await switchToFullMode(page);
-    // A fresh sign-in with workspaces opens a workspace; its collaboration
-    // directory discloses before an explicit account destination is chosen.
-    // The workspace sidebar renders only once a workspace resolves; locator assertions
-    // retry across the boot navigation, while page.evaluate would throw mid-navigation.
+    // A fresh sign-in opens a workspace. The global Collaboration link opens
+    // the account destination from that workspace.
+    const navigation = page.getByRole("navigation", { name: "Application navigation", exact: true });
+    const collaboration = navigation.getByRole("link", { name: "Collaboration", exact: true });
     await expect(page.locator('[data-sidebar="menu-button"]').first()).toBeVisible();
-    await expect(page.getByRole("navigation", { name: "Application navigation", exact: true }).getByRole("button", { name: "Expand collaboration navigation", exact: true })).toBeVisible();
+    await expect(collaboration).toBeVisible();
     await expect.poll(async () => (await snapshot(page).catch(() => null))?.activeScope).toBe("workspace");
     await selectDesktopWorkspace(page, fixture.workspaceA);
     await expect.poll(async () => (await snapshot(page)).activeWorkspaceSlug).toBe(fixture.workspaceA.slug);
@@ -595,9 +600,8 @@ test("Desktop account links retain one tab across workspaces, popouts and restar
     await page.getByText("Pin tab", { exact: true }).click();
     await page.getByRole("button", { name: "New tab", exact: true }).click();
     await page.screenshot({ path: testInfo.outputPath("desktop-workspace-a.png"), animations: "disabled" });
-    const navigation = page.getByRole("navigation", { name: "Application navigation", exact: true });
-    await navigation.getByRole("button", { name: "Expand collaboration navigation", exact: true }).click();
-    await navigation.getByRole("link", { name: "Current handling", exact: true }).click();
+    await collaboration.click();
+    await expect(navigation.getByRole("link", { name: "Current handling", exact: true })).toHaveAttribute("aria-current", "page");
     await page.getByRole("region", { name: "Collaboration issues" }).getByRole("link", { name: new RegExp(fixture.issues[0].title) }).click();
     await expect(page.getByRole("heading", { name: fixture.issues[0].title, exact: true })).toBeVisible();
     const accountTabId = (await snapshot(page)).accountGroup!.tabs[0].id;

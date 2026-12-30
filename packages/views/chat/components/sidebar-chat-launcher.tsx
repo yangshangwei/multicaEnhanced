@@ -86,7 +86,7 @@ function ActiveSidebarChatLauncher({
             aria-expanded={isOpen}
             title={tooltip}
             className={cn(
-              "group/rail-btn relative inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-hidden transition-colors hover:not-data-active:bg-sidebar-accent/70 hover:not-data-active:text-sidebar-accent-foreground data-active:bg-surface data-active:text-sidebar-accent-foreground data-active:shadow-2xs data-active:ring-1 data-active:ring-sidebar-border data-active:hover:bg-surface focus-visible:ring-2 focus-visible:ring-sidebar-ring max-lg:size-10 [@media(any-pointer:coarse)]:size-10",
+              "group/rail-btn relative inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-hidden transition-colors hover:not-data-active:bg-sidebar-accent/70 hover:not-data-active:text-sidebar-accent-foreground data-active:bg-surface data-active:text-sidebar-accent-foreground data-active:shadow-2xs data-active:ring-1 data-active:ring-sidebar-border data-active:hover:bg-surface focus-visible:ring-2 focus-visible:ring-sidebar-ring max-lg:size-11 [@media(any-pointer:coarse)]:size-11",
               isRunning && "animate-chat-impulse motion-reduce:animate-none",
             )}
           />

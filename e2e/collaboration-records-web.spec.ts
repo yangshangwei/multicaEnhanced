@@ -3,7 +3,7 @@ import { authenticateCollaborationEditor } from "./fixtures/collaboration-editin
 import { revealCollaborationDisclosure } from "./fixtures/collaboration-disclosures";
 import { attachRecordedChild, detachRecordedChild,  recordedAccountPath,
   removeRecordViewer, seedCollaborationRecordJourney } from "./fixtures/collaboration-records";
-import { collaborationMessagesTab, expectNotificationWindowPath, openCollaborationNotifications, notificationList, notificationPath } from "./fixtures/collaboration-notifications";
+import { collaborationEventTimeout, collaborationMessagesTab, expectNotificationWindowPath, openCollaborationNotifications, notificationList, notificationPath } from "./fixtures/collaboration-notifications";
 
 test("Web preserves ordinary child references and sends retained run links to the human task", async ({ page, browser }, testInfo) => {
   test.setTimeout(180_000);
@@ -48,14 +48,14 @@ test("Web preserves ordinary child references and sends retained run links to th
   try {
     const outside = await outsideContext.newPage();
     const catalogRequests: string[] = [];
-    const frames: { type: string; payload?: Record<string, unknown> }[] = [];
+    const frames: { type: string; payload?: Record<string, unknown>; at: number }[] = [];
     outside.on("pageerror", (error) => errors.push(error.message));
     outside.on("request", (request) => {
       const path = new URL(request.url()).pathname;
       if (/^\/api\/(issues|members|projects|properties|labels)(\/|$)/.test(path)) catalogRequests.push(path);
     });
     outside.on("websocket", (socket) => socket.on("framereceived", ({ payload }) => {
-      try { frames.push(JSON.parse(payload.toString())); } catch { /* Ignore non-JSON heartbeats. */ }
+      try { frames.push({ ...JSON.parse(payload.toString()), at: performance.now() }); } catch { /* Ignore non-JSON heartbeats. */ }
     }));
     await authenticateCollaborationEditor(outside, fixture.viewer.getToken()!);
     await outside.goto(sharedLink);
@@ -118,7 +118,14 @@ test("Web preserves ordinary child references and sends retained run links to th
     expect(catalogRequests).toEqual([]);
     expect(await outside.evaluate((input) => Object.values(localStorage).some((value) => value.includes(input)), fixture.input)).toBe(false);
 
+    const frameStart = frames.length;
+    const removalStarted = performance.now();
     await removeRecordViewer(fixture);
+    // The outbox can poll every 10 seconds when idle. Check the real event
+    // separately so the UI still has its usual deadline to clear the detail.
+    const accessChanged = () => frames.slice(frameStart).find((frame) =>
+      frame.type === "collaboration:access_changed" && frame.payload?.issue_id === fixture.issue.id);
+    await expect.poll(() => accessChanged()?.at, { timeout: collaborationEventTimeout }).toBeDefined();
     await expect(outside.locator('[data-tab-scroll-root="account-detail"]').getByText("Issue unavailable", { exact: true })).toBeVisible();
     await expect(outside.getByText(fixture.input, { exact: true })).toHaveCount(0);
     await expect(outside.getByRole("region", { name: "Run records", exact: true })).toHaveCount(0);
@@ -134,6 +141,7 @@ test("Web preserves ordinary child references and sends retained run links to th
     expect(oldResult?.run_id).toBeUndefined();
     await testInfo.attach("record-journey-evidence", { contentType: "application/json", body: JSON.stringify({ issueId: fixture.issue.id,
       childId: fixture.child.id, groupId: fixture.groupId, representativeRunId: fixture.runId, sharedLink, childrenHints: hints,
+      accessChangedMs: Math.round(accessChanged()!.at - removalStarted),
       notificationHref: selectedUrl.href,
       catalogRequests, recordSource: "seeded retained source history; runtime ingestion verified separately", pageErrors: errors }, null, 2) });
   } finally { await outsideContext.close(); }

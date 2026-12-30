@@ -65,12 +65,11 @@ import { chatQuickActionsPendingOptions } from "@multica/core/chat/queries";
 import { useQuickActionsPendingTimeout } from "@multica/core/chat/use-quick-actions-pending-timeout";
 import { useQuickActionsFailureToast } from "./use-quick-actions-failure-toast";
 import {
-  enqueuePendingChatTask,
   hideQueuedChatMessages,
-  removePendingChatTask,
 } from "@multica/core/chat/pending";
 import { removeChatMessageFromCaches } from "@multica/core/realtime";
 import { useChatDraftRestore } from "./use-chat-draft-restore";
+import { beginPendingChatSend, finishPendingChatSend, requestPendingChatSendStop, usePendingChatSend } from "./pending-chat-send";
 import { useChatTaskActions } from "./use-chat-task-actions";
 import { useChatInputFocus } from "./use-chat-input-focus";
 import { ChatMessageList, ChatMessageSkeleton } from "./chat-message-list";
@@ -95,7 +94,7 @@ import {
 } from "./use-chat-controller";
 import { useChatProjectContextSupport } from "./use-chat-project-context-support";
 import { createLogger } from "@multica/core/logger";
-import type { Agent, Attachment, ChatMessage, ChatPendingTask, ChatSession, PendingChatTasksResponse } from "@multica/core/types";
+import type { Agent, Attachment, ChatMessage, ChatSession, PendingChatTasksResponse } from "@multica/core/types";
 import { useT } from "../../i18n";
 
 const uiLogger = createLogger("chat.ui");
@@ -174,13 +173,15 @@ export function ChatWindow({
   // switch because it's keyed on sessionId in the Query cache; WS events
   // (chat:message / chat:done / task:*) keep it invalidated in real time.
   //
-  // This is the SOLE source for pendingTaskId — no mirror in the store.
-  const { data: pendingTask, isLoading: pendingTaskLoading } = useQuery(
+  // The separate client-owned send supplies a temporary task until the POST returns.
+  const { data: serverPendingTask, isLoading: pendingTaskLoading } = useQuery(
     pendingChatTaskOptions(activeSessionId ?? "", wsId),
   );
   const showSkeleton =
     !!activeSessionId && (messagesLoading || pendingTaskLoading);
-  const messages = hideQueuedChatMessages(allMessages, pendingTask);
+  const { messages, pendingTask } = usePendingChatSend(
+    wsId, activeSessionId, hideQueuedChatMessages(allMessages, serverPendingTask), serverPendingTask,
+  );
   const olderMessageCount = messagePages.slice(1).reduce(
     (sum, page) => sum + page.messages.length,
     0,
@@ -189,7 +190,6 @@ export function ChatWindow({
     ? CHAT_VIRTUOSO_INITIAL_FIRST_ITEM_INDEX - olderMessageCount
     : 0;
   const pendingTaskId = pendingTask?.task_id ?? null;
-  const stopRequestedBeforeTaskRef = useRef(false);
   // Durable deferred-cancellation draft restores (#5219). Same hook as the chat
   // page controller — the skip/apply/consume/reconcile state machine must not
   // diverge between the two composers.
@@ -534,37 +534,10 @@ export function ChatWindow({
         return false;
       }
 
-      const optimisticEnabled = !isNewSession && !pendingTaskId;
-      let optimisticMessageId: string | null = null;
-      let optimisticTaskId: string | null = null;
-      if (optimisticEnabled) {
-        const nonce = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-        optimisticMessageId = `optimistic-msg:${nonce}`;
-        optimisticTaskId = `optimistic-task:${nonce}`;
-        const nowIso = new Date().toISOString();
-        upsertChatMessageToCaches(
-          qc,
-          sessionId,
-          {
-            id: optimisticMessageId,
-            chat_session_id: sessionId,
-            role: "user",
-            content: finalContent,
-            task_id: optimisticTaskId,
-            created_at: nowIso,
-            attachments: draftAttachments,
-          },
-          { seedIfMissing: true },
-        );
-        qc.setQueryData<ChatPendingTask>(chatKeys.pendingTask(sessionId), (old) =>
-          enqueuePendingChatTask(old, {
-            task_id: optimisticTaskId!,
-            status: "queued",
-            created_at: nowIso,
-            message_id: optimisticMessageId!,
-            content: finalContent,
-          }),
-        );
+      let pendingSend: ReturnType<typeof beginPendingChatSend> = null;
+      if (!isNewSession && !pendingTaskId) {
+        pendingSend = beginPendingChatSend(qc, wsId, sessionId, finalContent, draftAttachments);
+        if (!pendingSend) return false;
         commitInput?.({ extraDraftKeys: [sessionId], clearEditor: true });
       }
 
@@ -572,14 +545,10 @@ export function ChatWindow({
       try {
         result = await api.sendChatMessage(sessionId, finalContent, attachmentIds, { workspaceId: wsId });
       } catch (err) {
-        if (optimisticMessageId && optimisticTaskId) {
-          removeChatMessageFromCaches(qc, sessionId, optimisticMessageId);
-          qc.setQueryData<ChatPendingTask>(
-            chatKeys.pendingTask(sessionId),
-            (old) => removePendingChatTask(old, optimisticTaskId!),
-          );
+        if (pendingSend) {
+          finishPendingChatSend(qc, wsId, pendingSend);
           enqueueLocalRestore({
-            id: optimisticMessageId,
+            id: pendingSend.id,
             content: finalContent,
             attachments: draftAttachments,
             sessionId,
@@ -595,13 +564,6 @@ export function ChatWindow({
               : t(($) => $.input.send_failed_toast),
         );
         return false;
-      }
-      if (optimisticMessageId && optimisticTaskId) {
-        removeChatMessageFromCaches(qc, sessionId, optimisticMessageId);
-        qc.setQueryData<ChatPendingTask>(
-          chatKeys.pendingTask(sessionId),
-          (old) => removePendingChatTask(old, optimisticTaskId!),
-        );
       }
       apiLogger.info("sendChatMessage.success", {
         sessionId,
@@ -636,8 +598,7 @@ export function ChatWindow({
         commitInput?.({ extraDraftKeys: [sessionId], clearEditor: stillOnSourceSession });
       }
 
-      if (stopRequestedBeforeTaskRef.current) {
-        stopRequestedBeforeTaskRef.current = false;
+      if (pendingSend && finishPendingChatSend(qc, wsId, pendingSend)) {
         await cancelChatTask(result.task_id, sessionId, {
           restoreDraftToInput: true,
           source: "deferred-send",
@@ -665,6 +626,7 @@ export function ChatWindow({
       return true;
     },
     [
+      wsId,
       activeSessionId,
       activeAgent,
       activeAgentRuntimeBound,
@@ -687,7 +649,7 @@ export function ChatWindow({
       return;
     }
     if (!isTaskMessageTaskId(pendingTaskId)) {
-      stopRequestedBeforeTaskRef.current = true;
+      requestPendingChatSendStop(qc, wsId, activeSessionId, pendingTaskId);
       apiLogger.info("cancelTask.deferred until server task id", {
         taskId: pendingTaskId,
         sessionId: activeSessionId,
@@ -698,7 +660,7 @@ export function ChatWindow({
       restoreDraftToInput: true,
       source: "active-input",
     });
-  }, [pendingTaskId, activeSessionId, cancelChatTask]);
+  }, [pendingTaskId, activeSessionId, cancelChatTask, qc, wsId]);
 
   const handleSelectAgent = useCallback(
     (agent: Agent) => {

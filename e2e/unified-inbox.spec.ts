@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { authenticateCollaborationEditor } from "./fixtures/collaboration-editing";
 import { deepLink, nativeScreenshot, openDesktop } from "./fixtures/collaboration-native";
-import { collaborationMessagesTab, notificationList, notificationRow } from "./fixtures/collaboration-notifications";
+import { collaborationEventTimeout, collaborationMessagesTab, notificationList, notificationRow } from "./fixtures/collaboration-notifications";
 import { openSidebarNavigation } from "./fixtures/sidebar-navigation";
 import { clearUnifiedCollaborationUnread, readUnifiedEntry, seedUnifiedInbox } from "./fixtures/unified-inbox";
 import { inboxPath, parseAccountPath } from "../packages/core/paths/account";
@@ -228,7 +228,9 @@ for (const platform of ["Web", "Desktop"] as const) {
           suppressed_target_ids: [], attachment_ids: [], target_versions: [], expected_lifecycle_epoch: current.lifecycle_epoch,
           expected_participant_epoch: current.write_context.participant_epoch, expected_account_epoch: current.write_context.account_epoch,
         } });
-        await expect.poll(() => frames.slice(frameStart).some((frame) => frame.type === "collaboration:workbench_changed")).toBe(true);
+        await expect.poll(() => frames.slice(frameStart).some((frame) => frame.type === "collaboration:workbench_changed"), {
+          timeout: collaborationEventTimeout,
+        }).toBe(true);
         await expect(collaborationMessagesTab(page)).toHaveAccessibleName("Collaboration 1");
         await selected("collaboration", fixture.oldestId);
         await page.getByRole("button", { name: "Retry", exact: true }).click();
@@ -358,7 +360,9 @@ for (const platform of ["Web", "Desktop"] as const) {
             expected_participant_epoch: current.write_context.participant_epoch, expected_account_epoch: current.write_context.account_epoch,
           },
         });
-        await expect.poll(() => frames.slice(frameStart).some((frame) => frame.type === "collaboration:access_changed" && frame.issueId === fixture.issue.id)).toBe(true);
+        await expect.poll(() => frames.slice(frameStart).some((frame) => frame.type === "collaboration:access_changed" && frame.issueId === fixture.issue.id), {
+          timeout: collaborationEventTimeout,
+        }).toBe(true);
         await expect(page.locator(`#comment-${fixture.commentId}`)).toHaveCount(0);
         await expect(page.getByRole("heading", { name: fixture.title, exact: true })).toHaveCount(0);
         await expect(page.getByText("You no longer have access to this issue.", { exact: true })).toBeVisible();

@@ -7,6 +7,7 @@ import { CollaborationActivitySchema, CollaborationIssueSchema, CollaborationOpe
 import { TestApiClient } from "../fixtures";
 import { revealCollaborationEditingAction } from "./collaboration-editing";
 import { revealCollaborationDisclosure } from "./collaboration-disclosures";
+import { collaborationEventTimeout } from "./collaboration-notifications";
 import { nativeScreenshot } from "./collaboration-native";
 import { RecoveryEvidence, withSessions, type RecoveryActor, type RecoveryPlatform, type RecoverySession, type RecoverySurface } from "./collaboration-recovery";
 
@@ -208,7 +209,7 @@ async function documentDOM(content: Locator, version: DocumentVersion) {
 
 async function observeVersion(session: RecoverySession, traffic: Traffic, version: DocumentVersion, revision: string, evidence: RecoveryEvidence) {
   await expect.poll(() => traffic.details.some((item) => item.description === description(version) && item.collaboration_revision === revision),
-    { message: `${session.actor.name} must receive the exact current document and revision through its UI request` }).toBe(true);
+    { timeout: collaborationEventTimeout, message: `${session.actor.name} must receive the exact current document and revision through its UI request` }).toBe(true);
   const dom = await documentDOM(session.page.locator("#description [data-rich-content]"), version);
   const read = traffic.details.findLast((item) => item.description === description(version) && item.collaboration_revision === revision)!;
   evidence.checkpoint("actual_UI_description_and_response_revision", { actor_id: session.actor.id, platform: session.platform,

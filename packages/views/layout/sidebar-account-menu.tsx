@@ -25,7 +25,7 @@ import type { PersonalSettingsSection } from "./personal-settings-panel";
 
 const rowClass = "min-h-9 gap-2.5 px-2 max-lg:min-h-11 [@media(any-pointer:coarse)]:min-h-11";
 const themeRadioClass =
-  "h-7 w-7 min-w-0 flex-none justify-center rounded-sm p-0 text-muted-foreground hover:text-foreground data-checked:bg-background data-checked:text-foreground data-checked:shadow-xs data-checked:hover:bg-background data-checked:focus:bg-background focus-visible:ring-2 focus-visible:ring-ring [&_[data-slot=dropdown-menu-radio-item-indicator]]:hidden max-lg:h-10 max-lg:w-10 [@media(any-pointer:coarse)]:h-10 [@media(any-pointer:coarse)]:w-10";
+  "size-7 min-w-0 flex-none justify-center rounded-sm p-0 text-muted-foreground hover:text-foreground data-checked:bg-background data-checked:text-foreground data-checked:shadow-xs data-checked:hover:bg-background data-checked:focus:bg-background focus-visible:ring-2 focus-visible:ring-ring [&_[data-slot=dropdown-menu-radio-item-indicator]]:hidden max-lg:size-11 [@media(any-pointer:coarse)]:size-11";
 
 const THEME_OPTIONS = [
   { value: "light", Icon: Sun },

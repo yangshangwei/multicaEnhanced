@@ -216,7 +216,7 @@ export async function openTarget(page: Page, f: KnowledgeFixture, kind: "project
       await expect(sourceDrawer).toBeHidden();
     }
     await selectDesktopWorkspace(page, f.workspace);
-    await page.getByRole("link", { name: kind === "project" ? "Projects" : "Settings", exact: true }).and(page.locator('[data-sidebar="menu-button"]')).click();
+    await page.getByRole("link", { name: kind === "project" ? "Projects" : "Workspace settings", exact: true }).and(page.locator('[data-sidebar="menu-button"]')).click();
     if (kind === "project") await page.getByText(f.project.title, { exact: true }).first().click();
     else await page.getByRole("tab", { name: "General", exact: true }).click();
   }
@@ -231,7 +231,10 @@ function inspectKnowledgePanel(element: HTMLElement, offset: number | null) {
   const ancestors: HTMLElement[] = [];
   let node = element.parentElement;
   while (node) { ancestors.push(node); node = node.parentElement; }
-  const root = ancestors.find(parent => /auto|scroll/.test(getComputedStyle(parent).overflowY) && parent.scrollHeight > parent.clientHeight);
+  const scrollContainers = ancestors.filter(parent => /auto|scroll/.test(getComputedStyle(parent).overflowY));
+  // A responsive container may fit the whole panel. Keep its clipping and
+  // coverage assertions even when that capture needs no scrolling.
+  const root = scrollContainers.find(parent => parent.scrollHeight > parent.clientHeight) ?? scrollContainers[0];
   if (!root) throw new Error("Knowledge capture requires its actual scroll root");
   const clip = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
   for (const parent of ancestors) {
@@ -267,6 +270,7 @@ function inspectKnowledgePanel(element: HTMLElement, offset: number | null) {
   return { viewport: { width: innerWidth, height: innerHeight }, devicePixelRatio, rect: rect.toJSON(), clip,
     root: root.getBoundingClientRect().toJSON(), scrollTop: root.scrollTop, scrollHeight: root.scrollHeight,
     visibleStart, visibleEnd, opacity, runningAnimations, unobscured,
+    loading: [...element.querySelectorAll('[role="status"]')].some(status => status.textContent?.trim() === "Loading knowledge…"),
     sheet: sheetStyle ? { opacity: sheetStyle.opacity, transform: sheetStyle.transform, translate: sheetStyle.translate,
       background: sheetStyle.backgroundColor, starting: sheet!.hasAttribute("data-starting-style"), ending: sheet!.hasAttribute("data-ending-style") } : null,
     lastControl: last ? { text: last.textContent?.trim(), rect: last.getBoundingClientRect().toJSON() } : null,
@@ -278,12 +282,12 @@ async function settleKnowledgeCapture(page: Page, panel: Locator) {
     const before = await panel.evaluate(inspectKnowledgePanel, null);
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     const after = await panel.evaluate(inspectKnowledgePanel, null);
-    return { opaque: after.opacity >= 0.999, animations: after.runningAnimations,
+    return { opaque: after.opacity >= 0.999, animations: after.runningAnimations, loading: after.loading,
       stable: ["x", "y", "width", "height"].every(key => Math.abs(before.rect[key] - after.rect[key]) < 0.25),
       settledSheet: !after.sheet || after.sheet.opacity === "1" && !after.sheet.starting && !after.sheet.ending
         && ["none", "0px", "0px 0px"].includes(after.sheet.translate),
       usableWidth: after.rect.width >= 200 && after.clip.right - after.clip.left >= 200 };
-  }, { timeout: 10_000 }).toEqual({ opaque: true, animations: 0, stable: true, settledSheet: true, usableWidth: true });
+  }, { timeout: 10_000 }).toEqual({ opaque: true, animations: 0, loading: false, stable: true, settledSheet: true, usableWidth: true });
 }
 
 /** Capture settled, unobscured viewport frames through the current panel end.
@@ -325,9 +329,25 @@ export async function captureKnowledge(page: Page, panel: Locator, info: TestInf
     let covered = 0;
     let complete = false;
     for (let part = 0; part < 20; part++) {
-      await panel.evaluate(inspectKnowledgePanel, Math.max(0, covered - 64));
-      await settleKnowledgeCapture(page, panel);
-      const measured = await panel.evaluate(inspectKnowledgePanel, null);
+      const name = `${native ? "desktop" : "web"}-${stage}-${width}-part-${part + 1}.png`;
+      const path = info.outputPath(name);
+      let captured: { measured: ReturnType<typeof inspectKnowledgePanel>; after: ReturnType<typeof inspectKnowledgePanel> } | undefined;
+      await expect.poll(async () => {
+        await settleKnowledgeCapture(page, panel);
+        await panel.evaluate(inspectKnowledgePanel, Math.max(0, covered - 64));
+        await settleKnowledgeCapture(page, panel);
+        const measured = await panel.evaluate(inspectKnowledgePanel, null);
+        if (measured.loading) return false;
+        if (native) await nativeScreenshot(native, page, path);
+        else await page.screenshot({ path, fullPage: false, animations: "disabled", scale: "css" });
+        const after = await panel.evaluate(inspectKnowledgePanel, null);
+        // A realtime refresh can show its loading state while the compositor captures.
+        if (after.loading) return false;
+        captured = { measured, after };
+        return true;
+      }, { timeout: 10_000, message: `${name} requires loaded knowledge through capture` }).toBe(true);
+      if (!captured) throw new Error(`No loaded frame for ${name}`);
+      const { measured, after } = captured;
       expect(measured.overflow).toBe(false);
       expect(measured.unobscured).toBe(true);
       expect(measured.visibleStart).toBeLessThanOrEqual(covered + 1);
@@ -335,14 +355,11 @@ export async function captureKnowledge(page: Page, panel: Locator, info: TestInf
       expect(measured.rect.left).toBeGreaterThanOrEqual(measured.clip.left - 1);
       expect(measured.rect.right).toBeLessThanOrEqual(measured.clip.right + 1);
       covered = Math.max(covered, measured.visibleEnd);
-      const name = `${native ? "desktop" : "web"}-${stage}-${width}-part-${part + 1}.png`;
-      const path = info.outputPath(name);
-      if (native) await nativeScreenshot(native, page, path);
-      else await page.screenshot({ path, fullPage: false, animations: "disabled", scale: "css" });
-      const after = await panel.evaluate(inspectKnowledgePanel, null);
       expect(after.opacity).toBeGreaterThanOrEqual(0.999);
       expect(after.unobscured).toBe(true);
-      for (const key of ["x", "y", "width", "height"]) expect(Math.abs(measured.rect[key] - after.rect[key])).toBeLessThan(0.25);
+      for (const key of ["x", "y", "width", "height"]) {
+        expect(Math.abs(measured.rect[key] - after.rect[key]), `${name} changed ${key} during capture`).toBeLessThan(0.25);
+      }
       await info.attach(name, { path, contentType: "image/png" });
       frames.push({ name, ...measured, after });
       if (after.rect.bottom <= after.clip.bottom - 4) {

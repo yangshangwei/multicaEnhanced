@@ -76,8 +76,11 @@ test("workspace iteration settings survive lost closure responses and update ano
     const peerEntry = peer.getByRole("link", { name: "Iterations", exact: true }).and(peer.locator('[data-sidebar="menu-button"]'));
     await expect(peerEntry).toHaveCount(0);
 
+    await page.bringToFront();
     await page.goto(`/${workspace.slug}/settings?tab=iterations`);
     await expect(page.getByRole("heading", { name: "Iteration settings", exact: true })).toBeVisible();
+    // The first settings refresh briefly disables the switch after mount.
+    await page.waitForLoadState("networkidle");
     const toggle = page.getByRole("switch", { name: "Enable iterations", exact: true });
     await expect(toggle).not.toBeChecked();
     await expect(toggle).toBeEnabled();

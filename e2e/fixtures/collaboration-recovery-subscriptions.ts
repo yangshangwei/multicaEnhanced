@@ -513,7 +513,9 @@ export async function exerciseRecoverySubscriptions(browser: Browser, platform: 
       const read = await uiResponse(watcher, fixture, `/api/inbox/${notice.id}/read`, "POST", async () => {
         await openInbox(watcher, fixture);
         await expect(row).toHaveCount(1); await expect(row).toContainText(first.content);
-        await row.getByRole("button", { name: fixture.child.title, exact: true }).click();
+        const target = row.getByRole("button", { name: fixture.child.title, exact: true });
+        // Unified Inbox can select the oldest unread notice on entry.
+        if (await target.getAttribute("aria-current") !== "true") await target.click();
       }, evidence, "actual_original_inbox_selection");
       const readNotice = inboxSchema.parse(await read.json());
       expect(readNotice).toMatchObject({ id: notice.id, read: true, archived: false, details: { comment_id: first.id } });

@@ -14,17 +14,17 @@ export function sidebarNewButton(page: Page) {
 
 export async function openSidebarNavigation(page: Page, { timeout = 15_000 }: SidebarOptions = {}) {
   const navigation = page.getByRole("navigation", { name: navigationName });
-  const trigger = page.locator('[data-slot="sidebar-trigger"]:visible').first();
+  // The trigger can mount before the navigation. Only an explicitly closed
+  // sidebar needs a click, otherwise the click collapses the just-loaded rail.
+  const openTrigger = page.locator('[data-slot="sidebar-trigger"][aria-expanded="false"]:enabled:visible').first();
   const compact = await page.evaluate(() => matchMedia("(max-width: 1023px)").matches);
   if (compact) {
     // A breakpoint change first retires the desktop branch. A closed sheet's
     // portal need not contain a navigation element until it is opened.
     await expect(page.locator('[data-slot="sidebar-container"]')).toHaveCount(0, { timeout });
   }
-  await expect.poll(async () => await navigation.isVisible() || await trigger.isVisible(), { timeout }).toBe(true);
-  if (!await navigation.isVisible() || (await page.locator('[data-slot="sidebar"][data-state="collapsed"]').count() > 0 && await trigger.isVisible() && await trigger.isEnabled())) {
-    await trigger.click({ timeout });
-  }
+  await expect.poll(async () => await navigation.isVisible() || await openTrigger.isVisible(), { timeout }).toBe(true);
+  if (await openTrigger.isVisible()) await openTrigger.click({ timeout });
   await expect(navigation).toBeVisible({ timeout });
   if (compact) {
     const sheet = page.locator('[data-slot="sidebar"][data-mobile="true"]');

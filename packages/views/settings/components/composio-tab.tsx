@@ -40,7 +40,7 @@ import { getSettingsQueryState, SettingsQueryFeedback } from "./settings-query-f
 // could still send a non-connectable entry); such an entry simply renders no
 // action affordance rather than a broken Connect button that would 400.
 export function ComposioTab() {
-  const { t } = useT("settings");
+  const { t, ready } = useT("settings");
   const qc = useQueryClient();
   const navigation = useNavigation();
 
@@ -76,6 +76,9 @@ export function ComposioTab() {
   // full page load that resets this ref) still fires.
   const consumedCallbackKey = useRef<string | null>(null);
   useEffect(() => {
+    // Web can mount before the settings namespace loads. A pending t() would
+    // consume the one-shot callback with an empty toast.
+    if (ready === false) return;
     const callbackKey = connectedParam
       ? `connected:${connectedParam}`
       : errorParam === "composio_connect_failed"
@@ -98,7 +101,7 @@ export function ComposioTab() {
     const qs = params.toString();
     navigation.replace(qs ? `${navigation.pathname}?${qs}` : navigation.pathname);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connectedParam, errorParam]);
+  }, [connectedParam, errorParam, ready]);
 
   // Map active connections by toolkit slug so each card knows whether it is
   // already connected (and which connection id to disconnect).

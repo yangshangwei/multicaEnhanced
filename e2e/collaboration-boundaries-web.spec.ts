@@ -304,7 +304,7 @@ test("Gap 7: hidden manager actions POSTed by the wrong role are refused and cha
     creatorActions.push("Cancel issue");
     await expect.poll(() => renderedActions(pages.creator!.page)).toEqual(creatorActions);
     await openIssuePage(pages.handler!.page, fixture, "account");
-    await revealCollaborationDisclosure(pages.handler!.page, "More actions");
+    const handlerMenu = await revealCollaborationDisclosure(pages.handler!.page, "More actions");
     await expect.poll(() => renderedActions(pages.handler!.page))
       .toEqual(["View activity", "Start work", "Submit result", "Request information", "Develop with my Agent", "Add participant", "Transfer", "Edit issue"]);
     // A private development entry grants no shared execution or authority to other roles.
@@ -314,10 +314,14 @@ test("Gap 7: hidden manager actions POSTed by the wrong role are refused and cha
       expect((await send(other, `${root(issueId)}/my-work-issue`)).status).toBe(404);
     }
     await pages.handler!.page.keyboard.press("Escape");
+    await expect(handlerMenu).toBeHidden();
+    await expect(pages.handler!.page.getByRole("button", { name: "More actions", exact: true })).toBeFocused();
     await pages.handler!.page.getByRole("button", { name: "Develop with my Agent", exact: true }).click();
     const personalDialog = pages.handler!.page.getByRole("dialog", { name: "Create my development issue", exact: true });
     await expect(personalDialog).toBeVisible();
     const workspaceTrigger = personalDialog.getByRole("button", { name: "Target workspace", exact: true });
+    // Let the dialog finish assigning initial focus before opening its nested picker.
+    await expect(workspaceTrigger).toBeFocused();
     await workspaceTrigger.click();
     const workspaceOptions = pages.handler!.page.getByRole("listbox", { name: "Target workspace", exact: true });
     await expect(workspaceOptions.getByText("No available workspaces. You can still deliver manually.", { exact: true })).toBeVisible();

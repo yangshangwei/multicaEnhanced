@@ -7,6 +7,9 @@ import type { CollaborationNotificationView } from "../../packages/core/collabor
 import { seedCollaborationRecordJourney } from "./collaboration-records";
 import { openSidebarNavigation } from "./sidebar-navigation";
 
+// The collaboration outbox polls up to every 10 seconds when idle.
+export const collaborationEventTimeout = 15_000;
+
 export const notificationList = (page: Page) => page.locator('[data-tab-scroll-root="account-notifications-list"]');
 export const notificationRow = (page: Page, id: string) => notificationList(page).locator(`[data-notification-id="${id}"]`);
 export const notificationGroup = (page: Page, id: string) => notificationList(page).locator(`[data-notification-ids~="${id}"]`);

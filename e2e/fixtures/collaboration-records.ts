@@ -134,22 +134,25 @@ export function recordedAccountPath(fixture: CollaborationRecordFixture, withRun
   return `/account?view=participating&issue=${fixture.issue.id}${withRun ? `#run-${fixture.runId}` : ""}`;
 }
 
-export async function detachRecordedChild(page: Page) {
+async function openChildRelations(page: Page) {
   await issueDetailButton(page, "Issue actions").click();
   const relations = page.getByRole("menuitem", { name: "Relations", exact: true });
-  // Use the configured submenu pointer trigger, then verify its actual state.
-  await relations.hover();
+  await expect(relations).toBeVisible();
+  await relations.focus();
+  await expect(relations).toBeFocused();
+  await relations.press("ArrowRight");
   await expect(relations).toHaveAttribute("aria-expanded", "true");
+}
+
+export async function detachRecordedChild(page: Page) {
+  await openChildRelations(page);
   const removeParent = page.getByRole("menuitem", { name: "Remove parent issue", exact: true });
   await expect(removeParent).toBeVisible();
   await removeParent.click();
 }
 
 export async function attachRecordedChild(page: Page, fixture: CollaborationRecordFixture) {
-  await issueDetailButton(page, "Issue actions").click();
-  const relations = page.getByRole("menuitem", { name: "Relations", exact: true });
-  await relations.hover();
-  await expect(relations).toHaveAttribute("aria-expanded", "true");
+  await openChildRelations(page);
   const setParent = page.getByRole("menuitem", { name: "Set parent issue...", exact: true });
   await expect(setParent).toBeVisible();
   await setParent.click();

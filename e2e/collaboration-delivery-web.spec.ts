@@ -6,6 +6,7 @@ import { test, expect, type Page } from "@playwright/test";
 import pg from "pg";
 import { TestApiClient } from "./fixtures";
 import { selectCollaborationRecipient } from "./fixtures/collaboration-offline-handoff";
+import { collaborationEventTimeout } from "./fixtures/collaboration-notifications";
 import { revealCollaborationDisclosure } from "./fixtures/collaboration-disclosures";
 
 const apiUrl = process.env.COLLABORATION_E2E_API_URL;
@@ -180,7 +181,7 @@ test("Web creates one private issue after lost upload/create responses and revok
     const latest = await source.requestJSON<Snapshot>(`/api/collaboration/issues/${createdId}`);
     await source.requestJSON(`/api/collaboration/issues/${createdId}/participants/${viewerId}/remove`, { method: "POST", headers: { "Idempotency-Key": randomUUID() }, body: writeContext(latest) });
     // A real account WS invalidation must arrive before the UI assertion; no reload.
-    await expect.poll(() => frames.slice(beforeRemoval).some((frame) => frame.type === "collaboration:access_changed" && frame.payload?.issue_id === createdId), { timeout: 5000 }).toBe(true);
+    await expect.poll(() => frames.slice(beforeRemoval).some((frame) => frame.type === "collaboration:access_changed" && frame.payload?.issue_id === createdId), { timeout: collaborationEventTimeout }).toBe(true);
     await expect(recipientPage.getByRole("dialog")).toHaveCount(0, { timeout: 5000 });
     await expect(recipientPage.getByRole("heading", { name: title, exact: true })).toHaveCount(0);
     await expect(recipientPage.getByText("You no longer have access to this issue.", { exact: true })).toBeVisible();

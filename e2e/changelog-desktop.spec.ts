@@ -35,8 +35,11 @@ test("desktop Help, tab restoration and updater action use the in-app reader", a
       localStorage.setItem("multica:chat:isOpen", "false");
     }, api.getToken());
     await page.reload({ waitUntil: "domcontentloaded" });
-    await openHelpMenu(page, { timeout: 45_000 });
-    await page.getByRole("menuitem", { name: "变更说明", exact: true }).click();
+    const { menu } = await openHelpMenu(page, { keyboard: true, timeout: 45_000 });
+    const changelog = menu.getByRole("menuitem", { name: "变更说明", exact: true });
+    await changelog.focus();
+    await expect(changelog).toBeFocused();
+    await changelog.press("Enter");
     await expect(page.getByRole("heading", { name: "变更说明", exact: true })).toBeVisible();
     await expect(page.locator('[data-tab-active="true"]')).toHaveAttribute("aria-label", "变更说明");
     await expect(page.getByText("当前桌面版本", { exact: true })).toBeVisible();

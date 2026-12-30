@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { expect, test as base, type Page, type Response } from "@playwright/test";
+import { expect, test as base, type Page, type Response, type WebSocketRoute } from "@playwright/test";
 import pg from "pg";
 import { TestApiClient } from "./fixtures";
 
@@ -102,19 +102,19 @@ async function rejectNextPost(page: Page, path: string) {
 }
 
 async function holdPosts(page: Page, path: string) {
-  let release!: () => void;
+  let release!: (send: boolean) => void;
   let entered!: () => void;
-  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const gate = new Promise<boolean>((resolve) => { release = resolve; });
   const started = new Promise<void>((resolve) => { entered = resolve; });
   let count = 0;
   await page.route((url) => url.pathname === path, async (route) => {
     if (route.request().method() !== "POST") return route.continue();
     count += 1;
     entered();
-    await gate;
-    await route.continue();
+    if (await gate) await route.continue();
+    else await route.abort();
   });
-  return { release, started, count: () => count };
+  return { release: () => release(true), abort: () => release(false), started, count: () => count };
 }
 
 test("upload rejection preserves text and reattaching binds exactly one file on send [fault injection]", async ({ page, chat }) => {
@@ -223,6 +223,11 @@ test("message rejection retains the draft and retry persists no duplicate [fault
 
 test("repeated keyboard submit during a pending send creates only one message [latency injection]", async ({ page, chat }) => {
   const session = await chat.createSession("Single flight session");
+  let workspaceSocket: WebSocketRoute | undefined;
+  await page.routeWebSocket((url) => url.pathname === "/ws" && url.searchParams.get("workspace_slug") === chat.slug, (socket) => {
+    socket.connectToServer();
+    workspaceSocket = socket;
+  });
   await openSession(page, chat, session);
   const text = "One user action must create one durable message.";
   await editor(page).fill(text);
@@ -232,7 +237,24 @@ test("repeated keyboard submit during a pending send creates only one message [l
     await held.started;
     // Optimistic send paints the pending user bubble and clears the composer
     // immediately while the single-flight lock prevents duplicate POSTs.
-    await expect(page.getByText(text, { exact: true })).toBeVisible();
+    const transcriptMessage = page.getByTestId("virtuoso-item-list").getByText(text, { exact: true });
+    await expect(transcriptMessage).toBeVisible();
+    await expect.poll(() => workspaceSocket).toBeDefined();
+    const initialSocket = workspaceSocket!;
+    // Reconnect while the write is still held. Both reads must return the
+    // actual server snapshot, which cannot contain the unsent message.
+    const waitForRefresh = (endpoint: string) => page.waitForResponse((response) =>
+      workspaceSocket !== initialSocket && response.request().method() === "GET" &&
+      new URL(response.url()).pathname === `/api/chat/sessions/${session.id}/${endpoint}`);
+    const [refreshedMessages, refreshedTask] = await Promise.all([
+      waitForRefresh("messages/page"),
+      waitForRefresh("pending-task"),
+      initialSocket.close({ code: 1012 }),
+    ]);
+    expect((await refreshedMessages.json()).messages).toEqual([]);
+    expect((await refreshedTask.json()).task_id).toBeFalsy();
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    await expect(transcriptMessage).toBeVisible();
     await editor(page).press("ControlOrMeta+Enter");
     await editor(page).press("ControlOrMeta+Enter");
     expect(await messages(chat, session)).toEqual([]);
@@ -241,10 +263,11 @@ test("repeated keyboard submit during a pending send creates only one message [l
     held.release();
     expect((await accepted).status()).toBe(201);
     await expect(editor(page)).toHaveText("");
+    await expect(transcriptMessage).toHaveCount(1);
     await expectOnlyMessage(chat, session, text);
     expect(held.count()).toBe(1);
   } finally {
-    held.release();
+    held.abort();
   }
 });
 
@@ -279,6 +302,6 @@ test("late send acceptance preserves the other session's draft and selection [la
     await expect(page).toHaveURL(new RegExp(`session=${destination.id}`));
     await expect(editor(page)).toHaveText(otherDraft);
   } finally {
-    held.release();
+    held.abort();
   }
 });

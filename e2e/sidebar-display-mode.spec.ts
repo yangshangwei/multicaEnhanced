@@ -35,7 +35,7 @@ async function seed() {
   api.setWorkspaceId(first.id);
   api.setWorkspaceSlug(first.slug);
   const viewer = await api.requestJSON<{ id: string }>("/api/me");
-  const issue: { id: string; title: string } = await api.createIssue(`Navigation draft source ${key}`, { assignee_type: "member", assignee_id: viewer.id });
+  const issue: { id: string; identifier: string; title: string } = await api.createIssue(`Navigation draft source ${key}`, { assignee_type: "member", assignee_id: viewer.id });
   return { api, key, username, first, second, issue, viewer };
 }
 
@@ -195,6 +195,8 @@ test("Web account menu keeps both modes, editor focus and compact controls", asy
     }, fixture.api.getToken()!);
     await page.setViewportSize({ width: 1440, height: 960 });
     await page.goto(`/${fixture.first.slug}/issues/${fixture.issue.id}`);
+    // Changing the path dismisses the menu, including the initial UUID replacement.
+    await expect(page).toHaveURL(`/${fixture.first.slug}/issues/${fixture.issue.identifier}`);
     await expect(nav(page)).toBeVisible();
     await expect(nav(page).getByRole("button", { name: "Navigation mode", exact: true })).toHaveCount(0);
     await expect(nav(page).getByRole("button", { name: "Customize navigation", exact: true })).toHaveCount(0);
@@ -420,16 +422,33 @@ for (const platform of ["Web", "Desktop"] as const) {
       await expect(page.locator('[data-slot="sidebar"][data-mobile="true"]')).toBeHidden();
       await expect(page.getByRole("dialog")).toHaveCount(1);
       await expect(moreDialog(page).getByRole("textbox", { name: "Search features", exact: true })).toBeFocused();
-      await painted(moreDialog(page).getByRole("button", { name: "Start collaboration", exact: true }));
-      await moreDialog(page).getByRole("button", { name: "Start collaboration", exact: true }).click();
+      await page.keyboard.press("Escape");
+      await expect(moreDialog(page)).toBeHidden();
+      await expect(visibleToggle(page)).toBeFocused();
+      await openSidebarNavigation(page);
+      const collaborationLink = nav(page).getByRole("link", { name: "Collaboration", exact: true });
+      await painted(collaborationLink);
+      expect((await collaborationLink.boundingBox())?.width).toBeGreaterThanOrEqual(44);
+      await capture(page, native, info, `${platform}-simple-compact-rail`);
+      await collaborationLink.click();
+      await expect(page.getByRole("heading", { name: "Current handling", exact: true })).toBeVisible();
+      await openSidebarNavigation(page);
+      const startCollaboration = nav(page).getByRole("button", { name: "Start collaboration", exact: true });
+      await painted(startCollaboration);
+      await startCollaboration.click();
       const creation = page.getByRole("dialog", { name: "New collaboration issue", exact: true });
       await expect(creation).toBeVisible();
+      await expect(page.locator('[data-slot="sidebar"][data-mobile="true"]')).toBeHidden();
+      await expect(page.getByRole("dialog")).toHaveCount(1);
       await expect(creation.getByRole("button", { name: "Source workspace", exact: true })).toHaveAttribute("data-source-workspace-id", fixture.second.id);
       await creation.getByRole("textbox", { name: "Title", exact: true }).fill(draft);
       await resize(page, native, 1440, 960);
       await expect(creation.getByRole("textbox", { name: "Title", exact: true })).toHaveValue(draft);
       await creation.getByRole("button", { name: "Close", exact: true }).click();
-      await expect(moreButton(page)).toBeFocused();
+      await expect(startCollaboration).toBeFocused();
+      const workspaceEntry = nav(page).locator(`[data-sidebar="rail-workspace"][data-workspace-slug="${fixture.second.slug}"]`);
+      await workspaceEntry.click();
+      await expect(workspaceEntry).toHaveAttribute("aria-current", "location");
 
       await fixture.api.requestJSON("/api/me", { method: "PATCH", body: { language: "zh-Hans" } });
       await page.addInitScript(desktop => {

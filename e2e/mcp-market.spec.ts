@@ -173,6 +173,7 @@ test("uses the collection canvas and adapts template columns to the available wi
     await page.setViewportSize({ width: 1440, height: 1000 });
     await api.requestJSON("/api/me", { method: "PATCH", body: { language: "zh-Hans" } });
     await page.reload();
+    await expect(market.getByRole("button", { name: "数据库", exact: true })).toBeVisible();
     await expect(market.getByRole("button", { name: /Playwright/ })).toBeVisible();
     await page.evaluate(() => {
       document.documentElement.classList.remove("dark");
@@ -375,9 +376,12 @@ test("creates and explicitly assigns all sixteen recipes, preserves source after
     await api.requestJSON("/api/me", { method: "PATCH", body: { language: "zh-Hans" } });
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.reload();
-    await expect(page.getByRole("tab", { name: "MCP", exact: true })).toHaveAttribute("aria-selected", "true");
+    // Locale sync reloads the document. The MCP tab has the same name in both locales.
+    const databases = market.getByRole("button", { name: "数据库", exact: true });
+    await expect(databases).toBeVisible();
+    await expect(marketTab).toHaveAttribute("aria-selected", "true");
     await capture(page, info, "market-chinese-wide");
-    await market.getByRole("button", { name: "数据库", exact: true }).click();
+    await databases.click();
     await expect(market.getByRole("status")).toHaveText("找到 5 个模板");
     await page.setViewportSize({ width: 390, height: 844 });
     await market.getByRole("button", { name: "查看配置：DBHub", exact: true }).click();

@@ -81,7 +81,9 @@ export async function selectExcerpt(page: Page, source: Locator, text: string) {
   }, text);
   await page.mouse.move(bounds.from.x, bounds.from.y);
   await page.mouse.down();
-  await page.mouse.move(bounds.to.x, bounds.to.y, { steps: 12 });
+  // Keep the native drag continuous. Interpolated steps let unrelated
+  // button-up pointer moves interrupt the selection in Electron.
+  await page.mouse.move(bounds.to.x, bounds.to.y);
   await page.mouse.up();
   await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe(text);
   await expect(menu(page)).toBeVisible();

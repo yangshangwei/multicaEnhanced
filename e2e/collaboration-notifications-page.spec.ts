@@ -4,13 +4,13 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { CollaborationNotificationBatchReceiptSchema, CollaborationNotificationsSchema } from "../packages/core/collaboration/content-schema";
 import { authenticateCollaborationEditor } from "./fixtures/collaboration-editing";
-import { deepLink, nativeScreenshot, openDesktop, type NativeHarness } from "./fixtures/collaboration-native";
+import { deepLink, nativeScreenshot, openDesktop, selectDesktopWorkspace, type NativeHarness } from "./fixtures/collaboration-native";
 import {
   collaborationMessagesTab, expectNotificationWindowPath, legacyNotificationPath,
   notificationGroup, notificationList, notificationPage, notificationPath, notificationRow, notificationViews,
   openCollaborationNotifications, openNotificationTarget, seedCollaborationNotifications,
 } from "./fixtures/collaboration-notifications";
-import { openSidebarNavigation, switchToFullMode } from "./fixtures/sidebar-navigation";
+import { openSidebarNavigation } from "./fixtures/sidebar-navigation";
 
 test.use({ actionTimeout: 15_000 });
 
@@ -154,15 +154,13 @@ for (const platform of ["Web", "Desktop"] as const) {
       await expect(page.getByRole("button", { name: fixture.ordinary.title, exact: true })).toBeVisible();
       const unreadBefore = fixture.rows.filter((row) => row.read_at === null && row.archived_at === null).length;
       await test.step("The single Inbox exposes collaboration Unread with authoritative feedback", async () => {
-        await switchToFullMode(page);
         const sidebar = await openSidebarNavigation(page);
-        const directory = sidebar.locator('[data-sidebar-scope="collaboration"]');
-        await expect(directory.getByRole("button", { name: "Expand collaboration navigation", exact: true })).toHaveAttribute("aria-expanded", "false");
-        await expect(directory.getByRole("link", { name: "Collaboration notifications", exact: true })).toHaveCount(0);
-        await expect(sidebar.getByRole("link", { name: "Inbox", exact: true }).locator('[data-inbox-badge="action-required"]')).toBeVisible();
+        const link = sidebar.getByRole("link", { name: "Inbox", exact: true });
+        await expect(link).toHaveCount(1);
+        await expect(sidebar.getByRole("link", { name: "Collaboration notifications", exact: true })).toHaveCount(0);
+        await expect(link.locator('[data-inbox-badge="action-required"]')).toBeVisible();
         await openCollaborationNotifications(page, "unread");
         await expectPath(notificationPath("unread"));
-        const link = sidebar.getByRole("link", { name: "Inbox", exact: true });
         await expect(link).toHaveAttribute("aria-current", "page");
         await expect(link).toHaveAttribute("data-active");
         await expect(page.locator('[data-slot="popover-content"]')).toHaveCount(0);
@@ -383,29 +381,34 @@ for (const platform of ["Web", "Desktop"] as const) {
           restoration.push({ via, path: savedPath, ...saved });
         };
         const sidebar = await openSidebarNavigation(page);
-        const expand = sidebar.getByRole("button", { name: "Expand collaboration navigation", exact: true });
-        if (await expand.count()) await expand.click();
-        await sidebar.getByRole("link", { name: "Participating", exact: true }).click();
+        const openParticipating = async () => {
+          await sidebar.getByRole("link", { name: "Collaboration", exact: true }).click();
+          await sidebar.getByRole("link", { name: "Participating", exact: true }).click();
+        };
+        await openParticipating();
         await expectPath("/account?view=participating");
+        await history("back");
+        await expectPath("/account?view=current");
         await history("back");
         await restored("account Back");
         await history("forward");
+        await expectPath("/account?view=current");
+        await history("forward");
         await expectPath("/account?view=participating");
         await history("back");
+        await expectPath("/account?view=current");
+        await history("back");
         await restored("account Forward then Back");
-        await sidebar.getByRole("button", { name: "Switch workspace", exact: true }).click();
-        await page.getByRole("menuitem").filter({ hasText: fixture.workspace.name }).click();
+        await selectDesktopWorkspace(page, fixture.workspace);
         await expect(page.getByRole("button", { name: fixture.ordinary.title, exact: true })).toBeVisible();
         if (native) {
-          if (await expand.count()) await expand.click();
-          await sidebar.getByRole("link", { name: "Participating", exact: true }).click();
-          await expectPath("/account?view=participating");
+          await sidebar.getByRole("link", { name: "Collaboration", exact: true }).click();
+          await expectPath("/account?view=current");
           await history("back");
         } else {
           await history("back");
         }
         await restored("workspace to notification history return");
-        await sidebar.getByRole("button", { name: "Collapse collaboration navigation", exact: true }).click();
         expect(await detail.evaluate((element) => element.scrollTop)).toBe(saved.detail);
       });
 

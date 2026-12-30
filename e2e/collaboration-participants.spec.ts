@@ -25,10 +25,11 @@ test("Participants A real 20-person bilingual theme and touch matrix", async ({ 
     try {
       // The initial comments read removes the temporary unknown-discussion
       // notice above these sections. It is not a roster-induced layout shift.
-      const commentsReady = page.waitForResponse(response => response.request().method() === "GET" && new URL(response.url()).pathname === `${issuePath(fixture.roster.id)}/comments` && response.status() === 200);
-      await showParticipantIssue(page, fixture.roster);
-      expect((await (await commentsReady).json()).items).toEqual([]);
-      await expect(page.locator("#discussion").getByText(copy.detail.noComments, { exact: true })).toBeVisible();
+      const waitForRead = (resource: "comments" | "participants") => page.waitForResponse(response =>
+        response.request().method() === "GET" && new URL(response.url()).pathname === `${issuePath(fixture.roster.id)}/${resource}` && response.status() === 200);
+      const noComments = page.locator("#discussion").getByText(copy.detail.noComments, { exact: true });
+      await Promise.all([waitForRead("comments"), showParticipantIssue(page, fixture.roster)]);
+      await expect(noComments).toBeVisible();
       await expect(page.locator("html")).toHaveClass(new RegExp(theme));
       const trigger = page.getByRole("button", { name: copy.participants.title, exact: true, includeHidden: true });
       await expect(trigger).toBeVisible(); expect(reads).toEqual([]);
@@ -42,14 +43,19 @@ test("Participants A real 20-person bilingual theme and touch matrix", async ({ 
         };
         return { description: top("#description"), delivery: top("#delivery") };
       });
-      let previous = "", stableSamples = 0;
-      await expect.poll(async () => {
+      const settledCoordinates = async () => {
         await settleParticipantPaint(page);
-        const current = JSON.stringify(await coordinates());
-        stableSamples = current === previous ? stableSamples + 1 : 0; previous = current;
-        return stableSamples;
-      }, { intervals: [100], message: "Both detail sections must settle before opening the roster" }).toBeGreaterThanOrEqual(3);
-      const baseline = await coordinates();
+        let sample = await coordinates(), stableSamples = 0;
+        await expect.poll(async () => {
+          await settleParticipantPaint(page);
+          const current = await coordinates();
+          stableSamples = current.description === sample.description && current.delivery === sample.delivery ? stableSamples + 1 : 0;
+          sample = current;
+          return stableSamples;
+        }, { intervals: [100], message: "Both detail sections must settle before measuring" }).toBeGreaterThanOrEqual(3);
+        return sample;
+      };
+      const baseline = await settledCoordinates();
       const before = baseline.description;
       const deliveryBefore = baseline.delivery;
       const triggerBefore = await trigger.boundingBox();
@@ -97,15 +103,15 @@ test("Participants A real 20-person bilingual theme and touch matrix", async ({ 
       const unavailable = list.locator(`[data-participant-id="${fixture.accounts[19]!.id}"]`);
       await unavailable.scrollIntoViewIfNeeded(); await expect(unavailable).toContainText(copy.participants.accountUnavailable);
       await expect(popup.getByRole("button", { name: copy.workflow.invite, exact: true })).toBeInViewport();
-      const readCount = reads.length; const refresh = popup.getByRole("button", { name: copy.page.refresh, exact: true });
-      if (width < 768) await refresh.tap(); else await refresh.click();
-      await expect.poll(() => reads.length).toBeGreaterThan(readCount);
+      // Refresh invalidates the entire issue, including the discussion above the requirements.
+      const refresh = popup.getByRole("button", { name: copy.page.refresh, exact: true });
+      await Promise.all([waitForRead("participants"), waitForRead("comments"), width < 768 ? refresh.tap() : refresh.click()]);
       await expect(trigger).toHaveAccessibleDescription(new RegExp("20"));
       const closeRoster = popup.getByRole("button", { name: copy.participants.close, exact: true });
       if (width < 768) await closeRoster.tap(); else await closeRoster.click();
       await expect(popup).toHaveCount(0); await expect(trigger).toBeFocused();
-      await settleParticipantPaint(page);
-      const closedCoordinates = await coordinates();
+      await expect(noComments).toBeVisible();
+      const closedCoordinates = await settledCoordinates();
       const closed = closedCoordinates.description;
       const deliveryClosed = closedCoordinates.delivery;
       const documentCoordinates = { description: { before, open: after, closed }, delivery: { before: deliveryBefore, open: deliveryAfter, closed: deliveryClosed } };

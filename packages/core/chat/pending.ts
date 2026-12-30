@@ -2,6 +2,12 @@ import type { ChatMessage, ChatPendingTask, ChatQueuedTask } from "../types/chat
 
 const EMPTY_PENDING_TASK: ChatPendingTask = {};
 
+export interface PendingChatSend {
+  message: ChatMessage & { task_id: string };
+  previousMessageId?: string;
+  stopRequested?: boolean;
+}
+
 function compareQueuedTasks(left: ChatQueuedTask, right: ChatQueuedTask): number {
   const leftTime = Date.parse(left.created_at);
   const rightTime = Date.parse(right.created_at);

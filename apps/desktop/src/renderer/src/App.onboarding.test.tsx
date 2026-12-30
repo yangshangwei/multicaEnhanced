@@ -105,7 +105,7 @@ describe("desktop first-run routing", () => {
 
     await waitFor(() => expect(useTabStore.getState().activeScope).toBe("account"));
     expect(client.listMyInvitations).not.toHaveBeenCalled();
-    expect(useWindowOverlayStore.getState().overlay?.type).not.toBe("onboarding");
+    expect(useWindowOverlayStore.getState().overlay).toBeNull();
   });
 
   it("preserves an explicit account destination for a user who has not onboarded", async () => {
