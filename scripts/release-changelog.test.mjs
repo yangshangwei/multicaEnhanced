@@ -293,7 +293,7 @@ test("retrying only an older failed publication rejects its stale built history 
 test("renamed transport preserves historical triplet bytes and cannot redirect API requests", async (t) => {
   const { prepareRelease, publishRelease } = await import("./release-changelog.mjs");
   const oldName = "yangshangwei/multica-0.4.37";
-  const newName = "yangshangwei/multicaEnhanced";
+  const newName = "yangshangwei/multica-nexus";
   const fixture = gitFixture(t);
   const oldAPI = await fakeGitHub(t, oldName);
   const newAPI = await fakeGitHub(t, newName);
@@ -328,7 +328,7 @@ test("renamed transport preserves historical triplet bytes and cannot redirect A
   assert.ok(newAPI.requests.some((request) => request.method === "POST" && request.path === `/repos/${newName}/releases`));
   assert.ok(newAPI.requests.every((request) => request.path.startsWith(`/repos/${newName}/`) || request.path.startsWith("/uploads/")));
   const mutations = newAPI.requests.filter((request) => request.method !== "GET").length;
-  for (const repository of ["other/multicaEnhanced", "yangshangwei/unrelated"]) {
+  for (const repository of ["other/multica-nexus", "other/multicaEnhanced", "yangshangwei/unrelated"]) {
     await assert.rejects(publishRelease({ ...nextPublication, repository }, context(newAPI)), /metadata|repository/);
   }
   const metadata = JSON.parse(readFileSync(nextPublication.metadata));

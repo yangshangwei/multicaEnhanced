@@ -26,7 +26,7 @@ v0.9.0 已采用人工协作模式，本次保留退役状态并通过迁移 `92
 
 本手册对应 V1.0.2（SemVer `1.0.2`，标签 `v1.0.2`），目标交付为 Linux `amd64`（x86_64）服务端离线升级包和 Windows x64 桌面端。公开 backend/web 镜像另外包含 `arm64` manifest，但不表示本次提供 ARM64 离线包或其他桌面安装包。最终源码提交、镜像来源与 digest、安装器和升级包 SHA-256，以及实际通过和未完成的验收项，以本次发布记录为准。版本专项说明位于文档 ZIP 的 `docs/releases/v1.0.2-upgrade.zh-CN.md`。
 
-本次比较基线为真实公开的 **v1.0.1**，源码提交为 `a1c70af12c370b94ec992fb4c8c2945beb80031a`，于 `2026-12-24T15:09:08Z` 公开发布。GitHub 当前仓库为 `yangshangwei/multicaEnhanced`，历史 changelog 的 `yangshangwei/multica-0.4.37` 身份保持不变。升级前用现有镜像、`/health` 返回的版本、`/healthz` 和完整迁移记录确认真实起点；其他旧版或定制部署需要另外核对差异。
+本次比较基线为真实公开的 **v1.0.1**，源码提交为 `a1c70af12c370b94ec992fb4c8c2945beb80031a`，于 `2026-12-24T15:09:08Z` 公开发布。GitHub 当前仓库为 `yangshangwei/multica-nexus`，历史 changelog 的 `yangshangwei/multica-0.4.37` 身份保持不变。升级前用现有镜像、`/health` 返回的版本、`/healthz` 和完整迁移记录确认真实起点；其他旧版或定制部署需要另外核对差异。
 
 ### v1.0.1 → v1.0.2 的数据库与配置变化
 
@@ -86,7 +86,7 @@ v0.9.0 已采用人工协作模式，本次保留退役状态并通过迁移 `92
 
 ### 独立 CLI 与 daemon 的升级
 
-本次 fork 的发布目标是 `yangshangwei/multicaEnhanced`。当前 `multica update` 及桌面端缺少内置 CLI 时的公网下载仍指向上游 `multica-ai/multica`，不会因发布本 fork 的 GitHub Release 自动改为本次版本。内网不要用该公网自更新取得 V1.0.2。
+本次 fork 的发布目标是 `yangshangwei/multica-nexus`。当前 `multica update` 及桌面端缺少内置 CLI 时的公网下载仍指向上游 `multica-ai/multica`，不会因发布本 fork 的 GitHub Release 自动改为本次版本。内网不要用该公网自更新取得 V1.0.2。
 
 先完成服务端/Web、数据库和登录验收，再校验本次交付的对应平台 CLI 摘要，在维护窗口停止现有 daemon，备份原二进制并受控替换，随后沿用原账号、配置、身份和启动方式重启。运行 `multica version --output json`，核对版本、平台架构和源码提交。不要覆盖 `.multica` 配置目录或重新注册设备。自托管 daemon 默认关闭公网自动更新；保持该设置，需要明确禁止时在 daemon 的实际运行环境设置 `MULTICA_DAEMON_AUTO_UPDATE=false` 或沿用 `--no-auto-update`。
 

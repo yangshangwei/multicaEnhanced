@@ -13,7 +13,10 @@ export const CATEGORIES = ["features", "improvements", "fixes", "other"];
 // GitHub repository 1353643048 was renamed. Installed readers and immutable
 // artifacts retain its original literal namespace; API destinations do not.
 export function artifactRepository(repository) {
-  return repository === "yangshangwei/multicaEnhanced" ? "yangshangwei/multica-0.4.37" : repository;
+  if (repository === "yangshangwei/multica-nexus" || repository === "yangshangwei/multicaEnhanced") {
+    return "yangshangwei/multica-0.4.37";
+  }
+  return repository;
 }
 
 export function immutableGitEnvironment() {

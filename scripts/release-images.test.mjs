@@ -10,7 +10,7 @@ import test from "node:test";
 import { normalizeImageConfig, compareImages, validateQualification, validateImageRef, resolvePlatformManifest, validateDetachedProvenance, validateArtifactOrigin } from "./release-images.mjs";
 
 const sha = (value) => createHash("sha256").update(value).digest("hex");
-const repository = "yangshangwei/multicaEnhanced";
+const repository = "yangshangwei/multica-nexus";
 const commit = "a".repeat(40);
 const ref = (kind, digit = "b") => `ghcr.io/yangshangwei/multica-${kind}@sha256:${digit.repeat(64)}`;
 function image(kind = "backend") {

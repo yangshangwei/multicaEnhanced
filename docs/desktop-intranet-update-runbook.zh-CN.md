@@ -294,7 +294,7 @@ bash scripts/desktop-updates.sh collect \
   apps/desktop/dist dist/desktop-release-1.0.2-windows-x64
 ```
 
-`--publish never` 不上传公网发布源。此 fork 的正式发布目标为 `yangshangwei/multicaEnhanced`；不要直接使用仍指向上游的默认发布配置。若安装包来自已校验的 CI 工件，直接收集该工件的原始字节，不重新构建并冒称同一校验结果。构建签名仍按目标平台的要求准备，指定版本号不能替代签名和安装验收；未签名必须明确记录。
+`--publish never` 不上传公网发布源。此 fork 的正式发布目标为 `yangshangwei/multica-nexus`；不要直接使用仍指向上游的默认发布配置。若安装包来自已校验的 CI 工件，直接收集该工件的原始字节，不重新构建并冒称同一校验结果。构建签名仍按目标平台的要求准备，指定版本号不能替代签名和安装验收；未签名必须明确记录。
 
 收集工具会验证元数据引用、大小和 SHA-512，为有效的 Windows x64 发布生成 `download.json`。把收集出的整个目录转入内网，例如 `/srv/incoming/desktop-1.0.2-windows-x64`，不要漏掉该 JSON。多架构应逐次构建、收集到不同目录，避免后续构建清空之前的产物。
 
