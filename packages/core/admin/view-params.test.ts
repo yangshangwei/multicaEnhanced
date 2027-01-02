@@ -124,3 +124,30 @@ describe("related administrative objects", () => {
     expect(adminReturnHref(new URLSearchParams({ return_to: target }), tasks)).toBe(tasks);
   });
 });
+
+describe("agent directory return paths", () => {
+  const agent = "/admin/agents/00000000-0000-4000-8000-000000000001";
+  const alert = "/admin/alerts/00000000-0000-4000-8000-000000000002";
+  const parse = (path: string) => new URL(path, "https://example.test").searchParams;
+
+  it("preserves a filtered directory and pinned window through related details", () => {
+    const list = new URLSearchParams("q=Helper&cursor=page2&timezone=UTC");
+    const detail = adminRelatedHref(agent, "/admin/agents", list, { time_from: "start", time_to: "end" });
+    for (const destination of ["/admin/tasks", "/admin/alerts", "/admin/installations"]) {
+      const related = adminRelatedHref(destination, agent, parse(detail));
+      expect(adminReturnHref(parse(related), destination)).toBe(detail);
+    }
+    expect(adminReturnHref(parse(detail), "/admin/agents")).toBe("/admin/agents?" + list);
+    const fromAlert = adminRelatedHref(agent, alert, new URLSearchParams("timezone=UTC"));
+    expect(adminReturnHref(parse(fromAlert), "/admin/agents")).toBe(alert + "?timezone=UTC");
+  });
+
+  it("rejects untrusted, repeated, unrelated and deeply nested return paths", () => {
+    for (const target of ["/admin/alerts", "/admin/settings", alert + "/../admin", alert + "?return_to=a&return_to=b",
+      "https://example.test" + alert, "/admin/agents?return_to=/admin/agents?return_to=/admin/agents?return_to=/admin/agents?return_to=/admin/agents"]) {
+      expect(adminReturnHref(new URLSearchParams({ return_to: target }), "/admin/agents")).toBe("/admin/agents");
+    }
+    expect(adminReturnHref(new URLSearchParams([["return_to", alert], ["return_to", alert]]), "/admin/agents")).toBe("/admin/agents");
+    expect(adminReturnHref(new URLSearchParams({ return_to: agent }), "/admin/users")).toBe("/admin/users");
+  });
+});

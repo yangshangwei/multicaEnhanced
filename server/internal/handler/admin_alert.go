@@ -48,6 +48,9 @@ func adminAlertResponse(alert db.AdminAlert, canWrite bool) map[string]any {
 func adminAlertReadResponse(row db.ListAdminAlertsRow, canWrite bool) map[string]any {
 	view := adminAlertResponse(row.AdminAlert, canWrite)
 	view["subject_name"] = adminOptionalText(row.SubjectName)
+	if row.AdminAlert.SubjectKind == "agent" {
+		view["agent_detail_available"] = row.AgentDetailAvailable
+	}
 	view["subject_workspace_name"] = textToPtr(row.SubjectWorkspaceName)
 	view["assignee_name"] = textToPtr(row.AssigneeName)
 	return view

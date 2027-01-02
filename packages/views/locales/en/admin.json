@@ -967,6 +967,31 @@
       }
     }
   },
+  "agents": {
+    "description": "Compare executions and reported usage across workspaces in this organization. The time window applies to finished executions.",
+    "search": "Agent name or ID",
+    "directory": "Directory",
+    "current": "Exclude archived",
+    "includeArchived": "Include archived",
+    "archived": "Archived",
+    "restricted": "Restricted agent · {{id}}",
+    "restrictedWorkspace": "Restricted workspace · {{id}}",
+    "outcomes": "{{completed}} completed · {{failed}} failed · {{cancelled}} cancelled",
+    "latestFailure": "Latest failure",
+    "noFailures": "No failures",
+    "viewFailure": "View latest failure",
+    "view": "View agent details",
+    "detail": "Agent details",
+    "back": "Back to agents",
+    "backDetail": "Back to agent details",
+    "openWorkspace": "Open workspace",
+    "activeAlerts": "View active alerts",
+    "installation": "View installation",
+    "environment": "Current environment",
+    "environmentHint": "For the environment used by a past execution, open that execution.",
+    "reported": "Executions with usage",
+    "successHint": "Success rate counts completed and failed executions only."
+  },
   "workspaces": {
     "title": "Workspaces",
     "description": "Organization membership and execution metadata. Private workspace configuration remains restricted.",

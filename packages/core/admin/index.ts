@@ -29,6 +29,7 @@ export * from "./operation-draft";
 export * from "./observability-schema";
 export * from "./collaboration-gate-schema";
 export * from "./observability-queries";
+export * from "./agent-schema";
 export * from "./alert-schema";
 export * from "./alert-silence-schema";
 export * from "./alert-threshold-schema";

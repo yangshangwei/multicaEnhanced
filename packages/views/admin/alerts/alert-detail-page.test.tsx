@@ -106,6 +106,20 @@ it("links the agent and all three original attempts, then shows the successful e
   expect(screen.getByText(en.alerts.closeRecoveredNotice)).toBeVisible();
 });
 
+it("opens agent details only while the server confirms a current directory entry", () => {
+  state.rule = "consecutive_failures";
+  state.overrides = { subjectKind: "agent", subjectId: "agent-id" };
+  const view = mount();
+  const link = () => screen.queryByRole("link", { name: "View agent details" });
+  expect(link()).toBeNull();
+  state.overrides.agentDetailAvailable = true;
+  view.rerender(content("timezone=Asia%2FShanghai"));
+  expect(link()).toHaveAttribute("href", "/admin/agents/agent-id?timezone=Asia%2FShanghai");
+  state.error = new ApiError("Outage", 503, "Unavailable");
+  view.rerender(content());
+  expect(link()).toBeNull();
+});
+
 it("links a prolonged outage to its terminal and keeps the opening heartbeat separate from later scans", () => {
   state.rule = "installation_offline";
   state.overrides = { subjectKind: "installation", subjectId: "device", subjectName: "Runner 5",

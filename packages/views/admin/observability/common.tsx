@@ -22,9 +22,9 @@ export function ObservationHeader({ title, description, children }: { title: str
 type ObservationField = { name: string; label: string; emptyLabel?: string; options?: { value: string; label: string }[] };
 const quickRanges = [["last24Hours", 1], ["last7Days", 7], ["last30Days", 30]] as const;
 const windowFields = new Set(["time_from", "time_to", "timezone"]);
-/** `advanced` keeps choice filters and quick ranges visible and moves typed identifiers and the exact window into a disclosure. */
+/** Advanced mode collapses text fields. Use "window" to keep search fields visible. */
 export function ObservationFilters({ params, fields = [], windowed = true, advanced = false, rolling = false, maxWindowDays = 31 }: {
-  params: URLSearchParams; fields?: ObservationField[]; windowed?: boolean; advanced?: boolean; rolling?: boolean; maxWindowDays?: number;
+  params: URLSearchParams; fields?: ObservationField[]; windowed?: boolean; advanced?: boolean | "window"; rolling?: boolean; maxWindowDays?: number;
 }) {
   const { t } = useT("admin");
   const nav = useNavigation();
@@ -57,8 +57,8 @@ export function ObservationFilters({ params, fields = [], windowed = true, advan
     push(next);
   }
   const inputs: ObservationField[] = windowed ? [...fields, { name: "time_from", label: t($ => $.observability.from) }, { name: "time_to", label: t($ => $.observability.to) }, { name: "timezone", label: t($ => $.observability.timezone) }] : fields;
-  const collapsed = advanced ? inputs.filter(field => !field.options) : [];
-  const visible = advanced ? inputs.filter(field => field.options) : inputs;
+  const collapsed = advanced ? inputs.filter(field => advanced === "window" ? windowFields.has(field.name) : !field.options) : [];
+  const visible = advanced ? inputs.filter(field => !collapsed.includes(field)) : inputs;
   const renderField = (field: ObservationField) => <div key={field.name} className="min-w-0 space-y-1.5">
     <label htmlFor={`${id}-${field.name}`} className="block text-caption">{field.label}</label>
     {field.options

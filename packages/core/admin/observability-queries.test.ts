@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { beforeEach, expect, it, vi } from "vitest";
 import { ApiError } from "../api";
-import { adminOverviewOptions, adminAlertOptions, adminAlertsOptions, adminCollaborationGateOptions } from "./observability-queries";
-const state = vi.hoisted(() => ({ user: "actor", session: "scope", api: { getAdminOverview: vi.fn(), getAdminAlerts: vi.fn(), getAdminAlert: vi.fn(), getAdminCollaborationGate: vi.fn() } }));
+import { adminAgentOptions, adminAgentsOptions, adminOverviewOptions, adminAlertOptions, adminAlertsOptions, adminCollaborationGateOptions } from "./observability-queries";
+const state = vi.hoisted(() => ({ user: "actor", session: "scope", api: { getAdminAgents: vi.fn(), getAdminAgent: vi.fn(), getAdminOverview: vi.fn(), getAdminAlerts: vi.fn(), getAdminAlert: vi.fn(), getAdminCollaborationGate: vi.fn() } }));
 vi.mock("../api", async original => ({ ...await original<typeof import("../api")>(), getApi: () => state.api }));
 vi.mock("../auth", () => ({ useAuthStore: { getState: () => ({ user: { id: state.user } }) } }));
 vi.mock("./queries", async original => ({ ...await original<typeof import("./queries")>(), adminApiScope: () => state.session }));
@@ -38,4 +38,41 @@ it("omits collaboration switches on a server without the route but still rejects
   await expect(gate.queryFn!(context)).rejects.toThrow("Unavailable");
   state.api.getAdminCollaborationGate.mockResolvedValueOnce({ scope: "other" });
   await expect(gate.queryFn!(context)).rejects.toThrow();
+});
+
+it("does not send or cache navigation history on agent and alert reads", async () => {
+  const params = new URLSearchParams({ timezone: "UTC", return_to: "/admin/alerts", time_to: "end" });
+  const context = { signal: new AbortController().signal } as never;
+  const data = { scope: "org", agent: { id: "first" } };
+  const sorted = new URLSearchParams("time_to=end&timezone=UTC");
+  state.api.getAdminAgents.mockResolvedValue(data);
+  state.api.getAdminAgent.mockResolvedValue(data);
+  state.api.getAdminAlerts.mockResolvedValue(data);
+  const list = adminAgentsOptions(scope, params);
+  const detail = adminAgentOptions(scope, "first", params);
+  const alerts = adminAlertsOptions(scope, params);
+  for (const query of [list, detail, alerts]) {
+    expect(query.queryKey).toEqual(["admin", "scope", "actor", "org", expect.any(String), expect.objectContaining({ query: sorted.toString() })]);
+    await expect(query.queryFn!(context)).resolves.toBe(data);
+  }
+  expect(detail.queryKey).not.toEqual(adminAgentOptions(scope, "second", params).queryKey);
+  expect(state.api.getAdminAgents).toHaveBeenCalledWith(sorted, context);
+  expect(state.api.getAdminAgent).toHaveBeenCalledWith("first", sorted, context);
+  expect(state.api.getAdminAlerts).toHaveBeenCalledWith(sorted, context);
+  expect(params.get("return_to")).toBe("/admin/alerts");
+});
+
+it("rejects mismatched agent and organization results and a late session response", async () => {
+  const params = new URLSearchParams();
+  const context = { signal: new AbortController().signal } as never;
+  const detail = adminAgentOptions(scope, "first", params);
+  state.api.getAdminAgent.mockResolvedValueOnce({ scope: "org", agent: { id: "second" } })
+    .mockResolvedValueOnce({ scope: "other", agent: { id: "first" } });
+  await expect(detail.queryFn!(context)).rejects.toThrow();
+  await expect(detail.queryFn!(context)).rejects.toThrow();
+  const list = adminAgentsOptions(scope, params);
+  state.api.getAdminAgents.mockResolvedValueOnce({ scope: "other" })
+    .mockImplementationOnce(async () => { state.session = "switched"; return { scope: "org" }; });
+  await expect(list.queryFn!(context)).rejects.toThrow();
+  await expect(list.queryFn!(context)).rejects.toThrow("session");
 });

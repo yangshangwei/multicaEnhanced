@@ -194,7 +194,7 @@ func TestAdminAlertConsecutiveAgentEvidence(t *testing.T) {
 	path := "/api/admin/alerts?rule=consecutive_failures&subject_kind=agent&subject_id=" + agent
 	alertHTTPCall(t, router, login.Token, "GET", path, nil, "").Want(200).JSON(&page)
 	if len(page.Items) != 1 || page.Items[0]["subject_id"] != agent || page.Items[0]["subject_name"] != nil ||
-		page.Items[0]["subject_workspace_name"] != "Alert evidence" || page.Items[0]["rule"] != "consecutive_failures" {
+		page.Items[0]["agent_detail_available"] != true || page.Items[0]["subject_workspace_name"] != "Alert evidence" || page.Items[0]["rule"] != "consecutive_failures" {
 		t.Fatalf("incorrect agent projection: %+v", page.Items)
 	}
 	if !slices.ContainsFunc(page.Health, func(row struct{ Rule string }) bool { return row.Rule == "consecutive_failures" }) {
@@ -212,7 +212,7 @@ func TestAdminAlertConsecutiveAgentEvidence(t *testing.T) {
 	dbfx.Exec(t, "DELETE FROM organization_workspace WHERE workspace_id=$1", ws)
 	var removed map[string]any
 	alertHTTPCall(t, router, login.Token, "GET", "/api/admin/alerts/"+id, nil, "").Want(200).JSON(&removed)
-	if removed["subject_name"] != nil || removed["subject_workspace_name"] != nil {
+	if removed["agent_detail_available"] == true || removed["subject_name"] != nil || removed["subject_workspace_name"] != nil {
 		t.Fatal("live identity followed agent outside organization")
 	}
 }

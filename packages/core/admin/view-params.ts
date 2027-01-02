@@ -86,6 +86,8 @@ function validReturnPath(target: string, from: string, depth = 0): boolean {
   const allowed = path === from
     || path === "/admin/operations" && ["/admin/tasks", "/admin/users", "/admin/alerts", "/admin/installations"].includes(from)
     || from === "/admin/alerts" && path === "/admin/alert-deliveries"
+    || from === "/admin/agents" && detail && resource === "/admin/alerts"
+    || detail && resource === "/admin/agents" && ["/admin/tasks", "/admin/installations", "/admin/alerts"].includes(from)
     || from === "/admin/users" && (path === "/admin/administrators" || detail && resource === "/admin/installations")
     || from === "/admin/tasks" && (["/admin/issues", "/admin/workspaces", "/admin/installations/unassociated"].includes(path)
       || detail && ["/admin/alerts", "/admin/users", "/admin/installations"].includes(resource))

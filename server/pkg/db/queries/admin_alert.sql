@@ -98,6 +98,7 @@ WITH page AS (
  ORDER BY first_seen_at DESC,id DESC LIMIT sqlc.arg('page_limit')::int
 )
 SELECT sqlc.embed(alert), assignee.name AS assignee_name, w.name AS subject_workspace_name,
+ (alert.subject_kind='agent' AND w.id IS NOT NULL AND a.kind='user')::boolean AS agent_detail_available,
  coalesce(device.display_name, w.issue_prefix || '-' || i.number::text,
    -- Match ListAdminTasks: platform access alone does not grant private agent names.
    CASE WHEN alert.subject_kind='agent' AND m.user_id IS NOT NULL AND a.kind='user' AND

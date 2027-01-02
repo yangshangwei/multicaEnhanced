@@ -66,7 +66,7 @@ const triggerEvidence = {
 export const adminAlertSchema = z.object({
   id: z.uuid(), organization_id: z.uuid(), rule: z.enum(adminAlertRules).catch("unknown"), severity: z.enum(["warning", "critical", "unknown"]).catch("unknown"),
   status: z.enum(adminAlertStatuses).catch("unknown"), subject_kind: z.enum(["installation", "task", "agent", "organization", "unknown"]).catch("unknown"), subject_id: z.uuid(),
-  evidence: z.unknown().optional(),
+  evidence: z.unknown().optional(), agent_detail_available: z.boolean().catch(false),
   failure_task_ids: z.array(z.uuid()).length(3).refine(ids => new Set(ids.map(id => id.toLowerCase())).size === 3).nullish(),
   subject_name: z.string().nullish(), subject_workspace_name: z.string().nullish(), assignee_name: z.string().nullish(),
   first_seen_at: observationInstant, last_seen_at: observationInstant, occurrence_count: observationCount, assignee_id: optionalId,
@@ -102,6 +102,7 @@ export const adminAlertSchema = z.object({
   return { ...rest, rule, evidence: trigger ?? null };
 }).transform(value => ({
   id: value.id, organizationId: value.organization_id, rule: value.rule, severity: value.severity, status: value.status, subjectKind: value.subject_kind, subjectId: value.subject_id,
+  agentDetailAvailable: value.subject_kind === "agent" && value.agent_detail_available === true,
   subjectName: value.subject_name?.trim() || null, subjectWorkspaceName: value.subject_workspace_name?.trim() || null,
   assigneeName: value.assignee_id ? value.assignee_name?.trim() || null : null,
   firstSeenAt: value.first_seen_at, lastSeenAt: value.last_seen_at, occurrenceCount: value.occurrence_count, assigneeId: value.assignee_id,

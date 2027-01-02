@@ -1867,6 +1867,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Post("/resources/{kind}/{key}/publish", h.AdminResourcePublish)
 			r.Post("/resources/{kind}/{key}/withdraw", h.AdminResourceWithdraw)
 			r.Get("/workspaces", h.AdminWorkspaces)
+			r.Get("/agents", h.AdminAgents)
+			r.Get("/agents/{id}", h.AdminAgent)
 			r.Get("/audit", h.AdminAudit)
 			r.Get("/alert-deliveries", h.AdminAlertDeliveries)
 			r.Get("/alerts", h.AdminAlerts)

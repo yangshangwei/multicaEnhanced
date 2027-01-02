@@ -4,7 +4,7 @@ import { Badge } from "@multica/ui/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@multica/ui/components/ui/table";
 import { useT } from "../../i18n";
 import { AppLink, useNavigation } from "../../navigation";
-import { AdminListPagination, adminTouchLinkClass, formatAdminTime } from "../executions/list-controls";
+import { AdminListPagination, RelatedObjectBackLink, adminTouchLinkClass, formatAdminTime } from "../executions/list-controls";
 import { AlertSubject } from "./alert-subject";
 import { TechnicalDetails } from "../technical-details";
 import { ObservationFilters, ObservationHeader, ObservationState } from "../observability/common";
@@ -14,7 +14,9 @@ export function AdminAlertsPage() {
   const query = useAdminAlerts(nav.searchParams);
   const data = query.data;
   const timezone = nav.searchParams.get("timezone") ?? "UTC";
-  return <section className="space-y-6"><ObservationHeader title={t($ => $.alerts.title)} description={t($ => $.alerts.description)}><AppLink href={`/admin/health?${new URLSearchParams({ timezone })}`} className="inline-flex min-h-11 items-center text-body underline underline-offset-4">{t($ => $.health.title)}</AppLink>
+  return <section className="space-y-6">
+    <RelatedObjectBackLink directory="/admin/alerts" />
+    <ObservationHeader title={t($ => $.alerts.title)} description={t($ => $.alerts.description)}><AppLink href={`/admin/health?${new URLSearchParams({ timezone })}`} className="inline-flex min-h-11 items-center text-body underline underline-offset-4">{t($ => $.health.title)}</AppLink>
       <AppLink href={`/admin/alert-deliveries?${new URLSearchParams({ timezone })}`} className="ms-5 inline-flex min-h-11 items-center text-body underline underline-offset-4">{t($ => $.deliveries.title)}</AppLink>
     </ObservationHeader>
     <p className="max-w-prose text-caption text-muted-foreground">{t($ => $.alerts.activeNotice)}</p>

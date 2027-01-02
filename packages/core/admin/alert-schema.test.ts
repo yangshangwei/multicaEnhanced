@@ -132,3 +132,12 @@ it.each(["failure_rate_normal", "capacity_available", "queue_drained"])("keeps %
   expect(parseAdminAlert({ ...raw, resolution_code: resolutionCode })?.resolutionCode).toBe(resolutionCode);
   expect(adminAlertChangeSchema.safeParse({ action: "close", reason: "Reviewed", expectedVersion: "2", resolutionCode }).success).toBe(false);
 });
+
+it("allows a detail link only for an explicitly available agent subject", () => {
+  const agent = { ...raw, rule: "consecutive_failures", subject_kind: "agent" };
+  expect(parseAdminAlert({ ...agent, agent_detail_available: true })?.agentDetailAvailable).toBe(true);
+  expect(parseAdminAlert({ ...raw, agent_detail_available: true })?.agentDetailAvailable).toBe(false);
+  for (const agent_detail_available of [undefined, null, false, "true", 1]) {
+    expect(parseAdminAlert({ ...agent, agent_detail_available })?.agentDetailAvailable).toBe(false);
+  }
+});

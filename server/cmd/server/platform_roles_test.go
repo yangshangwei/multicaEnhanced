@@ -55,3 +55,16 @@ func TestPlatformAdminRouterDelegatedWrites(t *testing.T) {
 		t.Fatalf("incorrect responder count %d", len(list["items"].([]any)))
 	}
 }
+
+func TestPlatformAdminRouterAgentDirectoryRead(t *testing.T) {
+	f := newPlatformAdminRouterFixture(t)
+	for _, role := range []string{"super_admin", "ops_admin", "on_call", "user_admin", "resource_admin", "auditor", "platform_observer", ""} {
+		token := platformRouterJWT(t, f.user(t, role), nil)
+		list, invalidDetail := 200, 400
+		if role == "" {
+			list, invalidDetail = 403, 403
+		}
+		platformAssertNoStore(t, f.request(t, token, false, http.MethodGet, "/api/admin/agents", nil, nil).Want(list))
+		platformAssertNoStore(t, f.request(t, token, false, http.MethodGet, "/api/admin/agents/invalid", nil, nil).Want(invalidDetail))
+	}
+}

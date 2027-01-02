@@ -87,6 +87,7 @@ export function AdminShell({ children }: { children?: ReactNode }) {
     { href: "/admin/tasks", label: t(($) => $.shell.executions), icon: ListTodo, children: [
       { href: "/admin/tasks", label: t(($) => $.executions.executions) },
       { href: "/admin/issues", label: t(($) => $.executions.issues) },
+      { href: "/admin/agents", label: t(($) => $.workbench.agents) },
       ...(identity?.role === "super_admin" ? [{ href: "/admin/collaboration", label: t(($) => $.collaboration.title) }] : []),
     ] },
     { href: "/admin/alerts", label: t(($) => $.shell.monitoring), icon: Bell, children: [

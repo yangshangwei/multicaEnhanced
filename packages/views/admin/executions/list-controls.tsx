@@ -16,13 +16,16 @@ export const adminTabClass = "inline-flex items-center text-body aria-[current=p
  * need `inline-block` so the size applies.
  */
 export const adminTouchLinkClass = "max-md:min-h-11 max-md:min-w-11 max-md:py-3 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:py-3";
-export function RelatedObjectBackLink({ directory }: { directory: "/admin/tasks" | "/admin/issues" | "/admin/installations" }) {
+export function RelatedObjectBackLink({ directory }: { directory: "/admin/tasks" | "/admin/issues" | "/admin/installations" | "/admin/agents" | "/admin/alerts" }) {
   const { t } = useT("admin");
   const nav = useNavigation();
   const href = adminReturnHref(nav.searchParams, directory);
   const path = href.split("?")[0]!;
   if (nav.pathname === directory && path === directory) return null;
   const label = path === "/admin/operations" ? t($ => $.operationInbox.back)
+    : path === "/admin/agents" ? t($ => $.agents.back)
+    : path.startsWith("/admin/agents/") ? t($ => $.agents.backDetail)
+    : path === "/admin/alert-deliveries" ? t($ => $.deliveries.back)
     : path.startsWith("/admin/alerts/") ? t($ => $.executions.back_alert)
     : path === "/admin/installations/unassociated" ? t($ => $.executions.back_legacy)
     : path.startsWith("/admin/installations/") ? t($ => $.executions.back_installation)

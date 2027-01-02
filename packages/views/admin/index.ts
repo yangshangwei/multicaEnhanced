@@ -1,5 +1,6 @@
 export { AdminShell } from "./admin-shell";
 export { AdminSessionBoundary } from "./admin-session-boundary";
+export { AdminAgentsPage, AdminAgentDetailPage } from "./agents/agents-page";
 export { AdminExecutionListPage } from "./executions/execution-list";
 export { AdminExecutionDetailPage } from "./executions/execution-detail";
 export { AdminIssueListPage } from "./issues/issue-list";

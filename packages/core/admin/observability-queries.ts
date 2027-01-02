@@ -9,10 +9,12 @@ function assertScope(scope: AdminScope) {
   if (scope.apiScope !== adminApiScope() || scope.userId !== useAuthStore.getState().user?.id) throw new Error("Admin session changed");
 }
 function scopedRead<T extends { scope: string }>(scope: AdminScope, resource: string, params: URLSearchParams,
-  read: (params: URLSearchParams, signal: AbortSignal) => Promise<T | null>) {
-  const filters = new URLSearchParams(params); filters.sort();
+  read: (params: URLSearchParams, signal: AbortSignal) => Promise<T | null>, id?: string) {
+  const filters = new URLSearchParams(params);
+  filters.delete("return_to");
+  filters.sort();
   return queryOptions({
-    queryKey: adminKeys.resource(scope, resource, { query: filters.toString() }),
+    queryKey: adminKeys.resource(scope, resource, { ...(id && { id }), query: filters.toString() }),
     queryFn: async ({ signal }) => {
       assertScope(scope);
       const result = await read(filters, signal);
@@ -20,8 +22,17 @@ function scopedRead<T extends { scope: string }>(scope: AdminScope, resource: st
       if (!result || result.scope !== scope.organizationId) throw new AdminUnsupportedError();
       return result;
     },
-    retry: false, staleTime: 0, gcTime: 0, refetchInterval: 15_000, refetchIntervalInBackground: false,
+    retry: false, staleTime: 0, gcTime: 0, refetchInterval: id ? 5_000 : 15_000, refetchIntervalInBackground: false,
   });
+}
+export function adminAgentsOptions(scope: AdminScope, params: URLSearchParams) {
+  return scopedRead(scope, "agents", params, (filters, signal) => getApi().getAdminAgents(filters, { signal }));
+}
+export function adminAgentOptions(scope: AdminScope, id: string, params: URLSearchParams) {
+  return scopedRead(scope, "agent", params, async (filters, signal) => {
+    const result = await getApi().getAdminAgent(id, filters, { signal });
+    return result?.agent.id === id ? result : null;
+  }, id);
 }
 export function adminOverviewOptions(scope: AdminScope, params: URLSearchParams) {
   return scopedRead(scope, "overview", params, (filters, signal) => getApi().getAdminOverview(filters, { signal }));
@@ -79,6 +90,14 @@ export function adminAlertOptions(scope: AdminScope, id: string) {
 export function useAdminObservationScope() {
   const access = useAdminAccess();
   return { scope: { apiScope: adminApiScope(), userId: access.identity?.userId ?? "", organizationId: access.identity?.organizationId ?? null }, enabled: access.status === "ready", identity: access.identity };
+}
+export function useAdminAgents(params: URLSearchParams) {
+  const { scope, enabled } = useAdminObservationScope();
+  return useQuery({ ...adminAgentsOptions(scope, params), enabled });
+}
+export function useAdminAgent(id: string, params: URLSearchParams) {
+  const { scope, enabled } = useAdminObservationScope();
+  return useQuery({ ...adminAgentOptions(scope, id, params), enabled: enabled && !!id });
 }
 export function useAdminOverview(params: URLSearchParams) { const { scope, enabled } = useAdminObservationScope(); return useQuery({ ...adminOverviewOptions(scope, params), enabled }); }
 export function useAdminAlertDeliveries(params: URLSearchParams) {

@@ -1041,6 +1041,7 @@ WITH page AS (
  ORDER BY first_seen_at DESC,id DESC LIMIT $17::int
 )
 SELECT alert.id, alert.organization_id, alert.rule, alert.subject_kind, alert.subject_id, alert.fingerprint, alert.severity, alert.status, alert.condition_active, alert.first_seen_at, alert.last_seen_at, alert.last_observed_at, alert.occurrence_count, alert.assignee_id, alert.acknowledged_at, alert.resolved_at, alert.closed_at, alert.resolution_code, alert.related_task_id, alert.version, alert.operation_id, alert.created_at, alert.updated_at, alert.failure_task_ids, alert.streak_failed_at, alert.streak_succeeded_at, alert.trigger_evidence, assignee.name AS assignee_name, w.name AS subject_workspace_name,
+ (alert.subject_kind='agent' AND w.id IS NOT NULL AND a.kind='user')::boolean AS agent_detail_available,
  coalesce(device.display_name, w.issue_prefix || '-' || i.number::text,
    -- Match ListAdminTasks: platform access alone does not grant private agent names.
    CASE WHEN alert.subject_kind='agent' AND m.user_id IS NOT NULL AND a.kind='user' AND
@@ -1086,6 +1087,7 @@ type ListAdminAlertsRow struct {
 	AdminAlert           AdminAlert  `json:"admin_alert"`
 	AssigneeName         pgtype.Text `json:"assignee_name"`
 	SubjectWorkspaceName pgtype.Text `json:"subject_workspace_name"`
+	AgentDetailAvailable bool        `json:"agent_detail_available"`
 	SubjectName          string      `json:"subject_name"`
 }
 
@@ -1148,6 +1150,7 @@ func (q *Queries) ListAdminAlerts(ctx context.Context, arg ListAdminAlertsParams
 			&i.AdminAlert.TriggerEvidence,
 			&i.AssigneeName,
 			&i.SubjectWorkspaceName,
+			&i.AgentDetailAvailable,
 			&i.SubjectName,
 		); err != nil {
 			return nil, err

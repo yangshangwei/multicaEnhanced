@@ -142,6 +142,7 @@ import { parseAdminOperation, parseAdminAdmissionResult, parseAdminCancellationR
 import type { AdminAdmissionChange, AdminCollaborationGateChange, AdminExecutionCancellation } from "../admin/control-schema";
 import { parseAdminCollaborationGate, parseAdminCollaborationGateResult } from "../admin/collaboration-gate-schema";
 import { parseAdminOverview, parseAdminHealth, parseAdminSettings, parseAdminWorkspaces, parseAdminAudit } from "../admin/observability-schema";
+import { parseAdminAgentDetail, parseAdminAgents } from "../admin/agent-schema";
 import { parseAdminAlertDeliveries } from "../admin/alert-delivery-schema";
 import { parseAdminAlert, parseAdminAlerts, parseAdminAlertResult, type AdminAlertChange } from "../admin/alert-schema";
 import { configStore } from "../config";
@@ -2675,6 +2676,14 @@ export class ApiClient {
     }));
   }
 
+  async getAdminAgents(params: URLSearchParams, options?: { signal?: AbortSignal }) {
+    return parseAdminAgents(await this.fetch<unknown>(`/api/admin/agents?${params}`, { signal: options?.signal }));
+  }
+
+  async getAdminAgent(id: string, params: URLSearchParams, options?: { signal?: AbortSignal }) {
+    return parseAdminAgentDetail(await this.fetch<unknown>(`/api/admin/agents/${encodeURIComponent(id)}?${params}`, { signal: options?.signal }));
+  }
+
   async getAdminWorkspaces(params: URLSearchParams, options?: { signal?: AbortSignal }) {
     return parseAdminWorkspaces(await this.fetch<unknown>(`/api/admin/workspaces?${params}`, { signal: options?.signal }));
   }
@@ -2875,7 +2884,8 @@ export class ApiClient {
     // server error text need the same private logging boundary as source reads.
     const targetKnowledgeRequest = /^\/api\/(?:projects|workspaces)\/[^/?]+\/knowledge(?:-policy)?(?:[/?]|$)/.test(path);
     const issueBudgetRequest = /^\/api\/issue-budgets(?:[/?]|$)/.test(path);
-    const logPath = collaborationRequest || sourceIssueRequest || targetKnowledgeRequest ? path.split("?", 1)[0] : path;
+    const adminAgentsRequest = /^\/api\/admin\/agents(?:[/?]|$)/.test(path);
+    const logPath = collaborationRequest || sourceIssueRequest || targetKnowledgeRequest || adminAgentsRequest ? path.split("?", 1)[0] : path;
 
     // Captured where the headers are built: this is the credential the
     // request speaks for, and the 401 handler below compares it against the
@@ -2934,7 +2944,7 @@ export class ApiClient {
       // Session rejection has a recovery path; console.error would open the
       // development error overlay while the application returns to sign-in.
       const logLevel = status === 401 || status === 404 ? "warn" : "error";
-      this.logger[logLevel](`← ${status} ${logPath}`, { rid, duration: `${Date.now() - start}ms`, error: issueBudgetRequest ? "Budget request failed" : collaborationRequest ? "Collaboration request failed" : sourceIssueRequest ? "Issue request failed" : targetKnowledgeRequest ? "Knowledge request failed" : path.startsWith("/api/admin/resources") ? "Resource request failed" : message });
+      this.logger[logLevel](`← ${status} ${logPath}`, { rid, duration: `${Date.now() - start}ms`, error: issueBudgetRequest ? "Budget request failed" : collaborationRequest ? "Collaboration request failed" : sourceIssueRequest ? "Issue request failed" : targetKnowledgeRequest ? "Knowledge request failed" : adminAgentsRequest ? "Agent directory request failed" : path.startsWith("/api/admin/resources") ? "Resource request failed" : message });
       throw new ApiError(
         message,
         status,

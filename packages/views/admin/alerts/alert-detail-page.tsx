@@ -125,6 +125,9 @@ export function AdminAlertDetailPage({ id }: { id: string }) {
           <span className="text-caption text-muted-foreground">{t($ => $.alerts.subject)}</span>
           {subjectHref ? <AppLink href={subjectHref} className="inline-flex min-h-11 min-w-0 items-center underline underline-offset-4"><AlertSubject alert={alert} /></AppLink>
             : <AlertSubject alert={alert} />}
+          {!stale && alert.agentDetailAvailable === true && <AppLink href={related(`/admin/agents/${alert.subjectId}`)} className="inline-flex min-h-11 items-center underline underline-offset-4">
+            {t($ => $.agents.view)}
+          </AppLink>}
           {alert.relatedTaskId && <AppLink href={related(`/admin/tasks/${alert.relatedTaskId}`)} className="inline-flex min-h-11 items-center underline underline-offset-4">
             {consecutive ? t($ => $.alerts.linkedSuccess) : t($ => $.alerts.linkedRetry)}
           </AppLink>}

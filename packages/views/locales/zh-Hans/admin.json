@@ -967,6 +967,31 @@
       }
     }
   },
+  "agents": {
+    "description": "按工作空间查看当前组织的智能体执行情况和上报用量。统计范围按执行结束时间计算。",
+    "search": "智能体名称或 ID",
+    "directory": "目录范围",
+    "current": "不含已归档",
+    "includeArchived": "包含已归档",
+    "archived": "已归档",
+    "restricted": "受限智能体 · {{id}}",
+    "restrictedWorkspace": "受限工作空间 · {{id}}",
+    "outcomes": "成功 {{completed}} 次 · 失败 {{failed}} 次 · 取消 {{cancelled}} 次",
+    "latestFailure": "最近失败",
+    "noFailures": "无失败记录",
+    "viewFailure": "查看最近失败的执行",
+    "view": "查看智能体详情",
+    "detail": "智能体详情",
+    "back": "返回智能体列表",
+    "backDetail": "返回智能体详情",
+    "openWorkspace": "进入工作空间",
+    "activeAlerts": "查看活动告警",
+    "installation": "查看终端",
+    "environment": "当前运行环境",
+    "environmentHint": "查看历史执行使用的环境，请打开对应的执行详情。",
+    "reported": "已上报用量的执行",
+    "successHint": "成功率只统计成功和失败的执行。"
+  },
   "workspaces": {
     "title": "工作空间",
     "description": "查看组织成员与执行元数据。私有空间配置仍受原权限限制。",

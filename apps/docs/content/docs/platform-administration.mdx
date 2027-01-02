@@ -86,6 +86,16 @@ Start at `/admin`. Check system health, detector status and the observation time
 
 One installation can have several runtimes and workspace bindings. Filter by client activity, daemon reachability, inability to execute or stopped admission. An inactive client can still have a reachable daemon. Ready counts installations that meet observed prerequisites. Free concurrency depends on task-specific limits. If evidence is incomplete or the overview exceeds 10,000 active installations or evidence rows, consult the paginated list. A sparse filter can require another page. Older clients and historical attempts may have no verified installation association.
 
+## Investigate an agent
+
+Open **Agents** at `/admin/agents` to search the current organization by a visible agent name or an exact agent ID. Filter by workspace ID to narrow the list. The directory includes agents with no executions. Choose **Include archived** to find former agents.
+
+From a consecutive failure alert, follow **View agent details** to check recent failures, runtime and usage. Return to the alert for the three attempts that triggered it. A fourth failure can change the latest failure on the agent page while the original evidence stays the same. If the agent leaves the organization, the alert keeps its evidence and the link to the agent disappears.
+
+- **Access.** The directory hides workspace names and links from nonmembers. Agent and runtime names have separate access checks. For a past attempt, open its execution record to check which environment it used. Current settings can change.
+- **Time window.** The execution list keeps the selected finish-time window and timezone. Active alerts cover all ages. A success rate needs at least one success or failure. Runtime percentiles use only attempts with valid start and finish times.
+- **Usage.** An execution with multiple model reports counts once. Each report contributes its tokens. If any report lacks a price, that execution counts once as unpriced. A reported zero is distinct from missing usage.
+
 ## Apply controls and recover uncertain results
 
 Stopping admission prevents new work from being claimed on an installation. Work already running continues. Resume admission explicitly when the installation is ready.
