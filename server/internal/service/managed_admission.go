@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +23,12 @@ type AdminAdmissionParams struct {
 	OrganizationID, InstallationID, IdempotencyKey pgtype.UUID
 	ExpectedVersion                                int64
 	Admission, Reason, RequestID                   string
+	BatchItem                                      *AdminAdmissionBatchItem
+}
+
+type AdminAdmissionBatchItem struct {
+	ActorID pgtype.UUID
+	Group   string
 }
 
 type AdminAdmissionResult struct {
@@ -41,13 +49,24 @@ func (s *ManagedInstallationService) ChangeAdmission(ctx context.Context, p Admi
 		return result, installationError(503, "installation_unavailable")
 	}
 	admin := NewPlatformAdminService(s.Queries, s.TxStarter)
-	if _, err := admin.AuthorizeAction(ctx, PlatformActionAdmission); err != nil {
+	actor, err := admin.AuthorizeAction(ctx, PlatformActionAdmission)
+	if err != nil {
 		return result, err
 	}
+	if item := p.BatchItem; item != nil {
+		if item.ActorID != actor.UserID {
+			return result, platformActionForbidden()
+		}
+		if len(item.Group) > 128 || strings.ContainsRune(item.Group, 0) {
+			return result, installationError(400, "invalid_request")
+		}
+	}
+	// Omit batch context for existing single-installation idempotency hashes.
 	payload, err := json.Marshal(struct {
 		InstallationID                     pgtype.UUID
 		Admission, ExpectedVersion, Reason string
-	}{p.InstallationID, p.Admission, strconv.FormatInt(p.ExpectedVersion, 10), strings.TrimSpace(p.Reason)})
+		BatchItem                          *AdminAdmissionBatchItem `json:",omitempty"`
+	}{p.InstallationID, p.Admission, strconv.FormatInt(p.ExpectedVersion, 10), strings.TrimSpace(p.Reason), p.BatchItem})
 	if err != nil {
 		return result, err
 	}
@@ -74,34 +93,55 @@ func (s *ManagedInstallationService) ChangeAdmission(ctx context.Context, p Admi
 		return result, installationError(404, "installation_not_found")
 	}
 	if replayed {
+		if op.State == "failed" {
+			return AdminAdmissionResult{op, inst, true}, installationError(409, op.ResultCode)
+		}
 		return AdminAdmissionResult{op, inst, true}, nil
 	}
-	if inst.Lifecycle != "active" {
-		return result, installationError(409, "installation_not_active")
+	conflict := ""
+	switch {
+	case inst.Lifecycle != "active":
+		conflict = "installation_not_active"
+	case p.BatchItem != nil && p.BatchItem.Group != "" && !slices.Contains(inst.Groups, p.BatchItem.Group):
+		conflict = "admission_group_changed"
+	case inst.AdmissionVersion != p.ExpectedVersion || inst.AdmissionVersion == math.MaxInt64 ||
+		(p.BatchItem != nil && inst.Admission == p.Admission):
+		conflict = "admission_version_conflict"
 	}
-	if inst.AdmissionVersion != p.ExpectedVersion {
-		return result, installationError(409, "admission_version_conflict")
+	if conflict != "" && p.BatchItem == nil {
+		return result, installationError(409, conflict)
 	}
 	before, _ := json.Marshal(map[string]any{"admission": inst.Admission, "admission_version": strconv.FormatInt(inst.AdmissionVersion, 10)})
-	inst, err = q.UpdateManagedInstallationAdmission(ctx, db.UpdateManagedInstallationAdmissionParams{ID: inst.ID, AdmissionVersion: p.ExpectedVersion, Admission: p.Admission})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return result, installationError(409, "admission_version_conflict")
+	phases := []string{"request", "applied", "succeeded"}
+	if conflict != "" {
+		phases = []string{"request", "failed"}
+		op, err = q.FailAdminAdmissionOperation(ctx, db.FailAdminAdmissionOperationParams{
+			ID: op.ID, OrganizationID: p.OrganizationID, TargetID: inst.ID, ResultCode: conflict,
+		})
+	} else {
+		inst, err = q.UpdateManagedInstallationAdmission(ctx, db.UpdateManagedInstallationAdmissionParams{ID: inst.ID, AdmissionVersion: p.ExpectedVersion, Admission: p.Admission})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return result, installationError(409, "admission_version_conflict")
+		}
+		if err != nil {
+			return result, err
+		}
+		op, err = q.CompleteAdminAdmissionOperation(ctx, op.ID)
 	}
-	if err != nil {
-		return result, err
-	}
-	op, err = q.CompleteAdminAdmissionOperation(ctx, op.ID)
 	if err != nil {
 		return result, err
 	}
 	after, _ := json.Marshal(map[string]any{"admission": inst.Admission, "admission_version": strconv.FormatInt(inst.AdmissionVersion, 10)})
-	for _, phase := range []string{"request", "applied", "succeeded"} {
+	for _, phase := range phases {
 		if err = q.CreateAdminAuditEvent(ctx, db.CreateAdminAuditEventParams{OperationID: op.ID, OrganizationID: op.OrganizationID, ActorKind: op.ActorKind, ActorUserID: op.ActorID, TargetKind: op.TargetKind, TargetID: op.TargetID, Action: op.Kind, Phase: phase, RequestID: p.RequestID, Reason: op.Reason, BeforeState: before, AfterState: after, ResultCode: op.ResultCode}); err != nil {
 			return result, err
 		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return result, err
+	}
+	if conflict != "" {
+		return AdminAdmissionResult{op, inst, false}, installationError(409, conflict)
 	}
 	// Authentication/UI flags cannot disable a policy already persisted here.
 	// Notifications are hints only, and never change an acknowledged commit.

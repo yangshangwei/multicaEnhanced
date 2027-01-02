@@ -1,11 +1,11 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { onlineManager, type QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, errorCode, getApi } from "../api";
 import { useAuthStore } from "../auth";
 import { adminApiScope, adminKeys, AdminUnsupportedError, type AdminScope } from "./queries";
 import { operationNeedsPolling, type AdminOperation } from "./operation-schema";
-import type { AdminAdmissionChange, AdminCollaborationGateChange, AdminExecutionCancellation } from "./control-schema";
+import type { AdminAdmissionChange, AdminBatchAdmissionChange, AdminCollaborationGateChange, AdminExecutionCancellation } from "./control-schema";
 import type { InboxReviewChange } from "./operation-inbox-schema";
 import type { AdminAlertThresholdChange } from "./alert-threshold-schema";
 import type { AdminAlertSilenceChange } from "./alert-silence-schema";
@@ -14,6 +14,7 @@ import { readAdminControlDraft, saveAdminControlDraft, removeAdminControlDraft, 
 
 export type AdminControlInput = { id: string; key: string } & (
   { action: "admission"; body: AdminAdmissionChange } |
+  { action: "batch_admission"; body: AdminBatchAdmissionChange } |
   { action: "cancel"; body: AdminExecutionCancellation } |
   { action: "inbox"; body: InboxReviewChange } |
   { action: "alert_thresholds"; body: AdminAlertThresholdChange } |
@@ -21,6 +22,12 @@ export type AdminControlInput = { id: string; key: string } & (
   { action: "alert"; body: AdminAlertChange } |
   { action: "collaboration_gate"; body: AdminCollaborationGateChange }
 );
+export class AdminControlStoppedError extends Error {
+  constructor() {
+    super("The batch request was stopped before submission");
+    this.name = "AdminControlStoppedError";
+  }
+}
 export class AdminControlUncertainError extends Error {
   constructor(readonly idempotencyKey: string) {
     super("The operation outcome is uncertain; query or retry the original request");
@@ -37,6 +44,10 @@ function draftScope(scope: AdminScope, action?: AdminControlInput["action"]): Ad
   assertScope(scope);
   if (!scope.organizationId) throw new AdminUnsupportedError();
   return { server: getApi().getBaseUrl(), userId: scope.userId, organizationId: scope.organizationId, namespace: isAlertSetting(action) ? action : undefined };
+}
+export function hasPendingAdminControl(scope: AdminScope, id: string): boolean {
+  try { return readAdminControlDraft(draftScope(scope), id) !== null; }
+  catch { return true; }
 }
 function clearDeterminedDraft(scope: AdminScope, input: AdminControlInput) {
   // A storage cleanup failure cannot make a durable receipt uncertain again.
@@ -55,7 +66,21 @@ function operationKind(input: AdminControlInput): string {
     default: return "installation.admission";
   }
 }
+const batchAdmissionConflicts = ["admission_version_conflict", "admission_group_changed", "installation_not_active"];
+
 function matches(scope: AdminScope, input: AdminControlInput, operation: AdminOperation): boolean {
+  if (input.action === "batch_admission") {
+    // The current policy can change after a commit. Match the original receipt
+    // before retiring the draft or admitting an item for a new attempt.
+    if (operation.targetKind !== "installation" || operation.confirmation !== "not_required" ||
+        operation.reconciliationState !== "complete" || operation.rootOperationId !== null || operation.ackDeadline !== null ||
+        input.body.batchItem.actorId !== scope.userId) return false;
+    const succeeded = operation.state === "succeeded" && operation.resultCode === `admission_${input.body.admission}` &&
+      operation.appliedAt && operation.confirmedAt;
+    const failed = operation.state === "failed" && batchAdmissionConflicts.includes(operation.resultCode) &&
+      operation.appliedAt === null && operation.confirmedAt === null;
+    if (!succeeded && !failed) return false;
+  }
   if (input.action === "alert_silence") {
     // Starting and clearing a silence share an operation kind and organization target.
     const expected = input.body.durationMinutes === 0 ? "alert_silence_cleared" : "alert_silenced";
@@ -86,8 +111,12 @@ export async function findAdminControlOperation(scope: AdminScope, input: AdminC
   if (operation) clearDeterminedDraft(scope, input);
   return operation;
 }
-export async function submitAdminControl(scope: AdminScope, input: AdminControlInput): Promise<AdminOperation> {
+export async function submitAdminControl(scope: AdminScope, input: AdminControlInput, canSend?: () => boolean): Promise<AdminOperation> {
   assertScope(scope);
+  if (input.action === "batch_admission" &&
+      (input.body.batchItem.actorId !== scope.userId || !onlineManager.isOnline() || canSend?.() === false)) {
+    throw new AdminControlStoppedError();
+  }
   if (isAlertSetting(input.action) && scope.organizationId !== input.id) throw new AdminUnsupportedError();
   const persistentScope = draftScope(scope, input.action);
   const existing = readAdminControlDraft(persistentScope, input.id);
@@ -103,11 +132,14 @@ export async function submitAdminControl(scope: AdminScope, input: AdminControlI
     if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
       // These refusals commit a failed receipt under the original key.
       const hasFailedReceipt = error.status === 409 && (input.action === "cancel" && errorCode(error) === "execution_fence_conflict" || input.action === "alert" && ["alert_version_conflict", "alert_state_conflict", "alert_assignee_unavailable", "alert_resolution_invalid"].includes(errorCode(error) ?? "") ||
+        input.action === "batch_admission" && batchAdmissionConflicts.includes(errorCode(error) ?? "") ||
         input.action === "alert_thresholds" && errorCode(error) === "alert_thresholds_conflict" ||
         input.action === "alert_silence" && errorCode(error) === "alert_silence_conflict" ||
         input.action === "inbox" && errorCode(error) === "operation_review_conflict" ||
         input.action === "collaboration_gate" && errorCode(error) === "collaboration_gate_conflict");
-      if (!existing && !hasFailedReceipt) { clearDeterminedDraft(scope, input); throw error; }
+      // A proxy timeout or disconnected client cannot prove the write failed.
+      const interrupted = input.action === "batch_admission" && (error.status === 408 || error.status === 499);
+      if (!existing && !hasFailedReceipt && !interrupted) { clearDeterminedDraft(scope, input); throw error; }
       if ([401, 403].includes(error.status)) throw error;
     }
     let lookupEmpty = false;
@@ -172,11 +204,14 @@ function refreshAlertSettingProjections(client: QueryClient, scope: AdminScope, 
   }
 }
 
-export function useAdminControlMutation(scope: AdminScope) {
+export function useAdminControlMutation(scope: AdminScope, options?: { batch?: boolean; canSend?: () => boolean }) {
   const client = useQueryClient();
   return useMutation({
     mutationKey: adminKeys.resource(scope, "control-action"),
-    mutationFn: (input: AdminControlInput) => submitAdminControl(scope, input),
+    // An offline mutation would otherwise wait for reconnect and resume after
+    // the operator has left. Check the current batch inside the mutation instead.
+    ...(options?.batch && { networkMode: "always" as const }),
+    mutationFn: (input: AdminControlInput) => submitAdminControl(scope, input, options?.canSend),
     retry: false, gcTime: 0,
     onSuccess: operation => {
       assertScope(scope);

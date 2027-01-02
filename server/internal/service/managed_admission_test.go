@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"math"
 	"strconv"
 	"strings"
 	"testing"
@@ -191,6 +192,152 @@ func TestManagedAdmissionOperationCASReplayAndAuditRollback(t *testing.T) {
 	}
 	if f.fx.Count(t, "SELECT count(*) FROM agent_runtime WHERE id=$1", runtimeID) != 1 {
 		t.Fatal("admission changed runtime ownership/lifecycle")
+	}
+}
+
+func TestManagedAdmissionBatchConcurrentActorsOwnIndependentReceipts(t *testing.T) {
+	f, source, _ := managedRuntimeFixture(t)
+	binding, err := f.svc.Queries.GetInstallationBinding(t.Context(), mustManagedUUID(t, source.BindingID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := binding.InstallationID
+	f.fx.Exec(t, "UPDATE managed_installation SET groups=ARRAY['west','east'] WHERE id=$1", id)
+	type attempt struct {
+		params AdminAdmissionParams
+		err    error
+	}
+	done := make(chan attempt, 2)
+	start := make(chan struct{})
+	for _, role := range []string{PlatformRoleSuperAdmin, PlatformRoleOps} {
+		actor := f.platformAdminFixture.user(t, role)
+		p := AdminAdmissionParams{
+			OrganizationID: f.org, InstallationID: id, IdempotencyKey: randomAccountKey(),
+			Admission: "stopped", ExpectedVersion: 1, Reason: "Stop selected installations", RequestID: uuid.NewString(),
+			BatchItem: &AdminAdmissionBatchItem{ActorID: actor, Group: "east"},
+		}
+		go func() {
+			<-start
+			_, err := f.management.ChangeAdmission(adminTestContext(actor, 1), p, nil)
+			done <- attempt{p, err}
+		}()
+	}
+	close(start)
+	winner, loser := <-done, <-done
+	if winner.err != nil {
+		winner, loser = loser, winner
+	}
+	if winner.err != nil {
+		t.Fatal(winner.err)
+	}
+	assertPlatformAdminError(t, loser.err, "admission_version_conflict")
+	if f.fx.Count(t, "SELECT count(*) FROM managed_installation WHERE id=$1 AND admission='stopped' AND admission_version=2", id) != 1 {
+		t.Fatal("concurrent attempts must change the policy once")
+	}
+	for _, a := range []attempt{winner, loser} {
+		ctx := adminTestContext(a.params.BatchItem.ActorID, 1)
+		op, err := f.svc.FindOperationByKey(ctx, f.org, a.params.IdempotencyKey)
+		if err != nil || op.ActorID != a.params.BatchItem.ActorID || op.TargetInstallationID != id {
+			t.Fatalf("missing actor-scoped receipt: %v", err)
+		}
+		replay, err := f.management.ChangeAdmission(ctx, a.params, nil)
+		if a.err == nil {
+			if err != nil || !replay.Replayed || replay.Operation.ID != op.ID || op.State != "succeeded" {
+				t.Fatalf("success replay: %v", err)
+			}
+		} else {
+			assertPlatformAdminError(t, err, "admission_version_conflict")
+			if op.State != "failed" || op.ResultCode != "admission_version_conflict" ||
+				f.fx.Count(t, "SELECT count(*) FROM admin_audit_event WHERE operation_id=$1 AND phase IN ('request','failed') AND before_state=after_state AND before_state->>'admission_version'='2'", op.ID) != 2 {
+				t.Fatal("failure audit did not preserve the locked policy")
+			}
+			other := adminTestContext(winner.params.BatchItem.ActorID, 1)
+			if _, err = f.svc.FindOperationByKey(other, f.org, a.params.IdempotencyKey); !errors.Is(err, pgx.ErrNoRows) {
+				t.Fatalf("another actor recovered a private receipt: %v", err)
+			}
+		}
+		changed := a.params
+		changed.BatchItem = &AdminAdmissionBatchItem{ActorID: a.params.BatchItem.ActorID, Group: "west"}
+		_, err = f.management.ChangeAdmission(ctx, changed, nil)
+		assertPlatformAdminError(t, err, "idempotency_conflict")
+		changed.BatchItem = nil
+		_, err = f.management.ChangeAdmission(ctx, changed, nil)
+		assertPlatformAdminError(t, err, "idempotency_conflict")
+	}
+	if f.fx.Count(t, "SELECT count(*) FROM admin_operation") != 2 ||
+		f.fx.Count(t, "SELECT count(*) FROM admin_audit_event WHERE action='installation.admission'") != 5 {
+		t.Fatal("replays duplicated admission records")
+	}
+}
+
+func TestManagedAdmissionBatchScopeDriftAndAuditRollback(t *testing.T) {
+	f, source, runtimeID := managedRuntimeFixture(t)
+	binding, err := f.svc.Queries.GetInstallationBinding(t.Context(), mustManagedUUID(t, source.BindingID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := f.platformAdminFixture.user(t, PlatformRoleOps)
+	ctx := adminTestContext(actor, 1)
+	id := binding.InstallationID
+	p := AdminAdmissionParams{
+		OrganizationID: f.org, InstallationID: id, IdempotencyKey: randomAccountKey(),
+		Admission: "accepting", ExpectedVersion: 1, Reason: "Resume selected installations", RequestID: uuid.NewString(),
+		BatchItem: &AdminAdmissionBatchItem{ActorID: actor, Group: "west"},
+	}
+	wake := &stubWakeup{}
+	tasks := NewTaskService(f.svc.Queries, f.pool, nil, events.New(), wake)
+	f.fx.Exec(t, "UPDATE managed_installation SET admission='stopped', groups=ARRAY['west-2'] WHERE id=$1", id)
+	for _, col := range []string{"deployment_id", "organization_id"} {
+		f.fx.Exec(t, "UPDATE managed_installation SET "+col+"=$2 WHERE id=$1", id, randomAccountKey())
+		_, err = f.management.ChangeAdmission(ctx, p, tasks)
+		assertPlatformAdminError(t, err, "installation_not_found")
+		f.fx.Exec(t, "UPDATE managed_installation SET deployment_id=$2,organization_id=$3 WHERE id=$1", id, f.management.DeploymentID, f.org)
+	}
+	f.management.TxStarter = platformAdminFailAuditStarter{f.pool}
+	_, err = f.management.ChangeAdmission(ctx, p, tasks)
+	if err == nil || !strings.Contains(err.Error(), "audit persistence failed") || f.fx.Count(t, "SELECT count(*) FROM admin_operation") != 0 {
+		t.Fatalf("audit failure should roll back the conflict receipt: %v", err)
+	}
+	f.management.TxStarter = f.pool
+	_, err = f.management.ChangeAdmission(ctx, p, tasks)
+	assertPlatformAdminError(t, err, "admission_group_changed")
+	f.fx.Exec(t, "UPDATE managed_installation SET groups=ARRAY['west'] WHERE id=$1", id)
+	_, err = f.management.ChangeAdmission(ctx, p, tasks)
+	assertPlatformAdminError(t, err, "admission_group_changed")
+	if len(wake.calls) != 0 {
+		t.Fatal("a failed resume sent a wakeup")
+	}
+	p.IdempotencyKey = randomAccountKey()
+	p.BatchItem.Group = ""
+	resume, err := f.management.ChangeAdmission(ctx, p, tasks)
+	if err != nil || resume.Installation.AdmissionVersion != 2 || len(wake.calls) != 1 || wake.calls[0].runtimeID != util.UUIDToString(runtimeID) {
+		t.Fatalf("newly reviewed resume: %v, wakeups %v", err, wake.calls)
+	}
+	for _, tc := range []struct {
+		lifecycle string
+		version   int64
+		action    string
+		code      string
+	}{
+		{"active", 2, "accepting", "admission_version_conflict"},
+		{"active", math.MaxInt64, "stopped", "admission_version_conflict"},
+		{"retired", 3, "stopped", "installation_not_active"},
+	} {
+		f.fx.Exec(t, "UPDATE managed_installation SET lifecycle=$2,admission_version=$3 WHERE id=$1", id, tc.lifecycle, tc.version)
+		p.IdempotencyKey, p.ExpectedVersion, p.Admission = randomAccountKey(), tc.version, tc.action
+		_, err = f.management.ChangeAdmission(ctx, p, tasks)
+		assertPlatformAdminError(t, err, tc.code)
+		failed, err := f.svc.FindOperationByKey(ctx, f.org, p.IdempotencyKey)
+		if err != nil || failed.State != "failed" || failed.ResultCode != tc.code || failed.AppliedAt.Valid || failed.ConfirmedAt.Valid ||
+			f.fx.Count(t, "SELECT count(*) FROM managed_installation WHERE id=$1 AND admission_version=$2 AND admission='accepting'", id, tc.version) != 1 {
+			t.Fatalf("incorrect failure for %+v: %v", tc, err)
+		}
+	}
+	f.fx.Exec(t, "UPDATE platform_role_binding SET role='platform_observer' WHERE user_id=$1", actor)
+	_, err = f.management.ChangeAdmission(ctx, p, tasks)
+	assertPlatformAdminError(t, err, "admin_forbidden")
+	if len(wake.calls) != 1 {
+		t.Fatal("rejected operation woke a runtime")
 	}
 }
 

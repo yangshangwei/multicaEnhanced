@@ -61,6 +61,71 @@ func (q *Queries) CompleteAdminAdmissionOperation(ctx context.Context, id pgtype
 	return i, err
 }
 
+const failAdminAdmissionOperation = `-- name: FailAdminAdmissionOperation :one
+UPDATE admin_operation SET target_installation_id=target_id,state='failed',
+ result_code=$1::text,confirmation='not_required',
+ reconciliation_state='complete',applied_at=NULL,confirmed_at=NULL,
+ updated_at=now(),version=version+1
+WHERE id=$2::uuid AND organization_id=$3::uuid
+ AND target_id=$4::uuid AND kind='installation.admission'
+ AND target_kind='installation' AND state='applied'
+RETURNING id, organization_id, actor_kind, actor_id, actor_auth_version, target_kind, target_id, kind, idempotency_key, payload_hash, reason, state, result_code, version, confirmation, reconciliation_state, target_installation_id, target_task_id, binding_id, binding_epoch, execution_fence, root_operation_id, ack_deadline, accepted_at, applied_at, confirmed_at, created_at, updated_at, execution_runtime_id, execution_dispatched_at, next_reconcile_at, effects_completed_at, handoff_peer_id, handoff_note
+`
+
+type FailAdminAdmissionOperationParams struct {
+	ResultCode     string      `json:"result_code"`
+	ID             pgtype.UUID `json:"id"`
+	OrganizationID pgtype.UUID `json:"organization_id"`
+	TargetID       pgtype.UUID `json:"target_id"`
+}
+
+func (q *Queries) FailAdminAdmissionOperation(ctx context.Context, arg FailAdminAdmissionOperationParams) (AdminOperation, error) {
+	row := q.db.QueryRow(ctx, failAdminAdmissionOperation,
+		arg.ResultCode,
+		arg.ID,
+		arg.OrganizationID,
+		arg.TargetID,
+	)
+	var i AdminOperation
+	err := row.Scan(
+		&i.ID,
+		&i.OrganizationID,
+		&i.ActorKind,
+		&i.ActorID,
+		&i.ActorAuthVersion,
+		&i.TargetKind,
+		&i.TargetID,
+		&i.Kind,
+		&i.IdempotencyKey,
+		&i.PayloadHash,
+		&i.Reason,
+		&i.State,
+		&i.ResultCode,
+		&i.Version,
+		&i.Confirmation,
+		&i.ReconciliationState,
+		&i.TargetInstallationID,
+		&i.TargetTaskID,
+		&i.BindingID,
+		&i.BindingEpoch,
+		&i.ExecutionFence,
+		&i.RootOperationID,
+		&i.AckDeadline,
+		&i.AcceptedAt,
+		&i.AppliedAt,
+		&i.ConfirmedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ExecutionRuntimeID,
+		&i.ExecutionDispatchedAt,
+		&i.NextReconcileAt,
+		&i.EffectsCompletedAt,
+		&i.HandoffPeerID,
+		&i.HandoffNote,
+	)
+	return i, err
+}
+
 const listInstallationAdmissionRuntimes = `-- name: ListInstallationAdmissionRuntimes :many
 SELECT DISTINCT r.id,r.workspace_id FROM agent_runtime r
 JOIN installation_daemon_binding b ON b.workspace_id=r.workspace_id AND b.daemon_id=r.daemon_id

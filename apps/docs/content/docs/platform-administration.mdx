@@ -110,6 +110,20 @@ The list and detail pages show maintenance progress. The detail page also shows 
 
 The daemon heartbeat must come from a current authorized binding and be less than 150 seconds old at observation time. Recheck after a disconnection, expired observation or failed refresh. After maintenance, select **Resume new claims** and confirm. Claims still depend on permissions, runtime availability and concurrency limits.
 
+## Stop or resume claims in a batch
+
+In **Managed installations**, a super administrator or operations administrator can open **More filters**, enter a group and apply the filter. Choose **Batch stop** or **Batch resume**, then select up to 10 installations on the current page. Only selected installations are affected. Changing the page or filters clears the selection.
+
+Review each name, ID, group, admission version and requested change. Enter a reason and confirm. The console refreshes the list and submits requests one at a time in selection order. **Stop remaining requests** leaves submitted requests in effect. After a successful stop, existing executions can still run. Check each installation for **Ready for maintenance** before starting work.
+
+| Batch result | Next step |
+| --- | --- |
+| Some requests succeeded and others failed | Open each receipt to check the cause. For an admission version conflict, choose **Review failed installations**. The console refreshes this page and includes only failed installations that still need the original action, permit it and have no unresolved request. Review and confirm again to submit a new request. The original failure receipt and audit history remain available. |
+| Uncertain | Further submissions stop. Choose **Check this installation** to look up the original request. If no receipt is visible yet, keep the original request. |
+| Not submitted or rejected | Check access, group membership and the current admission policy. Select any installations that still need action in a new batch. |
+
+Leaving the page or losing connectivity stops subsequent submissions. Reconnecting does not restart the batch. Only the original operator can open their receipts. Other responders can check the operations inbox and audit trail.
+
 ## Apply controls and recover uncertain results
 
 Cancellation has two distinct results: the server's task transition and confirmation that the execution process stopped. An offline client, expired deadline, missing observation, or old protocol is not proof of process exit. Read the operation receipt; an unconfirmed result may require investigation.

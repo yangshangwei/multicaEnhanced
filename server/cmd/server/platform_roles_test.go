@@ -3,6 +3,8 @@ package main
 import (
 	"net/http"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 func TestPlatformAdminRouterDelegatedWrites(t *testing.T) {
@@ -66,5 +68,31 @@ func TestPlatformAdminRouterAgentDirectoryRead(t *testing.T) {
 		}
 		platformAssertNoStore(t, f.request(t, token, false, http.MethodGet, "/api/admin/agents", nil, nil).Want(list))
 		platformAssertNoStore(t, f.request(t, token, false, http.MethodGet, "/api/admin/agents/invalid", nil, nil).Want(invalidDetail))
+	}
+}
+
+func TestPlatformAdminRouterBatchAdmissionCapability(t *testing.T) {
+	t.Setenv("MULTICA_DEPLOYMENT_ID", uuid.NewString())
+	f := newPlatformAdminRouterFixture(t)
+	for _, role := range []string{"super_admin", "ops_admin", "on_call", "user_admin", "resource_admin", "auditor", "platform_observer", ""} {
+		actor := f.user(t, role)
+		token := platformRouterJWT(t, actor, nil)
+		list := f.request(t, token, false, http.MethodGet, "/api/admin/installations", nil, nil)
+		allowed := role == "super_admin" || role == "ops_admin"
+		if role == "" {
+			list.Want(403)
+		} else if list.Want(200).Map()["batch_admission_supported"] != allowed {
+			t.Errorf("role %q received incorrect admission capability", role)
+		}
+		status := 403
+		if allowed {
+			status = 404 // Authorized, but the selected installation is missing.
+		}
+		body := map[string]any{"admission": "stopped", "expected_admission_version": "1", "reason": "Review selected installations",
+			"batch_item": map[string]string{"actor_id": actor, "group": "west"}}
+		f.request(t, token, false, http.MethodPost, "/api/admin/installations/"+uuid.NewString()+"/admission", body, nil).Want(status)
+	}
+	if f.fx.Count(t, "SELECT count(*) FROM admin_operation") != 0 {
+		t.Fatal("missing or forbidden installation generated a receipt")
 	}
 }

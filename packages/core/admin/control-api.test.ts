@@ -18,6 +18,21 @@ it("preserves the admission bigint version and original idempotency key", async 
   expect(JSON.parse(String(request?.body))).toEqual({ admission: "stopped", expected_admission_version: "9007199254740993", reason: "Maintenance" });
 });
 
+it("sends the selected actor and exact group only for batch items and rejects malformed responses", async () => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ operation, target: { id } }), { status: 202 }));
+  vi.stubGlobal("fetch", fetcher);
+  const body = { admission: "accepting" as const, expectedAdmissionVersion: "9007199254740993", reason: "Resume",
+    batchItem: { actorId: key, group: "组 A / ops" } };
+  const result = await new ApiClient("https://example.test").changeAdminAdmission(id, body, key);
+  expect(result).toBeNull();
+  const [url, request] = fetcher.mock.calls[0]!;
+  expect(url).toBe(`https://example.test/api/admin/installations/${id}/admission`);
+  expect(new Headers(request?.headers).get("Idempotency-Key")).toBe(key);
+  expect(JSON.parse(String(request?.body))).toEqual({
+    admission: "accepting", expected_admission_version: "9007199254740993", reason: "Resume", batch_item: { actor_id: key, group: "组 A / ops" },
+  });
+});
+
 it("preserves the exact execution timestamp and uses the existing operation lookup", async () => {
   const stamp = "2026-10-02T01:02:03.123456789Z";
   const fence = { runtime_id: id, dispatched_at: stamp, target_version: "7" };

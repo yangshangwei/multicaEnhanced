@@ -1,16 +1,16 @@
 // @vitest-environment jsdom
 import { type ReactNode } from "react";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { adminApiScope, adminKeys } from "./queries";
 import { adminAlertOptions } from "./observability-queries";
-import { useAdminControlMutation, useAdminOperation } from "./operation-queries";
+import { AdminControlStoppedError, useAdminControlMutation, useAdminOperation } from "./operation-queries";
 import { useAdminUserMutation, useAdminUser } from "./user-queries";
 
 const api = vi.hoisted(() => ({
   getBaseUrl: () => "https://example.invalid", getSessionScope: () => "session",
-  changeAdminAlertSilence: vi.fn(),
+  changeAdminAlertSilence: vi.fn(), changeAdminAdmission: vi.fn(),
   changeAdminAlertThresholds: vi.fn(), getAdminAlert: vi.fn(), changeAdminAlert: vi.fn(), getAdminOperation: vi.fn(),
   getAdminUser: vi.fn(), changeAdminAccount: vi.fn(),
 }));
@@ -26,6 +26,30 @@ function wrapper({ children }: { children: ReactNode }) {
 }
 beforeEach(() => { vi.clearAllMocks(); client = new QueryClient(); });
 afterEach(() => { cleanup(); client.clear(); });
+
+it("does not run paused or stopped batch commands after reconnect", async () => {
+  const canSend = vi.fn(() => true);
+  const { result } = renderHook(() => useAdminControlMutation(scope, { batch: true, canSend }), { wrapper });
+  const input = { id: receipt.targetId, key: "request", action: "batch_admission" as const, body: {
+    admission: "stopped" as const, expectedAdmissionVersion: "1", reason: "Maintenance", batchItem: { actorId: scope.userId, group: "A" },
+  } };
+  try {
+    onlineManager.setOnline(false);
+    await act(async () => {
+      const offline = result.current.mutateAsync(input).catch(error => error);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(client.getMutationCache().getAll()[0]?.state.isPaused).toBe(false);
+      onlineManager.setOnline(true);
+      expect(await offline).toBeInstanceOf(AdminControlStoppedError);
+      const stopped = result.current.mutateAsync(input);
+      canSend.mockReturnValue(false);
+      await expect(stopped).rejects.toBeInstanceOf(AdminControlStoppedError);
+    });
+    expect(api.changeAdminAdmission).not.toHaveBeenCalled();
+  } finally {
+    onlineManager.setOnline(true);
+  }
+});
 
 it("uses the successful alert receipt and sends only the form's single target refresh", async () => {
   const target = { id: receipt.targetId, organizationId: scope.organizationId };

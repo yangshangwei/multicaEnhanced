@@ -1,8 +1,8 @@
 "use client";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError } from "@multica/core/api";
 import {
-  AdminControlUncertainError, AdminControlDraftError, useAdminControlMutation, useAdminControlLookup, inboxReviewChangeSchema,
+  AdminControlUncertainError, AdminControlDraftError, AdminControlStoppedError, useAdminControlMutation, useAdminControlLookup, inboxReviewChangeSchema,
   alertSilenceChangeSchema, alertThresholdChangeSchema, adminAlertChangeSchema, type AdminAlertSilenceRule, type InboxReviewChange, type AdminAlertAction, type AdminCollaborationGateAction, type AdminControlInput, type AdminExecutionFence, type AdminOperation, type AdminScope,
 } from "@multica/core/admin";
 import { Input } from "@multica/ui/components/ui/input";
@@ -37,7 +37,13 @@ export function AdminControlForm({ scope, target, restoredInput, targetName, sta
   const restoreAttempted = useRef(false);
   const [restoring, setRestoring] = useState(!!restoredInput);
   const [refreshing, setRefreshing] = useState(false);
-  const mutation = useAdminControlMutation(scope);
+  const batch = restoredInput?.action === "batch_admission" ? restoredInput.body.batchItem : null;
+  const canReplay = useRef(false);
+  useLayoutEffect(() => {
+    canReplay.current = !stale;
+    return () => { canReplay.current = false; };
+  }, [stale]);
+  const mutation = useAdminControlMutation(scope, batch ? { batch: true, canSend: () => canReplay.current } : undefined);
   const lookup = useAdminControlLookup(scope);
   const [uncertain, setUncertain] = useState(!!restoredInput);
   const [conflict, setConflict] = useState(false);
@@ -138,7 +144,7 @@ export function AdminControlForm({ scope, target, restoredInput, targetName, sta
     setFeedback("");
     try { accept(await mutation.mutateAsync(input)); }
     catch (error) {
-      if (error instanceof AdminControlUncertainError) { setUncertain(true); setFeedback(t($ => $.operations.uncertain)); }
+      if (error instanceof AdminControlUncertainError || error instanceof AdminControlStoppedError) { setUncertain(true); setFeedback(t($ => $.operations.uncertain)); }
       else if (error instanceof ApiError && error.status === 409) { setConflict(true); setUncertain(false); setFeedback(t($ => $.operations.conflict)); }
       else {
         // A rejected first request is editable. Never loosen a previously uncertain request.
@@ -164,6 +170,9 @@ export function AdminControlForm({ scope, target, restoredInput, targetName, sta
       <div className="min-w-0"><dt className="text-caption text-muted-foreground">{t($ => $.operations.currentTarget)}</dt>
         <dd className="[overflow-wrap:anywhere]">{targetName || t($ => $.audit.targetKinds[kind])}</dd>
       </div>
+      {batch?.group && <div className="min-w-0"><dt className="text-caption text-muted-foreground">{t($ => $.installations.group)}</dt>
+        <dd className="[overflow-wrap:anywhere]">{batch.group}</dd>
+      </div>}
       {target.action === "cancel" && <div><dt className="text-caption text-muted-foreground">{t($ => $.operations.dispatch)}</dt>
         <dd>{target.fence.dispatchedAt ? formatAdminTime(target.fence.dispatchedAt, nav.searchParams.get("timezone") ?? "UTC") : t($ => $.operations.notDispatched)}</dd>
       </div>}

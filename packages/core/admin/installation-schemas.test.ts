@@ -14,6 +14,15 @@ it("normalizes admission CAS versions and retains only explicit action metadata"
   expect(parseAdminInstallationList({ ...base, items: [{ ...installation, admission_version: "9223372036854775807", allowed_actions: ["stop_admission"] }] })?.items[0]).toMatchObject({ admissionVersion: "9223372036854775807", allowedActions: ["stop_admission"] });
   expect(parseAdminInstallationList({ ...base, items: [{ ...installation, admission_version: Number.MAX_SAFE_INTEGER + 1 }] })).toBeNull();
 });
+it("enables batch admission only for explicit server support while keeping legacy lists usable", () => {
+  const base = { items: [installation], as_of: date, scope: id, data_quality: "complete" };
+  expect(parseAdminInstallationList({ ...base, batch_admission_supported: true })?.batchAdmissionSupported).toBe(true);
+  for (const flag of [undefined, false, null, "true", 1, {}]) {
+    const list = parseAdminInstallationList({ ...base, batch_admission_supported: flag });
+    expect(list?.items[0]?.id).toBe(id);
+    expect(list?.batchAdmissionSupported).toBe(flag === undefined ? undefined : false);
+  }
+});
 it("retains independent axes and strips secret/proof fields", () => {
   const parsed = parseAdminInstallationList({
     items: [{

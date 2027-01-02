@@ -147,3 +147,20 @@ it("prevents an oversized control reason before saving the intent", () => {
   expect(reason).toHaveAccessibleDescription(/1000/);
   expect(reason).toHaveFocus();
 });
+
+it("restores a batch request with the original group, scope, version and key from the installation page", async () => {
+  const input: AdminControlInput = { action: "batch_admission", id: "target", key: "original-key", body: {
+    admission: "stopped", expectedAdmissionVersion: "5", reason: "Maintenance", batchItem: { actorId: "actor", group: "Night shift" },
+  } };
+  state.lookup.mockResolvedValueOnce(null);
+  state.submit.mockResolvedValueOnce({ id: "receipt", state: "failed", resultCode: "admission_version_conflict",
+    kind: "installation.admission", targetId: "target", confirmation: "not_required", reconciliationState: "complete" });
+  mount(input, { action: "admission", admission: "stopped", version: "5", id: "target" });
+  await screen.findByText(/No receipt is visible yet/);
+  expect(screen.getByText("Night shift")).toBeVisible();
+  expect(state.lookup).toHaveBeenCalledWith(input);
+  fireEvent.click(screen.getByRole("button", { name: "Retry original request" }));
+  expect(state.submit).toHaveBeenCalledExactlyOnceWith(input);
+  await screen.findByText(en.audit.resultCodes.admissionVersionConflict);
+  expect(screen.getByText("Operation failed")).toBeVisible();
+});

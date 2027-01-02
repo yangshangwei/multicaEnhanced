@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api";
 import { adminApiScope, type AdminScope } from "./queries";
-import { submitAdminControl, findAdminControlOperation, AdminControlUncertainError, adminOperationOptions } from "./operation-queries";
+import { submitAdminControl, findAdminControlOperation, hasPendingAdminControl, AdminControlUncertainError, adminOperationOptions } from "./operation-queries";
 import { readAdminControlDraft, saveAdminControlDraft, removeAdminControlDraft } from "./operation-draft";
 const state = vi.hoisted(() => ({ userId: "actor", session: "session", api: {
   getBaseUrl: () => "https://test.invalid", getSessionScope: (): string => state.session,
@@ -160,6 +160,93 @@ describe("control submission and recovery", () => {
     expect(options.queryKey).toEqual(["admin", scope.apiScope, "actor", "organization", "operation", { id: "operation" }]);
     expect(options.refetchIntervalInBackground).toBe(false);
     expect(options.retry).toBe(false);
+  });
+});
+
+describe("per-installation batch admission", () => {
+  const batch = { id: input.id, key: input.key, action: "batch_admission" as const, body: {
+    admission: "stopped" as const, expectedAdmissionVersion: "5", reason: "Maintenance", batchItem: { actorId: "actor", group: "East" },
+  } };
+  const success = { ...receipt, targetKind: "installation", kind: "installation.admission", confirmation: "not_required",
+    reconciliationState: "complete", state: "succeeded", resultCode: "admission_stopped", rootOperationId: null, ackDeadline: null,
+    appliedAt: "2027-01-01T12:00:00Z", confirmedAt: "2027-01-01T12:00:00Z" };
+  const failure = { ...success, state: "failed", resultCode: "admission_version_conflict", appliedAt: null, confirmedAt: null };
+
+  it("admits only the current actor and refuses a pending or unreadable target during preview", async () => {
+    expect(hasPendingAdminControl(scope, batch.id)).toBe(false);
+    vi.mocked(readAdminControlDraft).mockReturnValueOnce({
+      scope: { server: "", userId: "actor", organizationId: "organization" }, input: batch, createdAt: 1,
+    });
+    expect(hasPendingAdminControl(scope, batch.id)).toBe(true);
+    vi.mocked(readAdminControlDraft).mockImplementationOnce(() => { throw new Error("Unavailable"); });
+    expect(hasPendingAdminControl(scope, batch.id)).toBe(true);
+    const foreign = { ...batch, body: { ...batch.body, batchItem: { actorId: "other", group: "East" } } };
+    await expect(submitAdminControl(scope, foreign)).rejects.toThrow();
+    expect(saveAdminControlDraft).not.toHaveBeenCalled();
+    expect(state.api.changeAdminAdmission).not.toHaveBeenCalled();
+  });
+  it.each(["admission_version_conflict", "admission_group_changed", "installation_not_active"])(
+    "recovers a durable %s receipt even on the first rejection", async code => {
+      state.api.changeAdminAdmission.mockRejectedValueOnce(new ApiError("Changed", 409, "Conflict", { code }));
+      const failed = { ...failure, resultCode: code };
+      state.api.getAdminOperations.mockResolvedValueOnce({ scope: scope.organizationId, items: [failed] });
+      await expect(submitAdminControl(scope, batch)).resolves.toEqual(failed);
+      expect(state.api.changeAdminAdmission).toHaveBeenCalledExactlyOnceWith(batch.id, batch.body, batch.key);
+      expect(state.api.getAdminOperations).toHaveBeenCalledExactlyOnceWith(batch.key);
+      expect(removeAdminControlDraft).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ userId: "actor" }), batch.id, batch.key);
+    });
+  it.each([new ApiError("Changed", 409, "Conflict", { code: failure.resultCode }), new ApiError("Timed out", 408, "Request Timeout")])(
+    "does not release an unconfirmed batch request after %s and an empty lookup", async error => {
+      state.api.changeAdminAdmission.mockRejectedValueOnce(error);
+      state.api.getAdminOperations.mockResolvedValueOnce({ scope: scope.organizationId, items: [] });
+      await expect(submitAdminControl(scope, batch)).rejects.toEqual(new AdminControlUncertainError(batch.key));
+      expect(removeAdminControlDraft).not.toHaveBeenCalled();
+      expect(state.api.changeAdminAdmission).toHaveBeenCalledTimes(1);
+    });
+  it("uses the original operation even if the current policy has since changed", async () => {
+    const target = { id: batch.id, admission: "accepting", admissionVersion: "7" };
+    state.api.changeAdminAdmission.mockResolvedValueOnce({ operation: success, target });
+    await expect(submitAdminControl(scope, batch)).resolves.toEqual(success);
+    const resume = { ...batch, body: { ...batch.body, admission: "accepting" as const } };
+    const resumed = { ...success, resultCode: "admission_accepting" };
+    state.api.changeAdminAdmission.mockRejectedValueOnce(new TypeError("Disconnected"));
+    state.api.getAdminOperations.mockResolvedValueOnce({ scope: scope.organizationId, items: [resumed] });
+    await expect(submitAdminControl(scope, resume)).resolves.toEqual(resumed);
+    expect(state.api.getAdminOperations).toHaveBeenCalledExactlyOnceWith(batch.key);
+  });
+  it("keeps the same batch context and key across a lost response, empty lookup and explicit replay", async () => {
+    state.api.changeAdminAdmission.mockRejectedValueOnce(new TypeError("Connection lost"));
+    state.api.getAdminOperations.mockResolvedValueOnce({ scope: scope.organizationId, items: [] });
+    await expect(submitAdminControl(scope, batch)).rejects.toEqual(new AdminControlUncertainError(batch.key));
+    expect(removeAdminControlDraft).not.toHaveBeenCalled();
+    vi.mocked(readAdminControlDraft).mockReturnValueOnce({
+      scope: { server: "", userId: "actor", organizationId: "organization" }, input: batch, createdAt: 1,
+    });
+    state.api.changeAdminAdmission.mockResolvedValueOnce({ operation: success, target: { id: batch.id } });
+    await expect(submitAdminControl(scope, batch)).resolves.toEqual(success);
+    expect(state.api.changeAdminAdmission.mock.calls).toEqual([[batch.id, batch.body, batch.key], [batch.id, batch.body, batch.key]]);
+    expect(removeAdminControlDraft).toHaveBeenCalledExactlyOnceWith(expect.anything(), batch.id, batch.key);
+  });
+  it("keeps the original key for contradictory responses and never promotes unverified failures", async () => {
+    for (const operation of [
+      { ...success, actorId: "other" }, { ...success, organizationId: "other" }, { ...success, targetKind: "task" },
+      { ...success, targetId: "other" }, { ...success, kind: "task.cancel" }, { ...success, resultCode: "admission_accepting" },
+      { ...success, state: "unknown" }, { ...success, confirmation: "pending" }, { ...success, reconciliationState: "unknown" },
+      { ...success, rootOperationId: "root" }, { ...failure, resultCode: "new_conflict" }, { ...failure, state: "succeeded" },
+      { ...failure, appliedAt: success.appliedAt }, { ...failure, confirmedAt: success.confirmedAt },
+    ]) {
+      state.api.changeAdminAdmission.mockResolvedValueOnce({ operation, target: { id: batch.id } });
+      state.api.getAdminOperations.mockResolvedValueOnce({ scope: scope.organizationId, items: [operation] });
+      await expect(submitAdminControl(scope, batch)).rejects.toEqual(new AdminControlUncertainError(batch.key));
+    }
+    expect(removeAdminControlDraft).not.toHaveBeenCalled();
+  });
+  it("never retries a batch item as a single request if an older server rejects the extra field", async () => {
+    const error = new ApiError("Bad request", 400, "Bad Request", { code: "invalid_request" });
+    state.api.changeAdminAdmission.mockRejectedValueOnce(error);
+    await expect(submitAdminControl(scope, batch)).rejects.toBe(error);
+    expect(state.api.changeAdminAdmission).toHaveBeenCalledExactlyOnceWith(batch.id, batch.body, batch.key);
+    expect(state.api.getAdminOperations).not.toHaveBeenCalled();
   });
 });
 

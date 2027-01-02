@@ -330,7 +330,10 @@ func (h *Handler) AdminInstallations(w http.ResponseWriter, r *http.Request) {
 		}
 		args.AfterTime, args.AfterID = last.CreatedAt, last.ID
 	}
-	writeJSON(w, 200, map[string]any{"items": items, "next_cursor": next, "as_of": p.AsOf.Format(time.RFC3339Nano), "scope": uuidToString(identity.OrganizationID), "data_quality": quality})
+	writeJSON(w, 200, map[string]any{
+		"items": items, "next_cursor": next, "as_of": p.AsOf.Format(time.RFC3339Nano),
+		"scope": uuidToString(identity.OrganizationID), "data_quality": quality, "batch_admission_supported": canWrite,
+	})
 }
 
 func (h *Handler) AdminInstallation(w http.ResponseWriter, r *http.Request) {

@@ -16,6 +16,16 @@ UPDATE admin_operation SET target_installation_id=target_id,state='succeeded',
 WHERE id=$1 AND kind='installation.admission' AND target_kind='installation'
 RETURNING *;
 
+-- name: FailAdminAdmissionOperation :one
+UPDATE admin_operation SET target_installation_id=target_id,state='failed',
+ result_code=sqlc.arg('result_code')::text,confirmation='not_required',
+ reconciliation_state='complete',applied_at=NULL,confirmed_at=NULL,
+ updated_at=now(),version=version+1
+WHERE id=sqlc.arg('id')::uuid AND organization_id=sqlc.arg('organization_id')::uuid
+ AND target_id=sqlc.arg('target_id')::uuid AND kind='installation.admission'
+ AND target_kind='installation' AND state='applied'
+RETURNING *;
+
 -- name: ListInstallationAdmissionRuntimes :many
 SELECT DISTINCT r.id,r.workspace_id FROM agent_runtime r
 JOIN installation_daemon_binding b ON b.workspace_id=r.workspace_id AND b.daemon_id=r.daemon_id

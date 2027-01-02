@@ -50,6 +50,30 @@ it("prevents replacing an unresolved original intent and removes only the matchi
   removeAdminControlDraft(scope, id, key);
   expect(readAdminControlDraft(scope, id)).toBeNull();
 });
+it("keeps the exact batch context for restoration and mutually excludes pending single and batch requests", () => {
+  const body = { admission: "stopped" as const, expectedAdmissionVersion: "9007199254740993", reason: "Maintenance" };
+  const single = { id, key: id, action: "admission" as const, body };
+  const batch = { id, key, action: "batch_admission" as const, body: { ...body, batchItem: { actorId: id, group: "  East  " } } };
+  saveAdminControlDraft(scope, batch);
+  expect(readAdminControlDraft(scope, id)?.input).toEqual(batch);
+  expect(() => saveAdminControlDraft(scope, single)).toThrow(AdminControlDraftError);
+  expect(() => saveAdminControlDraft(scope, { ...batch, body: { ...body, batchItem: { actorId: id, group: "" } } })).toThrow(AdminControlDraftError);
+  removeAdminControlDraft(scope, id, key);
+  saveAdminControlDraft(scope, single);
+  expect(() => saveAdminControlDraft(scope, batch)).toThrow(AdminControlDraftError);
+  expect(readAdminControlDraft(scope, id)?.input).toEqual(single);
+});
+it("rejects foreign actors, malformed groups and invalid reasons before saving a batch request", () => {
+  const batch = { id, key, action: "batch_admission" as const };
+  const body = { admission: "accepting" as const, expectedAdmissionVersion: "1", reason: "Resume", batchItem: { actorId: id, group: "" } };
+  for (const patch of [{ batchItem: { actorId: key, group: "" } }, { batchItem: { actorId: id, group: "a\0b" } },
+    { batchItem: { actorId: id, group: "组".repeat(43) } }, { reason: "一".repeat(334) }]) {
+    expect(() => saveAdminControlDraft(scope, { ...batch, body: { ...body, ...patch } })).toThrow(AdminControlDraftError);
+  }
+  expect(values.size).toBe(0);
+  saveAdminControlDraft(scope, { ...batch, body });
+  expect(readAdminControlDraft(scope, id)?.input.body).toEqual(body);
+});
 it("fails closed when original requests cannot be preserved or storage is malformed", () => {
   configureAdminControlStorage({ getItem: () => null, setItem: () => { throw new Error("Full"); }, removeItem: () => {}, keys: () => [] });
   expect(() => saveAdminControlDraft(scope, input)).toThrow(AdminControlDraftError);

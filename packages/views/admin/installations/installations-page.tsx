@@ -1,5 +1,5 @@
 "use client";
-import type { FormEvent } from "react";
+import { useRef, type FormEvent } from "react";
 import { adminDetailHref, normalizeAdminFilters, useAdminInstallations } from "@multica/core/admin";
 import { Input } from "@multica/ui/components/ui/input";
 import { Button } from "@multica/ui/components/ui/button";
@@ -9,6 +9,7 @@ import { useT } from "../../i18n";
 import { adminSelectClass, useAdminFilterFeedback } from "../filter-feedback";
 import { AdminFilterSummary } from "../filter-summary";
 import { adminTouchLinkClass, formatAdminTime } from "../executions/list-controls";
+import { BatchAdmission } from "./batch-admission";
 import { InstallationMaintenance } from "./installation-maintenance";
 import { InstallationAxis, InstallationTabs, InstallationReadState, InstallationPagination } from "./installation-common";
 import { InstallationIdentifier, InstallationName } from "./installation-identity";
@@ -17,6 +18,7 @@ export function AdminInstallationsPage() {
   const { t } = useT("admin");
   const nav = useNavigation();
   const query = useAdminInstallations(nav.searchParams);
+  const applyFilters = useRef<HTMLButtonElement>(null);
   const data = query.data;
   const names = new Set<string>();
   const duplicates = new Set<string>();
@@ -58,7 +60,7 @@ export function AdminInstallationsPage() {
           </select>
         </label>
         <div className="flex gap-2">
-          <Button type="submit">{t($ => $.installations.apply)}</Button>
+          <Button ref={applyFilters} type="submit">{t($ => $.installations.apply)}</Button>
           <Button type="reset" variant="ghost">{t($ => $.installations.reset)}</Button>
         </div>
       </div>
@@ -95,7 +97,8 @@ export function AdminInstallationsPage() {
       ]} />
     </form>
     {data?.dataQuality === "unavailable" && <p role="status" className="text-body text-muted-foreground">{t($ => $.installations.dependency_unavailable)}</p>}{data?.dataQuality === "partial" && <p role="status" className="text-body text-muted-foreground">{t($ => $.installations.truncated)}</p>}
-    <InstallationReadState pending={query.isPending} error={query.isError} empty={!data?.items.length} more={!!data?.nextCursor} retry={() => void query.refetch()}>
+    <BatchAdmission fallbackFocus={applyFilters} page={data} stale={query.isError || query.isPaused} refresh={async () => (await query.refetch({ throwOnError: true })).data}>
+      {selector => <InstallationReadState pending={query.isPending} error={query.isError} empty={!data?.items.length} more={!!data?.nextCursor} retry={() => void query.refetch()}>
       <div className="overflow-x-auto">
         <Table role="table" className="block w-full lg:table">
           <TableHeader className="sr-only lg:not-sr-only lg:table-header-group">
@@ -110,7 +113,10 @@ export function AdminInstallationsPage() {
           </TableHeader>
           <TableBody role="rowgroup" className="block lg:table-row-group">{data?.items.map(item => <TableRow role="row" key={item.id} className={`${styles.compactRow} grid grid-cols-2 gap-x-4 gap-y-3 py-4 lg:table-row lg:py-0`}>
             <TableCell className="col-span-2 block min-w-0 whitespace-normal lg:table-cell lg:w-64">
-              <AppLink href={adminDetailHref(`/admin/installations/${item.id}`, nav.pathname, nav.searchParams)} title={item.id} className={`block break-words text-body font-medium underline underline-offset-4 ${adminTouchLinkClass}`}><InstallationName item={item} duplicate={duplicates.has(item.displayName.trim())} /></AppLink>
+              <div className="flex min-w-0 items-center gap-4">
+                {selector?.(item)}
+                <AppLink href={adminDetailHref(`/admin/installations/${item.id}`, nav.pathname, nav.searchParams)} title={item.id} className={`block min-w-0 break-words text-body font-medium underline underline-offset-4 ${adminTouchLinkClass}`}><InstallationName item={item} duplicate={duplicates.has(item.displayName.trim())} /></AppLink>
+              </div>
               <p className="text-caption text-muted-foreground">{item.os ?? t($ => $.installations.unknown)}</p>
               <p className="break-words text-caption text-muted-foreground">{item.responsibleUserId ? item.responsibleUserName?.trim() || t($ => $.installations.no_name) : t($ => $.installations.unassigned)}</p>
               <InstallationIdentifier item={item} />
@@ -130,7 +136,8 @@ export function AdminInstallationsPage() {
           </TableRow>)}</TableBody>
         </Table>
       </div>
-    </InstallationReadState>
+      </InstallationReadState>}
+    </BatchAdmission>
     {query.isError && data && <p className="text-caption text-muted-foreground">{t($ => $.installations.last_seen)}: <time dateTime={data.asOf}>{formatAdminTime(data.asOf, nav.searchParams.get("timezone") ?? "UTC")}</time>
     </p>}{data && !query.isError && <InstallationPagination cursor={data.nextCursor} asOf={data.asOf} refresh={() => void query.refetch()} />}<p className="max-w-3xl text-caption text-muted-foreground">{t($ => $.installations.readiness_notice)}</p>
   </section>;

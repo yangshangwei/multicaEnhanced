@@ -2,7 +2,7 @@ import { z } from "zod";
 import { defaultStorage } from "../platform/storage";
 import type { StorageAdapter } from "../types/storage";
 import type { AdminControlInput } from "./operation-queries";
-import { adminVersionSchema } from "./control-schema";
+import { adminBatchAdmissionChangeSchema, adminVersionSchema } from "./control-schema";
 import { inboxReviewChangeSchema } from "./operation-inbox-schema";
 import { alertThresholdChangeSchema } from "./alert-threshold-schema";
 import { alertSilenceChangeSchema } from "./alert-silence-schema";
@@ -16,7 +16,8 @@ const scopeSchema = z.object({ server: z.string(), userId: z.uuid(), organizatio
 const base = { id: z.uuid(), key: z.uuid() };
 const reason = z.string().trim().min(1).max(1000);
 const inputSchema = z.discriminatedUnion("action", [
-  z.object({ ...base, action: z.literal("admission"), body: z.object({ admission: z.enum(["accepting", "stopped"]), expectedAdmissionVersion: adminVersionSchema, reason }) }),
+  z.object({ ...base, action: z.literal("admission"), body: z.strictObject({ admission: z.enum(["accepting", "stopped"]), expectedAdmissionVersion: adminVersionSchema, reason }) }),
+  z.object({ ...base, action: z.literal("batch_admission"), body: adminBatchAdmissionChangeSchema }),
   z.object({ ...base, action: z.literal("cancel"), body: z.object({ expectedExecutionFence: z.object({ runtimeId: z.uuid().nullable(), dispatchedAt: z.iso.datetime({ offset: true }).nullable(), targetVersion: adminVersionSchema }), reason }) }),
   z.object({ ...base, action: z.literal("inbox"), body: inboxReviewChangeSchema }),
   z.object({ ...base, action: z.literal("alert"), body: storedAlertChangeSchema }),
@@ -32,6 +33,7 @@ const collaborationInputSchema = z.strictObject({
 }).refine((value) => value.body.completion === undefined ? value.completionSourceWorkspaceId === undefined : value.completionSourceWorkspaceId !== undefined && value.body.completion.operation_id === value.key);
 const storedInputSchema = z.discriminatedUnion("action", [...inputSchema.options, collaborationInputSchema]);
 const draftSchema = z.object({ scope: scopeSchema, input: storedInputSchema, createdAt: z.number().int().positive() })
+  .refine(({ scope, input }) => input.action !== "batch_admission" || input.body.batchItem.actorId === scope.userId)
   .refine(({ scope, input }) => input.action === "alert_thresholds" || input.action === "alert_silence"
     ? scope.namespace === input.action && input.id === scope.organizationId
     : scope.namespace === undefined);

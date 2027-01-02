@@ -26,6 +26,16 @@ export interface AdminAdmissionChange {
   expectedAdmissionVersion: string;
   reason: string;
 }
+export const adminBatchAdmissionChangeSchema = z.strictObject({
+  admission: z.enum(["accepting", "stopped"]),
+  expectedAdmissionVersion: adminVersionSchema,
+  reason: adminReasonSchema,
+  batchItem: z.strictObject({
+    actorId: z.uuid(),
+    group: z.string().refine(value => !value.includes("\0") && utf8.encode(value).length <= 128),
+  }),
+});
+export type AdminBatchAdmissionChange = z.output<typeof adminBatchAdmissionChangeSchema>;
 export interface AdminExecutionCancellation {
   expectedExecutionFence: AdminExecutionFence;
   reason: string;

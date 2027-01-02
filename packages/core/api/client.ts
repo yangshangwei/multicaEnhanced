@@ -139,7 +139,7 @@ import { parseAdminAlertThresholdResult, type AdminAlertThresholdChange } from "
 import { parseAdminAlertSilenceResult, type AdminAlertSilenceChange } from "../admin/alert-silence-schema";
 import { parseAdminInbox, parseAdminInboxReview, type InboxReviewChange } from "../admin/operation-inbox-schema";
 import { parseAdminOperation, parseAdminAdmissionResult, parseAdminCancellationResult } from "../admin/operation-schema";
-import type { AdminAdmissionChange, AdminCollaborationGateChange, AdminExecutionCancellation } from "../admin/control-schema";
+import type { AdminAdmissionChange, AdminBatchAdmissionChange, AdminCollaborationGateChange, AdminExecutionCancellation } from "../admin/control-schema";
 import { parseAdminCollaborationGate, parseAdminCollaborationGateResult } from "../admin/collaboration-gate-schema";
 import { parseAdminOverview, parseAdminHealth, parseAdminSettings, parseAdminWorkspaces, parseAdminAudit } from "../admin/observability-schema";
 import { parseAdminAgentDetail, parseAdminAgents } from "../admin/agent-schema";
@@ -2732,10 +2732,13 @@ export class ApiClient {
     }));
   }
 
-  async changeAdminAdmission(id: string, body: AdminAdmissionChange, key: string) {
+  async changeAdminAdmission(id: string, body: AdminAdmissionChange | AdminBatchAdmissionChange, key: string) {
     return parseAdminAdmissionResult(await this.fetch<unknown>(`/api/admin/installations/${encodeURIComponent(id)}/admission`, {
       method: "POST", headers: { "Idempotency-Key": key },
-      body: JSON.stringify({ admission: body.admission, expected_admission_version: body.expectedAdmissionVersion, reason: body.reason }),
+      body: JSON.stringify({
+        admission: body.admission, expected_admission_version: body.expectedAdmissionVersion, reason: body.reason,
+        batch_item: "batchItem" in body ? { actor_id: body.batchItem.actorId, group: body.batchItem.group } : undefined,
+      }),
     }));
   }
 

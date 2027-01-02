@@ -78,8 +78,10 @@ const user = z.object({
 const page = {
   as_of: instant, scope: z.uuid(), next_cursor: z.string().nullable().default(null), data_quality: z.enum(["complete", "partial", "unavailable"]).catch("unavailable")
 };
-const list = z.object({ items: z.array(installation), ...page }).transform(value => ({
-  items: value.items, asOf: value.as_of, scope: value.scope, nextCursor: value.next_cursor, dataQuality: value.data_quality
+// An older replica may omit the field. An explicit denial must also hide prior results.
+const list = z.object({ items: z.array(installation), ...page, batch_admission_supported: z.boolean().optional().catch(false) }).transform(value => ({
+  items: value.items, asOf: value.as_of, scope: value.scope, nextCursor: value.next_cursor, dataQuality: value.data_quality,
+  ...(value.batch_admission_supported !== undefined && { batchAdmissionSupported: value.batch_admission_supported }),
 }));
 const detail = z.object({
   installation, runtimes: z.array(runtime), bindings: z.array(binding), users: z.array(user), as_of: instant, scope: z.uuid(), details_truncated: z.boolean().default(false)
