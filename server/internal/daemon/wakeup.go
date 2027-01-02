@@ -119,6 +119,10 @@ func (d *Daemon) runTaskWakeupConnectionUsingTransport(ctx context.Context, clie
 		return 0, err
 	}
 
+	var source resourceSource
+	if workspaceID != "" && len(runtimeIDs) > 0 {
+		source = d.resourceSource(runtimeIDs[0])
+	}
 	headers := http.Header{}
 	if token := client.Token(); token != "" {
 		headers.Set("Authorization", "Bearer "+token)
@@ -222,9 +226,23 @@ func (d *Daemon) runTaskWakeupConnectionUsingTransport(ctx context.Context, clie
 		d.runWSHeartbeatSender(heartbeatCtx, runtimeIDs, writes, rpc)
 	}()
 
+	var observe func(*HeartbeatResponse)
+	if source.client == client {
+		// A new runtime can join this workspace while an older connection
+		// drains. Only an ACK for this connection's subscriptions can sample.
+		subscribed := make(map[string]bool, len(runtimeIDs))
+		for _, id := range runtimeIDs {
+			subscribed[id] = true
+		}
+		observe = func(ack *HeartbeatResponse) {
+			if subscribed[ack.RuntimeID] && rpc.currentGeneration() == wsRPCGeneration {
+				d.offerResourceSample(heartbeatCtx, source, ack.RuntimeID, ack)
+			}
+		}
+	}
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- d.readTaskWakeupMessagesUsingTransport(conn, taskWakeups, rpc, wsRPCGeneration, workspaceID)
+		errCh <- d.readTaskWakeupMessagesUsingTransport(conn, taskWakeups, rpc, wsRPCGeneration, workspaceID, observe)
 	}()
 
 	// Defer cleanup must shut goroutines down in this order:
@@ -423,10 +441,16 @@ func (d *Daemon) readTaskWakeupMessages(conn *websocket.Conn, taskWakeups chan<-
 }
 
 func (d *Daemon) readTaskWakeupMessagesForConnection(conn *websocket.Conn, taskWakeups chan<- taskWakeup, wsRPCGeneration uint64) error {
-	return d.readTaskWakeupMessagesUsingTransport(conn, taskWakeups, d.wsRPC, wsRPCGeneration, "")
+	return d.readTaskWakeupMessagesUsingTransport(conn, taskWakeups, d.wsRPC, wsRPCGeneration, "", nil)
 }
 
-func (d *Daemon) readTaskWakeupMessagesUsingTransport(conn *websocket.Conn, taskWakeups chan<- taskWakeup, rpc *wsRPCClient, wsRPCGeneration uint64, workspaceID string) error {
+func (d *Daemon) readTaskWakeupMessagesUsingTransport(conn *websocket.Conn, taskWakeups chan<- taskWakeup, rpc *wsRPCClient, wsRPCGeneration uint64, workspaceID string, observe func(*HeartbeatResponse)) error {
+	handleAck := func(ack *HeartbeatResponse) {
+		d.handleWSHeartbeatAckUsingTransport(context.Background(), ack, rpc, wsRPCGeneration, workspaceID)
+		if observe != nil {
+			observe(ack)
+		}
+	}
 	d.configureTaskWakeupReadLiveness(conn)
 	for {
 		_, raw, err := conn.ReadMessage()
@@ -510,7 +534,7 @@ func (d *Daemon) readTaskWakeupMessagesUsingTransport(conn *websocket.Conn, task
 				d.logger.Debug("ws heartbeat ack invalid payload", "error", err)
 				continue
 			}
-			d.handleWSHeartbeatAckUsingTransport(context.Background(), &ack, rpc, wsRPCGeneration, workspaceID)
+			handleAck(&ack)
 		case protocol.EventDaemonHeartbeatBatchAck:
 			var batch struct {
 				Acks []HeartbeatResponse `json:"acks"`
@@ -520,7 +544,7 @@ func (d *Daemon) readTaskWakeupMessagesUsingTransport(conn *websocket.Conn, task
 				continue
 			}
 			for i := range batch.Acks {
-				d.handleWSHeartbeatAckUsingTransport(context.Background(), &batch.Acks[i], rpc, wsRPCGeneration, workspaceID)
+				handleAck(&batch.Acks[i])
 			}
 		case protocol.EventDaemonRPCResponse:
 			var resp protocol.RPCResponsePayload

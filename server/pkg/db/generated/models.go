@@ -2199,6 +2199,58 @@ type InstallationReportCursor struct {
 	ReceivedAt     pgtype.Timestamptz `json:"received_at"`
 }
 
+type InstallationTelemetry struct {
+	OrganizationID          pgtype.UUID        `json:"organization_id"`
+	DeploymentID            pgtype.UUID        `json:"deployment_id"`
+	InstallationID          pgtype.UUID        `json:"installation_id"`
+	Minute                  pgtype.Timestamptz `json:"minute"`
+	ObservedAt              pgtype.Timestamptz `json:"observed_at"`
+	Status                  string             `json:"status"`
+	Reason                  string             `json:"reason"`
+	ResourceReceivedAt      pgtype.Timestamptz `json:"resource_received_at"`
+	CpuBusyRatio            pgtype.Float8      `json:"cpu_busy_ratio"`
+	MemoryUsedRatio         pgtype.Float8      `json:"memory_used_ratio"`
+	DiskAvailableBytes      pgtype.Int8        `json:"disk_available_bytes"`
+	NetworkRxBytesPerSecond pgtype.Int8        `json:"network_rx_bytes_per_second"`
+	NetworkTxBytesPerSecond pgtype.Int8        `json:"network_tx_bytes_per_second"`
+}
+
+type InstallationTelemetryHeartbeat struct {
+	OrganizationID pgtype.UUID        `json:"organization_id"`
+	DeploymentID   pgtype.UUID        `json:"deployment_id"`
+	BindingID      pgtype.UUID        `json:"binding_id"`
+	BindingEpoch   int64              `json:"binding_epoch"`
+	HeartbeatAt    pgtype.Timestamptz `json:"heartbeat_at"`
+}
+
+type InstallationTelemetryReceiver struct {
+	OrganizationID   pgtype.UUID        `json:"organization_id"`
+	DeploymentID     pgtype.UUID        `json:"deployment_id"`
+	ReplicaID        string             `json:"replica_id"`
+	InstanceID       pgtype.UUID        `json:"instance_id"`
+	ExpectedReplicas []string           `json:"expected_replicas"`
+	ContinuousSince  pgtype.Timestamptz `json:"continuous_since"`
+	ReceivedThrough  pgtype.Timestamptz `json:"received_through"`
+}
+
+type InstallationTelemetryRetirement struct {
+	OrganizationID pgtype.UUID        `json:"organization_id"`
+	DeploymentID   pgtype.UUID        `json:"deployment_id"`
+	InstallationID pgtype.UUID        `json:"installation_id"`
+	RetiredAt      pgtype.Timestamptz `json:"retired_at"`
+}
+
+type InstallationTelemetryState struct {
+	OrganizationID      pgtype.UUID        `json:"organization_id"`
+	DeploymentID        pgtype.UUID        `json:"deployment_id"`
+	MonitoringStartedAt pgtype.Timestamptz `json:"monitoring_started_at"`
+	ScanMinute          pgtype.Timestamptz `json:"scan_minute"`
+	CursorID            pgtype.UUID        `json:"cursor_id"`
+	ScanComplete        bool               `json:"scan_complete"`
+	LeaseOwner          pgtype.UUID        `json:"lease_owner"`
+	LeaseUntil          pgtype.Timestamptz `json:"lease_until"`
+}
+
 type InstallationUser struct {
 	InstallationID pgtype.UUID        `json:"installation_id"`
 	UserID         pgtype.UUID        `json:"user_id"`

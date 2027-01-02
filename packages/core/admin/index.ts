@@ -20,6 +20,7 @@ export * from "./user-schema";
 export * from "./user-queries";
 
 export * from "./installation-schemas";
+export * from "./installation-telemetry";
 export * from "./installation-queries";
 export * from "./control-schema";
 export * from "./operation-schema";

@@ -431,6 +431,7 @@ type DaemonHeartbeatBatchAckPayload struct {
 type DaemonHeartbeatAckPayload struct {
 	RuntimeID               string                                  `json:"runtime_id"`
 	Status                  string                                  `json:"status"`
+	ResourceSampleMinute    *int64                                  `json:"resource_sample_minute,omitempty"`
 	ServerCapabilities      []string                                `json:"server_capabilities,omitempty"`
 	RuntimeGone             bool                                    `json:"runtime_gone,omitempty"`
 	PendingUpdate           *DaemonHeartbeatPendingUpdate           `json:"pending_update,omitempty"`
@@ -445,6 +446,41 @@ type DaemonHeartbeatAckPayload struct {
 	// PendingGitPushes carries on-demand controlled git push requests triggered
 	// when a user creates/updates a PR or MR from a local worktree branch.
 	PendingGitPushes []DaemonHeartbeatPendingGitPush `json:"pending_git_pushes,omitempty"`
+}
+
+// A malformed optional sampling offer must not discard the ACK or pending
+// actions, including the other runtimes in a batch.
+func (a *DaemonHeartbeatAckPayload) UnmarshalJSON(data []byte) error {
+	type ack DaemonHeartbeatAckPayload
+	var decoded struct {
+		ack
+		Minute json.RawMessage `json:"resource_sample_minute"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*a = DaemonHeartbeatAckPayload(decoded.ack)
+	if len(decoded.Minute) > 0 {
+		var minute *int64
+		if json.Unmarshal(decoded.Minute, &minute) == nil {
+			a.ResourceSampleMinute = minute
+		}
+	}
+	return nil
+}
+
+// InstallationResourceSample reports only aggregate measurements for a
+// server-offered UTC minute (Unix seconds). Null means unmeasured, including
+// rates with no baseline. The authenticated binding determines ownership.
+type InstallationResourceSample struct {
+	Version                 int      `json:"version"`
+	Minute                  int64    `json:"minute"`
+	BindingEpoch            string   `json:"binding_epoch"`
+	CPUBusyRatio            *float64 `json:"cpu_busy_ratio"`
+	MemoryUsedRatio         *float64 `json:"memory_used_ratio"`
+	DiskAvailableBytes      *int64   `json:"disk_available_bytes"`
+	NetworkRXBytesPerSecond *int64   `json:"network_rx_bytes_per_second"`
+	NetworkTXBytesPerSecond *int64   `json:"network_tx_bytes_per_second"`
 }
 
 // DaemonHeartbeatPendingGitPush describes one controlled git push request

@@ -96,6 +96,32 @@ From a consecutive failure alert, follow **View agent details** to check recent 
 - **Time window.** The execution list keeps the selected finish-time window and timezone. Active alerts cover all ages. A success rate needs at least one success or failure. Runtime percentiles use only attempts with valid start and finish times.
 - **Usage.** An execution with multiple model reports counts once. Each report contributes its tokens. If any report lacks a price, that execution counts once as unpriced. A reported zero is distinct from missing usage.
 
+## Check online rate and resource samples
+
+Open an installation under **Managed installations** and find **Daemon history**. The default range is the last 24 hours. Choose 7 days, 30 days or a custom range of up to 31 days. The server checks once per minute even when the browser is closed. Only complete minutes after registration and the start of monitoring count. Ranges include the start and exclude the end.
+
+**Online rate** divides reachable checks by confirmed checks. **Monitoring coverage** divides confirmed checks by expected checks. For example, six reachable, two unreachable, one inconclusive and one missing check give 75% online and 80% coverage. With no confirmed checks, the online rate has no samples. Expand **Gaps** to see times and reasons for the latest 100 gaps. Narrow the range to inspect earlier gaps.
+
+A verified daemon heartbeat less than 150 seconds old from any currently authorized binding establishes reachability. An unreachable check requires continuous monitoring and stale heartbeat evidence for every authorized binding. Missing evidence since binding, expired authorization or an interrupted monitor can lower coverage. Client activity, stopped admission and execution readiness remain separate. Sampling leaves scheduling, maintenance and alert decisions unchanged.
+
+Super administrators, operations administrators and on-call staff can also see the latest reading, receipt time and coverage for each metric. CPU and memory show utilization. Disk space is available space on the local volume containing the daemon workspace root. Network rates cover active physical interfaces. The first sample after startup or a counter reset may lack CPU and network rates. Missing readings stay separate from measured zeroes. Historical readings cannot establish current capacity.
+
+### Enable or stop monitoring
+
+Both collectors default to off. Apply migrations 983 through 988 and upgrade every API before Web. Enable password mode and platform administration and keep the deployment identity stable. Configure and restart each API. For one API, use the following settings.
+
+```dotenv
+MULTICA_INSTALLATION_TELEMETRY_ENABLED=true
+MULTICA_INSTALLATION_TELEMETRY_REPLICA_ID=api1
+MULTICA_INSTALLATION_TELEMETRY_REPLICAS=api1
+```
+
+Give each heartbeat receiver a distinct replica ID and use the same full list, such as `api1,api2`, on every API. A missing receiver prevents confirmation of downtime. Existing managed daemons can contribute authorized heartbeats. History before monitoring began cannot be reconstructed.
+
+Host sampling initially supports Windows x64. With permission, set `MULTICA_INSTALLATION_RESOURCES_ENABLED=true` on every API. Set `MULTICA_DAEMON_RESOURCE_SAMPLING=<deployment UUID>/<user UUID>/<profile name>` in the matching compatible daemon's launch environment, replacing the placeholders. Restart the affected processes. Both sides must opt in. The daemon sends at most one sample per minute with aggregate values and required protocol fields. It excludes paths, process lists, interface names and IP addresses. Clock differences across a minute boundary, older versions or read failures can leave gaps.
+
+To stop, disable resource reception and remove the local permission first, then disable history if needed. Restart the affected processes. Existing records remain and interruptions appear as gaps. Allow for up to 43,200 minute records per installation in 30 days. Assess storage before rollout as there is no automatic pruning. Destructive rollback is blocked once data exists.
+
 ## Maintain a single installation
 
 Open the installation in **Managed installations**. A super administrator or operations administrator can select **Stop new claims**, enter a reason and confirm. Once the change takes effect, the installation cannot claim new work. Previously claimed executions can still start or continue running.

@@ -74,7 +74,7 @@ function useInstallationScope() {
   return {
     scope: {
       apiScope: adminApiScope(), userId: access.identity?.userId ?? "", organizationId: access.identity?.organizationId ?? null
-    }, enabled: access.status === "ready"
+    }, role: access.identity?.role, enabled: access.status === "ready"
   };
 }
 export function useAdminInstallations(params: URLSearchParams) {
@@ -88,4 +88,43 @@ export function useAdminInstallation(id: string) {
 export function useAdminUnassociatedRuntimes(params: URLSearchParams) {
   const { scope, enabled } = useInstallationScope();
   return useQuery({ ...adminUnassociatedRuntimesOptions(scope, params), enabled });
+}
+
+type TelemetryTarget = { id: string; deploymentId: string };
+export function adminInstallationTelemetryOptions(scope: AdminScope, target: TelemetryTarget, role: string | undefined, input: URLSearchParams) {
+  const params = new URLSearchParams(input);
+  params.delete("return_to");
+  const rolling = !params.has("time_from") && !params.has("time_to");
+  if (rolling && !params.has("range")) params.set("range", "24h");
+  if (!params.has("timezone")) params.set("timezone", "UTC");
+  params.sort();
+  const { id, deploymentId } = target;
+  return queryOptions({
+    queryKey: adminKeys.resource(scope, "installation-telemetry", { id, deploymentId, role, query: params.toString() }),
+    queryFn: async ({ signal }) => {
+      assertCurrentInstallationScope(scope);
+      const { data, requestedAt } = await readInstallationObservation(() => getApi().getAdminInstallationTelemetry(id, params, { signal }));
+      assertCurrentInstallationScope(scope);
+      // A missing or incompatible history endpoint must not invalidate the installation controls.
+      if (!data || requestedAt === null || data.scope !== scope.organizationId || data.installationId !== id ||
+        data.deploymentId !== deploymentId || data.window.timezone !== params.get("timezone")) {
+        throw new Error("Installation history unavailable");
+      }
+      const from = Date.parse(data.window.timeFrom), to = Date.parse(data.window.timeTo);
+      const range = params.get("range");
+      const days = range === "24h" ? 1 : range === "7d" ? 7 : range === "30d" ? 30 : 0;
+      const matches = rolling
+        ? to - from === days * 86_400_000 && to === Math.floor(Date.parse(data.asOf) / 60_000) * 60_000
+        : !params.has("range") && from === Date.parse(params.get("time_from") ?? "") && to === Date.parse(params.get("time_to") ?? "");
+      if (!matches) throw new Error("Installation history window changed");
+      const allowed = role === "super_admin" || role === "ops_admin" || role === "on_call";
+      return { ...data, resources: allowed ? data.resources : undefined };
+    },
+    ...polling, refetchOnWindowFocus: true, refetchInterval: rolling ? 60_000 : false,
+  });
+}
+
+export function useAdminInstallationTelemetry(target: TelemetryTarget, params: URLSearchParams) {
+  const { scope, enabled, role } = useInstallationScope();
+  return useQuery({ ...adminInstallationTelemetryOptions(scope, target, role, params), enabled: enabled && !!target.id && !!target.deploymentId });
 }

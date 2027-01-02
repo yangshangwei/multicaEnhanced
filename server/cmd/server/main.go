@@ -807,6 +807,13 @@ func main() {
 			}
 		})
 		go alertSvc.Run(sweepCtx)
+		telemetry, err := service.NewInstallationTelemetry(queries, pool, auth.ManagedDeploymentID(), liveness, os.Getenv)
+		if err != nil {
+			slog.Warn("installation telemetry configuration invalid, collection disabled", "error", err)
+		} else if telemetry != nil {
+			h.InstallationTelemetry = telemetry
+			go telemetry.Run(sweepCtx)
+		}
 	}
 	h.AdminHealthSnapshot = func(ctx context.Context) handler.AdminHealthSnapshot {
 		now := time.Now().UTC()

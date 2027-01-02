@@ -127,6 +127,7 @@ import {
   TriageImportResultSchema,
 } from "./triage-schemas";
 import { installationProofExpiry, type InstallationMetadataProofInput } from "./installation-metadata";
+import { parseAdminInstallationTelemetry } from "../admin/installation-telemetry";
 import { parseAdminInstallationList, parseAdminInstallationDetail, parseAdminUnassociatedRuntimes } from "../admin/installation-schemas";
 import { parseAdminExecutionList, parseAdminExecution, parseAdminIssueList } from "../admin/execution-schemas";
 import { parseAdminUsers, parseAdminUserDetail, parseAdminUserOperation, parseAdminUserOperations, type AdminUserFilters, type AdminAccountAction, type AdminAccountChange, type AdminRoleChange } from "../admin/user-schema";
@@ -2763,6 +2764,10 @@ export class ApiClient {
 
   async getAdminInstallations(params: URLSearchParams, options?: { signal?: AbortSignal }) {
     return parseAdminInstallationList(await this.fetch<unknown>(`/api/admin/installations?${params}`, { signal: options?.signal }));
+  }
+
+  async getAdminInstallationTelemetry(id: string, params: URLSearchParams, options?: { signal?: AbortSignal }) {
+    return parseAdminInstallationTelemetry(await this.fetch<unknown>(`/api/admin/installations/${encodeURIComponent(id)}/telemetry?${params}`, { signal: options?.signal }));
   }
 
   async getAdminInstallation(id: string, options?: { signal?: AbortSignal }) {

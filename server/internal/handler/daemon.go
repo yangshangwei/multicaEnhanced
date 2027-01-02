@@ -1291,6 +1291,9 @@ func (h *Handler) DaemonHeartbeat(w http.ResponseWriter, r *http.Request) {
 	// in the WS path and would be redundant noise on the HTTP path where the
 	// caller already knows which runtime it asked about.
 	resp := map[string]any{"status": ack.Status}
+	if ack.ResourceSampleMinute != nil {
+		resp["resource_sample_minute"] = *ack.ResourceSampleMinute
+	}
 	if ack.PendingUpdate != nil {
 		resp["pending_update"] = ack.PendingUpdate
 	}
@@ -1527,9 +1530,10 @@ func (h *Handler) processHeartbeat(ctx context.Context, rt db.AgentRuntime, supp
 	slog.Debug("daemon heartbeat", "runtime_id", runtimeID)
 
 	ack := &protocol.DaemonHeartbeatAckPayload{
-		RuntimeID:          runtimeID,
-		Status:             "ok",
-		ServerCapabilities: []string{protocol.DaemonCapabilityRPCV1, protocol.DaemonCapabilityHeartbeatBatchV1},
+		RuntimeID:            runtimeID,
+		Status:               "ok",
+		ResourceSampleMinute: h.InstallationTelemetry.ObserveHeartbeat(ctx, rt),
+		ServerCapabilities:   []string{protocol.DaemonCapabilityRPCV1, protocol.DaemonCapabilityHeartbeatBatchV1},
 	}
 
 	probeUpdateCtx, cancelProbeUpdate := context.WithTimeout(ctx, heartbeatHasPendingTimeout)

@@ -51,6 +51,11 @@ func PlatformRoleAllows(role, action string) bool {
 	return slices.Contains(platformActions(role), action)
 }
 
+// Host measurements have a smaller audience than installation reachability.
+func CanReadInstallationResources(role string) bool {
+	return role == PlatformRoleSuperAdmin || role == PlatformRoleOps || role == PlatformRoleOnCall
+}
+
 func platformRoleElevated(previous, next *string) bool {
 	if next == nil {
 		return false

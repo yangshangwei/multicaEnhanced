@@ -20,6 +20,7 @@ const item = {
 vi.mock("@multica/core/admin", async original => ({
   ...await original<typeof import("@multica/core/admin")>(),
   useAdminAccess: () => ({ status: "ready", identity: { role: "platform_observer" } }),
+  useAdminInstallationTelemetry: () => ({ isPending: true }),
   useAdminInstallation: () => ({ ...query, data: {
     requestedAt: query.requestedAt, installation: item, bindings: [], runtimes: [], users: [], asOf: item.maintenance.observedAt,
   } }),

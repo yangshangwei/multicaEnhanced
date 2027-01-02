@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS installation_telemetry_heartbeat_idx;

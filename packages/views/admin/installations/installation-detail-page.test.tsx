@@ -11,6 +11,7 @@ const axis = {
 vi.mock("@multica/core/admin", async original => ({
   ...await original<typeof import("@multica/core/admin")>(),
   useAdminAccess: () => ({status: "ready", identity: {role: "platform_observer"}}),
+  useAdminInstallationTelemetry: () => ({ isPending: true }),
   useAdminInstallation: () => ({
     isPending: false, isError: false, refetch: vi.fn(), data: {
       installation: {

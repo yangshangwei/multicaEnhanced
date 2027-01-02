@@ -1579,6 +1579,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/tasks/{id}/plugin-mcp/{contributionId}/credential", h.ResolvePluginMCPCredential)
 
 		r.Post("/runtimes/{runtimeId}/tasks/claim", h.ClaimTaskByRuntime)
+		r.Post("/runtimes/{runtimeId}/resource-samples", h.ReportInstallationResourceSample)
 		// Canonical machine-level batch claim (MUL-4257). `/claim` is a
 		// transitional alias; the daemon coordinator targets the canonical
 		// path.
@@ -1879,6 +1880,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Get("/installations", h.AdminInstallations)
 			r.Get("/installations/unassociated", h.AdminUnassociatedRuntimes)
 			r.Get("/installations/{id}", h.AdminInstallation)
+			r.Get("/installations/{id}/telemetry", h.AdminInstallationTelemetry)
 			r.Post("/installations/{id}/admission", h.AdminChangeAdmission)
 			r.Get("/tasks", h.AdminTasks)
 			r.Get("/tasks/{id}", h.AdminTask)

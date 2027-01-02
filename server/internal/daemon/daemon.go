@@ -3980,7 +3980,7 @@ func (d *Daemon) runHeartbeatTick(ctx context.Context, rid string) bool {
 		return false
 	}
 	d.logger.Debug("heartbeat: HTTP tick", "runtime_id", rid)
-	resp, err := d.client.SendHeartbeat(ctx, rid)
+	resp, err := d.sendHeartbeat(ctx, rid)
 	if err != nil {
 		if ctx.Err() == nil {
 			if isRuntimeNotFoundError(err) {
@@ -4155,7 +4155,7 @@ func (d *Daemon) handlePendingWorkHint(runtimeID, kind string) {
 		return
 	}
 	hbCtx, cancel := context.WithTimeout(ctx, pendingWorkHeartbeatTimeout)
-	resp, err := d.client.SendHeartbeat(hbCtx, runtimeID)
+	resp, err := d.sendHeartbeat(hbCtx, runtimeID)
 	cancel()
 	if err != nil {
 		if isRuntimeNotFoundError(err) {
@@ -7152,12 +7152,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	taskCtx := execenv.TaskContextForEnv{
 		IssueID:                    task.IssueID,
 		IsolateLocalClaudeSettings: !inheritLocalConfig && provider == "claude",
-		TriggerCommentID:    task.TriggerCommentID,
-		TriggerThreadID:     task.TriggerThreadID,
-		CommentReplyTargets: commentReplyThreads(task),
-		NewCommentCount:     task.NewCommentCount,
-		NewCommentsSince:    task.NewCommentsSince,
-		PriorSessionResumed: task.PriorSessionID != "",
+		TriggerCommentID:           task.TriggerCommentID,
+		TriggerThreadID:            task.TriggerThreadID,
+		CommentReplyTargets:        commentReplyThreads(task),
+		NewCommentCount:            task.NewCommentCount,
+		NewCommentsSince:           task.NewCommentsSince,
+		PriorSessionResumed:        task.PriorSessionID != "",
 		// MUL-5305: the server sets this when a more recent Codex session was
 		// withheld (rollout missing) and PriorSessionID is an older fallback (or
 		// absent). Seed the brief's continuity disclosure from it; the local

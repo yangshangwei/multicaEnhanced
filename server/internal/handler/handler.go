@@ -264,6 +264,8 @@ type Handler struct {
 	TaskService            *service.TaskService
 	McpCatalog             service.McpCatalog
 	ResourcePublisher      *service.ResourcePublisher
+	InstallationTelemetry  *service.InstallationTelemetry
+
 	PluginService            *service.PluginService
 	IssueService             *service.IssueService
 	AutopilotService         *service.AutopilotService

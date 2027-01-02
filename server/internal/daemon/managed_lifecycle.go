@@ -15,6 +15,7 @@ import (
 
 type managedDaemonLifecycle struct {
 	mu            sync.Mutex
+	resources     *resourceSampler
 	controlMu     sync.Mutex
 	controlNonces map[string]int64
 	homeDirectory string
@@ -197,6 +198,9 @@ func (d *Daemon) initializeManagedTransport(ctx context.Context, homeDirectory s
 	}
 	if err = d.createManagementControlToken(state); err != nil {
 		return err
+	}
+	if resourceSamplingAllowed(store) {
+		state.resources = newResourceSampler()
 	}
 	d.managed = state
 	// A proof cannot survive into automatic restart or be accidentally replayed.

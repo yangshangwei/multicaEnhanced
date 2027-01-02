@@ -43,6 +43,8 @@ type managedClientRegistry struct {
 	chats      map[string]string
 	autopilots map[string]string
 	nextGroup  int
+	// Invalidates aggregate baselines on a rebind, but not on token renewal.
+	bindingGeneration uint64
 }
 
 type managedRuntimeGroup struct {
@@ -93,6 +95,9 @@ func (c *Client) installManagedCredential(workspaceID string, credential Managed
 		nextEpoch, _ := managedNumber(credential.BindingEpoch)
 		if nextEpoch < previousEpoch || current.credential.PrincipalUserID != credential.PrincipalUserID || current.credential.AuthVersion != credential.AuthVersion {
 			return errors.New("managed credential scope changed")
+		}
+		if current.credential.BindingID != credential.BindingID || nextEpoch != previousEpoch {
+			registry.bindingGeneration++
 		}
 	}
 	current.credential = credential

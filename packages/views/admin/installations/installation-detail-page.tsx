@@ -5,6 +5,7 @@ import { Table, TableHeader, TableBody, TableHead, TableCell, TableRow } from "@
 import { AppLink, useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { RelatedObjectBackLink, adminTouchLinkClass, formatAdminTime } from "../executions/list-controls";
+import { InstallationTelemetry } from "./installation-telemetry";
 import { InstallationMaintenance } from "./installation-maintenance";
 import { InstallationAxis, InstallationReadState, InstallationRuntimeStatus } from "./installation-common";
 import { AdminInstallationControls } from "../operations/control-panel";
@@ -58,6 +59,7 @@ export function AdminInstallationDetailPage({ id }: {
         <dt className="text-caption text-muted-foreground">{label}</dt>
         <dd className="break-all text-body">{value || t($ => $.installations.unknown)}</dd>
       </div>)}</dl>
+      <InstallationTelemetry installation={item} />
       {data.detailsTruncated && <p role="status" className="text-body text-muted-foreground">{t($ => $.installations.truncated)}</p>}
       <section className="space-y-3">
         <h2 className="text-body-lg font-semibold">{t($ => $.installations.runtimes)} ({item.runtimeCount})</h2>{data.runtimes.length ? <div className="overflow-x-auto">

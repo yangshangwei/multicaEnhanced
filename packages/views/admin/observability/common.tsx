@@ -1,6 +1,6 @@
 "use client";
 import { useId, useState, type FormEvent, type ReactNode } from "react";
-import { normalizeAdminFilters, observationParams } from "@multica/core/admin";
+import { adminReturnHref, normalizeAdminFilters, observationParams } from "@multica/core/admin";
 import { ApiError } from "@multica/core/api";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
@@ -23,8 +23,9 @@ type ObservationField = { name: string; label: string; emptyLabel?: string; opti
 const quickRanges = [["last24Hours", 1], ["last7Days", 7], ["last30Days", 30]] as const;
 const windowFields = new Set(["time_from", "time_to", "timezone"]);
 /** Advanced mode collapses text fields. Use "window" to keep search fields visible. */
-export function ObservationFilters({ params, fields = [], windowed = true, advanced = false, rolling = false, maxWindowDays = 31 }: {
+export function ObservationFilters({ params, fields = [], windowed = true, advanced = false, rolling = false, maxWindowDays = 31, detailWindow }: {
   params: URLSearchParams; fields?: ObservationField[]; windowed?: boolean; advanced?: boolean | "window"; rolling?: boolean; maxWindowDays?: number;
+  detailWindow?: { directory: string; label: string };
 }) {
   const { t } = useT("admin");
   const nav = useNavigation();
@@ -32,6 +33,10 @@ export function ObservationFilters({ params, fields = [], windowed = true, advan
   const id = useId();
   const zones = `${id}-zones`;
   function push(next: URLSearchParams) {
+    if (detailWindow) {
+      const origin = adminReturnHref(nav.searchParams, detailWindow.directory);
+      if (origin === nav.searchParams.get("return_to")) next.set("return_to", origin);
+    }
     nav.push(`${nav.pathname}${next.size ? `?${next}` : ""}`);
   }
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -42,7 +47,7 @@ export function ObservationFilters({ params, fields = [], windowed = true, advan
     push(next);
   }
   function quickRange(days: number) {
-    const next = new URLSearchParams(nav.searchParams);
+    const next = new URLSearchParams(detailWindow ? params : nav.searchParams);
     const now = Date.now();
     next.delete("cursor");
     if (rolling) {
@@ -63,7 +68,7 @@ export function ObservationFilters({ params, fields = [], windowed = true, advan
     <label htmlFor={`${id}-${field.name}`} className="block text-caption">{field.label}</label>
     {field.options
       ? <select id={`${id}-${field.name}`} name={field.name} defaultValue={params.get(field.name) ?? ""} className={adminSelectClass}><option value="">{field.emptyLabel ?? t($ => $.observability.all)}</option>{field.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
-      : <Input id={`${id}-${field.name}`} name={field.name} maxLength={128} {...adminFilterInputProps(field.name, params, zones)} {...feedback.fieldProps(field.name)} />}
+      : <Input id={`${id}-${field.name}`} name={field.name} required={!!detailWindow && field.name !== "timezone"} maxLength={128} {...adminFilterInputProps(field.name, params, zones)} {...feedback.fieldProps(field.name)} />}
     {feedback.message(field.name)}
   </div>;
   const actions = <div className="flex flex-wrap gap-2"><Button type="submit">{t($ => $.observability.apply)}</Button><Button type="reset" variant="ghost">{t($ => $.observability.reset)}</Button></div>;
@@ -71,6 +76,21 @@ export function ObservationFilters({ params, fields = [], windowed = true, advan
     {quickRanges.map(([key, days]) => <Button key={key} type="button" aria-pressed={rolling ? (nav.searchParams.get("range") ?? (nav.searchParams.has("time_from") || nav.searchParams.has("time_to") ? "" : "24h")) === (days === 1 ? "24h" : days + "d") : undefined} className="aria-pressed:bg-muted" variant="ghost" onClick={() => quickRange(days)}>{t($ => $.filters[key])}</Button>)}
   </div>;
   const hint = windowed && <p className="max-w-prose text-caption text-muted-foreground">{t($ => $.observability.windowHint, { days: maxWindowDays })}</p>;
+  if (detailWindow) return <div className="space-y-2">
+    {presets}
+    <details open={params.has("time_from") || params.has("time_to") || undefined}>
+      <summary className="w-fit cursor-pointer text-body font-medium">{detailWindow.label}</summary>
+      <form key={params.toString()} onSubmit={submit} onReset={() => {
+        feedback.reset();
+        push(new URLSearchParams({ timezone: params.get("timezone") || "UTC" }));
+      }} className="mt-3 space-y-3">
+        <div className="grid gap-3 lg:grid-cols-3">{inputs.map(renderField)}</div>
+        {hint}
+        {actions}
+        {feedback.showZones && <AdminTimezoneOptions id={zones} />}
+      </form>
+    </details>
+  </div>;
   return <form key={params.toString()} noValidate onSubmit={submit} onReset={() => { feedback.reset(); nav.push(nav.pathname); }} className="space-y-3">
     {(visible.length > 0 || !advanced) && <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-3">{visible.map(renderField)}{!advanced && actions}</div>}
     {advanced ? <>
