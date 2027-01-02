@@ -375,6 +375,29 @@
     "invalidTempPassword": "请输入 6–128 个字符的临时密码。"
   },
   "installations": {
+    "maintenance": {
+      "title": "维护进度",
+      "inflight": "在途 {{total}}",
+      "unconfirmed": "未确认的取消",
+      "observed": "核对时间",
+      "heartbeat": "已核实的心跳",
+      "states": {
+        "waiting": "等待在途结束",
+        "ready": "可维护",
+        "unknown": "无法确认"
+      },
+      "reasons": {
+        "inflight": "终端已停止接单。请等在途执行全部结束后再维护。",
+        "drained": "在途执行已结束，没有待确认的取消。开始维护前请再刷新一次。",
+        "evidence_incomplete": "维护信息不完整。请刷新并核对后台进程绑定。",
+        "liveness_unavailable": "暂时无法读取心跳。请在服务恢复后刷新。",
+        "heartbeat_unverified": "无法核实近期心跳。请检查后台进程连接和绑定记录。",
+        "execution_unverified": "部分执行无法匹配当前绑定。请检查运行时和执行记录。",
+        "cancellation_unconfirmed": "仍有执行取消后未收到终端停止确认。请查看运维待办并核查终端。",
+        "expired": "核对结果已过期。请刷新后再确认。"
+      },
+      "scope": "这里统计所有日期的受管执行。执行记录列表按所选时间范围显示。"
+    },
     "unnamed": "未命名终端",
     "unassigned": "未指定负责人",
     "binding_id": "绑定 ID",

@@ -96,9 +96,21 @@ From a consecutive failure alert, follow **View agent details** to check recent 
 - **Time window.** The execution list keeps the selected finish-time window and timezone. Active alerts cover all ages. A success rate needs at least one success or failure. Runtime percentiles use only attempts with valid start and finish times.
 - **Usage.** An execution with multiple model reports counts once. Each report contributes its tokens. If any report lacks a price, that execution counts once as unpriced. A reported zero is distinct from missing usage.
 
-## Apply controls and recover uncertain results
+## Maintain a single installation
 
-Stopping admission prevents new work from being claimed on an installation. Work already running continues. Resume admission explicitly when the installation is ready.
+Open the installation in **Managed installations**. A super administrator or operations administrator can select **Stop new claims**, enter a reason and confirm. Once the change takes effect, the installation cannot claim new work. Previously claimed executions can still start or continue running.
+
+The list and detail pages show maintenance progress. The detail page also shows the counts of in-flight executions and unconfirmed cancellations, the observation time and the verified heartbeat time.
+
+| Maintenance status | Next step |
+| --- | --- |
+| Waiting for executions to finish | Wait for dispatched or running executions and those waiting for a local directory. The count covers all dates, while the execution list uses the selected time range. |
+| Unable to confirm | Check daemon connectivity, bindings and the operations inbox. An active client cannot establish daemon connectivity. If a cancellation lacks confirmation from the daemon, check the process even when the in-flight count is zero. |
+| Ready for maintenance | Refresh the details before starting. Verify that admission remains stopped, the heartbeat is current and both counts are zero. This assessment covers only managed executions the platform can verify. |
+
+The daemon heartbeat must come from a current authorized binding and be less than 150 seconds old at observation time. Recheck after a disconnection, expired observation or failed refresh. After maintenance, select **Resume new claims** and confirm. Claims still depend on permissions, runtime availability and concurrency limits.
+
+## Apply controls and recover uncertain results
 
 Cancellation has two distinct results: the server's task transition and confirmation that the execution process stopped. An offline client, expired deadline, missing observation, or old protocol is not proof of process exit. Read the operation receipt; an unconfirmed result may require investigation.
 

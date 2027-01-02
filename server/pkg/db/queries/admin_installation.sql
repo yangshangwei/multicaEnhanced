@@ -25,7 +25,37 @@ ORDER BY i.created_at DESC,i.id DESC LIMIT sqlc.arg('page_limit')::int;
 -- name: ListAdminInstallationEvidence :many
 -- Exact verified binding identity only. Never infer associations from names,
 -- device_info, paths, IPs or the legacy daily-usage installation identifier.
-SELECT b.installation_id,b.id AS binding_id,b.workspace_id,b.principal_user_id,b.capability_version,b.last_seen_at AS binding_seen_at,
+-- Read policy, execution ownership and outstanding stops in a single snapshot.
+-- A concurrent cancellation must not disappear between the two counts.
+WITH targets AS MATERIALIZED (
+ SELECT i.id,i.organization_id,i.lifecycle,i.admission,i.admission_version,
+  CASE WHEN i.lifecycle='active' AND i.admission='stopped' THEN (
+   SELECT count(*) FROM agent_task_queue t JOIN agent a ON a.id=t.agent_id
+   JOIN organization_workspace ow ON ow.workspace_id=a.workspace_id AND ow.organization_id=i.organization_id
+   WHERE t.execution_installation_id=i.id AND t.status IN ('dispatched','running','waiting_local_directory')
+  ) ELSE 0 END::bigint AS inflight_count,
+  CASE WHEN i.lifecycle='active' AND i.admission='stopped' THEN (
+   SELECT count(*) FROM admin_operation o
+   WHERE o.organization_id=i.organization_id AND o.target_installation_id=i.id
+    AND o.kind='task.cancel' AND o.target_kind='task' AND o.root_operation_id IS NULL
+    AND o.state<>'failed' AND o.confirmation IN ('pending','unconfirmed','unavailable')
+  ) ELSE 0 END::bigint AS unconfirmed_count
+ FROM managed_installation i
+ WHERE i.organization_id=sqlc.arg('organization_id')::uuid AND i.deployment_id=sqlc.arg('deployment_id')::uuid
+ AND i.id=ANY(sqlc.arg('installation_ids')::uuid[])
+), evidence AS (
+ SELECT b.installation_id,b.id,b.workspace_id,b.principal_user_id,b.capability_version,b.last_seen_at,
+  b.authenticated_at,b.auth_version,b.daemon_id,b.binding_epoch,r.id AS runtime_id
+ FROM targets i JOIN installation_daemon_binding b ON b.installation_id=i.id AND b.state='active'
+ JOIN organization_workspace ow ON ow.workspace_id=b.workspace_id AND ow.organization_id=i.organization_id
+ LEFT JOIN agent_runtime r ON r.workspace_id=b.workspace_id AND r.daemon_id=b.daemon_id AND r.owner_id=b.principal_user_id
+ ORDER BY i.id,b.id,r.id LIMIT 2001
+)
+-- Keep installation totals even when no binding is left. Only binding rows
+-- count toward the evidence limit.
+SELECT i.id AS installation_id,i.lifecycle,i.admission,i.admission_version,i.inflight_count,i.unconfirmed_count,
+ b.id AS binding_id,b.workspace_id,b.principal_user_id,coalesce(b.capability_version,'')::text AS capability_version,
+ b.last_seen_at AS binding_seen_at,b.authenticated_at,
  r.id AS runtime_id,coalesce(r.status,'')::text AS runtime_status,coalesce(r.provider,'')::text AS provider,r.last_seen_at,
  CASE WHEN r.metadata->'offline_reason'->>'code'='not_executable' THEN 'not_executable' ELSE '' END::text AS offline_code,
  coalesce(u.email,'')::text AS principal_email,
@@ -33,20 +63,27 @@ SELECT b.installation_id,b.id AS binding_id,b.workspace_id,b.principal_user_id,b
  AND EXISTS(SELECT 1 FROM member m WHERE m.workspace_id=b.workspace_id AND m.user_id=b.principal_user_id)
  AND EXISTS(SELECT 1 FROM daemon_token dt WHERE dt.installation_binding_id=b.id AND dt.installation_binding_epoch=b.binding_epoch
   AND dt.user_id=b.principal_user_id AND dt.auth_version=b.auth_version AND dt.workspace_id=b.workspace_id AND dt.daemon_id=b.daemon_id AND dt.expires_at>now())),false)::boolean AS authorized,
- -- The list only consumes the readiness axes. Per-runtime counts and names are detail-only.
  CASE WHEN sqlc.arg('include_details')::boolean AND (r.owner_id=sqlc.arg('actor_id')::uuid OR r.visibility='public')
   AND EXISTS(SELECT 1 FROM member viewer WHERE viewer.workspace_id=r.workspace_id AND viewer.user_id=sqlc.arg('actor_id')::uuid)
  THEN r.name ELSE '' END::text AS runtime_name,
- CASE WHEN sqlc.arg('include_details')::boolean THEN
- (SELECT count(*) FROM agent_task_queue t WHERE t.runtime_id=r.id AND t.status IN ('preparing','dispatched','running','waiting_local_directory')) ELSE 0 END::bigint AS running_tasks
-FROM managed_installation i JOIN installation_daemon_binding b ON b.installation_id=i.id AND b.state='active'
-JOIN organization_workspace ow ON ow.workspace_id=b.workspace_id AND ow.organization_id=i.organization_id
-LEFT JOIN agent_runtime r ON r.workspace_id=b.workspace_id AND r.daemon_id=b.daemon_id AND r.owner_id=b.principal_user_id
+ work.running_tasks::bigint AS running_tasks,work.matched_inflight::bigint AS matched_inflight,
+ work.unattributed::boolean AS unattributed
+FROM targets i LEFT JOIN evidence b ON b.installation_id=i.id
+LEFT JOIN agent_runtime r ON r.id=b.runtime_id
 LEFT JOIN "user" u ON u.id=b.principal_user_id
 LEFT JOIN user_password_credential c ON c.user_id=b.principal_user_id
-WHERE i.organization_id=sqlc.arg('organization_id')::uuid AND i.deployment_id=sqlc.arg('deployment_id')::uuid
-AND i.id=ANY(sqlc.arg('installation_ids')::uuid[])
-ORDER BY i.id,b.id,r.id LIMIT 2001;
+CROSS JOIN LATERAL (
+ SELECT count(*) AS running_tasks,
+  count(*) FILTER (WHERE t.execution_installation_id=i.id AND t.execution_binding_id=b.id
+   AND t.execution_binding_epoch=b.binding_epoch AND a.workspace_id=b.workspace_id) AS matched_inflight,
+  count(*) FILTER (WHERE t.execution_installation_id IS NULL AND EXISTS (
+   SELECT 1 FROM organization_workspace own_scope WHERE own_scope.workspace_id=a.workspace_id AND own_scope.organization_id=i.organization_id
+  ))>0 AS unattributed
+ FROM agent_task_queue t LEFT JOIN agent a ON a.id=t.agent_id
+ WHERE t.runtime_id=r.id AND t.status IN ('dispatched','running','waiting_local_directory')
+ AND (sqlc.arg('include_details')::boolean OR (i.lifecycle='active' AND i.admission='stopped'))
+) work
+ORDER BY i.id,b.id,r.id;
 
 -- name: ListAdminInstallationBindings :many
 SELECT b.id,b.workspace_id,w.name AS workspace_name,b.principal_user_id,u.name AS principal_user_name,b.binding_epoch,b.state,b.capability_version,b.authenticated_at,b.last_seen_at,b.revoked_at

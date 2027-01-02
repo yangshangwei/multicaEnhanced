@@ -9,6 +9,7 @@ import { useT } from "../../i18n";
 import { adminSelectClass, useAdminFilterFeedback } from "../filter-feedback";
 import { AdminFilterSummary } from "../filter-summary";
 import { adminTouchLinkClass, formatAdminTime } from "../executions/list-controls";
+import { InstallationMaintenance } from "./installation-maintenance";
 import { InstallationAxis, InstallationTabs, InstallationReadState, InstallationPagination } from "./installation-common";
 import { InstallationIdentifier, InstallationName } from "./installation-identity";
 import styles from "../admin-visual.module.css";
@@ -122,6 +123,7 @@ export function AdminInstallationsPage() {
             </TableCell>
             <TableCell className="col-span-2 block min-w-0 whitespace-normal lg:table-cell"><span className="mb-1 block text-caption text-muted-foreground lg:hidden" aria-hidden="true">{t($ => $.installations.readiness)}</span>
               <InstallationAxis axis={item.executionReadiness} />
+              {item.maintenance && <InstallationMaintenance maintenance={item.maintenance} requestedAt={data.requestedAt} paused={query.isPaused} />}
             </TableCell>
             <TableCell className="block min-w-0 whitespace-normal lg:table-cell"><span className="mb-1 block text-caption text-muted-foreground lg:hidden" aria-hidden="true">{t($ => $.installations.runtime_count)}</span>{item.runtimeCount}</TableCell>
             <TableCell className="block min-w-0 whitespace-normal lg:table-cell"><span className="mb-1 block text-caption text-muted-foreground lg:hidden" aria-hidden="true">{t($ => $.installations.version)}</span>{item.desktopVersion ?? t($ => $.installations.unknown)}</TableCell>

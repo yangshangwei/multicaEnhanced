@@ -375,6 +375,29 @@
     "invalidTempPassword": "Enter a temporary password with 6–128 characters."
   },
   "installations": {
+    "maintenance": {
+      "title": "Maintenance",
+      "inflight": "{{total}} in flight",
+      "unconfirmed": "Unconfirmed cancellations",
+      "observed": "Checked at",
+      "heartbeat": "Verified heartbeat",
+      "states": {
+        "waiting": "Waiting for executions to finish",
+        "ready": "Ready for maintenance",
+        "unknown": "Unable to confirm"
+      },
+      "reasons": {
+        "inflight": "New claims are paused. Let existing executions finish before starting maintenance.",
+        "drained": "No executions or unconfirmed cancellations remain. Refresh before you start maintenance.",
+        "evidence_incomplete": "Some maintenance data is missing. Refresh and check the daemon bindings.",
+        "liveness_unavailable": "The heartbeat service is unavailable. Refresh when it reconnects.",
+        "heartbeat_unverified": "No recent heartbeat could be verified. Check the daemon connection and its bindings.",
+        "execution_unverified": "An execution could not be matched to a current binding. Check its runtime and execution record.",
+        "cancellation_unconfirmed": "The daemon has not confirmed that all cancelled executions stopped. Check the operations inbox and the installation.",
+        "expired": "This check is out of date. Refresh to verify the installation."
+      },
+      "scope": "Counts cover managed executions across all dates. The execution list uses its own time range."
+    },
     "unnamed": "Unnamed installation",
     "unassigned": "No responsible user assigned",
     "binding_id": "Binding ID",

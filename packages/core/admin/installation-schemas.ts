@@ -14,13 +14,45 @@ const axis = z.object({
 function constrainedAxis(allowed: readonly (typeof installationStates[number])[]) {
   return axis.transform(value => allowed.includes(value.state) || value.state === "unknown" || value.state === "unavailable" ? value : { ...value, state: "unknown" as const });
 }
+const unknownMaintenance = {
+  state: "unknown", reasonCode: "evidence_incomplete", inflightCount: null,
+  unconfirmedCount: null, observedAt: null, heartbeatAt: null, validForMs: 0,
+} as const;
+const maintenance = z.object({
+  state: z.enum(["waiting", "ready", "unknown"]),
+  reason_code: z.enum(["inflight", "drained", "evidence_incomplete", "liveness_unavailable",
+    "heartbeat_unverified", "execution_unverified", "cancellation_unconfirmed"]),
+  inflight_count: counter.nullable(), unconfirmed_count: counter.nullable(),
+  observed_at: instant, heartbeat_at: instant.nullable(),
+}).transform(value => {
+  // Compare server times. A client clock offset must never extend the 150 s observation window.
+  const age = value.heartbeat_at ? Date.parse(value.observed_at) - Date.parse(value.heartbeat_at) : NaN;
+  if (value.state !== "unknown") {
+    if (!(age >= 0 && age < 150_000) || value.unconfirmed_count !== 0 || value.inflight_count === null) return unknownMaintenance;
+    if (value.state === "ready" && (value.reason_code !== "drained" || value.inflight_count !== 0)) return unknownMaintenance;
+    if (value.state === "waiting" && (value.reason_code !== "inflight" || value.inflight_count === 0)) return unknownMaintenance;
+  } else if (value.reason_code === "drained" || value.reason_code === "inflight") {
+    return unknownMaintenance;
+  }
+  return {
+    state: value.state, reasonCode: value.reason_code,
+    inflightCount: value.inflight_count, unconfirmedCount: value.unconfirmed_count,
+    observedAt: value.observed_at, heartbeatAt: value.heartbeat_at,
+    validForMs: value.state === "unknown" ? 0 : 150_000 - age,
+  };
+}).nullish().catch(null);
 const installation = z.object({
   id: z.uuid(), deployment_id: z.uuid(), organization_id: z.uuid(), lifecycle: z.enum(["active", "retired", "unknown"]).catch("unknown"), responsible_user_id: optionalId,
   responsible_user_name: z.string().nullish(),
   display_name: z.string(), groups: z.array(z.string()), desktop_version: z.string().nullish(), os: z.string().nullish(), admission: z.enum(["accepting", "stopped", "unknown"]).catch("unknown"), admission_version: adminVersionSchema,
   allowed_actions: z.array(z.string()).nullish().transform(value => value ?? []),
+  maintenance,
   created_at: instant, updated_at: instant, runtime_count: counter, binding_count: counter, client_activity: constrainedAxis(["active", "inactive"]), daemon_reachability: constrainedAxis(["reachable", "unreachable"]), execution_readiness: constrainedAxis(["ready", "stopped", "environment_unavailable", "no_permission"]),
 }).transform(value => ({
+  maintenance: value.lifecycle !== "active" || value.admission !== "stopped" ? null
+    : !value.maintenance || (value.maintenance.state !== "unknown" && (value.binding_count === 0 ||
+      value.daemon_reachability.state !== "reachable" || value.daemon_reachability.freshness !== "fresh" ||
+      value.execution_readiness.state !== "stopped")) ? unknownMaintenance : value.maintenance,
   responsibleUserName: value.responsible_user_id ? value.responsible_user_name ?? null : null,
   id: value.id, deploymentId: value.deployment_id, organizationId: value.organization_id, lifecycle: value.lifecycle, responsibleUserId: value.responsible_user_id, displayName: value.display_name, groups: value.groups, desktopVersion: value.desktop_version ?? null, os: value.os ?? null, admission: value.admission, admissionVersion: value.admission_version, allowedActions: value.allowed_actions, createdAt: value.created_at, updatedAt: value.updated_at, runtimeCount: value.runtime_count, bindingCount: value.binding_count, clientActivity: value.client_activity, daemonReachability: value.daemon_reachability, executionReadiness: value.execution_readiness
 }));

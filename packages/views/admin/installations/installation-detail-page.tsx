@@ -5,6 +5,7 @@ import { Table, TableHeader, TableBody, TableHead, TableCell, TableRow } from "@
 import { AppLink, useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { RelatedObjectBackLink, adminTouchLinkClass, formatAdminTime } from "../executions/list-controls";
+import { InstallationMaintenance } from "./installation-maintenance";
 import { InstallationAxis, InstallationReadState, InstallationRuntimeStatus } from "./installation-common";
 import { AdminInstallationControls } from "../operations/control-panel";
 import { TechnicalDetails, TechnicalId } from "../technical-details";
@@ -43,6 +44,7 @@ export function AdminInstallationDetailPage({ id }: {
         <AppLink href={adminRelatedHref("/admin/tasks", nav.pathname, nav.searchParams, { installation_id: item.id })} className="inline-flex min-h-11 items-center text-body underline underline-offset-4">{t($ => $.installations.view_executions)}</AppLink>
         <InstallationIdentifier item={item} detail />
       </header>
+      {!stale && item.maintenance && <InstallationMaintenance detail maintenance={item.maintenance} requestedAt={data.requestedAt} paused={query.isPaused} />}
       <AdminInstallationControls key={item.id} installation={item} stale={stale} onRefresh={() => query.refetch({ throwOnError: true })} />
       {!stale && <>
       <dl className="grid gap-5 md:grid-cols-3">{axes.map(([label, axis]) => <div key={String(label)} className="space-y-2">

@@ -1,5 +1,5 @@
 "use client";
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { focusManager, onlineManager, queryOptions, useQuery } from "@tanstack/react-query";
 import { getApi } from "../api";
 import { useAuthStore } from "../auth";
 import { adminApiScope, adminKeys, AdminUnsupportedError, type AdminScope } from "./queries";
@@ -17,27 +17,44 @@ function sortedParams(input: URLSearchParams) {
   params.sort();
   return params;
 }
+// A foreground refetch can reuse a pending GET. Track interruptions even
+// before the first response, when no maintenance component is mounted yet.
+async function readInstallationObservation<T>(read: () => Promise<T>) {
+  let requestedAt = focusManager.isFocused() && onlineManager.isOnline() ? Date.now() : null;
+  const onChange = (available: boolean) => {
+    if (!available) requestedAt = null;
+  };
+  const unsubscribeFocus = focusManager.subscribe(onChange);
+  const unsubscribeOnline = onlineManager.subscribe(onChange);
+  try {
+    const data = await read();
+    return { data, requestedAt };
+  } finally {
+    unsubscribeFocus();
+    unsubscribeOnline();
+  }
+}
 export function adminInstallationsOptions(scope: AdminScope, input: URLSearchParams) {
   const params = sortedParams(input);
   return queryOptions({
     queryKey: adminKeys.resource(scope, "installations", { query: params.toString() }), queryFn: async ({ signal }) => {
-      const data = await getApi().getAdminInstallations(params, { signal });
+      const { data, requestedAt } = await readInstallationObservation(() => getApi().getAdminInstallations(params, { signal }));
       assertCurrentInstallationScope(scope);
       if (!data || data.scope !== scope.organizationId || data.items.some(item => item.organizationId !== scope.organizationId))
         throw new AdminUnsupportedError();
-      return data;
-    }, ...polling
+      return { ...data, requestedAt };
+    }, ...polling, refetchOnWindowFocus: true
   });
 }
 export function adminInstallationOptions(scope: AdminScope, id: string) {
   return queryOptions({
     queryKey: adminKeys.resource(scope, "installation", { id }), queryFn: async ({ signal }) => {
-      const data = await getApi().getAdminInstallation(id, { signal });
+      const { data, requestedAt } = await readInstallationObservation(() => getApi().getAdminInstallation(id, { signal }));
       assertCurrentInstallationScope(scope);
       if (!data || data.scope !== scope.organizationId || data.installation.organizationId !== scope.organizationId || data.installation.id !== id)
         throw new AdminUnsupportedError();
-      return data;
-    }, ...polling, refetchInterval: 5000
+      return { ...data, requestedAt };
+    }, ...polling, refetchOnWindowFocus: true, refetchInterval: 5000
   });
 }
 export function adminUnassociatedRuntimesOptions(scope: AdminScope, input: URLSearchParams) {

@@ -194,6 +194,60 @@ func TestManagedAdmissionOperationCASReplayAndAuditRollback(t *testing.T) {
 	}
 }
 
+func TestManagedAdmissionDrainsExistingExecutionAndResumesNewClaims(t *testing.T) {
+	f, source, runtimeID := managedRuntimeFixture(t)
+	f.fx.Exec(t, "CREATE TABLE agent (LIKE public.agent INCLUDING ALL)")
+	fx := testutil.New(f.pool, source.WorkspaceID, source.UserID)
+	ctx := auth.WithPasswordSession(t.Context(), source)
+	admin := adminTestContext(f.platformAdminFixture.user(t, PlatformRoleOps), 1)
+	tasks := NewTaskService(f.svc.Queries, f.pool, nil, events.New())
+	enqueue := func(name string) pgtype.UUID {
+		t.Helper()
+		agent := fx.Agent(t, name, util.UUIDToString(runtimeID))
+		return mustManagedUUID(t, fx.Task(t, agent, testutil.Cols{"runtime_id": runtimeID}))
+	}
+	firstID := enqueue("Admitted before maintenance")
+	first, err := tasks.ClaimTaskForRuntime(ctx, runtimeID)
+	if err != nil || first == nil || first.ID != firstID || !first.ExecutionInstallationID.Valid {
+		t.Fatalf("initial execution was not admitted: %v", err)
+	}
+	change := func(admission string, version int64) int64 {
+		t.Helper()
+		result, err := f.management.ChangeAdmission(admin, AdminAdmissionParams{
+			OrganizationID: f.org, InstallationID: first.ExecutionInstallationID,
+			IdempotencyKey: pgtype.UUID{Bytes: uuid.New(), Valid: true},
+			Admission:      admission, ExpectedVersion: version, Reason: "Scheduled maintenance", RequestID: uuid.NewString(),
+		}, tasks)
+		if err != nil || result.Installation.Admission != admission {
+			t.Fatalf("change admission to %s: %v", admission, err)
+		}
+		return result.Installation.AdmissionVersion
+	}
+	stopped := change("stopped", first.ExecutionAdmissionVersion.Int64)
+	if running, err := tasks.StartTask(ctx, firstID); err != nil || running == nil || running.Status != "running" {
+		t.Fatalf("already dispatched execution could not start while stopped: %v", err)
+	}
+	// A separate agent avoids blocking the second task on per-agent concurrency.
+	secondID := enqueue("Waiting for resumption")
+	assertStopped := func() {
+		t.Helper()
+		if next, err := tasks.ClaimTaskForRuntime(ctx, runtimeID); err != nil || next != nil {
+			t.Fatalf("unexpected claim while stopped: claimed=%t err=%v", next != nil, err)
+		}
+	}
+	assertStopped()
+	done, err := tasks.CompleteTask(ctx, firstID, []byte(`{"text":"finished"}`), "", "", "", false, "", "")
+	if err != nil || done == nil || done.Status != "completed" || done.ExecutionAdmissionVersion != first.ExecutionAdmissionVersion {
+		t.Fatalf("admitted execution could not finish under its original version: %v", err)
+	}
+	assertStopped()
+	resumed := change("accepting", stopped)
+	next, err := tasks.ClaimTaskForRuntime(ctx, runtimeID)
+	if err != nil || next == nil || next.ID != secondID || next.ExecutionAdmissionVersion.Int64 != resumed {
+		t.Fatalf("queued execution was not claimed under the resumed policy: %v", err)
+	}
+}
+
 func TestManagedAdmissionReclaimsOnlyPreviouslyAdmittedFence(t *testing.T) {
 	for _, batch := range []bool{false, true} {
 		t.Run(strconv.FormatBool(batch), func(t *testing.T) {

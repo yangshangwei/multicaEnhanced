@@ -74,7 +74,33 @@ func (q *Queries) ListAdminInstallationBindings(ctx context.Context, arg ListAdm
 }
 
 const listAdminInstallationEvidence = `-- name: ListAdminInstallationEvidence :many
-SELECT b.installation_id,b.id AS binding_id,b.workspace_id,b.principal_user_id,b.capability_version,b.last_seen_at AS binding_seen_at,
+WITH targets AS MATERIALIZED (
+ SELECT i.id,i.organization_id,i.lifecycle,i.admission,i.admission_version,
+  CASE WHEN i.lifecycle='active' AND i.admission='stopped' THEN (
+   SELECT count(*) FROM agent_task_queue t JOIN agent a ON a.id=t.agent_id
+   JOIN organization_workspace ow ON ow.workspace_id=a.workspace_id AND ow.organization_id=i.organization_id
+   WHERE t.execution_installation_id=i.id AND t.status IN ('dispatched','running','waiting_local_directory')
+  ) ELSE 0 END::bigint AS inflight_count,
+  CASE WHEN i.lifecycle='active' AND i.admission='stopped' THEN (
+   SELECT count(*) FROM admin_operation o
+   WHERE o.organization_id=i.organization_id AND o.target_installation_id=i.id
+    AND o.kind='task.cancel' AND o.target_kind='task' AND o.root_operation_id IS NULL
+    AND o.state<>'failed' AND o.confirmation IN ('pending','unconfirmed','unavailable')
+  ) ELSE 0 END::bigint AS unconfirmed_count
+ FROM managed_installation i
+ WHERE i.organization_id=$3::uuid AND i.deployment_id=$4::uuid
+ AND i.id=ANY($5::uuid[])
+), evidence AS (
+ SELECT b.installation_id,b.id,b.workspace_id,b.principal_user_id,b.capability_version,b.last_seen_at,
+  b.authenticated_at,b.auth_version,b.daemon_id,b.binding_epoch,r.id AS runtime_id
+ FROM targets i JOIN installation_daemon_binding b ON b.installation_id=i.id AND b.state='active'
+ JOIN organization_workspace ow ON ow.workspace_id=b.workspace_id AND ow.organization_id=i.organization_id
+ LEFT JOIN agent_runtime r ON r.workspace_id=b.workspace_id AND r.daemon_id=b.daemon_id AND r.owner_id=b.principal_user_id
+ ORDER BY i.id,b.id,r.id LIMIT 2001
+)
+SELECT i.id AS installation_id,i.lifecycle,i.admission,i.admission_version,i.inflight_count,i.unconfirmed_count,
+ b.id AS binding_id,b.workspace_id,b.principal_user_id,coalesce(b.capability_version,'')::text AS capability_version,
+ b.last_seen_at AS binding_seen_at,b.authenticated_at,
  r.id AS runtime_id,coalesce(r.status,'')::text AS runtime_status,coalesce(r.provider,'')::text AS provider,r.last_seen_at,
  CASE WHEN r.metadata->'offline_reason'->>'code'='not_executable' THEN 'not_executable' ELSE '' END::text AS offline_code,
  coalesce(u.email,'')::text AS principal_email,
@@ -82,20 +108,27 @@ SELECT b.installation_id,b.id AS binding_id,b.workspace_id,b.principal_user_id,b
  AND EXISTS(SELECT 1 FROM member m WHERE m.workspace_id=b.workspace_id AND m.user_id=b.principal_user_id)
  AND EXISTS(SELECT 1 FROM daemon_token dt WHERE dt.installation_binding_id=b.id AND dt.installation_binding_epoch=b.binding_epoch
   AND dt.user_id=b.principal_user_id AND dt.auth_version=b.auth_version AND dt.workspace_id=b.workspace_id AND dt.daemon_id=b.daemon_id AND dt.expires_at>now())),false)::boolean AS authorized,
- -- The list only consumes the readiness axes. Per-runtime counts and names are detail-only.
  CASE WHEN $1::boolean AND (r.owner_id=$2::uuid OR r.visibility='public')
   AND EXISTS(SELECT 1 FROM member viewer WHERE viewer.workspace_id=r.workspace_id AND viewer.user_id=$2::uuid)
  THEN r.name ELSE '' END::text AS runtime_name,
- CASE WHEN $1::boolean THEN
- (SELECT count(*) FROM agent_task_queue t WHERE t.runtime_id=r.id AND t.status IN ('preparing','dispatched','running','waiting_local_directory')) ELSE 0 END::bigint AS running_tasks
-FROM managed_installation i JOIN installation_daemon_binding b ON b.installation_id=i.id AND b.state='active'
-JOIN organization_workspace ow ON ow.workspace_id=b.workspace_id AND ow.organization_id=i.organization_id
-LEFT JOIN agent_runtime r ON r.workspace_id=b.workspace_id AND r.daemon_id=b.daemon_id AND r.owner_id=b.principal_user_id
+ work.running_tasks::bigint AS running_tasks,work.matched_inflight::bigint AS matched_inflight,
+ work.unattributed::boolean AS unattributed
+FROM targets i LEFT JOIN evidence b ON b.installation_id=i.id
+LEFT JOIN agent_runtime r ON r.id=b.runtime_id
 LEFT JOIN "user" u ON u.id=b.principal_user_id
 LEFT JOIN user_password_credential c ON c.user_id=b.principal_user_id
-WHERE i.organization_id=$3::uuid AND i.deployment_id=$4::uuid
-AND i.id=ANY($5::uuid[])
-ORDER BY i.id,b.id,r.id LIMIT 2001
+CROSS JOIN LATERAL (
+ SELECT count(*) AS running_tasks,
+  count(*) FILTER (WHERE t.execution_installation_id=i.id AND t.execution_binding_id=b.id
+   AND t.execution_binding_epoch=b.binding_epoch AND a.workspace_id=b.workspace_id) AS matched_inflight,
+  count(*) FILTER (WHERE t.execution_installation_id IS NULL AND EXISTS (
+   SELECT 1 FROM organization_workspace own_scope WHERE own_scope.workspace_id=a.workspace_id AND own_scope.organization_id=i.organization_id
+  ))>0 AS unattributed
+ FROM agent_task_queue t LEFT JOIN agent a ON a.id=t.agent_id
+ WHERE t.runtime_id=r.id AND t.status IN ('dispatched','running','waiting_local_directory')
+ AND ($1::boolean OR (i.lifecycle='active' AND i.admission='stopped'))
+) work
+ORDER BY i.id,b.id,r.id
 `
 
 type ListAdminInstallationEvidenceParams struct {
@@ -108,11 +141,17 @@ type ListAdminInstallationEvidenceParams struct {
 
 type ListAdminInstallationEvidenceRow struct {
 	InstallationID    pgtype.UUID        `json:"installation_id"`
+	Lifecycle         string             `json:"lifecycle"`
+	Admission         string             `json:"admission"`
+	AdmissionVersion  int64              `json:"admission_version"`
+	InflightCount     int64              `json:"inflight_count"`
+	UnconfirmedCount  int64              `json:"unconfirmed_count"`
 	BindingID         pgtype.UUID        `json:"binding_id"`
 	WorkspaceID       pgtype.UUID        `json:"workspace_id"`
 	PrincipalUserID   pgtype.UUID        `json:"principal_user_id"`
 	CapabilityVersion string             `json:"capability_version"`
 	BindingSeenAt     pgtype.Timestamptz `json:"binding_seen_at"`
+	AuthenticatedAt   pgtype.Timestamptz `json:"authenticated_at"`
 	RuntimeID         pgtype.UUID        `json:"runtime_id"`
 	RuntimeStatus     string             `json:"runtime_status"`
 	Provider          string             `json:"provider"`
@@ -122,10 +161,16 @@ type ListAdminInstallationEvidenceRow struct {
 	Authorized        bool               `json:"authorized"`
 	RuntimeName       string             `json:"runtime_name"`
 	RunningTasks      int64              `json:"running_tasks"`
+	MatchedInflight   int64              `json:"matched_inflight"`
+	Unattributed      bool               `json:"unattributed"`
 }
 
 // Exact verified binding identity only. Never infer associations from names,
 // device_info, paths, IPs or the legacy daily-usage installation identifier.
+// Read policy, execution ownership and outstanding stops in a single snapshot.
+// A concurrent cancellation must not disappear between the two counts.
+// Keep installation totals even when no binding is left. Only binding rows
+// count toward the evidence limit.
 func (q *Queries) ListAdminInstallationEvidence(ctx context.Context, arg ListAdminInstallationEvidenceParams) ([]ListAdminInstallationEvidenceRow, error) {
 	rows, err := q.db.Query(ctx, listAdminInstallationEvidence,
 		arg.IncludeDetails,
@@ -143,11 +188,17 @@ func (q *Queries) ListAdminInstallationEvidence(ctx context.Context, arg ListAdm
 		var i ListAdminInstallationEvidenceRow
 		if err := rows.Scan(
 			&i.InstallationID,
+			&i.Lifecycle,
+			&i.Admission,
+			&i.AdmissionVersion,
+			&i.InflightCount,
+			&i.UnconfirmedCount,
 			&i.BindingID,
 			&i.WorkspaceID,
 			&i.PrincipalUserID,
 			&i.CapabilityVersion,
 			&i.BindingSeenAt,
+			&i.AuthenticatedAt,
 			&i.RuntimeID,
 			&i.RuntimeStatus,
 			&i.Provider,
@@ -157,6 +208,8 @@ func (q *Queries) ListAdminInstallationEvidence(ctx context.Context, arg ListAdm
 			&i.Authorized,
 			&i.RuntimeName,
 			&i.RunningTasks,
+			&i.MatchedInflight,
+			&i.Unattributed,
 		); err != nil {
 			return nil, err
 		}
