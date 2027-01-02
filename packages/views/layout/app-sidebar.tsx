@@ -63,6 +63,7 @@ import { workspaceListOptions, myInvitationListOptions } from "@multica/core/wor
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { countUnreadChatMessages } from "@multica/core/chat/unread";
+import { isChatWorkbench } from "../chat/lib/workbench";
 import { useChatStore } from "@multica/core/chat";
 import { api, ApiError, getApi } from "@multica/core/api";
 import { useModalStore } from "@multica/core/modals";
@@ -554,7 +555,8 @@ export function AppSidebar({
   const navigation = useNavigation();
   const fullPath = currentPath(navigation);
   const contextMode = resolveSidebarContext(fullPath);
-  const railOnlyContext = isRailOnlySidebarContext(contextMode);
+  const railOnlyContext = isRailOnlySidebarContext(contextMode) ||
+    (navigation.pathname.endsWith("/chat") && isChatWorkbench(navigation.searchParams));
 
   const routeWorkspace = useCurrentWorkspace();
   const workspace = navigationWorkspace === undefined ? routeWorkspace : navigationWorkspace;
@@ -1217,14 +1219,15 @@ function WorkspaceChatLink({ workspace, unread }: { workspace: Workspace; unread
 
 /** Only a real workspace route observes its unread messages and live selection. */
 function useWorkspaceChatUnread(workspace: Workspace) {
-  const { pathname } = useNavigation();
+  const { pathname, searchParams } = useNavigation();
   const { data: chatSessions } = useQuery(chatSessionsOptions(workspace.id));
   const activeSessionId = useChatStore((state) => state.activeSessionId);
   const floatingChatOpen = useChatStore((state) => state.isOpen);
   const appForeground = useAppForeground();
   const href = paths.workspace(workspace.slug).chat();
   const viewedSessionId =
-    appForeground && (floatingChatOpen || isNavActive(pathname, href)) ? activeSessionId : null;
+    appForeground && (isNavActive(pathname, href) ? !isChatWorkbench(searchParams) : floatingChatOpen)
+      ? activeSessionId : null;
   return React.useMemo(
     () => (chatSessions ? countUnreadChatMessages(chatSessions, viewedSessionId) : undefined),
     [chatSessions, viewedSessionId],

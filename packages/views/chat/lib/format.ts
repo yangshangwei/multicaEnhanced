@@ -17,3 +17,25 @@ export function formatElapsedSecs(secs: number): string {
 export function formatElapsedMs(ms: number): string {
   return formatElapsedSecs(Math.max(0, Math.round(ms / 1000)));
 }
+
+// IM-style timestamp: today → clock, this year → M/D, else full date.
+export function formatChatTime(dateStr: string): string {
+  const d = new Date(dateStr);
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) {
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+  if (d.getFullYear() === now.getFullYear()) {
+    return d.toLocaleDateString([], { month: "numeric", day: "numeric" });
+  }
+  return d.toLocaleDateString();
+}
+
+// Collapse a (possibly markdown / multi-line) message into a one-line preview.
+export function toPreview(content: string): string {
+  return content
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/[#*`>~]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}

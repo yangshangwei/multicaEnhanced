@@ -39,30 +39,9 @@ import { createLogger } from "@multica/core/logger";
 import { removeChatMessageFromCaches } from "@multica/core/realtime";
 import { formatInboxReminderTime } from "../../inbox/components/inbox-reminder-time";
 import { useT } from "../../i18n";
+import { formatChatTime, toPreview } from "../lib/format";
 
 const apiLogger = createLogger("chat.api");
-
-// IM-style timestamp: today → clock, this year → M/D, else full date.
-function formatChatTime(dateStr: string): string {
-  const d = new Date(dateStr);
-  const now = new Date();
-  if (d.toDateString() === now.toDateString()) {
-    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  }
-  if (d.getFullYear() === now.getFullYear()) {
-    return d.toLocaleDateString([], { month: "numeric", day: "numeric" });
-  }
-  return d.toLocaleDateString();
-}
-
-// Collapse a (possibly markdown / multi-line) message into a one-line preview.
-function toPreview(content: string): string {
-  return content
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/[#*`>~]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
 
 /**
  * IM-style conversation list: each row is agent avatar + session title + agent

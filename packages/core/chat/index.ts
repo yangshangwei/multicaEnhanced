@@ -5,9 +5,11 @@ export {
   CHAT_MIN_H,
   CHAT_DEFAULT_W,
   CHAT_DEFAULT_H,
+  CHAT_WORKBENCH_LIMIT,
+  DEFAULT_CHAT_WORKBENCH,
   DRAFT_NEW_SESSION,
 } from "./store";
-export type { ChatStoreOptions, ChatState, ChatTimelineItem } from "./store";
+export type { ChatStoreOptions, ChatState, ChatTimelineItem, ChatWorkbenchPreferences } from "./store";
 export { useRecentContextStore, selectRecentContexts } from "./recent-context-store";
 export type { RecentContextEntry, RecentContextType } from "./recent-context-store";
 

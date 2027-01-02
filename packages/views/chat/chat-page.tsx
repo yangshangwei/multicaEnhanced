@@ -4,7 +4,7 @@ import { PageLoading } from "../common/page-loading";
 import { PageGuideEntry, PageGuideHost, usePageGuideController } from "../help/page-guide-entry";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useDefaultLayout } from "react-resizable-panels";
-import { ArrowLeft, MessageSquare } from "lucide-react";
+import { ArrowLeft, LayoutGrid, MessageSquare } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@multica/ui/components/ui/button";
 import {
@@ -15,36 +15,25 @@ import {
 import { useIsCompact } from "@multica/ui/hooks/use-mobile";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useChatStore } from "@multica/core/chat";
-import { chatQuickActionsPendingOptions } from "@multica/core/chat/queries";
 import {
-  useRegenerateChatQuickActions,
   useSnoozeChatSession,
   useUnsnoozeChatSession,
 } from "@multica/core/chat/mutations";
 import { InboxSnoozePicker, type SnoozePickerTarget } from "../inbox/components/inbox-snooze-picker";
 import { formatInboxReminderTime } from "../inbox/components/inbox-reminder-time";
-import { useQuickActionsPendingTimeout } from "@multica/core/chat/use-quick-actions-pending-timeout";
-import { useQuickActionsFailureToast } from "./components/use-quick-actions-failure-toast";
-import { useQuery } from "@tanstack/react-query";
 import type { Agent, ChatSession } from "@multica/core/types";
 import { PageHeader } from "../layout/page-header";
 import { useNavigation } from "../navigation";
 import { useT } from "../i18n";
-import { ChatMessageList, ChatMessageSkeleton } from "./components/chat-message-list";
-import { ChatInput } from "./components/chat-input";
-import { ChatQueue } from "./components/chat-queue";
 import { ChatThreadList } from "./components/chat-thread-list";
-import { ChatSessionHeader } from "./components/chat-session-header";
 import { ChatQueryFeedback } from "./components/chat-query-feedback";
-import { EmptyState } from "./components/chat-empty-state";
+import { ChatConversation } from "./components/chat-conversation";
+import { ChatWorkbench } from "./components/chat-workbench";
+import { isChatWorkbench } from "./lib/workbench";
 import { ChatWelcome } from "./components/chat-welcome";
 import { NewChatButton } from "./components/new-chat-button";
+import { useNewChatShortcut } from "./components/use-new-chat-shortcut";
 import { useChatController } from "./components/use-chat-controller";
-import { OfflineBanner } from "./components/offline-banner";
-import { NoAgentBanner } from "./components/no-agent-banner";
-import { ArchivedAgentBanner } from "./components/archived-agent-banner";
-import { AgentAccessRevokedBanner } from "./components/agent-access-revoked-banner";
-import { RuntimeRequiredBanner } from "./components/runtime-required-banner";
 
 /**
  * Chat tab — the first-class two-pane surface (thread list on the left,
@@ -72,16 +61,8 @@ export function ChatPage() {
   const wsPaths = useWorkspacePaths();
   const isCompact = useIsCompact();
 
-  const c = useChatController({ isActive: true });
-  const { data: quickActionsPending = null } = useQuery(
-    chatQuickActionsPendingOptions(c.activeSessionId ?? ""),
-  );
-  // Drop a stuck pending marker (dead daemon / failed supplement) so the pill
-  // spinner stops and a later refresh starts clean (MUL-5149).
-  useQuickActionsPendingTimeout(c.activeSessionId ?? null, quickActionsPending);
-  // Toast when an accepted refresh later fails in the daemon (async half).
-  useQuickActionsFailureToast(c.activeSessionId ?? null);
-  const regenerateQuickActions = useRegenerateChatQuickActions();
+  const workbench = !isCompact && isChatWorkbench(searchParams);
+  const c = useChatController({ isActive: !workbench });
   const snoozeSession = useSnoozeChatSession();
   const unsnoozeSession = useUnsnoozeChatSession();
   const [snoozeTarget, setSnoozeTarget] = useState<(SnoozePickerTarget & { session: ChatSession }) | null>(null);
@@ -118,14 +99,16 @@ export function ChatPage() {
   // match does not prove the workspace-scoped slot has it, and the workspace
   // rehydration would otherwise reset the thread from that empty slot.
   useEffect(() => {
+    if (workbench) return;
     if (urlSession || urlSession !== useChatStore.getState().activeSessionId) {
       c.setActiveSession(urlSession);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- react to URL only
-  }, [urlSession]);
+  }, [urlSession, workbench]);
 
   // store → URL: thread selection, "new chat", and sessions created by sending.
   useEffect(() => {
+    if (workbench) return;
     const live = useChatStore.getState().activeSessionId;
     const current = searchParams.get("session") || null;
     if (live !== current) {
@@ -196,7 +179,7 @@ export function ChatPage() {
       note,
     });
     setSnoozeTarget(null);
-    if (session.id === c.activeSessionId) {
+    if (!workbench && session.id === c.activeSessionId) {
       if (isCompact) {
         c.setActiveSession(null);
         setComposingNew(false);
@@ -224,6 +207,7 @@ export function ChatPage() {
     if (agent) c.handleStartNewChat(agent);
     else c.handleNewChat();
     setComposingNew(true);
+    if (workbench) replace(wsPaths.chat());
   };
 
   const changeProjectContext = (projectId: string | null) => {
@@ -267,26 +251,7 @@ export function ChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- consume when the URL param or the resolving agent list changes
   }, [urlAgent, c.availableAgents, c.agentsSettled]);
 
-  // Desktop shortcut: Mod+N starts a new conversation with the active agent.
-  const startNewChatRef = useRef(startNewChat);
-  startNewChatRef.current = startNewChat;
-  useEffect(() => {
-    if (isCompact) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing) return;
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
-        if (document.querySelector('[role="dialog"][data-open], [data-slot="dialog-content"]')) {
-          return;
-        }
-        if (c.activeAgent) {
-          e.preventDefault();
-          startNewChatRef.current(c.activeAgent);
-        }
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isCompact, c.activeAgent]);
+  useNewChatShortcut(isCompact || workbench ? null : c.activeAgent, startNewChat);
 
   const newChatButton = (
     <NewChatButton
@@ -313,12 +278,24 @@ export function ChatPage() {
   const refreshingSessions = c.sessionsHaveData && c.sessionsFetching;
   const refreshingMessages = c.messagesHaveData && c.messagesFetching && !c.isFetchingOlderMessages;
   const listHeader = (
-    <PageHeader>
+    <PageHeader className="@container/chat-list">
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <h1 className="truncate text-body font-semibold">{t(($) => $.page.title)}</h1>
         {(refreshingSessions || refreshingMessages) && <PageLoading compact />}
-        <PageGuideEntry context={{ id: "chat" }} controller={pageGuide} />
+        <PageGuideEntry context={{ id: "chat" }} controller={pageGuide} compactMode="container" />
       </div>
+      {!isCompact && (
+        <Button
+          size="sm"
+          variant="brandSubtle"
+          onClick={() => replace(`${wsPaths.chat()}?workbench=1`)}
+          title={t(($) => $.workbench.title)}
+          aria-label={t(($) => $.workbench.title)}
+        >
+          <LayoutGrid />
+          <span className="hidden @min-[274px]/chat-list:inline">{t(($) => $.workbench.entry)}</span>
+        </Button>
+      )}
       {newChatButton}
     </PageHeader>
   );
@@ -352,148 +329,32 @@ export function ChatPage() {
     </div>
   );
 
-  // The conversation pane: message list / skeleton / empty above a persistent
-  // banner + input. Identical composition to the floating window's body, so a
-  // brand-new chat (no active session) shows the agent-aware empty state + input.
-  // No compose-box agent selector — the agent is fixed when the chat starts.
-  // `@container`: the conversation column's gutter (CHAT_GUTTER) widens with
-  // THIS pane, which the user resizes independently of the browser window.
-  const queuedTasks = c.pendingTask?.queued_tasks ?? [];
+  if (workbench) {
+    return withPageGuide(
+      <ChatWorkbench
+        key={JSON.stringify([c.wsId, c.user?.id])}
+        controller={c}
+        newChatButton={newChatButton}
+        feedback={sessionFeedback}
+        onStart={startNewChat}
+        onBack={(session) => {
+          const id = session?.id ?? c.activeSessionId;
+          replace(id ? wsPaths.chatSession(id) : wsPaths.chat());
+        }}
+        onSnooze={handleOpenSnooze}
+      />,
+    );
+  }
+
   const conversation = (
-    <div className="flex flex-1 flex-col min-h-0 @container">
-      {c.currentSession && (
-        <ChatSessionHeader
-          session={c.currentSession}
-          agent={c.activeAgent}
-          onArchive={handleArchive}
-          onSnooze={handleOpenSnooze}
-          onUnsnooze={handleUnsnooze}
-        />
-      )}
-      <ChatQueryFeedback
-        kind="messages"
-        failed={c.messagesError}
-        hasData={c.messagesHaveData}
-        retrying={c.messagesFetching}
-        onRetry={() => void c.refetchMessages()}
-      />
-      {c.showSkeleton ? (
-        <PageLoading>
-          <ChatMessageSkeleton />
-        </PageLoading>
-      ) : c.hasMessages ? (
-        <ChatMessageList
-          key={c.activeSessionId}
-          messages={c.messages}
-          pendingTask={c.pendingTask}
-          availability={c.availability}
-          firstItemIndex={c.firstItemIndex}
-          hasOlderMessages={c.hasOlderMessages}
-          isFetchingOlderMessages={c.isFetchingOlderMessages}
-          onLoadOlderMessages={() => void c.fetchOlderMessages()}
-          onQuickAction={(action) => c.handleSend(action.prompt)}
-          quickActionsDisabled={
-            !!c.pendingTaskId ||
-            c.isSessionArchived ||
-            c.isAgentArchived ||
-            c.isAgentAccessRevoked ||
-            !c.isAgentRuntimeBound ||
-            c.noAgent
-          }
-          onRegenerateQuickActions={(message) =>
-            c.activeSessionId
-              ? regenerateQuickActions.mutateAsync({
-                  sessionId: c.activeSessionId,
-                  messageId: message.id,
-                })
-              : undefined
-          }
-          quickActionsPendingMessageId={quickActionsPending?.message_id ?? null}
-        />
-      ) : c.messagesError ? (
-        <div className="flex-1" />
-      ) : (
-        <EmptyState
-          agent={c.activeAgent}
-          hasSessions={c.sessions.length > 0}
-          onPickPrompt={c.prefillConversationStarter}
-          customizeHref={c.customizeConversationStartersHref}
-        />
-      )}
-
-      {c.isAgentAccessRevoked ? (
-        <AgentAccessRevokedBanner agentName={c.activeAgent?.name} />
-      ) : c.noAgent ? (
-        <NoAgentBanner />
-      ) : c.isAgentArchived ? (
-        <ArchivedAgentBanner agentName={c.activeAgent?.name} />
-      ) : !c.isAgentRuntimeBound && c.activeAgent ? (
-        <RuntimeRequiredBanner
-          agentId={c.activeAgent.id}
-          agentName={c.activeAgent.name}
-        />
-      ) : (
-        <OfflineBanner agentName={c.activeAgent?.name} availability={c.availability} />
-      )}
-
-      <ChatQueue
-        tasks={queuedTasks}
-        headStatus={c.pendingTask?.status}
-        onSendNow={c.handleSendQueuedTaskNow}
-        sendNowDisabled={c.isAgentAccessRevoked}
-        onEdit={c.handleEditQueuedTask}
-        onRemove={c.handleRemoveQueuedTask}
-        onClear={c.handleClearQueuedTasks}
-      />
-
-      <ChatInput
-        onSend={c.handleSend}
-        restoreDraftRequest={c.restoreDraftRequest}
-        conversationStarterRequest={c.conversationStarterRequest}
-        onConversationStarterApplied={c.handleConversationStarterApplied}
-        onRestoreDraftApplied={c.handleRestoreDraftApplied}
-        uploadEnabled={c.uploadEnabled && !c.isAgentAccessRevoked}
-        onStop={c.handleStop}
-        isRunning={!!c.pendingTaskId}
-        isStopping={c.isStopping}
-        onEditLastQueued={
-          queuedTasks.length > 0
-            ? () => {
-                const last = queuedTasks[queuedTasks.length - 1];
-                if (last) void c.handleEditQueuedTask(last.task_id);
-              }
-            : undefined
-        }
-        allowSubmitWhileRunning={c.pendingTask?.supports_queue === true}
-        disabled={
-          c.isSessionArchived ||
-          c.isAgentArchived ||
-          c.isAgentAccessRevoked ||
-          !c.isAgentRuntimeBound
-        }
-        noAgent={c.noAgent}
-        agentArchived={c.isAgentArchived}
-        agentAccessRevoked={c.isAgentAccessRevoked}
-        agentRuntimeRequired={!c.isAgentRuntimeBound}
-        agentName={c.activeAgent?.name}
-        leftAdornment={
-          !c.activeSessionId && c.availableAgents.length > 1 ? (
-            <NewChatButton
-              agents={c.availableAgents}
-              userId={c.user?.id}
-              onStart={startNewChat}
-              label={c.activeAgent?.name}
-            />
-          ) : undefined
-        }
-        projects={c.projects}
-        projectId={c.activeProjectId}
-        projectContextUnsupported={c.projectContextUnsupported}
-        onProjectChange={changeProjectContext}
-        isProjectUpdating={c.isProjectUpdating}
-        focusRequest={c.focusInputRequest}
-      />
-    </div>
+    <ChatConversation
+      controller={c}
+      onArchive={handleArchive}
+      onSnooze={handleOpenSnooze}
+      onUnsnooze={handleUnsnooze}
+      onStart={startNewChat}
+      onProjectChange={changeProjectContext}
+    />
   );
 
   // Only confirmed empty history gets the welcome. Keep pending deep links,

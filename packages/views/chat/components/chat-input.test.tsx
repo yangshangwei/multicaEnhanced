@@ -796,6 +796,25 @@ describe("ChatInput project context", () => {
 });
 
 describe("ChatInput attachment wiring", () => {
+  it("keeps file uploads and sends scoped to each mounted workbench panel", async () => {
+    const first = renderInput({ draftKeyOverride: "first", editorKeyOverride: "first" });
+    const dropFirst = dropHandlers.onDrop!;
+    const second = renderInput({ draftKeyOverride: "second", editorKeyOverride: "second", compact: true });
+    fireEvent.change(screen.getAllByTestId("editor")[1]!, { target: { value: "second draft" } });
+    await act(async () => {
+      dropFirst([new File(["x"], "first.png", { type: "image/png" })]);
+    });
+    const state = useChatStore.getState();
+    expect(state.inputDraftAttachments.first?.[0]).toMatchObject({ status: "uploaded" });
+    expect(state.inputDraftAttachments.second).toBeUndefined();
+    fireEvent.click(screen.getAllByRole("button", { name: "Send" })[1]!);
+    await waitFor(() => expect(state.clearInputDraft).toHaveBeenCalledWith("second"));
+    expect(first.onSend).not.toHaveBeenCalled();
+    expect(second.onSend).toHaveBeenCalledWith("second draft", undefined, expect.any(Function), []);
+    expect(state.inputDrafts.first).toContain("att-1.png");
+    expect(state.inputDraftAttachments.first).toHaveLength(1);
+  });
+
   it("routes dropped files through the coordinator upload", async () => {
     renderInput();
     expect(dropHandlers.onDrop).not.toBeNull();
@@ -1420,6 +1439,26 @@ describe("ChatInput session-aware restore", () => {
 // navigated away, so the shared editor now shows another session's draft and
 // must not be scrubbed, but the SENT draft's data is still cleared.
 describe("ChatInput commit handoff", () => {
+  it("clears only a workbench panel's draft without reclaiming focus on late acceptance", async () => {
+    let accept!: () => void;
+    const onSend = vi.fn<ChatInputOnSend>((_content, _ids, commit) =>
+      new Promise<boolean>((resolve) => {
+        accept = () => { commit(); resolve(true); };
+      }),
+    );
+    const props = { onSend, compact: true, draftKeyOverride: "panel-b", editorKeyOverride: "panel-b" };
+    const { rerender } = renderInput(props);
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "panel draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalled());
+    rerender(element({ ...props, refocusAfterSend: false }));
+    await act(async () => accept());
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(editorState.cleared).toBe(1);
+    expect(useChatStore.getState().clearInputDraft).toHaveBeenCalledExactlyOnceWith("panel-b");
+    expect(editorState.focused).toBe(0);
+  });
+
   async function typeAndSend(onSend: ChatInputOnSend) {
     renderInput({ onSend });
     fireEvent.change(screen.getByTestId("editor"), { target: { value: "msg" } });

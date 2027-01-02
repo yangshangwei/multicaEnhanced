@@ -484,3 +484,25 @@ describe("ChatPage recovery wiring", () => {
     expect(recovery.refetchMessages).toHaveBeenCalledOnce();
   });
 });
+
+describe("ChatPage workbench entry", () => {
+  it("opens the desktop workbench without changing the selected session", () => {
+    const { replace } = renderPage("session=old");
+    fireEvent.click(screen.getByRole("button", { name: enChat.workbench.title }));
+    expect(replace).toHaveBeenCalledWith("/acme/chat?workbench=1");
+    expect(storeRef.current.activeSessionId).toBe("old");
+  });
+
+  it("keeps narrow screens in the normal list", () => {
+    layout.width = FOLD_INNER;
+    renderPage("workbench=1");
+    expect(screen.queryByRole("button", { name: enChat.workbench.title })).not.toBeInTheDocument();
+    expect(screen.getByText("select-thread")).toBeInTheDocument();
+  });
+
+  it("prioritizes explicit session links over the layout flag", () => {
+    renderPage("workbench=1&session=linked");
+    expect(storeRef.current.activeSessionId).toBe("linked");
+    expect(screen.getByText("chat-input")).toBeInTheDocument();
+  });
+});

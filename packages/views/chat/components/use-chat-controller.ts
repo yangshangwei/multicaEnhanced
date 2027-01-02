@@ -193,34 +193,44 @@ export function seedAcceptedPendingTask(
 
 const CHAT_VIRTUOSO_INITIAL_FIRST_ITEM_INDEX = 1_000_000;
 
+// The workbench owns its own selection. Panel callbacks must not navigate
+// the normal chat page or mutate the floating window's compose target.
+const ignorePanelNavigation = () => undefined;
 
 /**
  * Layout-agnostic chat controller. Holds every piece of chat conversation
  * state and behavior — agent resolution, session lookup, the await-then-render
  * send/stop/cancel flow, message pagination, and auto-mark-read — so that
- * both surfaces render the same conversation logic:
+ * the surfaces render the same conversation logic:
  *
  *  - ChatWindow: the floating FAB overlay (adds resize / expand / minimize).
  *  - ChatPage:   the first-class Chat tab (two-pane thread list + conversation).
+ *  - Workbench: one fixed session per panel, with only the focused panel active.
  *
- * The only thing the caller supplies is `isActive` — whether its surface is
- * currently on screen — which gates auto-mark-read so a background overlay
- * doesn't silently clear unread state the user hasn't actually seen.
+ * `isActive` gates automatic reads and draft restoration so a background
+ * surface doesn't consume unread state or a pending restore.
  */
-export function useChatController(opts?: { isActive?: boolean; selectionOperation?: SelectionOperation }) {
+export function useChatController(opts?: {
+  isActive?: boolean;
+  selectionOperation?: SelectionOperation;
+  panelSessionId?: string;
+}) {
   const isActive = opts?.isActive ?? true;
   const { t } = useT("chat");
   const wsId = useWorkspaceId();
   const selection = opts?.selectionOperation;
-  const storedSessionId = useChatStore((s) => s.activeSessionId);
-  const storedAgentId = useChatStore((s) => s.selectedAgentId);
-  const storedProjectId = useChatStore((s) => s.selectedProjectId);
-  const activeSessionId = selection ? selection.sessionId ?? null : storedSessionId;
-  const selectedAgentId = selection ? selection.targetId ?? null : storedAgentId;
-  const selectedProjectId = selection ? null : storedProjectId;
-  const setActiveSession = useChatStore((s) => s.setActiveSession);
-  const setSelectedAgentId = useChatStore((s) => s.setSelectedAgentId);
-  const setSelectedProjectId = useChatStore((s) => s.setSelectedProjectId);
+  const panelSessionId = selection ? undefined : opts?.panelSessionId;
+  const isPanel = panelSessionId !== undefined;
+  const activeSessionId = useChatStore((s) =>
+    selection ? selection.sessionId ?? null : panelSessionId ?? s.activeSessionId,
+  );
+  const selectedAgentId = useChatStore((s) =>
+    selection ? selection.targetId ?? null : isPanel ? null : s.selectedAgentId,
+  );
+  const selectedProjectId = useChatStore((s) => selection || isPanel ? null : s.selectedProjectId);
+  const setActiveSession = useChatStore((s) => isPanel ? ignorePanelNavigation : s.setActiveSession);
+  const setSelectedAgentId = useChatStore((s) => isPanel ? ignorePanelNavigation : s.setSelectedAgentId);
+  const setSelectedProjectId = useChatStore((s) => isPanel ? ignorePanelNavigation : s.setSelectedProjectId);
   const user = useAuthStore((s) => s.user);
   const { data: agents = [], isSuccess: agentsLoaded } = useQuery(
     agentListOptions(wsId),
@@ -376,7 +386,7 @@ export function useChatController(opts?: { isActive?: boolean; selectionOperatio
   const activeAgent =
     sessionAgent ??
     availableAgents.find((a) => a.id === selectedAgentId) ??
-    (selection ? null : availableAgents[0]) ??
+    (selection || isPanel ? null : availableAgents[0]) ??
     null;
   const isAgentRuntimeBound = !!activeAgent && hasAgentRuntime(activeAgent);
 
@@ -433,17 +443,19 @@ export function useChatController(opts?: { isActive?: boolean; selectionOperatio
     if (!currentHasUnread) return;
     const sessionId = activeSessionId;
     const timer = setTimeout(() => {
-      if (useChatStore.getState().activeSessionId !== sessionId) return;
+      if (!isPanel && useChatStore.getState().activeSessionId !== sessionId) return;
       uiLogger.info("auto markRead", { sessionId });
       markRead.mutate(sessionId);
     }, 0);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- markRead ref stable
-  }, [isActive, appForeground, activeSessionId, currentHasUnread]);
+  }, [isActive, appForeground, activeSessionId, currentHasUnread, isPanel]);
 
   const sessionPromiseRef = useRef<Promise<string | null> | null>(null);
   const ensureSession = useCallback(
     async (titleSeed: string): Promise<string | null> => {
+      // A stale panel never creates a replacement session or changes agents.
+      if (isPanel) return currentSession?.status === "active" ? currentSession.id : null;
       // Trust the current session id only when it's real: present in the
       // loaded list, or a just-created one still awaiting the list refetch
       // (has an optimistic write). A dangling id (deleted / no access) must not
@@ -477,6 +489,8 @@ export function useChatController(opts?: { isActive?: boolean; selectionOperatio
     },
     [
       activeSessionId,
+      isPanel,
+      currentSession,
       activeAgent,
       activeProjectId,
       createSession,
@@ -494,12 +508,12 @@ export function useChatController(opts?: { isActive?: boolean; selectionOperatio
   // rendering an editable empty chat whose send would POST into a nonexistent
   // session. Lives in the shared controller so every surface self-heals.
   useEffect(() => {
-    if (selection || !activeSessionId || !sessionsLoaded) return;
+    if (selection || isPanel || !activeSessionId || !sessionsLoaded) return;
     if (sessions.some((s) => s.id === activeSessionId)) return;
     if (hasInFlightPendingTask(qc, activeSessionId)) return;
     uiLogger.info("clearing dangling activeSessionId", { sessionId: activeSessionId });
     setActiveSession(null);
-  }, [selection, activeSessionId, sessionsLoaded, sessions, qc, setActiveSession]);
+  }, [selection, isPanel, activeSessionId, sessionsLoaded, sessions, qc, setActiveSession]);
 
   // Upload transport moved into the coordinated-upload engine inside ChatInput
   // (MUL-5181 L2); surfaces only forward whether the affordance exists.
@@ -661,9 +675,11 @@ export function useChatController(opts?: { isActive?: boolean; selectionOperatio
         supports_queue: result.supports_queue,
         queued: result.queued,
       });
-      const live = useChatStore.getState();
-      const stillOnSourceSession = selection ? isSelectionScopeCurrent(selection.scope) : isStillOnComposeTarget(live.activeSessionId, activeSessionId);
-      if (stillOnSourceSession && !selection) {
+      // A panel has a dedicated composer, even after focus moves elsewhere.
+      const stillOnSourceSession = selection
+        ? isSelectionScopeCurrent(selection.scope)
+        : isPanel || isStillOnComposeTarget(useChatStore.getState().activeSessionId, activeSessionId);
+      if (stillOnSourceSession && !selection && !isPanel) {
         setActiveSession(sessionId);
       }
       if (selection || isNewSession || pendingTaskId) {
@@ -698,6 +714,7 @@ export function useChatController(opts?: { isActive?: boolean; selectionOperatio
     },
     [
       selection,
+      isPanel,
       wsId,
       activeSessionId,
       activeAgent,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Archive, ArchiveRestore, BellRing, BookOpen, Clock, MoreHorizontal, Pencil, Trash2, UserRound } from "lucide-react";
 import { Button } from "@multica/ui/components/ui/button";
 import {
@@ -52,7 +52,13 @@ export function ChatSessionHeader({
   onArchive,
   onSnooze,
   onUnsnooze,
+  status,
+  controls,
+  subtitle,
 }: {
+  status?: ReactNode;
+  controls?: ReactNode;
+  subtitle?: ReactNode;
   session: ChatSession;
   agent: Agent | null;
   // Archiving the open conversation must move the pane off it (advance to the
@@ -140,7 +146,9 @@ export function ChatSessionHeader({
   const doUnarchive = () => setArchived.mutate({ sessionId: session.id, archived: false });
 
   return (
-    <div className="flex h-12 shrink-0 items-center gap-3 border-b px-4">
+    <div className={controls
+      ? "flex h-14 shrink-0 items-center gap-1 border-b px-2 @md:gap-2 @md:px-3"
+      : "flex h-12 shrink-0 items-center gap-3 border-b px-4"}>
       {agent ? (
         <ActorAvatar actorType="agent" actorId={agent.id} size="lg" enableHoverCard showStatusDot />
       ) : (
@@ -214,15 +222,16 @@ export function ChatSessionHeader({
             {title}
           </button>
         )}
-        {agent && (
+        {subtitle ?? (agent && (
           <div className="truncate text-caption text-muted-foreground">
             {agent.name}
             {agent.description ? ` · ${agent.description}` : ""}
           </div>
-        )}
+        ))}
       </div>
+      {status}
 
-      <Tooltip>
+      {!controls && <Tooltip>
         <TooltipTrigger
           render={
             <Button
@@ -240,7 +249,7 @@ export function ChatSessionHeader({
         <TooltipContent side="bottom">
           {kbT(($) => $.distill.trigger_tooltip)}
         </TooltipContent>
-      </Tooltip>
+      </Tooltip>}
 
       <DropdownMenu>
         <DropdownMenuTrigger
@@ -253,6 +262,12 @@ export function ChatSessionHeader({
             <Pencil className="h-4 w-4" />
             {t(($) => $.header.rename)}
           </DropdownMenuItem>
+          {controls && (
+            <DropdownMenuItem onClick={() => setDistillOpen(true)}>
+              <BookOpen aria-hidden />
+              {kbT(($) => $.distill.trigger_label)}
+            </DropdownMenuItem>
+          )}
           {agent && (
             <DropdownMenuItem
               render={<AppLink href={wsPaths.agentDetail(agent.id)} />}
@@ -298,6 +313,7 @@ export function ChatSessionHeader({
           )}
         </DropdownMenuContent>
       </DropdownMenu>
+      {controls}
 
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <AlertDialogContent>

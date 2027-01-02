@@ -15,11 +15,13 @@ import {
 export function EmptyState({
   agent,
   hasSessions = true,
+  compact = false,
   onPickPrompt,
   customizeHref = null,
 }: {
   agent: Agent | null;
   hasSessions?: boolean;
+  compact?: boolean;
   onPickPrompt: (prompt: string) => void;
   /**
    * Where "customize" sends this viewer, or `null` to hide the affordance.
@@ -39,8 +41,10 @@ export function EmptyState({
   );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col items-center justify-center-safe gap-5 overflow-y-auto px-6 py-8">
-      {agent && (
+    <div className={compact
+      ? "flex min-h-0 flex-1 flex-col items-center justify-center-safe gap-3 overflow-y-auto px-4 py-3"
+      : "flex min-h-0 flex-1 flex-col items-center justify-center-safe gap-5 overflow-y-auto px-6 py-8"}>
+      {!compact && agent && (
         <ActorAvatar
           actorType="agent"
           actorId={agent.id}
@@ -54,7 +58,7 @@ export function EmptyState({
             ? t(($) => $.empty_state.chat_with_named, { name: agent.name })
             : t(($) => $.empty_state.first_time_title)}
         </h3>
-        {description && (
+        {!compact && description && (
           <p className="text-body text-muted-foreground">{description}</p>
         )}
         {!hasSessions && (
@@ -68,8 +72,11 @@ export function EmptyState({
           className="w-full max-w-sm space-y-2"
           aria-label={t(($) => $.conversation_starters.aria_label)}
         >
-          <ConversationStarterList starters={starters} onPick={onPickPrompt} />
-          {customizeHref ? (
+          <ConversationStarterList
+            starters={starters} onPick={onPickPrompt}
+            className={compact ? "space-y-1 [&>button]:py-1 [&>button]:text-label" : undefined}
+          />
+          {!compact && customizeHref ? (
             <div className="flex justify-center pt-1">
               <AppLink
                 href={customizeHref}

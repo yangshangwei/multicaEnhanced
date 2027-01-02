@@ -305,3 +305,78 @@ test("late send acceptance preserves the other session's draft and selection [la
     held.abort();
   }
 });
+
+test("workbench keeps independent drafts, targets and panel layouts across navigation", async ({ page, chat }, info) => {
+  const [one, two, three, four] = await Promise.all([
+    chat.createSession("Interface"), chat.createSession("Latency"),
+    chat.createSession("Release"), chat.createSession("Metrics"),
+  ]);
+  const panel = (s: Session) => page.locator(`[data-workbench-panel="${s.id}"]`);
+  const box = (s: Session) => panel(s).locator('[contenteditable="true"]');
+  const choose = (s: Session) => page.locator(`[data-chat-session-row="${s.id}"]`).getByRole("checkbox").click();
+  const workbench = page.locator("[data-chat-workbench]");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const capture = (name: string) => page.screenshot({ path: info.outputPath(name), animations: "disabled" });
+  await openSession(page, chat, one);
+  await button("Multi-chat workbench").click();
+  await expect(workbench).toHaveAttribute("data-chat-workbench", "parallel");
+  await expect(page.getByText("Bring your chats together")).toBeVisible();
+  await capture("empty.png");
+  for (const s of [one, two, three]) await choose(s);
+  await expect(workbench.getByRole("article")).toHaveCount(3);
+  await box(one).fill("Keep this design draft.");
+  await box(two).fill("Only send this to Latency.");
+  await box(three).fill("Release notes draft.");
+  await expect(panel(three)).toHaveAttribute("data-focused", "true");
+  await capture("parallel.png");
+  await button("Focus").click();
+  await panel(two).getByRole("button", { name: "Make main" }).click();
+  await expect(workbench.getByRole("article").first()).toHaveAttribute("data-workbench-panel", two.id);
+  await expect(box(one)).toHaveText("Keep this design draft.");
+  await capture("focus.png");
+  await panel(three).getByRole("button", { name: "Maximize panel" }).click();
+  await expect(workbench.getByRole("article")).toHaveCount(1);
+  await panel(three).getByRole("button", { name: "Restore layout" }).click();
+  await button("Overview").click();
+  await button("Add chat").click();
+  await choose(four);
+  await button("Hide chat list").click();
+  await expect(workbench.getByRole("article")).toHaveCount(4);
+  await button("Display settings").click();
+  await button("16 px").click();
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await expect(workbench).toHaveAttribute("data-chat-workbench", "overview");
+  await expect(workbench.getByRole("article")).toHaveCount(4);
+  await expect(box(one)).toHaveText("Keep this design draft.");
+  await expect(box(two)).toHaveText("Only send this to Latency.");
+  await expect(box(three)).toHaveText("Release notes draft.");
+  const response = page.waitForResponse((res) => isPost(res, messagePath(two.id)));
+  await panel(two).getByRole("button", { name: "Send", exact: true }).click();
+  expect((await response).status()).toBe(201);
+  await expectOnlyMessage(chat, two, "Only send this to Latency.");
+  await expect(box(two)).toHaveText("");
+  await expect(panel(two).getByTestId("virtuoso-item-list").getByText("Only send this to Latency.", { exact: true })).toHaveCSS("font-size", "16px");
+  await expect(box(one)).toHaveText("Keep this design draft.");
+  await expect(panel(two).getByText("Working", { exact: true }).first()).toBeVisible();
+  await expect(panel(two).getByTestId("virtuoso-item-list")).toContainText("Only send this to Latency.");
+  await capture("overview.png");
+  await page.getByRole("button", { name: /Working 1/ }).click();
+  await expect(workbench.getByRole("article")).toHaveCount(1);
+  await panel(two).getByRole("button", { name: "Remove panel" }).click();
+  await expect(panel(two)).toHaveCount(0);
+  await expectOnlyMessage(chat, two, "Only send this to Latency.");
+  const task = await chat.api.requestJSON<{ task_id?: string }>(`/api/chat/sessions/${two.id}/pending-task`);
+  expect(task.task_id).toBeTruthy();
+  await button("Show all").click();
+  await box(one).click();
+  await button("Back to chat").click();
+  await expect(page).toHaveURL(new RegExp(`session=${one.id}`));
+  await expect(editor(page)).toHaveText("Keep this design draft.");
+  await button("Multi-chat workbench").click();
+  await expect(workbench.getByRole("article")).toHaveCount(3);
+  await expect(panel(two)).toHaveCount(0);
+  await expect(box(three)).toHaveText("Release notes draft.");
+  expect(await messages(chat, one)).toEqual([]);
+  expect(await messages(chat, three)).toEqual([]);
+});

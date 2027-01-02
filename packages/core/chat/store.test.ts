@@ -1,5 +1,12 @@
+// @vitest-environment node
 import { beforeEach, describe, expect, it } from "vitest";
-import { bindChatHostWorkspaceSlug, createChatStore, DRAFT_NEW_SESSION } from "./store";
+import {
+  bindChatHostWorkspaceSlug,
+  createChatStore,
+  DEFAULT_CHAT_WORKBENCH,
+  DRAFT_NEW_SESSION,
+  type ChatWorkbenchPreferences,
+} from "./store";
 import type { StorageAdapter } from "../types";
 import type { Attachment } from "../types";
 
@@ -171,6 +178,56 @@ describe("chat store — open/closed default", () => {
 
     const reloaded = createChatStore({ storage });
     expect(reloaded.getState().isOpen).toBe(true);
+  });
+});
+
+describe("chat store — workbench", () => {
+  const prefs: ChatWorkbenchPreferences = {
+    layout: "focus",
+    sessionIds: ["second", "first"],
+    columns: 2,
+    fontSize: 16,
+  };
+
+  it("restores the ordered panels and layout only for their workspace and viewer", () => {
+    const storage = memStorage();
+    const chat = createChatStore({ storage }).getState();
+    chat.setActiveSession("ordinary");
+    chat.setWorkbench("ws", "viewer", prefs);
+    const reloaded = createChatStore({ storage }).getState();
+    expect(reloaded.getWorkbench("ws", "viewer")).toEqual(prefs);
+    expect(reloaded.getWorkbench("other", "viewer")).toEqual(DEFAULT_CHAT_WORKBENCH);
+    expect(reloaded.getWorkbench("ws", "other")).toEqual(DEFAULT_CHAT_WORKBENCH);
+    expect(reloaded.activeSessionId).toBe("ordinary");
+  });
+
+  it("repairs malformed fields independently and deduplicates before applying the limit", () => {
+    const storage = memStorage();
+    const chat = createChatStore({ storage }).getState();
+    const key = "multica:chat:workbench:ws:viewer";
+    storage.setItem(key, "{");
+    expect(chat.getWorkbench("ws", "viewer")).toEqual({
+      layout: "parallel", sessionIds: [], columns: 0, fontSize: 14,
+    });
+    storage.setItem(key, JSON.stringify({
+      layout: "invalid", columns: -2, fontSize: 13,
+      sessionIds: ["b", 42, " ", "a", "b", null, "c", "d", "e", "f", "g"],
+    }));
+    expect(chat.getWorkbench("ws", "viewer")).toEqual({
+      layout: "parallel", sessionIds: ["b", "a", "c", "d", "e", "f"], columns: 0, fontSize: 13,
+    });
+  });
+
+  it("does not store message data or share a slot while identity is unresolved", () => {
+    const storage = memStorage();
+    const chat = createChatStore({ storage }).getState();
+    const mixed = { ...prefs, messages: ["private"] };
+    chat.setWorkbench("ws", "", mixed);
+    chat.setWorkbench("", "viewer", mixed);
+    expect(chat.getWorkbench("ws", "")).toEqual(DEFAULT_CHAT_WORKBENCH);
+    expect(chat.getWorkbench("", "viewer")).toEqual(DEFAULT_CHAT_WORKBENCH);
+    chat.setWorkbench("ws", "viewer", mixed);
+    expect(JSON.parse(storage.getItem("multica:chat:workbench:ws:viewer") ?? "null")).toEqual(prefs);
   });
 });
 

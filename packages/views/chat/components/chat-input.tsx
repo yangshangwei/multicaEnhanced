@@ -75,6 +75,10 @@ interface ChatInputProps {
   /** Close transient pickers when the floating window hides, while retaining
    * the editor instance and its pending draft/upload work. */
   isVisible?: boolean;
+  /** The focused workbench panel may change while the send is in flight. */
+  refocusAfterSend?: boolean;
+  /** Arrange actions beside the editor in short workbench panels. */
+  compact?: boolean;
   onSend: (
     content: string,
     attachmentIds: string[] | undefined,
@@ -175,6 +179,8 @@ interface ChatInputProps {
 
 export function ChatInput({
   isVisible = true,
+  refocusAfterSend = true,
+  compact = false,
   onSend,
   restoreDraftRequest,
   conversationStarterRequest,
@@ -614,7 +620,8 @@ export function ChatInput({
     // Chat keeps the caret in the box after a send (the next turn is typed in
     // the same place), except when the commit left the editor alone — see
     // `editorScrubbedRef`.
-    afterAccepted: () => (editorScrubbedRef.current ? "refocus" : "none"),
+    afterAccepted: () =>
+      editorScrubbedRef.current && isVisible && refocusAfterSend ? "refocus" : "none",
     onSubmit: async (content: string): Promise<boolean> => {
       editorScrubbedRef.current = false;
       // These states disable the SubmitButton, but Mod+Enter bypasses it — so a
@@ -756,6 +763,7 @@ export function ChatInput({
     !submitting &&
     !isProjectUpdating;
   const selectedProject = projects.find((project) => project.id === projectId);
+  const inlineActions = compact && !selectedProject && !leftAdornment;
 
   return (
     <div
@@ -824,7 +832,10 @@ export function ChatInput({
           // composer without a definite height (percentage max-height would
           // then resolve to none).
           embedded ? "w-full" : CHAT_COLUMN,
-          "relative flex min-h-16 max-h-96 flex-col rounded-lg border border-surface-border bg-surface pb-9 pointer-coarse:pb-13 transition-[border-color,box-shadow] focus-within:border-brand focus-within:ring-2 focus-within:ring-ring/20 group-data-[maximized=true]/popup:max-h-none group-data-[maximized=true]/popup:flex-1",
+          "relative max-h-96 rounded-lg border border-surface-border bg-surface transition-[border-color,box-shadow] focus-within:border-brand focus-within:ring-2 focus-within:ring-ring/20 group-data-[maximized=true]/popup:max-h-none group-data-[maximized=true]/popup:flex-1",
+          inlineActions
+            ? "grid min-h-11 grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[minmax(0,1fr)] items-end gap-1 p-1.5 pointer-coarse:min-h-15"
+            : "flex min-h-16 flex-col pb-9 pointer-coarse:pb-13",
           // Visual + interaction lock when there's no agent. We don't
           // toggle ContentEditor's editable mode (Tiptap can't switch
           // cleanly post-mount, and the prop has been removed); instead
@@ -867,7 +878,10 @@ export function ChatInput({
             )}
           </div>
         )}
-        <div className="flex-1 min-h-0 overflow-y-auto px-3 py-2">
+        <div className={cn(
+          "min-h-0 overflow-y-auto",
+          inlineActions ? "col-start-2 row-start-1 self-stretch p-1" : "flex-1 px-3 py-2",
+        )}>
           <ContentEditor
             isVisible={isVisible}
             // See the editorKey / draftKey split note above — editor identity
@@ -903,7 +917,7 @@ export function ChatInput({
           />
         </div>
         {isVisible && (uploadEnabled || projectSelectionEnabled || leftAdornment) && (
-          <div className="absolute bottom-1.5 left-1.5 flex items-center gap-1">
+          <div className={cn("flex items-center gap-1", inlineActions ? "col-start-1 row-start-1" : "absolute bottom-1.5 left-1.5")}>
             {(uploadEnabled || projectSelectionEnabled) && (
               <ChatAddMenu
                 onSelectFile={uploadEnabled
@@ -919,7 +933,7 @@ export function ChatInput({
             {leftAdornment}
           </div>
         )}
-        {isVisible && <div className="absolute bottom-1 right-1.5 flex items-center gap-1">
+        {isVisible && <div className={cn("flex items-center gap-1", inlineActions ? "col-start-3 row-start-1" : "absolute bottom-1 right-1.5")}>
           {isRunning && allowSubmitWhileRunning && !hasNothingToSend && !gate.uploading && onStop && (
             <Tooltip>
               <TooltipTrigger

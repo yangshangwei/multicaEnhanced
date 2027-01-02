@@ -254,6 +254,101 @@ function setup(
   return result;
 }
 
+describe("useChatController workbench panels", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.queryClient.getQueryData.mockReset();
+    h.store.activeSessionId = sA.id;
+    h.store.selectedAgentId = agentA.id;
+    h.store.selectedProjectId = "unrelated-project";
+    h.sessions = [sA, sB];
+    h.agents = [agentA, agentB];
+    h.pendingTask = null;
+    h.draftRestores = null;
+    h.store.pendingSendRestores = {};
+    h.appForeground.value = true;
+    vi.mocked(api.sendChatMessage).mockResolvedValue({
+      task_id: "new-task", message_id: "new-message", created_at: new Date(0).toISOString(),
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    h.queryClient.getQueryData.mockReset();
+    h.store.selectedProjectId = null;
+    h.draftRestores = null;
+    h.pendingTask = null;
+  });
+
+  it("sends queued messages to the panel session and leaves global selection untouched", async () => {
+    h.pendingTask = { task_id: "current-task", supports_queue: true };
+    const { result } = renderHook(() => useChatController({ panelSessionId: sB.id }));
+    expect(result.current.activeSessionId).toBe(sB.id);
+    expect(result.current.activeAgent).toBe(agentB);
+    const commit = vi.fn();
+    await act(async () => {
+      await result.current.handleSend("queued follow-up", undefined, commit);
+    });
+    expect(api.sendChatMessage).toHaveBeenCalledWith(sB.id, "queued follow-up", undefined, { workspaceId: "ws-1" });
+    expect(commit).toHaveBeenCalledWith({ extraDraftKeys: [sB.id], clearEditor: true });
+    expect(h.store.setActiveSession).not.toHaveBeenCalled();
+    expect(h.store.setSelectedAgentId).not.toHaveBeenCalled();
+    expect(h.store.setSelectedProjectId).not.toHaveBeenCalled();
+  });
+
+  it("does not reset the active chat or create a replacement when its panel session disappears", async () => {
+    const { result, rerender } = renderHook(() => useChatController({ panelSessionId: sB.id }));
+    h.sessions = [sA];
+    rerender();
+    expect(result.current.activeAgent).toBeNull();
+    expect(await result.current.handleSend("vanished")).toBe(false);
+    expect(h.createSessionMutate).not.toHaveBeenCalled();
+    expect(api.sendChatMessage).not.toHaveBeenCalled();
+    expect(h.store.setActiveSession).not.toHaveBeenCalled();
+  });
+
+  it("never falls back to the default agent or sends into an archived panel", async () => {
+    h.agents = [agentA];
+    const { result, rerender } = renderHook(() => useChatController({ panelSessionId: sB.id }));
+    expect(result.current.activeAgent).toBeNull();
+    expect(await result.current.handleSend("missing agent")).toBe(false);
+    h.agents = [agentA, agentB];
+    h.sessions = [{ ...sB, status: "archived" }];
+    rerender();
+    expect(await result.current.handleSend("archived")).toBe(false);
+    expect(api.sendChatMessage).not.toHaveBeenCalled();
+  });
+
+  it("only reads and restores the panel that has focus", () => {
+    vi.useFakeTimers();
+    h.sessions = [sA, { ...sB, has_unread: true }];
+    h.draftRestores = { restores: [{ id: "r1", chat_session_id: sB.id, content: "retry" }] };
+    const { result, rerender } = renderHook(
+      (isActive: boolean) => useChatController({ panelSessionId: sB.id, isActive }),
+      { initialProps: false },
+    );
+    act(() => vi.advanceTimersByTime(1));
+    expect(h.markReadMutate).not.toHaveBeenCalled();
+    expect(result.current.restoreDraftRequest).toBeNull();
+    rerender(true);
+    act(() => vi.advanceTimersByTime(1));
+    expect(h.markReadMutate).toHaveBeenCalledWith(sB.id);
+    expect(result.current.restoreDraftRequest).toMatchObject({ sessionId: sB.id, content: "retry" });
+  });
+
+  it("targets the panel queue and its own task when stopping", async () => {
+    const taskId = "11111111-1111-4111-8111-111111111111";
+    h.pendingTask = { task_id: taskId, status: "queued", supports_queue: true };
+    h.queryClient.getQueryData.mockReturnValue(h.pendingTask);
+    vi.mocked(api.cancelTaskById).mockResolvedValue({ id: taskId } as Awaited<ReturnType<typeof api.cancelTaskById>>);
+    const { result } = renderHook(() => useChatController({ panelSessionId: sB.id }));
+    await act(async () => { result.current.handleStop(); });
+    expect(api.cancelTaskById).toHaveBeenCalledWith(taskId, {
+      sessionId: sB.id, workspaceId: "ws-1", queuedAction: "edit",
+    });
+  });
+});
+
 describe("useChatController project context", () => {
   const project = {
     id: "project-a",

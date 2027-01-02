@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { z } from "zod";
 import type { StorageAdapter } from "../types";
 import type { Attachment } from "../types/attachment";
 import { getCurrentSlug, registerForWorkspaceRehydration } from "../platform/workspace-storage";
@@ -296,6 +297,25 @@ export const CHAT_MIN_H = 480;
 export const CHAT_DEFAULT_W = 380;
 export const CHAT_DEFAULT_H = 600;
 
+export const CHAT_WORKBENCH_LIMIT = 6;
+
+const workbenchSchema = z.object({
+  layout: z.enum(["parallel", "focus", "overview"]).catch("parallel"),
+  sessionIds: z
+    .array(z.string().trim().max(128).catch(""))
+    .catch([])
+    .transform((ids) => [...new Set(ids.filter(Boolean))].slice(0, CHAT_WORKBENCH_LIMIT)),
+  columns: z.literal([0, 1, 2, 3]).catch(0),
+  fontSize: z.literal([12, 13, 14, 15, 16]).catch(14),
+});
+export type ChatWorkbenchPreferences = z.infer<typeof workbenchSchema>;
+export const DEFAULT_CHAT_WORKBENCH = workbenchSchema.parse({});
+
+// Use explicit identity so a late save cannot land in the next workspace.
+function workbenchKey(workspaceId: string, viewerId: string) {
+  return `multica:chat:workbench:${workspaceId}:${viewerId}`;
+}
+
 /**
  * Kept as a public type because existing consumers (chat-message-list,
  * views/chat types) import it. Items themselves no longer live in the
@@ -381,6 +401,8 @@ export interface ChatState {
   /** Persist raw size and auto-exit expanded mode. */
   setChatSize: (width: number, height: number) => void;
   setExpanded: (expanded: boolean) => void;
+  getWorkbench: (workspaceId: string, viewerId: string) => ChatWorkbenchPreferences;
+  setWorkbench: (workspaceId: string, viewerId: string, prefs: ChatWorkbenchPreferences) => void;
 }
 
 export interface ChatStoreOptions {
@@ -658,6 +680,23 @@ export function createChatStore(options: ChatStoreOptions) {
         storage.removeItem(wsKey(CHAT_EXPANDED_KEY));
       }
       set({ isExpanded: expanded });
+    },
+    getWorkbench: (workspaceId, viewerId) => {
+      try {
+        const raw = workspaceId && viewerId && storage.getItem(workbenchKey(workspaceId, viewerId));
+        return workbenchSchema.parse(raw ? JSON.parse(raw) : {});
+      } catch {
+        return { ...DEFAULT_CHAT_WORKBENCH, sessionIds: [] };
+      }
+    },
+    setWorkbench: (workspaceId, viewerId, prefs) => {
+      if (!workspaceId || !viewerId) return;
+      try {
+        storage.setItem(workbenchKey(workspaceId, viewerId), JSON.stringify(workbenchSchema.parse(prefs)));
+      } catch {
+        // The mounted workbench remains usable when device storage is blocked.
+        logger.warn("Unable to save chat workbench preferences");
+      }
     },
   }));
 
