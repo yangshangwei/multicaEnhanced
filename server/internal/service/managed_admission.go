@@ -41,7 +41,7 @@ func (s *ManagedInstallationService) ChangeAdmission(ctx context.Context, p Admi
 		return result, installationError(503, "installation_unavailable")
 	}
 	admin := NewPlatformAdminService(s.Queries, s.TxStarter)
-	if _, err := admin.Authorize(ctx, true); err != nil {
+	if _, err := admin.AuthorizeAction(ctx, PlatformActionAdmission); err != nil {
 		return result, err
 	}
 	payload, err := json.Marshal(struct {

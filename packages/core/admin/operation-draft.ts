@@ -3,18 +3,25 @@ import { defaultStorage } from "../platform/storage";
 import type { StorageAdapter } from "../types/storage";
 import type { AdminControlInput } from "./operation-queries";
 import { adminVersionSchema } from "./control-schema";
-import { adminAlertChangeSchema } from "./alert-schema";
+import { inboxReviewChangeSchema } from "./operation-inbox-schema";
+import { alertThresholdChangeSchema } from "./alert-threshold-schema";
+import { alertSilenceChangeSchema } from "./alert-silence-schema";
+import { storedAlertChangeSchema } from "./alert-schema";
 import { AdminCollaborationChangeSchema, AdminCollaborationMemoryPurgeSchema } from "./collaboration-schema";
 
 const storagePrefix = "multica_admin_control_draft:";
 let storage: StorageAdapter = defaultStorage;
-const scopeSchema = z.object({ server: z.string(), userId: z.uuid(), organizationId: z.uuid() });
+const scopeSchema = z.object({ server: z.string(), userId: z.uuid(), organizationId: z.uuid(),
+  namespace: z.enum(["alert_thresholds", "alert_silence"]).optional() });
 const base = { id: z.uuid(), key: z.uuid() };
 const reason = z.string().trim().min(1).max(1000);
 const inputSchema = z.discriminatedUnion("action", [
   z.object({ ...base, action: z.literal("admission"), body: z.object({ admission: z.enum(["accepting", "stopped"]), expectedAdmissionVersion: adminVersionSchema, reason }) }),
   z.object({ ...base, action: z.literal("cancel"), body: z.object({ expectedExecutionFence: z.object({ runtimeId: z.uuid().nullable(), dispatchedAt: z.iso.datetime({ offset: true }).nullable(), targetVersion: adminVersionSchema }), reason }) }),
-  z.object({ ...base, action: z.literal("alert"), body: adminAlertChangeSchema }),
+  z.object({ ...base, action: z.literal("inbox"), body: inboxReviewChangeSchema }),
+  z.object({ ...base, action: z.literal("alert"), body: storedAlertChangeSchema }),
+  z.object({ ...base, action: z.literal("alert_thresholds"), body: alertThresholdChangeSchema }),
+  z.object({ ...base, action: z.literal("alert_silence"), body: alertSilenceChangeSchema }),
   z.object({ ...base, action: z.literal("collaboration_gate"), body: z.union([
     z.strictObject({ action: z.enum(["open_creation", "close_creation"]), reason }),
   ]) }),
@@ -24,7 +31,10 @@ const collaborationInputSchema = z.strictObject({
   completionSourceWorkspaceId: z.uuid().optional(),
 }).refine((value) => value.body.completion === undefined ? value.completionSourceWorkspaceId === undefined : value.completionSourceWorkspaceId !== undefined && value.body.completion.operation_id === value.key);
 const storedInputSchema = z.discriminatedUnion("action", [...inputSchema.options, collaborationInputSchema]);
-const draftSchema = z.object({ scope: scopeSchema, input: storedInputSchema, createdAt: z.number().int().positive() });
+const draftSchema = z.object({ scope: scopeSchema, input: storedInputSchema, createdAt: z.number().int().positive() })
+  .refine(({ scope, input }) => input.action === "alert_thresholds" || input.action === "alert_silence"
+    ? scope.namespace === input.action && input.id === scope.organizationId
+    : scope.namespace === undefined);
 export type AdminControlDraftScope = z.output<typeof scopeSchema>;
 type StoredDraft = z.output<typeof draftSchema>;
 export type AdminControlDraft = StoredDraft & { input: AdminControlInput };
@@ -35,7 +45,9 @@ export class AdminControlDraftError extends Error {
 }
 export function configureAdminControlStorage(adapter: StorageAdapter) { storage = adapter; }
 function targetPrefix(scope: AdminControlDraftScope, id: string): string {
-  return `${storagePrefix}${encodeURIComponent(JSON.stringify([scope.server, scope.userId, scope.organizationId, id]))}:`;
+  // Gate, threshold and silence intents share the same organization target ID.
+  const namespace = scope.namespace ? scope.namespace + ":" : "";
+  return `${storagePrefix}${namespace}${encodeURIComponent(JSON.stringify([scope.server, scope.userId, scope.organizationId, id]))}:`;
 }
 function draftKey(scope: AdminControlDraftScope, input: Pick<AdminControlInput, "id" | "key">): string {
   return `${targetPrefix(scope, input.id)}${input.key}`;

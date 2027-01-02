@@ -101,7 +101,7 @@ func adminCancellationTargetResponse(task db.AgentTaskQueue) map[string]any {
 	return map[string]any{"id": uuidToString(task.ID), "status": task.Status, "state_version": strconv.FormatInt(task.StateVersion, 10), "execution_fence": adminTaskFenceResponse(task.RuntimeID, task.DispatchedAt, task.StateVersion)}
 }
 func (h *Handler) AdminCancelTask(w http.ResponseWriter, r *http.Request) {
-	actor, ok := h.requirePlatformAccess(w, r, true)
+	actor, ok := h.requirePlatformAction(w, r, service.PlatformActionCancel)
 	if !ok {
 		return
 	}

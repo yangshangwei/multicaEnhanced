@@ -1,12 +1,14 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,10 +25,12 @@ const (
 	AdminAlertInstallationUnreachable = "installation_unreachable"
 	AdminAlertQueueTimeout            = "queue_timeout"
 	AdminAlertExecutionFailed         = "execution_failed"
+	AdminAlertRunTimeout              = "run_timeout"
+	AdminAlertConsecutiveFailures     = "consecutive_failures"
 	adminAlertBatchSize               = 200
 	adminAlertInterval                = 15 * time.Second
-	adminAlertQueueAge                = 5 * time.Minute
 	adminAlertFailureWindow           = 31 * 24 * time.Hour
+	adminAlertStreakWindow            = 24 * time.Hour
 )
 
 // AdminAlertLiveness is satisfied by the existing heartbeat store without a
@@ -36,12 +40,15 @@ type AdminAlertLiveness interface {
 	IsAliveBatch(context.Context, []string) (map[string]bool, bool)
 }
 type AdminAlertService struct {
-	Queries      *db.Queries
-	TxStarter    TxStarter
-	DeploymentID string
-	Liveness     AdminAlertLiveness
-	Now          func() time.Time
-	failureHints chan pgtype.UUID
+	Queries           *db.Queries
+	TxStarter         TxStarter
+	DeploymentID      string
+	Liveness          AdminAlertLiveness
+	Now               func() time.Time
+	failureHints      chan pgtype.UUID
+	deliveryChannels  []string
+	escalationMinutes int32
+	groupByIssue      bool
 }
 
 func NewAdminAlertService(q *db.Queries, tx TxStarter, deployment string, liveness AdminAlertLiveness) *AdminAlertService {
@@ -54,10 +61,19 @@ type alertObservation struct {
 	Condition      string // problem, healthy or unknown; never client supplied.
 	ObservedAt     time.Time
 	ResolutionCode string
+	FailedAt       pgtype.Timestamptz
+	FailureTaskIDs []pgtype.UUID
+	FirstFailedAt  pgtype.Timestamptz
+	SuccessTaskID  pgtype.UUID
+	SucceededAt    pgtype.Timestamptz
+}
+
+func AdminAlertRules() []string {
+	return []string{AdminAlertInstallationUnreachable, AdminAlertQueueTimeout, AdminAlertExecutionFailed, AdminAlertRunTimeout, AdminAlertConsecutiveFailures}
 }
 
 func alertRuleValid(rule string) bool {
-	return rule == AdminAlertInstallationUnreachable || rule == AdminAlertQueueTimeout || rule == AdminAlertExecutionFailed
+	return slices.Contains(AdminAlertRules(), rule)
 }
 func alertFingerprint(rule string, id pgtype.UUID) string {
 	return "v1:" + rule + ":" + util.UUIDToString(id)
@@ -67,7 +83,7 @@ func alertFingerprint(rule string, id pgtype.UUID) string {
 // diagnostic text must never become a management code through a legacy row.
 func AdminAlertResolutionCode(value string) string {
 	switch value {
-	case "handled", "no_action_needed", "retry_succeeded", "queue_left", "queue_below_threshold", "daemon_reachable", "execution_finished", "task_removed":
+	case "handled", "no_action_needed", "retry_succeeded", "queue_left", "queue_below_threshold", "daemon_reachable", "execution_finished", "run_left", "run_below_threshold", "task_removed", "agent_succeeded":
 		return value
 	default:
 		return "unknown"
@@ -76,6 +92,7 @@ func AdminAlertResolutionCode(value string) string {
 
 func (s *AdminAlertService) applyObservations(ctx context.Context, q *db.Queries, org pgtype.UUID, observations []alertObservation) ([]db.AdminAlert, error) {
 	rows := make([]db.AdminAlert, 0, len(observations))
+	var recovered []pgtype.UUID
 	for _, observation := range observations {
 		if !org.Valid || !observation.SubjectID.Valid || !alertRuleValid(observation.Rule) || observation.ObservedAt.IsZero() {
 			return nil, errors.New("invalid internal alert observation")
@@ -85,6 +102,12 @@ func (s *AdminAlertService) applyObservations(ctx context.Context, q *db.Queries
 		}
 		if observation.Condition != "problem" && observation.Condition != "healthy" {
 			return nil, errors.New("invalid internal alert condition")
+		}
+		if observation.Rule == AdminAlertConsecutiveFailures {
+			if observation.Condition == "problem" && (len(observation.FailureTaskIDs) != 3 || !observation.FirstFailedAt.Valid || !observation.FailedAt.Valid) ||
+				observation.Condition == "healthy" && (!observation.SuccessTaskID.Valid || !observation.SucceededAt.Valid) {
+				return nil, errors.New("incomplete consecutive failure evidence")
+			}
 		}
 		fingerprint := alertFingerprint(observation.Rule, observation.SubjectID)
 		if err := q.LockAdminAlertFingerprint(ctx, util.UUIDToString(org)+":"+fingerprint); err != nil {
@@ -96,28 +119,79 @@ func (s *AdminAlertService) applyObservations(ctx context.Context, q *db.Queries
 			return nil, err
 		}
 		observed := cancellationTimestamp(observation.ObservedAt)
-		if found && !observation.ObservedAt.After(current.LastObservedAt.Time) {
+		// One scan can observe a recovery followed by a new streak. In that
+		// case both events have the same scan time. Compare the oldest failure
+		// with the stored success so removing that success cannot replay history.
+		if found && observation.Rule == AdminAlertConsecutiveFailures && observation.Condition == "problem" && !current.ConditionActive {
+			if observation.ObservedAt.Before(current.LastObservedAt.Time) ||
+				observation.FirstFailedAt.Time.Before(current.StreakSucceededAt.Time) ||
+				(observation.FirstFailedAt.Time.Equal(current.StreakSucceededAt.Time) &&
+					bytes.Compare(observation.FailureTaskIDs[2].Bytes[:], current.RelatedTaskID.Bytes[:]) <= 0) {
+				continue
+			}
+		} else if found && !observation.ObservedAt.After(current.LastObservedAt.Time) {
 			rows = append(rows, current)
 			continue
 		}
+		var event string
 		if observation.Condition == "healthy" {
 			if !found || observation.Rule == AdminAlertExecutionFailed {
 				continue
 			}
-			current, err = q.ObserveAdminAlertRecovery(ctx, db.ObserveAdminAlertRecoveryParams{ID: current.ID, ObservedAt: observed, ResolutionCode: observation.ResolutionCode})
+			if current.ConditionActive {
+				event = "recovered"
+			}
+			current, err = q.ObserveAdminAlertRecovery(ctx, db.ObserveAdminAlertRecoveryParams{
+				ID: current.ID, ObservedAt: observed, ResolutionCode: observation.ResolutionCode,
+				SuccessTaskID: observation.SuccessTaskID, StreakSucceededAt: observation.SucceededAt,
+			})
 		} else if found && current.ConditionActive {
 			current, err = q.ObserveAdminAlertCondition(ctx, db.ObserveAdminAlertConditionParams{ID: current.ID, ObservedAt: observed})
 		} else {
-			subjectKind, severity := "task", "warning"
-			if observation.Rule == AdminAlertInstallationUnreachable {
-				subjectKind, severity = "installation", "critical"
+			params := db.CreateAdminAlertParams{
+				OrganizationID: org, Rule: observation.Rule, SubjectKind: "task", SubjectID: observation.SubjectID,
+				Fingerprint: fingerprint, Severity: "warning", FirstSeenAt: observed,
 			}
-			current, err = q.CreateAdminAlert(ctx, db.CreateAdminAlertParams{OrganizationID: org, Rule: observation.Rule, SubjectKind: subjectKind, SubjectID: observation.SubjectID, Fingerprint: fingerprint, Severity: severity, FirstSeenAt: observed})
+			switch observation.Rule {
+			case AdminAlertInstallationUnreachable:
+				params.SubjectKind, params.Severity = "installation", "critical"
+			case AdminAlertConsecutiveFailures:
+				params.SubjectKind = "agent"
+				params.FailureTaskIds, params.StreakFailedAt = observation.FailureTaskIDs, observation.FailedAt
+			}
+			event = "opened"
+			current, err = q.CreateAdminAlert(ctx, params)
 		}
 		if err != nil {
 			return nil, err
 		}
+		if event != "" && len(s.deliveryChannels) != 0 {
+			err = q.EnqueueAdminAlertDeliveries(ctx, db.EnqueueAdminAlertDeliveriesParams{
+				OrganizationID: org, Channels: s.deliveryChannels, AlertID: current.ID, Event: event,
+				GroupByIssue: s.groupByIssue, EscalationMinutes: s.escalationMinutes,
+				Rule: current.Rule, Severity: current.Severity, ObservedAt: observed, FailedAt: observation.FailedAt,
+			})
+			if err != nil {
+				return nil, err
+			}
+		}
+		if event == "recovered" {
+			recovered = append(recovered, current.ID)
+			if err := q.SuppressResolvedAdminAlertDeliveries(ctx, db.SuppressResolvedAdminAlertDeliveriesParams{
+				OrganizationID: org, AlertID: current.ID,
+			}); err != nil {
+				return nil, err
+			}
+		}
 		rows = append(rows, current)
+	}
+	// Lock the whole scan in delivery order, just like a grouped receipt.
+	if len(recovered) != 0 {
+		if err := q.StopAdminAlertEscalations(ctx, db.StopAdminAlertEscalationsParams{
+			OrganizationID: org, AlertIds: recovered,
+		}); err != nil {
+			return nil, err
+		}
 	}
 	return rows, nil
 }
@@ -181,7 +255,7 @@ func (s *AdminAlertService) Mutate(ctx context.Context, p AdminAlertMutationPara
 		return result, platformError(400, "invalid_resolution", "A related execution is only used to verify a successful retry")
 	}
 	admin := NewPlatformAdminService(s.Queries, s.TxStarter)
-	actor, err := admin.Authorize(ctx, true)
+	actor, err := admin.AuthorizeAction(ctx, PlatformActionAlerts)
 	if err != nil {
 		return result, err
 	}
@@ -245,8 +319,8 @@ func (s *AdminAlertService) Mutate(ctx context.Context, p AdminAlertMutationPara
 				if e != nil && !errors.Is(e, pgx.ErrNoRows) {
 					return result, e
 				}
-				if e != nil || assignee.DisabledAt.Valid || assignee.MustChangePassword || assignee.Role.String != PlatformRoleSuperAdmin || auth.IsTemporarilyDisabledUser(util.UUIDToString(p.AssigneeID), assignee.Email.String) {
-					conflict = platformError(409, "alert_assignee_unavailable", "The assignee must be an active super administrator")
+				if e != nil || assignee.DisabledAt.Valid || assignee.MustChangePassword || assignee.OrganizationID != actor.OrganizationID || !PlatformRoleAllows(assignee.Role.String, PlatformActionAlerts) || auth.IsTemporarilyDisabledUser(util.UUIDToString(p.AssigneeID), assignee.Email.String) {
+					conflict = platformError(409, "alert_assignee_unavailable", "The assignee must be an active alert responder")
 				}
 			}
 			update.AssigneeID = p.AssigneeID
@@ -293,6 +367,22 @@ func (s *AdminAlertService) Mutate(ctx context.Context, p AdminAlertMutationPara
 		alert, err = q.UpdateAdminAlertAction(ctx, update)
 		if err != nil {
 			return result, err
+		}
+		// A historical failure closes manually and never emits a recovery.
+		closedFailure := p.Action == "close" && alert.Rule == AdminAlertExecutionFailed
+		if p.Action == "acknowledge" || closedFailure {
+			if err := q.StopAdminAlertEscalations(ctx, db.StopAdminAlertEscalationsParams{
+				OrganizationID: p.OrganizationID, AlertIds: []pgtype.UUID{alert.ID},
+			}); err != nil {
+				return result, err
+			}
+		}
+		if closedFailure {
+			if err := q.SuppressResolvedAdminAlertDeliveries(ctx, db.SuppressResolvedAdminAlertDeliveriesParams{
+				OrganizationID: p.OrganizationID, AlertID: alert.ID,
+			}); err != nil {
+				return result, err
+			}
 		}
 	}
 	op, err = q.FinishAdminAlertOperation(ctx, db.FinishAdminAlertOperationParams{ID: op.ID, State: state, ResultCode: code, AppliedAt: applied})
@@ -346,7 +436,7 @@ func (s *AdminAlertService) DetectorHealth(ctx context.Context, org pgtype.UUID)
 		byRule[row.Rule] = row
 	}
 	out := []AdminAlertDetectorSnapshot{}
-	for _, rule := range []string{AdminAlertInstallationUnreachable, AdminAlertQueueTimeout, AdminAlertExecutionFailed} {
+	for _, rule := range AdminAlertRules() {
 		state := AdminAlertDetectorSnapshot{Rule: rule, SourceState: "unknown"}
 		if row, ok := byRule[rule]; ok {
 			state.SourceState = row.SourceState
@@ -461,6 +551,16 @@ func (s *AdminAlertService) readAlertBatch(ctx context.Context, org pgtype.UUID,
 	if state.CycleStartedAt.Valid {
 		horizon = state.CycleStartedAt.Time
 	}
+	// Read after acquiring the lease. A concurrent change restarts both timeout
+	// cycles, so the lease check before applying observations fences stale reads.
+	var thresholds AdminAlertThresholds
+	if rule == AdminAlertQueueTimeout || rule == AdminAlertRunTimeout {
+		var err error
+		thresholds, err = LoadAdminAlertThresholds(ctx, s.Queries, org)
+		if err != nil {
+			return batch, err
+		}
+	}
 	add := func(id pgtype.UUID, cursor pgtype.Timestamptz, condition, resolution string) {
 		batch.CursorID, batch.CursorTime = id, cursor
 		batch.Observations = append(batch.Observations, alertObservation{Rule: rule, SubjectID: id, Condition: condition, ObservedAt: now, ResolutionCode: resolution})
@@ -469,6 +569,35 @@ func (s *AdminAlertService) readAlertBatch(ctx context.Context, org pgtype.UUID,
 		}
 	}
 	switch rule {
+	case AdminAlertConsecutiveFailures:
+		rows, err := s.Queries.ListAdminAlertConsecutiveCandidates(ctx, db.ListAdminAlertConsecutiveCandidatesParams{
+			OrganizationID: org, WindowFrom: cancellationTimestamp(horizon.Add(-adminAlertStreakWindow)),
+			ObservedAt: cancellationTimestamp(horizon), CursorID: state.CursorID, BatchLimit: adminAlertBatchSize,
+		})
+		if err != nil {
+			return batch, err
+		}
+		for _, row := range rows {
+			batch.CursorID, batch.CursorTime = row.SubjectID, cancellationTimestamp(horizon)
+			if !row.InScope {
+				batch.Unknown++
+				continue
+			}
+			// Silence, an elapsed window and missing tasks are not successes.
+			if row.SuccessTaskID.Valid {
+				batch.Observations = append(batch.Observations, alertObservation{
+					Rule: rule, SubjectID: row.SubjectID, Condition: "healthy", ObservedAt: now,
+					ResolutionCode: "agent_succeeded", SuccessTaskID: row.SuccessTaskID, SucceededAt: row.SucceededAt,
+				})
+			}
+			if len(row.FailureTaskIds) == 3 {
+				batch.Observations = append(batch.Observations, alertObservation{
+					Rule: rule, SubjectID: row.SubjectID, Condition: "problem", ObservedAt: now,
+					FailureTaskIDs: row.FailureTaskIds, FirstFailedAt: row.FirstFailedAt, FailedAt: row.LastFailedAt,
+				})
+			}
+		}
+		batch.Complete = len(rows) < adminAlertBatchSize
 	case AdminAlertExecutionFailed:
 		rows, err := s.Queries.ListAdminAlertFailureCandidates(ctx, db.ListAdminAlertFailureCandidatesParams{OrganizationID: org, WindowFrom: cancellationTimestamp(horizon.Add(-adminAlertFailureWindow)), ObservedAt: cancellationTimestamp(horizon), CursorTime: state.CursorTime, CursorID: state.CursorID, BatchLimit: adminAlertBatchSize})
 		if err != nil {
@@ -476,9 +605,11 @@ func (s *AdminAlertService) readAlertBatch(ctx context.Context, org pgtype.UUID,
 		}
 		for _, row := range rows {
 			add(row.SubjectID, row.CursorTime, "problem", "")
+			batch.Observations[len(batch.Observations)-1].FailedAt = row.CursorTime
 		}
 		batch.Complete = len(rows) < adminAlertBatchSize
 	case AdminAlertQueueTimeout:
+		cutoff := now.Add(-time.Duration(thresholds.Queue.Minutes) * time.Minute)
 		rows, err := s.Queries.ListAdminAlertQueueCandidates(ctx, db.ListAdminAlertQueueCandidatesParams{OrganizationID: org, ObservedAt: cancellationTimestamp(horizon), CursorTime: state.CursorTime, CursorID: state.CursorID, BatchLimit: adminAlertBatchSize})
 		if err != nil {
 			return batch, err
@@ -489,9 +620,40 @@ func (s *AdminAlertService) readAlertBatch(ctx context.Context, org pgtype.UUID,
 				condition, resolution = "healthy", "task_removed"
 			} else if row.Status != "" && row.Status != "queued" {
 				condition, resolution = "healthy", "queue_left"
-			} else if row.Status == "queued" && row.QueuedAt.Valid && (row.QueuedAtSource.String == "transition" || row.QueuedAtSource.String == "observation") && !row.QueuedAt.Time.After(now.Add(time.Minute)) {
-				condition, resolution = "healthy", "queue_below_threshold"
-				if row.QueuedAt.Time.Before(now.Add(-adminAlertQueueAge)) {
+			} else if row.Status == "queued" && row.QueuedAt.Valid && (row.QueuedAtSource.String == "transition" || row.QueuedAtSource.String == "observation") && !row.QueuedAt.Time.After(now) {
+				if !row.QueuedAt.Time.After(cutoff) {
+					condition, resolution = "problem", ""
+				} else if row.QueuedAtSource.String == "transition" {
+					condition, resolution = "healthy", "queue_below_threshold"
+				} else {
+					// A lower bound cannot prove recovery after a threshold increase.
+					batch.CursorID, batch.CursorTime = row.SubjectID, row.CursorTime
+					continue
+				}
+			}
+			add(row.SubjectID, row.CursorTime, condition, resolution)
+		}
+		batch.Complete = len(rows) < adminAlertBatchSize
+	case AdminAlertRunTimeout:
+		cutoff := now.Add(-time.Duration(thresholds.Run.Minutes) * time.Minute)
+		rows, err := s.Queries.ListAdminAlertRunCandidates(ctx, db.ListAdminAlertRunCandidatesParams{
+			OrganizationID: org, ObservedAt: cancellationTimestamp(horizon), CursorTime: state.CursorTime, CursorID: state.CursorID, BatchLimit: adminAlertBatchSize,
+		})
+		if err != nil {
+			return batch, err
+		}
+		for _, row := range rows {
+			condition, resolution := "unknown", ""
+			switch {
+			case !row.SubjectExists:
+				condition, resolution = "healthy", "task_removed"
+			case row.Status != "" && row.Status != "running":
+				// This only resolves the server-side running condition. A cancellation
+				// still requires independent daemon confirmation.
+				condition, resolution = "healthy", "run_left"
+			case row.Status == "running" && row.StartedAt.Valid && !row.StartedAt.Time.After(now):
+				condition, resolution = "healthy", "run_below_threshold"
+				if !row.StartedAt.Time.After(cutoff) {
 					condition, resolution = "problem", ""
 				}
 			}
@@ -591,7 +753,7 @@ func (s *AdminAlertService) processFailureHints(ctx context.Context, ids []pgtyp
 	}
 	observations := make([]alertObservation, 0, len(rows))
 	for _, row := range rows {
-		observations = append(observations, alertObservation{Rule: AdminAlertExecutionFailed, SubjectID: row.SubjectID, Condition: "problem", ObservedAt: now})
+		observations = append(observations, alertObservation{Rule: AdminAlertExecutionFailed, SubjectID: row.SubjectID, Condition: "problem", ObservedAt: now, FailedAt: row.CursorTime})
 	}
 	tx, err := s.TxStarter.Begin(bounded)
 	if err != nil {
@@ -608,7 +770,7 @@ func (s *AdminAlertService) Run(ctx context.Context) {
 	ticker := time.NewTicker(adminAlertInterval)
 	defer ticker.Stop()
 	scan := func() {
-		for _, rule := range []string{AdminAlertQueueTimeout, AdminAlertExecutionFailed, AdminAlertInstallationUnreachable} {
+		for _, rule := range AdminAlertRules() {
 			if err := s.ScanRule(ctx, rule); err != nil && ctx.Err() == nil {
 				slog.Warn("admin alert detector unavailable", "rule", rule, "error", err)
 			}

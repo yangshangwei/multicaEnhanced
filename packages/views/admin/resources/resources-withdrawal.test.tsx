@@ -8,7 +8,8 @@ import en from "../../locales/en/admin.json";
 
 const state = vi.hoisted(() => ({ version: "r1", mutate: vi.fn(), refetch: vi.fn(), reset: vi.fn() }));
 const resource = { kind: "skill", key: "sample", name: "Sample", description: "", source: "managed", state: "published", contentDigest: "d1", fileCount: 1, byteCount: 10, updatedAt: null, updatedBy: null };
-vi.mock("@multica/core/admin", () => ({
+vi.mock("@multica/core/admin", async original => ({
+  ...await original<typeof import("@multica/core/admin")>(),
   adminApiScope: () => "server",
   useAdminAccess: () => ({ status: "ready", identity: { userId: "actor", organizationId: "org", role: "super_admin" } }),
   useAdminResources: () => ({ data: { enabled: true, canPublish: true, limits: {}, items: [{ ...resource, version: state.version }] }, isPending: false, isError: false, refetch: state.refetch }),

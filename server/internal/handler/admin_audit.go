@@ -32,7 +32,7 @@ func adminAuditSnapshot(raw []byte) map[string]any {
 	for key, item := range value {
 		switch key {
 		case "role":
-			if item == nil || item == "super_admin" || item == "platform_observer" {
+			if role, ok := item.(string); item == nil || ok && service.PlatformRoleAllows(role, service.PlatformActionRead) {
 				result[key] = item
 			}
 		case "disabled", "access_revoked", "requires_password_change", "condition_active":
@@ -61,7 +61,7 @@ func adminAuditSnapshot(raw []byte) map[string]any {
 				"state":     {"applied", "succeeded", "failed", "active", "retired"},
 				"status":    {"open", "acknowledged", "resolved", "closed", "queued", "preparing", "dispatched", "running", "waiting_local_directory", "completed", "failed", "cancelled", "deferred", "active", "disabled"},
 				"admission": {"accepting", "stopped"}, "confirmation": {"pending", "confirmed", "unconfirmed", "unavailable", "not_required"}, "reconciliation_state": {"pending", "complete", "unconfirmed"},
-				"rule": {"installation_unreachable", "queue_timeout", "execution_failed"}, "severity": {"warning", "critical"},
+				"rule": service.AdminAlertRules(), "severity": {"warning", "critical"},
 			}
 			if text, ok := item.(string); ok {
 				if !adminContains(allowed[key], text) {
@@ -89,6 +89,39 @@ func adminAuditSnapshot(raw []byte) map[string]any {
 // Resource versions are UUID revisions, unlike numeric administrative versions.
 // Their separate projection cannot broaden historical snapshots for other targets.
 func adminAuditTargetSnapshot(raw []byte, targetKind string) map[string]any {
+	if targetKind == "alert_thresholds" || targetKind == "alert_silence" {
+		var snapshot map[string]json.RawMessage
+		result := map[string]any{}
+		if json.Unmarshal(raw, &snapshot) != nil {
+			return result
+		}
+		var version string
+		if json.Unmarshal(snapshot["version"], &version) == nil && adminDecimalPattern.MatchString(version) {
+			result["version"] = version
+		}
+		if targetKind == "alert_silence" {
+			var rule string
+			if json.Unmarshal(snapshot["rule"], &rule) == nil && adminContains(service.AdminAlertRules(), rule) {
+				result["rule"] = rule
+			}
+			var until *time.Time
+			if json.Unmarshal(snapshot["silenced_until"], &until) == nil {
+				if until == nil {
+					result["silenced_until"] = nil
+				} else {
+					result["silenced_until"] = until.UTC().Format(time.RFC3339Nano)
+				}
+			}
+			return result
+		}
+		for _, key := range []string{"queue_minutes", "run_minutes"} {
+			var minutes int32
+			if json.Unmarshal(snapshot[key], &minutes) == nil && minutes >= 1 && minutes <= 30*24*60 {
+				result[key] = minutes
+			}
+		}
+		return result
+	}
 	if targetKind == "collaboration_gate" {
 		return adminAuditGateSnapshot(raw)
 	}
@@ -173,12 +206,12 @@ func (h *Handler) AdminAudit(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	p, err := ParseAdminListQuery(r, AdminListScope{Resource: "audit", ActorID: uuidToString(identity.UserID), OrganizationID: uuidToString(identity.OrganizationID), Window: 90 * 24 * time.Hour}, []string{"action", "actor_user_id", "target_kind", "target_id", "phase"}, time.Now().UTC())
+	p, err := ParseAdminListQuery(r, AdminListScope{Resource: "audit", ActorID: uuidToString(identity.UserID), OrganizationID: uuidToString(identity.OrganizationID), Window: 90 * 24 * time.Hour}, []string{"action", "actor_user_id", "target_kind", "target_id", "operation_id", "phase"}, time.Now().UTC())
 	if err != nil {
 		adminServiceError(w, r, err)
 		return
 	}
-	for _, name := range []string{"actor_user_id", "target_id"} {
+	for _, name := range []string{"actor_user_id", "target_id", "operation_id"} {
 		if value := p.Filters[name]; value != "" {
 			if _, err := uuid.Parse(value); err != nil {
 				adminServiceError(w, r, adminQueryError())
@@ -195,7 +228,7 @@ func (h *Handler) AdminAudit(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	rows, err := h.Queries.ListAdminAuditEvents(ctx, db.ListAdminAuditEventsParams{OrganizationID: identity.OrganizationID, TimeFrom: adminTimestamp(p.From), TimeTo: adminTimestamp(p.To), AsOf: adminTimestamp(p.AsOf), Action: p.Filters["action"], ActorUserID: adminFilterID(p.Filters["actor_user_id"]), TargetKind: p.Filters["target_kind"], TargetID: adminFilterID(p.Filters["target_id"]), Phase: p.Filters["phase"], AfterTime: adminOptionalTimestamp(p.AfterTime), AfterID: adminFilterID(p.AfterID), PageLimit: p.Limit + 1})
+	rows, err := h.Queries.ListAdminAuditEvents(ctx, db.ListAdminAuditEventsParams{OrganizationID: identity.OrganizationID, TimeFrom: adminTimestamp(p.From), TimeTo: adminTimestamp(p.To), AsOf: adminTimestamp(p.AsOf), Action: p.Filters["action"], OperationID: adminFilterID(p.Filters["operation_id"]), ActorUserID: adminFilterID(p.Filters["actor_user_id"]), TargetKind: p.Filters["target_kind"], TargetID: adminFilterID(p.Filters["target_id"]), Phase: p.Filters["phase"], AfterTime: adminOptionalTimestamp(p.AfterTime), AfterID: adminFilterID(p.AfterID), PageLimit: p.Limit + 1})
 	if err != nil {
 		adminServiceError(w, r, err)
 		return
@@ -222,7 +255,7 @@ func (h *Handler) AdminAudit(w http.ResponseWriter, r *http.Request) {
 			actorQuality = "unknown"
 			quality = "partial"
 		}
-		items = append(items, map[string]any{"id": uuidToString(row.ID), "operation_id": uuidToPtr(row.OperationID), "actor_kind": row.ActorKind, "actor_user_id": uuidToPtr(row.ActorUserID), "actor_display_name": actorName, "actor_snapshot_quality": actorQuality, "target_kind": row.TargetKind, "target_id": uuidToString(row.TargetID), "action": row.Action, "phase": row.Phase, "result_code": row.ResultCode, "request_id": row.RequestID, "reason": row.Reason, "before_state": adminAuditTargetSnapshot(row.BeforeState, row.TargetKind), "after_state": adminAuditTargetSnapshot(row.AfterState, row.TargetKind), "created_at": timestampToString(row.CreatedAt)})
+		items = append(items, map[string]any{"id": uuidToString(row.ID), "operation_id": uuidToPtr(row.OperationID), "actor_kind": row.ActorKind, "actor_user_id": uuidToPtr(row.ActorUserID), "actor_display_name": actorName, "actor_snapshot_quality": actorQuality, "target_display_name": adminOptionalText(row.TargetDisplayName), "target_kind": row.TargetKind, "target_id": uuidToString(row.TargetID), "action": row.Action, "phase": row.Phase, "result_code": row.ResultCode, "request_id": row.RequestID, "reason": row.Reason, "before_state": adminAuditTargetSnapshot(row.BeforeState, row.TargetKind), "after_state": adminAuditTargetSnapshot(row.AfterState, row.TargetKind), "created_at": timestampToString(row.CreatedAt)})
 	}
 	writeJSON(w, 200, map[string]any{"items": items, "next_cursor": cursor, "scope": uuidToString(identity.OrganizationID), "as_of": p.AsOf.Format(time.RFC3339Nano), "window": adminWindow(p), "data_quality": quality})
 }

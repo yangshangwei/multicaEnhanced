@@ -78,3 +78,30 @@ it("restores a pending creation gate change and refuses malformed gate intents",
   }
   expect(values.size).toBe(0);
 });
+
+it("retains both the root version and review ID when handing off across reloads", () => {
+  const handoff = { id, key, action: "inbox" as const, body: { action: "handoff" as const, expectedVersion: "7", expectedReviewId: key, reason: "Awaiting acknowledgement" } };
+  saveAdminControlDraft(scope, handoff);
+  expect(readAdminControlDraft(scope, id)?.input).toEqual(handoff);
+});
+
+it("isolates silence, threshold and collaboration intents addressed to the same organization", () => {
+  const gate = { id, key, action: "collaboration_gate" as const, body: { action: "open_creation" as const, reason: "Pilot" } };
+  const change = { id, key: id, action: "alert_thresholds" as const, body: { expectedVersion: "3", queueMinutes: 4, runMinutes: 30, reason: "Adjust" } };
+  const thresholds = { ...scope, namespace: "alert_thresholds" as const };
+  const silences = { ...scope, namespace: "alert_silence" as const };
+  const silence = { id, key, action: "alert_silence" as const,
+    body: { rule: "run_timeout" as const, expectedVersion: "3", durationMinutes: 60, reason: "Maintenance" } };
+  saveAdminControlDraft(scope, gate);
+  saveAdminControlDraft(thresholds, change);
+  saveAdminControlDraft(silences, silence);
+  expect(() => saveAdminControlDraft(silences, { ...silence, body: { ...silence.body, rule: "execution_failed" } })).toThrow(AdminControlDraftError);
+  expect(() => saveAdminControlDraft(silences, { ...silence, id: key })).toThrow(AdminControlDraftError);
+  expect(readAdminControlDraft(thresholds, id)?.input).toEqual(change);
+  expect(readAdminControlDraft(scope, id)?.input).toEqual(gate);
+  removeAdminControlDraft(thresholds, id, change.key);
+  expect(() => saveAdminControlDraft(thresholds, silence)).toThrow(AdminControlDraftError);
+  expect(readAdminControlDraft(thresholds, id)).toBeNull();
+  expect(readAdminControlDraft(silences, id)?.input).toEqual(silence);
+  expect(readAdminControlDraft(scope, id)?.input).toEqual(gate);
+});

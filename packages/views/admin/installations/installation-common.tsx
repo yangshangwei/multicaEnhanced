@@ -38,7 +38,7 @@ export function InstallationRuntimeStatus({ status }: { status: string }) {
   switch (status) {
     case "online": return t($ => $.installations.runtimeStates.online);
     case "offline": return t($ => $.installations.runtimeStates.offline);
-    default: return status || t($ => $.installations.unknown);
+    default: return t($ => $.installations.states.unknown);
   }
 }
 export function InstallationTabs() {
@@ -51,10 +51,11 @@ export function InstallationTabs() {
     <AppLink href={`/admin/installations/unassociated${suffix}`} aria-current={nav.pathname.endsWith("/unassociated") ? "page" : undefined} className={adminTabClass}>{t($ => $.installations.legacy)}</AppLink>
   </nav>;
 }
-export function InstallationReadState({ pending, error, empty, legacy = false, retry, children }: {
+export function InstallationReadState({ pending, error, empty, more = false, legacy = false, retry, children }: {
   pending: boolean;
   error: boolean;
   empty: boolean;
+  more?: boolean;
   legacy?: boolean;
   retry: () => void;
   children: ReactNode;
@@ -67,6 +68,7 @@ export function InstallationReadState({ pending, error, empty, legacy = false, r
     </div>;
   if (pending)
     return <p role="status" className="py-8 text-body text-muted-foreground">{t($ => $.installations.loading)}</p>;
+  if (empty && more) return <p role="status" className="py-8 text-body">{t($ => $.workbench.sparse)}</p>;
   if (empty)
     return <p className="py-8 text-body text-muted-foreground">{legacy ? t($ => $.installations.legacy_empty) : t($ => $.installations.empty)}</p>;
   return children;

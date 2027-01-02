@@ -8,13 +8,15 @@ import en from "../../locales/en/admin.json";
 import { AdminExecutionDetailPage } from "./execution-detail";
 const state = vi.hoisted(() => {
   const defaults: AdminExecution = {
+    workspaceName: null, issueIdentifier: null, issueCreatedAt: null, agentName: null,
+    runtimeName: null, accountableUserName: null, executionInstallationName: null,
     id: "run", workspaceId: "workspace", agentId: "agent", issueId: null, runtimeId: null, chatSessionId: null, autopilotRunId: null,
     accountableUserId: null, submittedInstallationId: null, executionInstallationId: null, provider: null, model: null,
     failureCode: null, parentTaskId: "parent", retryOfTaskId: "retry", rerunOfTaskId: null, status: "failed", source: "chat", attempt: 2,
     createdAt: "2026-10-01T00:00:00Z", dispatchedAt: null, startedAt: null, completedAt: null, usage: null,
     contentAccess: false, contentUrl: null, title: null, stateVersion: null, executionFence: null, allowedActions: []
   };
-  return { isPending: false, isError: false, refetch: vi.fn(), defaults, data: { ...defaults } };
+  return { isPending: false, isError: false, error: null as unknown, refetch: vi.fn(), defaults, data: { ...defaults } };
 });
 vi.mock("@multica/core/admin", async original => ({
   ...await original<typeof import("@multica/core/admin")>(),
@@ -33,11 +35,13 @@ function mount(params = new URLSearchParams()) {
 beforeEach(() => {
   vi.clearAllMocks();
   state.data = { ...state.defaults };
+  state.isError = false;
+  state.error = null;
 });
 it("shows actual attempt links, missing usage and restricted content", () => {
   mount();
   expect(screen.getByText("No usage has been reported for this execution.")).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "retry" }).getAttribute("href")).toMatch(/^\/admin\/tasks\/retry\?/);
+  expect(screen.getByRole("link", { name: "View original attempt" }).getAttribute("href")).toMatch(/^\/admin\/tasks\/retry\?/);
   expect(screen.queryByRole("link", { name: "Open original content" })).not.toBeInTheDocument();
   expect(screen.getAllByText("Not reported").length).toBeGreaterThan(0);
 });
@@ -53,7 +57,7 @@ it("shows the full permitted title and keeps list context across details and lin
   expect(screen.getByRole("link", { name: "Open original content" })).toHaveAttribute("href", "/workspace/issues/issue");
   expect(screen.getByRole("link", { name: "Back to executions" })).toHaveAttribute("href", returnTo);
   expect(document.querySelector("time")).toHaveTextContent("Asia/Shanghai");
-  const lineage = new URL(screen.getByRole("link", { name: "retry" }).getAttribute("href")!, "https://example.test");
+  const lineage = new URL(screen.getByRole("link", { name: "View original attempt" }).getAttribute("href")!, "https://example.test");
   expect(lineage.searchParams.get("timezone")).toBe("Asia/Shanghai");
   expect(lineage.searchParams.get("return_to")).toBe(returnTo);
 });
@@ -70,7 +74,7 @@ it("copies the full execution ID and announces the outcome", async () => {
   mount();
   fireEvent.click(screen.getByText("Technical details"));
   fireEvent.click(screen.getByRole("button", { name: "Copy execution ID" }));
-  expect(await screen.findByRole("button", { name: "Execution ID copied" })).toBeInTheDocument();
+  expect(await screen.findByText("Execution ID copied")).toBeInTheDocument();
   expect(copyText).toHaveBeenCalledWith("run");
 });
 it("keeps full technical identifiers and raw failure code reachable without obscuring the summary", () => {
@@ -83,7 +87,7 @@ it("keeps full technical identifiers and raw failure code reachable without obsc
   expect(screen.getByText("Conversation")).toBeVisible();
   expect(screen.getByRole("heading", { name: "Time records" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "Reported usage" })).toBeVisible();
-  expect(screen.getByRole("link", { name: "parent" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "View parent execution" })).toBeVisible();
   const disclosure = screen.getByText("Technical details").closest("details")!;
   expect(disclosure).not.toHaveAttribute("open");
   const identifiers = ["run", "workspace", "agent", "runtime-id", "owner-id", "submitted-id", "target-id", "test-provider", "test-model", "REMOTE_RUNTIME_TIMEOUT"];
@@ -101,4 +105,35 @@ it("keeps the full execution ID selectable when copying fails", async () => {
   expect(screen.getByText(state.data.id)).toBeVisible();
   expect(screen.getByText(state.data.id)).toHaveClass("select-all");
   expect(copyText).toHaveBeenCalledWith(state.data.id);
+});
+it("links to the business task in its creation window and returns to the filtered alert", () => {
+  const issueId = "00000000-0000-4000-8000-000000000006";
+  const returnTo = "/admin/alerts/00000000-0000-4000-8000-000000000007?return_to=%2Fadmin%2Falerts%3Fstatus%3Dopen";
+  Object.assign(state.data, { issueId, issueIdentifier: "DEL-5", issueCreatedAt: "2025-01-01T00:00:00Z", source: "issue" });
+  mount(new URLSearchParams({ timezone: "Asia/Shanghai", return_to: returnTo }));
+  expect(screen.getByRole("link", { name: "Back to alert" })).toHaveAttribute("href", returnTo);
+  const target = new URL(screen.getByRole("link", { name: /DEL-5/ }).getAttribute("href")!, "https://example.test");
+  expect(target.pathname).toBe("/admin/issues");
+  expect(target.searchParams.get("issue_id")).toBe(issueId);
+  expect(target.searchParams.get("time_from")).toBe("2025-01-01T00:00:00Z");
+  expect(target.searchParams.get("timezone")).toBe("Asia/Shanghai");
+});
+
+
+it("keeps technical context during network recovery but hides private content", () => {
+  state.isError = true;
+  state.error = new TypeError("Network disconnected");
+  Object.assign(state.data, { title: "PRIVATE", contentAccess: true, contentUrl: "/workspace/issues/task", runtimeName: "PRIVATE RUNTIME" });
+  mount();
+  expect(screen.getByRole("alert")).toHaveTextContent(en.identity.stale);
+  expect(screen.getByRole("heading", { name: "Execution details" })).toBeVisible();
+  expect(screen.queryByText(/PRIVATE/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "Open original content" })).not.toBeInTheDocument();
+  expect(screen.getByText("Technical details")).toBeVisible();
+});
+
+it("labels the filtered operations inbox as the return destination", () => {
+  const params = new URLSearchParams({ return_to: "/admin/operations?category=overdue&cursor=page2" });
+  mount(params);
+  expect(screen.getByRole("link", { name: en.operationInbox.back })).toHaveAttribute("href", params.get("return_to"));
 });

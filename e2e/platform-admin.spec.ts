@@ -95,13 +95,15 @@ test.describe("platform administration access", () => {
       await expect(page).toHaveURL(`${webBase}${destination}`);
       await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
       await page.getByText("Administration access", { exact: true }).click();
-      await expect(page.getByText("super_admin", { exact: true })).toBeVisible();
+      await expect(page.getByText("Super administrator", { exact: true })).toBeVisible();
       const cookieProbe = await page.request.get(`${webBase}/api/admin/me`);
       expect(cookieProbe.status()).toBe(200);
       const currentIdentity = await cookieProbe.json();
       expect(currentIdentity).toMatchObject({ user_id: adminUser.id, role: "super_admin", supported: true });
       expect((await page.context().cookies()).some((cookie) => cookie.httpOnly && cookie.name === "multica_auth")).toBe(true);
       expect(await page.evaluate(() => localStorage.getItem("multica_token"))).toBeNull();
+      await expect(page.getByText(currentIdentity.organization_id, { exact: true })).toBeHidden();
+      await page.getByText("Technical details", { exact: true }).click();
       await expect(page.getByText(currentIdentity.organization_id, { exact: true })).toBeVisible();
       expect(await administrator.getWorkspaces()).toEqual([]);
       await screenshot(page, "admin-desktop");
@@ -121,7 +123,9 @@ test.describe("platform administration access", () => {
       await expect.poll(() => new URL(ordinaryPage.url()).pathname).toBe("/login");
       await passwordLogin(ordinaryPage, username, password);
       await ordinaryPage.getByText("Administration access", { exact: true }).click();
-      await expect(ordinaryPage.getByText("platform_observer", { exact: true })).toBeVisible();
+      await expect(ordinaryPage.getByText("Read-only observer", { exact: true })).toBeVisible();
+      await expect(ordinaryPage.getByText(currentIdentity.organization_id, { exact: true })).toBeHidden();
+      await ordinaryPage.getByText("Technical details", { exact: true }).click();
       await expect(ordinaryPage.getByText(currentIdentity.organization_id, { exact: true })).toBeVisible();
       await screenshot(ordinaryPage, "observer-authorized");
 
@@ -131,7 +135,7 @@ test.describe("platform administration access", () => {
       // Let the actual foreground polling interval observe revocation; do not
       // reload or fake an API response to hide a retained authorization cache.
       await expect(ordinaryPage.getByRole("heading", { name: "Administration access denied" })).toBeVisible({ timeout: 25_000 });
-      await expect(ordinaryPage.getByText("platform_observer", { exact: true })).toHaveCount(0);
+      await expect(ordinaryPage.getByText("Read-only observer", { exact: true })).toHaveCount(0);
       await expect(ordinaryPage.getByText(currentIdentity.organization_id, { exact: true })).toHaveCount(0);
       expect((await ordinaryPage.request.get(`${webBase}/api/me`)).status()).toBe(200);
       expect((await ordinaryPage.request.get(`${webBase}/api/admin/me`)).status()).toBe(403);

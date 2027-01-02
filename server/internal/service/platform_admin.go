@@ -38,11 +38,12 @@ func platformError(status int, code, message string) error {
 }
 
 type PlatformAdminIdentity struct {
-	UserID         pgtype.UUID
-	OrganizationID pgtype.UUID
-	Role           string
-	AllowedActions []string
-	AuthVersion    int64
+	UserID           pgtype.UUID
+	OrganizationID   pgtype.UUID
+	OrganizationName string
+	Role             string
+	AllowedActions   []string
+	AuthVersion      int64
 }
 
 type PlatformAdminService struct {
@@ -92,24 +93,16 @@ func authorizePlatformAdmin(ctx context.Context, q *db.Queries, write bool) (Pla
 		return identity, platformError(http.StatusForbidden, "account_disabled", auth.TemporarilyDisabledUserError)
 	}
 	role := account.Role.String
-	if role != PlatformRoleSuperAdmin && role != PlatformRoleObserver || write && role != PlatformRoleSuperAdmin {
-		return identity, platformError(http.StatusForbidden, "admin_forbidden", "The platform role does not allow this action")
+	actions := platformActions(role)
+	if len(actions) == 0 || write && role != PlatformRoleSuperAdmin {
+		return identity, platformActionForbidden()
 	}
-	org, err := q.GetInternalOrganization(ctx)
-	if errors.Is(err, pgx.ErrNoRows) {
+	// The left join only admits an active internal organization. Evaluate it
+	// after account and role to retain the original 401/403/503 distinction.
+	if !account.OrganizationID.Valid {
 		return identity, platformError(http.StatusServiceUnavailable, "admin_unavailable", "The administration organization is unavailable")
 	}
-	if err != nil {
-		return identity, err
-	}
-	if org.State != "active" {
-		return identity, platformError(http.StatusServiceUnavailable, "admin_unavailable", "The administration organization is unavailable")
-	}
-	actions := []string{"platform.read"}
-	if role == PlatformRoleSuperAdmin {
-		actions = append(actions, "users.role", "users.disable", "users.restore", "users.recover-password")
-	}
-	return PlatformAdminIdentity{UserID: id, OrganizationID: org.ID, Role: role, AllowedActions: actions, AuthVersion: session.Version}, nil
+	return PlatformAdminIdentity{UserID: id, OrganizationID: account.OrganizationID, OrganizationName: account.OrganizationName.String, Role: role, AllowedActions: actions, AuthVersion: session.Version}, nil
 }
 
 // LockPlatformAdminMutation establishes the shared role/account lock order.
@@ -301,8 +294,7 @@ func (s *PlatformAdminService) ChangeRole(ctx context.Context, p PlatformRoleCha
 		return result, err
 	}
 	version := targetCredential.SessionVersion
-	elevated := p.Role != nil && (previousRole == nil || *previousRole == PlatformRoleObserver && *p.Role == PlatformRoleSuperAdmin)
-	if elevated {
+	if platformRoleElevated(previousRole, p.Role) {
 		bumped, err := q.BumpPlatformUserAuthVersion(ctx, db.BumpPlatformUserAuthVersionParams{UserID: p.TargetUserID, SessionVersion: version})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return result, platformError(http.StatusConflict, "auth_version_exhausted", "The credential version cannot be advanced")
@@ -318,7 +310,7 @@ func (s *PlatformAdminService) ChangeRole(ctx context.Context, p PlatformRoleCha
 		result.CredentialsRevoked = true
 	}
 	before, _ := json.Marshal(roleAuditState{Role: previousRole, AuthVersion: targetCredential.SessionVersion})
-	after, _ := json.Marshal(roleAuditState{Role: p.Role, AuthVersion: version})
+	after, _ := json.Marshal(roleAuditState{TargetDisplayName: target.Name, Role: p.Role, AuthVersion: version})
 	if err = recordRoleAudit(ctx, q, op, p.RequestID, before, after); err != nil {
 		return PlatformRoleChangeResult{}, err
 	}
@@ -331,8 +323,9 @@ func (s *PlatformAdminService) ChangeRole(ctx context.Context, p PlatformRoleCha
 }
 
 type roleAuditState struct {
-	Role        *string `json:"role"`
-	AuthVersion int64   `json:"auth_version"`
+	TargetDisplayName string  `json:"target_display_name,omitempty"`
+	Role              *string `json:"role"`
+	AuthVersion       int64   `json:"auth_version"`
 }
 
 func recordRoleAudit(ctx context.Context, q *db.Queries, op db.AdminOperation, requestID string, before, after []byte) error {
@@ -354,7 +347,7 @@ func platformRole(ctx context.Context, q *db.Queries, id pgtype.UUID) (*string, 
 }
 func sameRole(a, b *string) bool { return a == nil && b == nil || a != nil && b != nil && *a == *b }
 func validRole(role *string) bool {
-	return role == nil || *role == PlatformRoleSuperAdmin || *role == PlatformRoleObserver
+	return role == nil || PlatformRoleAllows(*role, PlatformActionRead)
 }
 func validateRoleChange(p PlatformRoleChangeParams) error {
 	if !p.OrganizationID.Valid || !p.TargetUserID.Valid || !p.IdempotencyKey.Valid || p.ExpectedAuthVersion <= 0 || !validRole(p.Role) || !validRole(p.ExpectedRole) {
@@ -407,9 +400,23 @@ func (s *PlatformAdminService) CreateOperationInTx(ctx context.Context, tx pgx.T
 	if _, err = q.LockPasswordUser(ctx, actorID); err != nil {
 		return empty, false, err
 	}
-	actor, err := authorizePlatformAdmin(ctx, q, true)
+	actor, err := authorizePlatformAdmin(ctx, q, false)
 	if err != nil {
 		return empty, false, err
+	}
+	if actor.Role != PlatformRoleSuperAdmin && !PlatformRoleAllows(actor.Role, delegatedOperationAction(p.Kind)) {
+		return empty, false, platformActionForbidden()
+	}
+	// ChangeAccount holds the ordered platform and target locks. A target
+	// promoted since the confirmation screen is no longer a regular account.
+	if actor.Role == PlatformRoleUsers {
+		role, err := platformRole(ctx, q, p.TargetID)
+		if err != nil {
+			return empty, false, err
+		}
+		if role != nil || p.TargetID == actor.UserID {
+			return empty, false, platformActionForbidden()
+		}
 	}
 	if actor.OrganizationID != p.OrganizationID {
 		return empty, false, platformError(http.StatusForbidden, "admin_scope_forbidden", "The organization is outside the administrative scope")
@@ -439,6 +446,10 @@ func (s *PlatformAdminService) CreateOperationInTx(ctx context.Context, tx pgx.T
 	validAction = validAction || p.Kind == "installation.admission" && p.TargetKind == "installation" && (p.ResultCode == "admission_stopped" || p.ResultCode == "admission_accepting")
 	alertCode := map[string]string{"alert.acknowledge": "alert_acknowledged", "alert.assign": "alert_assigned", "alert.close": "alert_closed"}[p.Kind]
 	validAction = validAction || alertCode != "" && p.TargetKind == "alert" && p.ResultCode == alertCode
+	validAction = validAction || p.Kind == "alert.thresholds" && p.TargetKind == "alert_thresholds" && p.TargetID == actor.OrganizationID && p.ResultCode == "alert_thresholds_updated"
+	validAction = validAction || p.Kind == "alert.silence" && p.TargetKind == "alert_silence" && p.TargetID == actor.OrganizationID &&
+		(p.ResultCode == "alert_silenced" || p.ResultCode == "alert_silence_cleared")
+	validAction = validAction || p.TargetKind == "operation" && p.ResultCode != "" && p.ResultCode == inboxResultCode(p.Kind)
 	collaborationCode := map[string]string{"collaboration.complete": "completed", "collaboration.cancel": "cancelled", "collaboration.reopen": "reopened",
 		"collaboration.purge_memory": "memory_purged"}[p.Kind]
 	validAction = validAction || collaborationCode != "" && p.TargetKind == "collaboration_issue" && p.ResultCode == collaborationCode
@@ -585,7 +596,7 @@ func (s *PlatformAdminService) Bootstrap(ctx context.Context, p PlatformAdminBoo
 		return PlatformRoleChangeResult{}, err
 	}
 	before, _ := json.Marshal(roleAuditState{Role: beforeRole, AuthVersion: credential.SessionVersion - 1})
-	after, _ := json.Marshal(roleAuditState{Role: &role, AuthVersion: credential.SessionVersion})
+	after, _ := json.Marshal(roleAuditState{TargetDisplayName: target.Name, Role: &role, AuthVersion: credential.SessionVersion})
 	if err = recordRoleAudit(ctx, q, op, p.RequestID, before, after); err != nil {
 		return PlatformRoleChangeResult{}, err
 	}

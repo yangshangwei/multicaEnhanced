@@ -12,16 +12,21 @@ import (
 )
 
 const listAdminAuditEvents = `-- name: ListAdminAuditEvents :many
-SELECT id,operation_id,actor_kind,actor_user_id,actor_display_name,target_kind,target_id,action,phase,request_id,reason,before_state,after_state,result_code,created_at
+SELECT id,operation_id,actor_kind,actor_user_id,actor_display_name,target_kind,target_id,
+ CASE WHEN target_kind='user' AND action IN ('user.role','user.role.bootstrap','user.disable','user.restore','user.password.recover')
+  AND jsonb_typeof(after_state->'target_display_name')='string'
+ THEN after_state->>'target_display_name' ELSE '' END::text AS target_display_name,
+ action,phase,request_id,reason,before_state,after_state,result_code,created_at
 FROM admin_audit_event
 WHERE organization_id=$1::uuid AND created_at>=$2::timestamptz AND created_at<$3::timestamptz AND created_at<=$4::timestamptz
 AND ($5::text='' OR action=$5)
-AND ($6::uuid IS NULL OR actor_user_id=$6)
-AND ($7::text='' OR target_kind=$7)
-AND ($8::uuid IS NULL OR target_id=$8)
-AND ($9::text='' OR phase=$9)
-AND ($10::timestamptz IS NULL OR (created_at,id)<($10,$11::uuid))
-ORDER BY created_at DESC,id DESC LIMIT $12::int
+AND ($6::uuid IS NULL OR operation_id=$6)
+AND ($7::uuid IS NULL OR actor_user_id=$7)
+AND ($8::text='' OR target_kind=$8)
+AND ($9::uuid IS NULL OR target_id=$9)
+AND ($10::text='' OR phase=$10)
+AND ($11::timestamptz IS NULL OR (created_at,id)<($11,$12::uuid))
+ORDER BY created_at DESC,id DESC LIMIT $13::int
 `
 
 type ListAdminAuditEventsParams struct {
@@ -30,6 +35,7 @@ type ListAdminAuditEventsParams struct {
 	TimeTo         pgtype.Timestamptz `json:"time_to"`
 	AsOf           pgtype.Timestamptz `json:"as_of"`
 	Action         string             `json:"action"`
+	OperationID    pgtype.UUID        `json:"operation_id"`
 	ActorUserID    pgtype.UUID        `json:"actor_user_id"`
 	TargetKind     string             `json:"target_kind"`
 	TargetID       pgtype.UUID        `json:"target_id"`
@@ -40,24 +46,25 @@ type ListAdminAuditEventsParams struct {
 }
 
 type ListAdminAuditEventsRow struct {
-	ID               pgtype.UUID        `json:"id"`
-	OperationID      pgtype.UUID        `json:"operation_id"`
-	ActorKind        string             `json:"actor_kind"`
-	ActorUserID      pgtype.UUID        `json:"actor_user_id"`
-	ActorDisplayName pgtype.Text        `json:"actor_display_name"`
-	TargetKind       string             `json:"target_kind"`
-	TargetID         pgtype.UUID        `json:"target_id"`
-	Action           string             `json:"action"`
-	Phase            string             `json:"phase"`
-	RequestID        string             `json:"request_id"`
-	Reason           string             `json:"reason"`
-	BeforeState      []byte             `json:"before_state"`
-	AfterState       []byte             `json:"after_state"`
-	ResultCode       string             `json:"result_code"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	ID                pgtype.UUID        `json:"id"`
+	OperationID       pgtype.UUID        `json:"operation_id"`
+	ActorKind         string             `json:"actor_kind"`
+	ActorUserID       pgtype.UUID        `json:"actor_user_id"`
+	ActorDisplayName  pgtype.Text        `json:"actor_display_name"`
+	TargetKind        string             `json:"target_kind"`
+	TargetID          pgtype.UUID        `json:"target_id"`
+	TargetDisplayName string             `json:"target_display_name"`
+	Action            string             `json:"action"`
+	Phase             string             `json:"phase"`
+	RequestID         string             `json:"request_id"`
+	Reason            string             `json:"reason"`
+	BeforeState       []byte             `json:"before_state"`
+	AfterState        []byte             `json:"after_state"`
+	ResultCode        string             `json:"result_code"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
 }
 
-// actor_display_name is the immutable event snapshot; never join the current user.
+// Actor and target names are immutable event snapshots. Never join the current user.
 func (q *Queries) ListAdminAuditEvents(ctx context.Context, arg ListAdminAuditEventsParams) ([]ListAdminAuditEventsRow, error) {
 	rows, err := q.db.Query(ctx, listAdminAuditEvents,
 		arg.OrganizationID,
@@ -65,6 +72,7 @@ func (q *Queries) ListAdminAuditEvents(ctx context.Context, arg ListAdminAuditEv
 		arg.TimeTo,
 		arg.AsOf,
 		arg.Action,
+		arg.OperationID,
 		arg.ActorUserID,
 		arg.TargetKind,
 		arg.TargetID,
@@ -88,6 +96,7 @@ func (q *Queries) ListAdminAuditEvents(ctx context.Context, arg ListAdminAuditEv
 			&i.ActorDisplayName,
 			&i.TargetKind,
 			&i.TargetID,
+			&i.TargetDisplayName,
 			&i.Action,
 			&i.Phase,
 			&i.RequestID,

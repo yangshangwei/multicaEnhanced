@@ -80,7 +80,7 @@ func (q *Queries) DeleteWorkspaceOrganization(ctx context.Context, workspaceID p
 const ensureInternalOrganization = `-- name: EnsureInternalOrganization :one
 INSERT INTO organization (name, internal) VALUES ('Internal organization', true)
 ON CONFLICT (internal) DO UPDATE SET internal = EXCLUDED.internal
-RETURNING id, name, state, internal, created_at, updated_at
+RETURNING id, name, state, internal, created_at, updated_at, alert_queue_minutes, alert_run_minutes, alert_thresholds_version
 `
 
 func (q *Queries) EnsureInternalOrganization(ctx context.Context) (Organization, error) {
@@ -93,12 +93,15 @@ func (q *Queries) EnsureInternalOrganization(ctx context.Context) (Organization,
 		&i.Internal,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AlertQueueMinutes,
+		&i.AlertRunMinutes,
+		&i.AlertThresholdsVersion,
 	)
 	return i, err
 }
 
 const getInternalOrganization = `-- name: GetInternalOrganization :one
-SELECT id, name, state, internal, created_at, updated_at FROM organization WHERE internal = true AND state = 'active'
+SELECT id, name, state, internal, created_at, updated_at, alert_queue_minutes, alert_run_minutes, alert_thresholds_version FROM organization WHERE internal = true AND state = 'active'
 `
 
 func (q *Queries) GetInternalOrganization(ctx context.Context) (Organization, error) {
@@ -111,6 +114,9 @@ func (q *Queries) GetInternalOrganization(ctx context.Context) (Organization, er
 		&i.Internal,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AlertQueueMinutes,
+		&i.AlertRunMinutes,
+		&i.AlertThresholdsVersion,
 	)
 	return i, err
 }

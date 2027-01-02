@@ -33,8 +33,8 @@ it("keeps an unnamed installation's full identity accessible while shortening it
   state.data.items[0]!.displayName = "";
   vi.mocked(copyText).mockResolvedValue(true);
   render(<I18nProvider locale="en" resources={{ en: { admin: en } }}><NavigationProvider value={{ pathname: "/admin/installations", searchParams: new URLSearchParams(), hash: "", push: state.push, replace: vi.fn(), back: vi.fn(), getShareableUrl: p => p }}><AdminInstallationsPage /></NavigationProvider></I18nProvider>);
-  const link = screen.getByRole("link", { name: id });
-  expect(link).toHaveTextContent("3bfac87d...a052");
+  const link = screen.getByRole("link", { name: /Unnamed installation/ });
+  expect(link).toHaveTextContent("3bfac87d…a052");
   expect(link).not.toHaveTextContent(id);
   expect(link).toHaveAttribute("title", id);
   fireEvent.click(screen.getByText("Installation ID", { selector: "summary" }));
@@ -49,7 +49,7 @@ it("keeps the full ID selectable when copying fails", async () => {
   fireEvent.click(screen.getByText("Installation ID", { selector: "summary" }));
   fireEvent.click(screen.getByRole("button", { name: "Copy installation ID" }));
   await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Select and copy the full installation ID below"));
-  expect(screen.getByText("install", { selector: "code" })).toHaveClass("select-all");
+  expect(screen.getByText("install")).toHaveClass("select-all");
   expect(screen.queryByText("Installation ID copied")).not.toBeInTheDocument();
 });
 it("preserves installation filters and the chosen time zone in detail navigation", () => {
@@ -71,7 +71,7 @@ it("shows client, daemon and engine independently without management controls", 
     </NavigationProvider>
   </I18nProvider>);
   expect(within(screen.getByRole("table")).getByText("Inactive")).toBeInTheDocument();
-  expect(screen.getByText("Reachable")).toBeInTheDocument();
+  expect(within(screen.getByRole("table")).getByText("Reachable")).toBeInTheDocument();
   expect(screen.getByText("Environment unavailable")).toBeInTheDocument();
   const detail = new URL(screen.getByRole("link", { name: "Laptop" }).getAttribute("href")!, "https://test.invalid");
   expect(detail.pathname).toBe("/admin/installations/install");

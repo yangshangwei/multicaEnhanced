@@ -12,7 +12,7 @@ import (
 )
 
 const listAdminIssues = `-- name: ListAdminIssues :many
-SELECT i.id, i.workspace_id, i.number, w.issue_prefix, i.status, i.created_at, i.updated_at,
+SELECT i.id, i.workspace_id, i.number, w.issue_prefix, w.name AS workspace_name, st.name AS status_name, i.status, i.created_at, i.updated_at,
  CASE WHEN m.user_id IS NOT NULL THEN i.title ELSE '' END::text AS title,
  CASE WHEN m.user_id IS NOT NULL THEN '/' || w.slug || '/issues/' || i.id::text ELSE '' END::text AS content_url,
  (SELECT count(*) FROM agent_task_queue t WHERE t.issue_id=i.id
@@ -22,6 +22,7 @@ FROM issue i
 JOIN organization_workspace ow ON ow.workspace_id=i.workspace_id AND ow.organization_id=$4::uuid
 JOIN workspace w ON w.id=i.workspace_id
 LEFT JOIN member m ON m.workspace_id=i.workspace_id AND m.user_id=$5::uuid
+LEFT JOIN issue_status st ON m.user_id IS NOT NULL AND st.workspace_id=i.workspace_id AND st.key=i.status AND NOT st.is_system
 WHERE i.created_at>=$1::timestamptz AND i.created_at<$2::timestamptz AND i.created_at<=$3::timestamptz
 AND ($6::uuid IS NULL OR i.workspace_id=$6)
 AND ($7::uuid IS NULL OR i.id=$7)
@@ -51,6 +52,8 @@ type ListAdminIssuesRow struct {
 	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
 	Number         int32              `json:"number"`
 	IssuePrefix    string             `json:"issue_prefix"`
+	WorkspaceName  string             `json:"workspace_name"`
+	StatusName     pgtype.Text        `json:"status_name"`
 	Status         string             `json:"status"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
@@ -88,6 +91,8 @@ func (q *Queries) ListAdminIssues(ctx context.Context, arg ListAdminIssuesParams
 			&i.WorkspaceID,
 			&i.Number,
 			&i.IssuePrefix,
+			&i.WorkspaceName,
+			&i.StatusName,
 			&i.Status,
 			&i.CreatedAt,
 			&i.UpdatedAt,
@@ -108,11 +113,22 @@ func (q *Queries) ListAdminIssues(ctx context.Context, arg ListAdminIssuesParams
 const listAdminTasks = `-- name: ListAdminTasks :many
 WITH candidates AS (
  SELECT t.id, t.agent_id, a.workspace_id, t.issue_id, t.runtime_id,
+ w.name AS workspace_name, i.created_at AS issue_created_at, coalesce(w.issue_prefix || '-' || i.number::text,'')::text AS issue_identifier,
+ -- Current membership is necessary, not sufficient, for private names.
+ -- Match memberAllowedToViewAgent and ListVisibleAgentRuntimes.
+ CASE WHEN m.user_id IS NOT NULL AND a.kind='user' AND
+      (a.owner_id=m.user_id OR m.role IN ('owner','admin')
+       OR (a.permission_mode='public_to' AND EXISTS (
+        SELECT 1 FROM agent_invocation_target target WHERE target.agent_id=a.id
+        AND (target.target_type='workspace' OR (target.target_type='member' AND target.target_id=m.user_id)))))
+      THEN a.name ELSE '' END::text AS agent_name,
+ CASE WHEN m.user_id IS NOT NULL AND rt.workspace_id=a.workspace_id AND (rt.owner_id=m.user_id OR rt.visibility='public')
+      THEN rt.name ELSE '' END::text AS runtime_name,
  t.chat_session_id, t.autopilot_run_id, t.status, t.attempt, t.parent_task_id,
  t.retry_of_task_id, t.rerun_of_task_id, t.accountable_user_id,
  t.submitted_installation_id, t.execution_installation_id,
  t.created_at, t.dispatched_at, t.started_at, t.completed_at, t.failure_reason, t.state_version,
- CASE WHEN $1::text='finished' THEN t.completed_at ELSE t.created_at END::timestamptz AS sort_time,
+ CASE WHEN $3::text='finished' THEN t.completed_at ELSE t.created_at END::timestamptz AS sort_time,
  CASE WHEN t.chat_session_id IS NOT NULL THEN 'chat'
       WHEN t.issue_id IS NOT NULL AND (t.autopilot_run_id IS NOT NULL OR i.origin_type = 'autopilot') THEN 'autopilot_issue'
       WHEN t.issue_id IS NOT NULL THEN 'issue'
@@ -123,43 +139,63 @@ WITH candidates AS (
  CASE WHEN m.user_id IS NOT NULL AND i.id IS NOT NULL THEN '/' || w.slug || '/issues/' || i.id::text
       -- Mirror gatePublicChatSessionForUser: creator, current private-agent
       -- access, and a member-visible conversation (never command-only).
-      WHEN m.user_id IS NOT NULL AND chat_agent.id IS NOT NULL AND cs.creator_id = $2::uuid
+      WHEN m.user_id IS NOT NULL AND chat_agent.id IS NOT NULL AND cs.creator_id = $4::uuid
        AND (cs.explicitly_created_at IS NOT NULL OR EXISTS (
          SELECT 1 FROM chat_message public_message WHERE public_message.chat_session_id=cs.id AND public_message.message_kind!='channel_command'))
-       AND (chat_agent.owner_id=$2::uuid OR m.role IN ('owner','admin')
+       AND (chat_agent.owner_id=$4::uuid OR m.role IN ('owner','admin')
          OR (chat_agent.permission_mode='public_to' AND EXISTS (
            SELECT 1 FROM agent_invocation_target target WHERE target.agent_id=chat_agent.id
-            AND (target.target_type='workspace' OR (target.target_type='member' AND target.target_id=$2::uuid)))))
+            AND (target.target_type='workspace' OR (target.target_type='member' AND target.target_id=$4::uuid)))))
        THEN '/' || w.slug || '/chat?session=' || cs.id::text
       ELSE '' END::text AS content_url,
  CASE WHEN rt.workspace_id = a.workspace_id THEN rt.provider ELSE '' END::text AS provider
  FROM agent_task_queue t
  JOIN agent a ON a.id = t.agent_id
- JOIN organization_workspace ow ON ow.workspace_id = a.workspace_id AND ow.organization_id = $3::uuid
+ JOIN organization_workspace ow ON ow.workspace_id = a.workspace_id AND ow.organization_id = $1::uuid
  JOIN workspace w ON w.id = a.workspace_id
  LEFT JOIN issue i ON i.id = t.issue_id AND i.workspace_id = a.workspace_id
  LEFT JOIN chat_session cs ON cs.id = t.chat_session_id AND cs.workspace_id = a.workspace_id
  LEFT JOIN agent chat_agent ON chat_agent.id=cs.agent_id AND chat_agent.workspace_id=a.workspace_id
- LEFT JOIN member m ON m.workspace_id = a.workspace_id AND m.user_id = $2::uuid
+ LEFT JOIN member m ON m.workspace_id = a.workspace_id AND m.user_id = $4::uuid
  LEFT JOIN agent_runtime rt ON rt.id = t.runtime_id
- WHERE (($1::text='finished' AND t.completed_at>=$4::timestamptz AND t.completed_at<$5::timestamptz AND t.completed_at<=$6::timestamptz)
- OR ($1::text<>'finished' AND t.created_at>=$4::timestamptz AND t.created_at<$5::timestamptz AND t.created_at<=$6::timestamptz))
- AND ($7::uuid IS NULL OR a.workspace_id = $7)
- AND ($8::uuid IS NULL OR t.id = $8)
- AND ($9::uuid IS NULL OR t.issue_id = $9)
- AND ($10::uuid IS NULL OR t.runtime_id = $10)
- AND ($11::uuid IS NULL OR t.accountable_user_id = $11)
- AND ($12::uuid IS NULL OR t.execution_installation_id = $12)
- AND ($13::text = '' OR t.status = $13)
- AND ($14::text = '' OR t.id::text ILIKE '%' || $14 || '%' OR w.issue_prefix || '-' || i.number::text ILIKE '%' || $14 || '%')
- AND ($15::timestamptz IS NULL OR ((CASE WHEN $1::text='finished' THEN t.completed_at ELSE t.created_at END),t.id) < ($15,$16::uuid))
+ WHERE (($3::text='finished' AND t.completed_at>=$5::timestamptz AND t.completed_at<$6::timestamptz AND t.completed_at<=$7::timestamptz)
+ OR ($3::text<>'finished' AND t.created_at>=$5::timestamptz AND t.created_at<$6::timestamptz AND t.created_at<=$7::timestamptz))
+ AND ($8::uuid IS NULL OR a.workspace_id = $8)
+ AND ($9::uuid IS NULL OR t.id = $9)
+ AND ($10::uuid IS NULL OR t.issue_id = $10)
+ AND ($11::uuid IS NULL OR t.runtime_id = $11)
+ AND ($12::uuid IS NULL OR t.accountable_user_id = $12)
+ AND ($13::uuid IS NULL OR t.execution_installation_id = $13)
+ AND ($14::text = '' OR t.status = $14)
+ AND ($15::uuid IS NULL OR t.agent_id=$15)
+ AND ($16::text='' OR t.failure_reason=$16)
+ AND ($17::text=''
+   OR ($17='long_queue' AND t.queued_at_source='transition' AND t.queued_at<=$7::timestamptz-$18::int*interval '1 minute')
+   OR ($17='long_run' AND t.started_at<=$7::timestamptz-$19::int*interval '1 minute')
+   OR ($17='consecutive' AND t.id IN (
+     SELECT unnest(array_agg(recent.id))
+     FROM (
+       SELECT q.id,q.agent_id,q.status,row_number() OVER(PARTITION BY q.agent_id ORDER BY q.completed_at DESC,q.id DESC) AS position
+       FROM agent_task_queue q JOIN agent ag ON ag.id=q.agent_id
+       JOIN organization_workspace org ON org.workspace_id=ag.workspace_id
+       WHERE org.organization_id=$1::uuid AND q.status IN ('failed','completed')
+       AND q.completed_at>=$5::timestamptz AND q.completed_at<$6::timestamptz
+       AND q.completed_at<=$7::timestamptz
+     ) recent WHERE recent.position<=3 GROUP BY recent.agent_id HAVING count(*)=3 AND bool_and(recent.status='failed')
+   )))
+ AND ($20::text = '' OR t.id::text ILIKE '%' || $20 || '%' OR w.issue_prefix || '-' || i.number::text ILIKE '%' || $20 || '%')
+ AND ($21::timestamptz IS NULL OR ((CASE WHEN $3::text='finished' THEN t.completed_at ELSE t.created_at END),t.id) < ($21,$22::uuid))
 ), page AS (
- SELECT id, agent_id, workspace_id, issue_id, runtime_id, chat_session_id, autopilot_run_id, status, attempt, parent_task_id, retry_of_task_id, rerun_of_task_id, accountable_user_id, submitted_installation_id, execution_installation_id, created_at, dispatched_at, started_at, completed_at, failure_reason, state_version, sort_time, source, title, content_url, provider FROM candidates WHERE $17::text = '' OR source = $17
- ORDER BY sort_time DESC,id DESC LIMIT $18::int
+ SELECT id, agent_id, workspace_id, issue_id, runtime_id, workspace_name, issue_created_at, issue_identifier, agent_name, runtime_name, chat_session_id, autopilot_run_id, status, attempt, parent_task_id, retry_of_task_id, rerun_of_task_id, accountable_user_id, submitted_installation_id, execution_installation_id, created_at, dispatched_at, started_at, completed_at, failure_reason, state_version, sort_time, source, title, content_url, provider FROM candidates WHERE $23::text = '' OR source = $23
+ ORDER BY sort_time DESC,id DESC LIMIT $24::int
 )
-SELECT page.id, page.agent_id, page.workspace_id, page.issue_id, page.runtime_id, page.chat_session_id, page.autopilot_run_id, page.status, page.attempt, page.parent_task_id, page.retry_of_task_id, page.rerun_of_task_id, page.accountable_user_id, page.submitted_installation_id, page.execution_installation_id, page.created_at, page.dispatched_at, page.started_at, page.completed_at, page.failure_reason, page.state_version, page.sort_time, page.source, page.title, page.content_url, page.provider, usage.input_tokens, usage.output_tokens, usage.cache_read_tokens, usage.cache_write_tokens,
- usage.reported_models, usage.model
-FROM page LEFT JOIN LATERAL (
+SELECT page.id, page.agent_id, page.workspace_id, page.issue_id, page.runtime_id, page.workspace_name, page.issue_created_at, page.issue_identifier, page.agent_name, page.runtime_name, page.chat_session_id, page.autopilot_run_id, page.status, page.attempt, page.parent_task_id, page.retry_of_task_id, page.rerun_of_task_id, page.accountable_user_id, page.submitted_installation_id, page.execution_installation_id, page.created_at, page.dispatched_at, page.started_at, page.completed_at, page.failure_reason, page.state_version, page.sort_time, page.source, page.title, page.content_url, page.provider, usage.input_tokens, usage.output_tokens, usage.cache_read_tokens, usage.cache_write_tokens,
+ usage.reported_models, usage.model, responsible.name AS accountable_user_name, device.display_name AS execution_installation_name
+FROM page
+LEFT JOIN "user" responsible ON responsible.id=page.accountable_user_id
+LEFT JOIN managed_installation device ON device.id=page.execution_installation_id
+ AND device.organization_id=$1::uuid AND device.deployment_id=$2::uuid
+LEFT JOIN LATERAL (
  SELECT coalesce(sum(input_tokens),0)::bigint AS input_tokens, coalesce(sum(output_tokens),0)::bigint AS output_tokens,
  coalesce(sum(cache_read_tokens),0)::bigint AS cache_read_tokens, coalesce(sum(cache_write_tokens),0)::bigint AS cache_write_tokens,
  count(*)::bigint AS reported_models,
@@ -170,9 +206,10 @@ ORDER BY page.sort_time DESC,page.id DESC
 `
 
 type ListAdminTasksParams struct {
+	OrganizationID pgtype.UUID        `json:"organization_id"`
+	DeploymentID   pgtype.UUID        `json:"deployment_id"`
 	TimeBasis      string             `json:"time_basis"`
 	ActorID        pgtype.UUID        `json:"actor_id"`
-	OrganizationID pgtype.UUID        `json:"organization_id"`
 	TimeFrom       pgtype.Timestamptz `json:"time_from"`
 	TimeTo         pgtype.Timestamptz `json:"time_to"`
 	AsOf           pgtype.Timestamptz `json:"as_of"`
@@ -183,6 +220,11 @@ type ListAdminTasksParams struct {
 	UserID         pgtype.UUID        `json:"user_id"`
 	InstallationID pgtype.UUID        `json:"installation_id"`
 	Status         string             `json:"status"`
+	AgentID        pgtype.UUID        `json:"agent_id"`
+	FailureCode    string             `json:"failure_code"`
+	Problem        string             `json:"problem"`
+	QueueMinutes   int32              `json:"queue_minutes"`
+	RunMinutes     int32              `json:"run_minutes"`
 	Search         string             `json:"search"`
 	AfterTime      pgtype.Timestamptz `json:"after_time"`
 	AfterID        pgtype.UUID        `json:"after_id"`
@@ -191,47 +233,55 @@ type ListAdminTasksParams struct {
 }
 
 type ListAdminTasksRow struct {
-	ID                      pgtype.UUID        `json:"id"`
-	AgentID                 pgtype.UUID        `json:"agent_id"`
-	WorkspaceID             pgtype.UUID        `json:"workspace_id"`
-	IssueID                 pgtype.UUID        `json:"issue_id"`
-	RuntimeID               pgtype.UUID        `json:"runtime_id"`
-	ChatSessionID           pgtype.UUID        `json:"chat_session_id"`
-	AutopilotRunID          pgtype.UUID        `json:"autopilot_run_id"`
-	Status                  string             `json:"status"`
-	Attempt                 int32              `json:"attempt"`
-	ParentTaskID            pgtype.UUID        `json:"parent_task_id"`
-	RetryOfTaskID           pgtype.UUID        `json:"retry_of_task_id"`
-	RerunOfTaskID           pgtype.UUID        `json:"rerun_of_task_id"`
-	AccountableUserID       pgtype.UUID        `json:"accountable_user_id"`
-	SubmittedInstallationID pgtype.UUID        `json:"submitted_installation_id"`
-	ExecutionInstallationID pgtype.UUID        `json:"execution_installation_id"`
-	CreatedAt               pgtype.Timestamptz `json:"created_at"`
-	DispatchedAt            pgtype.Timestamptz `json:"dispatched_at"`
-	StartedAt               pgtype.Timestamptz `json:"started_at"`
-	CompletedAt             pgtype.Timestamptz `json:"completed_at"`
-	FailureReason           pgtype.Text        `json:"failure_reason"`
-	StateVersion            int64              `json:"state_version"`
-	SortTime                pgtype.Timestamptz `json:"sort_time"`
-	Source                  string             `json:"source"`
-	Title                   string             `json:"title"`
-	ContentUrl              string             `json:"content_url"`
-	Provider                string             `json:"provider"`
-	InputTokens             int64              `json:"input_tokens"`
-	OutputTokens            int64              `json:"output_tokens"`
-	CacheReadTokens         int64              `json:"cache_read_tokens"`
-	CacheWriteTokens        int64              `json:"cache_write_tokens"`
-	ReportedModels          int64              `json:"reported_models"`
-	Model                   string             `json:"model"`
+	ID                        pgtype.UUID        `json:"id"`
+	AgentID                   pgtype.UUID        `json:"agent_id"`
+	WorkspaceID               pgtype.UUID        `json:"workspace_id"`
+	IssueID                   pgtype.UUID        `json:"issue_id"`
+	RuntimeID                 pgtype.UUID        `json:"runtime_id"`
+	WorkspaceName             string             `json:"workspace_name"`
+	IssueCreatedAt            pgtype.Timestamptz `json:"issue_created_at"`
+	IssueIdentifier           string             `json:"issue_identifier"`
+	AgentName                 string             `json:"agent_name"`
+	RuntimeName               string             `json:"runtime_name"`
+	ChatSessionID             pgtype.UUID        `json:"chat_session_id"`
+	AutopilotRunID            pgtype.UUID        `json:"autopilot_run_id"`
+	Status                    string             `json:"status"`
+	Attempt                   int32              `json:"attempt"`
+	ParentTaskID              pgtype.UUID        `json:"parent_task_id"`
+	RetryOfTaskID             pgtype.UUID        `json:"retry_of_task_id"`
+	RerunOfTaskID             pgtype.UUID        `json:"rerun_of_task_id"`
+	AccountableUserID         pgtype.UUID        `json:"accountable_user_id"`
+	SubmittedInstallationID   pgtype.UUID        `json:"submitted_installation_id"`
+	ExecutionInstallationID   pgtype.UUID        `json:"execution_installation_id"`
+	CreatedAt                 pgtype.Timestamptz `json:"created_at"`
+	DispatchedAt              pgtype.Timestamptz `json:"dispatched_at"`
+	StartedAt                 pgtype.Timestamptz `json:"started_at"`
+	CompletedAt               pgtype.Timestamptz `json:"completed_at"`
+	FailureReason             pgtype.Text        `json:"failure_reason"`
+	StateVersion              int64              `json:"state_version"`
+	SortTime                  pgtype.Timestamptz `json:"sort_time"`
+	Source                    string             `json:"source"`
+	Title                     string             `json:"title"`
+	ContentUrl                string             `json:"content_url"`
+	Provider                  string             `json:"provider"`
+	InputTokens               int64              `json:"input_tokens"`
+	OutputTokens              int64              `json:"output_tokens"`
+	CacheReadTokens           int64              `json:"cache_read_tokens"`
+	CacheWriteTokens          int64              `json:"cache_write_tokens"`
+	ReportedModels            int64              `json:"reported_models"`
+	Model                     string             `json:"model"`
+	AccountableUserName       pgtype.Text        `json:"accountable_user_name"`
+	ExecutionInstallationName pgtype.Text        `json:"execution_installation_name"`
 }
 
 // Page metadata before aggregating usage. No raw result, error, prompt, local
 // path, message, or agent configuration may enter this projection.
 func (q *Queries) ListAdminTasks(ctx context.Context, arg ListAdminTasksParams) ([]ListAdminTasksRow, error) {
 	rows, err := q.db.Query(ctx, listAdminTasks,
+		arg.OrganizationID,
+		arg.DeploymentID,
 		arg.TimeBasis,
 		arg.ActorID,
-		arg.OrganizationID,
 		arg.TimeFrom,
 		arg.TimeTo,
 		arg.AsOf,
@@ -242,6 +292,11 @@ func (q *Queries) ListAdminTasks(ctx context.Context, arg ListAdminTasksParams) 
 		arg.UserID,
 		arg.InstallationID,
 		arg.Status,
+		arg.AgentID,
+		arg.FailureCode,
+		arg.Problem,
+		arg.QueueMinutes,
+		arg.RunMinutes,
 		arg.Search,
 		arg.AfterTime,
 		arg.AfterID,
@@ -261,6 +316,11 @@ func (q *Queries) ListAdminTasks(ctx context.Context, arg ListAdminTasksParams) 
 			&i.WorkspaceID,
 			&i.IssueID,
 			&i.RuntimeID,
+			&i.WorkspaceName,
+			&i.IssueCreatedAt,
+			&i.IssueIdentifier,
+			&i.AgentName,
+			&i.RuntimeName,
 			&i.ChatSessionID,
 			&i.AutopilotRunID,
 			&i.Status,
@@ -288,6 +348,8 @@ func (q *Queries) ListAdminTasks(ctx context.Context, arg ListAdminTasksParams) 
 			&i.CacheWriteTokens,
 			&i.ReportedModels,
 			&i.Model,
+			&i.AccountableUserName,
+			&i.ExecutionInstallationName,
 		); err != nil {
 			return nil, err
 		}

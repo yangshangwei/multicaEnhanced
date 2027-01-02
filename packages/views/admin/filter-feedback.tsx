@@ -7,11 +7,13 @@ import { useT } from "../i18n";
 export function useAdminFilterFeedback(params: URLSearchParams) {
   const { t } = useT("admin");
   const id = useId();
+  const [showZones, setShowZones] = useState(false);
   const query = params.toString();
   const [state, setState] = useState<{ query: string; errors: Record<string, AdminFilterError>; days: number }>({ query, errors: {}, days: 31 });
   // Feedback belongs to the current draft, just like the form keyed by this query.
   if (state.query !== query) setState({ query, errors: {}, days: 31 });
   return {
+    showZones,
     reset() { setState({ query, errors: {}, days: 31 }); },
     validate(params: URLSearchParams, form: HTMLFormElement, options?: AdminFilterValidationOptions) {
       const next = validateAdminFilters(params, options);
@@ -28,7 +30,7 @@ export function useAdminFilterFeedback(params: URLSearchParams) {
       return false;
     },
     fieldProps(name: string) {
-      return { "aria-invalid": state.errors[name] ? true : undefined, "aria-describedby": state.errors[name] ? `${id}-${name}` : undefined };
+      return { onFocus: name === "timezone" ? () => setShowZones(true) : undefined, "aria-invalid": state.errors[name] ? true : undefined, "aria-describedby": state.errors[name] ? `${id}-${name}` : undefined };
     },
     message(name: string) {
       const code = state.errors[name];

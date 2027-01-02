@@ -39,3 +39,7 @@ describe("admin identity boundary", () => {
     expect(parseAdminMe({ ...response, role: "platform_observer", allowed_actions: [] })?.allowedActions).toEqual([]);
   });
 });
+
+it.each(["on_call", "ops_admin", "user_admin", "resource_admin", "auditor"])("recognizes the delegated %s role without inferring permissions", role => {
+  expect(parseAdminMe({ ...response, role, allowed_actions: ["platform.read"] })).toMatchObject({ role, allowedActions: ["platform.read"] });
+});

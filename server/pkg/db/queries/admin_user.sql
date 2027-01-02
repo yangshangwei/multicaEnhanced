@@ -13,8 +13,10 @@ LEFT JOIN platform_role_binding b ON b.user_id = u.id
 WHERE u.created_at <= sqlc.arg(as_of)
  AND (sqlc.narg(created_from)::timestamptz IS NULL OR u.created_at >= sqlc.narg(created_from))
  AND (sqlc.narg(created_to)::timestamptz IS NULL OR u.created_at < sqlc.narg(created_to))
- AND (sqlc.arg(search)::text = '' OR u.name ILIKE '%' || sqlc.arg(search) || '%' OR c.username ILIKE '%' || sqlc.arg(search) || '%')
- AND (sqlc.arg(role_filter)::text = '' OR (sqlc.arg(role_filter) = 'administrators' AND b.role IS NOT NULL) OR b.role = sqlc.arg(role_filter))
+ AND (sqlc.arg(search)::text = '' OR u.id::text = lower(sqlc.arg(search)) OR u.name ILIKE '%' || sqlc.arg(search) || '%' OR c.username ILIKE '%' || sqlc.arg(search) || '%')
+ AND (sqlc.arg(role_filter)::text = '' OR (sqlc.arg(role_filter) = 'administrators' AND b.role IS NOT NULL)
+      OR (sqlc.arg(role_filter) = 'responders' AND b.role IN ('super_admin','ops_admin','on_call'))
+      OR b.role = sqlc.arg(role_filter))
  AND (sqlc.narg(before_created)::timestamptz IS NULL OR (u.created_at,u.id) < (sqlc.narg(before_created),sqlc.narg(before_id)::uuid))
 ORDER BY u.created_at DESC, u.id DESC LIMIT sqlc.arg(row_limit);
 

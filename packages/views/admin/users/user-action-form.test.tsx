@@ -4,6 +4,7 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import type { SupportedLocale } from "@multica/core/i18n";
 import { ApiError } from "@multica/core/api";
 import type { AdminAccountAction, AdminUser } from "@multica/core/admin";
+import { NavigationProvider } from "../../navigation";
 import { AdminUserActionForm } from "./user-action-form";
 import en from "../../locales/en/admin.json";
 import zh from "../../locales/zh-Hans/admin.json";
@@ -12,15 +13,19 @@ const state = vi.hoisted(() => ({
   mutateAsync: vi.fn(), reset: vi.fn(), find: vi.fn(), close: vi.fn(), refresh: vi.fn(),
   Uncertain: class extends Error {},
 }));
-vi.mock("@multica/core/admin", () => ({
+vi.mock("@multica/core/admin", async original => ({
+  ...await original<typeof import("@multica/core/admin")>(),
   useAdminUserMutation: () => ({ mutateAsync: state.mutateAsync, reset: state.reset, isPending: false }),
-  findAdminUserOperation: (...args: unknown[]) => state.find(...args),
+  useAdminUserLookup: (scope: unknown) => ({ mutateAsync: (key: string) => state.find(scope, key), reset: vi.fn(), isPending: false }),
   AdminUserOperationUncertainError: state.Uncertain,
 }));
 const user = { id: "target", name: "Example account", username: "example", platformRole: null, status: "active" as const, authVersion: 4, workspaceCount: 0, createdAt: "2026-10-01T00:00:00Z", allowedActions: ["role"] };
 const scope = { apiScope: "server", userId: "actor", organizationId: "organization" };
 function mount(action: AdminAccountAction | "role" = "role", overrides: Partial<AdminUser> = {}, locale: SupportedLocale = "en") {
-  return render(<I18nProvider locale={locale} resources={{ en: { admin: en }, "zh-Hans": { admin: zh } }}><AdminUserActionForm user={{ ...user, ...overrides }} action={action} scope={scope} onClose={state.close} onRefresh={state.refresh} /></I18nProvider>);
+  return render(<I18nProvider locale={locale} resources={{ en: { admin: en }, "zh-Hans": { admin: zh } }}>
+    <NavigationProvider value={{ push: vi.fn(), replace: vi.fn(), back: vi.fn(), pathname: "/admin/users/target", searchParams: new URLSearchParams(), hash: "", getShareableUrl: path => path }}>
+      <AdminUserActionForm user={{ ...user, ...overrides }} action={action} scope={scope} onClose={state.close} onRefresh={state.refresh} />
+    </NavigationProvider></I18nProvider>);
 }
 beforeEach(() => vi.resetAllMocks());
 
@@ -196,4 +201,34 @@ describe("administrator password reset", () => {
     expect(screen.getByLabelText("你当前的管理员密码")).toBeInTheDocument();
     expect(screen.getByText(zh.users.resetNotice)).toBeInTheDocument();
   });
+});
+it("blocks 1002 UTF-8 bytes, gives a correction and accepts exactly 1000", async () => {
+  mount();
+  const reason = screen.getByLabelText("Reason");
+  fireEvent.change(reason, { target: { value: "中".repeat(334) } });
+  fireEvent.change(screen.getByLabelText("Your current password"), { target: { value: "current-password" } });
+  fireEvent.click(screen.getByRole("button", { name: "Confirm change" }));
+  expect(state.mutateAsync).not.toHaveBeenCalled();
+  expect(reason).toHaveAccessibleDescription(/1000/);
+  expect(reason).toHaveFocus();
+  fireEvent.change(reason, { target: { value: "中".repeat(333) + "a" } });
+  state.mutateAsync.mockResolvedValueOnce({ state: "applied" });
+  fireEvent.click(screen.getByRole("button", { name: "Confirm change" }));
+  await screen.findByText(en.users.succeeded);
+  expect(state.mutateAsync).toHaveBeenCalledOnce();
+});
+
+it("shows the selected duty scope and sends the exact role and previous role", async () => {
+  state.mutateAsync.mockResolvedValueOnce({ id: "operation", targetId: "target", state: "applied" });
+  mount("role", { platformRole: "user_admin" }, "zh-Hans");
+  const role = screen.getByLabelText(zh.users.role);
+  expect(role).toHaveValue("user_admin");
+  expect(screen.getAllByRole("option")).toHaveLength(8);
+  fireEvent.change(role, { target: { value: "on_call" } });
+  expect(role).toHaveAccessibleDescription(zh.users.roleScopes.on_call);
+  fireEvent.change(screen.getByLabelText(zh.users.reason), { target: { value: "负责值班告警" } });
+  fireEvent.change(screen.getByLabelText(zh.users.password), { target: { value: "current-password" } });
+  fireEvent.click(screen.getByRole("button", { name: zh.users.submit }));
+  await screen.findByText(zh.users.succeeded);
+  expect(state.mutateAsync.mock.calls[0]?.[0].body).toMatchObject({ role: "on_call", expectedRole: "user_admin" });
 });

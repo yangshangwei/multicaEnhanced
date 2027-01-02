@@ -75,3 +75,97 @@ func TestAdminOverviewUsageCountsTasksNotReports(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminOverviewWithoutDeploymentPreservesOtherSources(t *testing.T) {
+	login := adminHandlerSetup(t)
+	for _, deployment := range []string{"", "invalid", uuid.Nil.String()} {
+		t.Setenv("MULTICA_DEPLOYMENT_ID", deployment)
+		var view struct {
+			DataQuality                       string `json:"data_quality"`
+			Installations, Executions, Alerts map[string]any
+		}
+		passwordCall(t, "GET", "/api/admin/overview", nil, login.Token, testHandler.AdminOverview).Want(200).JSON(&view)
+		if view.DataQuality != "partial" || view.Installations["reason_code"] != "deployment_unconfigured" || view.Executions["completed"] == nil || view.Alerts["open"] == nil {
+			t.Fatal("bad deployment should affect installation observations alone")
+		}
+		for _, key := range []string{"total", "retired", "client_active", "daemon_reachable", "ready", "unassociated"} {
+			if value, ok := view.Installations[key]; !ok || value != nil {
+				t.Fatalf("missing deployment reported known %s", key)
+			}
+		}
+		passwordCall(t, "GET", "/api/admin/installations", nil, login.Token, testHandler.AdminInstallations).Want(503)
+	}
+}
+
+func TestAdminWorkbenchWindowAndTriage(t *testing.T) {
+	t.Setenv("MULTICA_ADMIN_ALERT_QUEUE_MINUTES", "10")
+	t.Setenv("MULTICA_ADMIN_ALERT_RUN_MINUTES", "20")
+	login := adminHandlerSetup(t)
+	ws := dbfx.Workspace(t, "Workbench", "wb-"+uuid.NewString())
+	_, err := testHandler.Queries.AssignWorkspaceOrganization(t.Context(), parseUUID(ws))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbfx.Cleanup(t, "DELETE FROM organization_workspace WHERE workspace_id=$1", ws)
+	fx := testutil.New(testPool, ws, login.User.ID)
+	runtime := fx.Runtime(t, "Workbench runtime")
+	agent := fx.Agent(t, "Private workbench agent", runtime)
+	now := time.Now().UTC()
+	for i := 1; i <= 3; i++ {
+		fx.Task(t, agent, testutil.Cols{"runtime_id": runtime, "status": "failed", "completed_at": now.Add(-time.Duration(i) * time.Minute), "created_at": now.Add(-time.Hour), "failure_reason": "timeout"})
+	}
+	for _, source := range []string{"transition", "observation"} {
+		id := fx.Task(t, agent, testutil.Cols{"runtime_id": runtime, "status": "queued", "created_at": now.Add(-40 * 24 * time.Hour)})
+		// The insertion trigger always records a transition. Simulate a migrated observation afterwards.
+		fx.Exec(t, "UPDATE agent_task_queue SET queued_at_source=$2,queued_at=$3 WHERE id=$1", id, source, now.Add(-time.Hour))
+	}
+	fx.Task(t, agent, testutil.Cols{"runtime_id": runtime, "status": "running", "started_at": now.Add(-2 * time.Hour), "created_at": now.Add(-3 * time.Hour)})
+	for _, tc := range []struct {
+		query string
+		count int
+	}{
+		{"state_scope=current&status=queued&problem=long_queue", 1},
+		{"state_scope=current&status=running&problem=long_run", 1},
+		{"time_basis=finished&status=failed&problem=consecutive", 3},
+		{"time_basis=finished&status=failed&failure_code=timeout", 3},
+	} {
+		var page struct{ Items []struct{ ID string } }
+		passwordCall(t, "GET", "/api/admin/tasks?workspace_id="+ws+"&"+tc.query, nil, login.Token, testHandler.AdminTasks).Want(200).JSON(&page)
+		if len(page.Items) != tc.count {
+			t.Errorf("%s returned %d rows", tc.query, len(page.Items))
+		}
+	}
+	for _, query := range []string{"problem=unknown", "problem=long_run&status=failed", "failure_code=raw", "problem=consecutive&status=failed&time_basis=created"} {
+		passwordCall(t, "GET", "/api/admin/tasks?"+query, nil, login.Token, testHandler.AdminTasks).Want(400)
+	}
+	for _, preset := range []struct {
+		value string
+		size  int
+	}{{"24h", 24}, {"7d", 7}, {"30d", 30}} {
+		var o struct {
+			Trend      []struct{ Failed int }
+			Activity   struct{ Agents int }
+			Impact     struct{ Agents int }
+			Executions struct {
+				LongQueue int `json:"long_queue"`
+				LongRun   int `json:"long_run"`
+			}
+		}
+		passwordCall(t, "GET", "/api/admin/overview?range="+preset.value, nil, login.Token, testHandler.AdminOverview).Want(200).JSON(&o)
+		if len(o.Trend) != preset.size || o.Trend[preset.size-1].Failed < 3 || o.Impact.Agents == 0 || o.Executions.LongQueue == 0 || o.Executions.LongRun == 0 {
+			t.Fatalf("invalid workbench: %+v", o)
+		}
+	}
+	t.Setenv("MULTICA_ADMIN_ALERT_QUEUE_MINUTES", "120")
+	t.Setenv("MULTICA_ADMIN_ALERT_RUN_MINUTES", "180")
+	for _, filter := range []string{"queued&problem=long_queue", "running&problem=long_run"} {
+		var page struct{ Items []any }
+		passwordCall(t, "GET", "/api/admin/tasks?workspace_id="+ws+"&state_scope=current&status="+filter, nil, login.Token, testHandler.AdminTasks).Want(200).JSON(&page)
+		if len(page.Items) != 0 {
+			t.Fatal("configured threshold ignored")
+		}
+	}
+	for _, query := range []string{"range=2h", "range=7d&time_to=2025-01-01T00:00:00Z", "range=24h&range=7d"} {
+		passwordCall(t, "GET", "/api/admin/overview?"+query, nil, login.Token, testHandler.AdminOverview).Want(400)
+	}
+}

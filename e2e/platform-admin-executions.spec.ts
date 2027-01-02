@@ -56,7 +56,10 @@ test.describe("platform execution metadata", () => {
       const response = await admin.requestJSON<{ items: Array<Record<string, unknown>>; next_cursor: string }>(`/api/admin/tasks?${filter}`);
       expect(response.items).toHaveLength(1);
       expect(response.items[0]).toMatchObject({ id: failed, title: null, content_access: false, usage: null, source: "issue", attempt: 1 });
-      expect(JSON.stringify(response)).not.toMatch(/PRIVATE|\/fixture\/private/);
+      expect(response.items[0]).toMatchObject({ workspace_name: "Execution acceptance", agent_name: null, issue_identifier: expect.any(String) });
+      const identifier = String(response.items[0]?.issue_identifier);
+      expect(identifier).toMatch(/-\d+$/);
+      expect(JSON.stringify(response)).not.toMatch(/PRIVATE|Private fake agent|\/fixture\/private/);
       const next = await admin.requestJSON<{ items: Array<Record<string, unknown>> }>(`/api/admin/tasks?${filter}&cursor=${encodeURIComponent(response.next_cursor)}`);
       expect(next.items[0]).toMatchObject({ id: retried, attempt: 2, retry_of_task_id: failed });
       const rejected = await fetch(`${apiBase}/api/issues/${issue.id}`, { headers: { Authorization: `Bearer ${admin.getToken()}`, "X-Workspace-ID": workspace.id } });
@@ -69,8 +72,10 @@ test.describe("platform execution metadata", () => {
       await page.locator("#password-value").fill(password!);
       await page.locator('button[type="submit"]').click();
       const executionRow = (id: string) => page.getByRole("row").filter({ has: page.getByText(id, { exact: true }) });
-      const failedLink = executionRow(failed).getByRole("link", { name: "Restricted task", exact: true });
+      const failedLink = executionRow(failed).getByRole("link", { name: identifier, exact: true });
       await expect(failedLink).toBeVisible();
+      await expect(executionRow(failed).getByText(failed, { exact: true })).toBeHidden();
+      await expect(executionRow(failed)).toContainText("Execution acceptance");
       expect(new URL((await failedLink.getAttribute("href"))!, web).pathname).toBe(`/admin/tasks/${failed}`);
       await expect(page.getByText(privateTitle)).toHaveCount(0);
       await expect(page.getByText("Restricted task", { exact: true })).toBeVisible();
@@ -83,12 +88,21 @@ test.describe("platform execution metadata", () => {
       await page.screenshot({ path: resolve(reports, "executions-mobile-table.png"), fullPage: true });
       await page.setViewportSize({ width: 1440, height: 1000 });
       await page.getByRole("button", { name: "Next page", exact: true }).click();
-      const retriedLink = executionRow(retried).getByRole("link", { name: "Restricted task", exact: true });
+      const retriedLink = executionRow(retried).getByRole("link", { name: identifier, exact: true });
       await expect(retriedLink).toBeVisible();
       expect(new URL((await retriedLink.getAttribute("href"))!, web).pathname).toBe(`/admin/tasks/${retried}`);
       await retriedLink.click();
       await expect(page.getByRole("heading", { name: "Execution details" })).toBeVisible();
-      await expect(page.getByRole("link", { name: failed, exact: true })).toHaveCount(2);
+      for (const name of ["View parent execution", "View original attempt"]) {
+        const related = page.getByRole("link", { name, exact: true });
+        await expect(related).toBeVisible();
+        expect(new URL((await related.getAttribute("href"))!, web).pathname).toBe(`/admin/tasks/${failed}`);
+      }
+      await page.getByRole("link", { name: identifier, exact: true }).click();
+      await expect(page.getByRole("table").getByText(identifier, { exact: true })).toBeVisible();
+      await expect(page.getByText(privateTitle)).toHaveCount(0);
+      await page.getByRole("link", { name: "Back to execution", exact: true }).click();
+      await expect(page.getByRole("heading", { name: "Execution details" })).toBeVisible();
       await page.locator("summary").filter({ hasText: "Technical details" }).click();
       await expect(page.getByText("fixture-model", { exact: true })).toBeVisible();
       await expect(page.getByRole("link", { name: "Open original content" })).toHaveCount(0);
@@ -98,7 +112,7 @@ test.describe("platform execution metadata", () => {
       await page.goto(`${web}/admin/tasks?workspace_id=${workspace.id}`);
       await page.getByLabel("Source", { exact: true }).selectOption("quick_create");
       await page.getByRole("button", { name: "Apply filters", exact: true }).click();
-      const quickLink = executionRow(quick).getByRole("link", { name: "Restricted task", exact: true });
+      const quickLink = executionRow(quick).getByRole("link", { name: "Quick create", exact: true });
       await expect(quickLink).toBeVisible();
       expect(new URL((await quickLink.getAttribute("href"))!, web).pathname).toBe(`/admin/tasks/${quick}`);
       await expect(executionRow(failed)).toHaveCount(0);

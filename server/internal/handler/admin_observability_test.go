@@ -137,7 +137,7 @@ func TestAdminAuditProjectsOnlyHistoricalAllowedSnapshots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := dbfx.Insert(t, "admin_audit_event", testutil.Cols{"organization_id": org.ID, "actor_kind": "user", "actor_user_id": login.User.ID, "target_kind": "task", "target_id": uuid.NewString(), "action": "test.snapshot", "phase": "applied", "request_id": uuid.NewString(), "reason": "fixture reason", "result_code": "applied", "before_state": testutil.Raw(`'{"role":"super_admin","auth_version":9007199254740993,"password":"PRIVATE","env":{"secret":"PRIVATE"},"work_dir":"PRIVATE"}'::jsonb`), "after_state": testutil.Raw(`'{}'::jsonb`)})
+	old := dbfx.Insert(t, "admin_audit_event", testutil.Cols{"organization_id": org.ID, "actor_kind": "user", "actor_user_id": login.User.ID, "target_kind": "task", "target_id": uuid.NewString(), "action": "test.snapshot", "phase": "applied", "request_id": uuid.NewString(), "reason": "fixture reason", "result_code": "applied", "before_state": testutil.Raw(`'{"role":"super_admin","auth_version":9007199254740993,"password":"PRIVATE","env":{"secret":"PRIVATE"},"work_dir":"PRIVATE"}'::jsonb`), "after_state": testutil.Raw(`'{"target_display_name":"PRIVATE"}'::jsonb`)})
 	captured := dbfx.Insert(t, "admin_audit_event", testutil.Cols{"organization_id": org.ID, "actor_kind": "user", "actor_user_id": login.User.ID, "actor_display_name": "Historic Person", "target_kind": "task", "target_id": uuid.NewString(), "action": "test.snapshot", "phase": "applied", "request_id": uuid.NewString(), "reason": "fixture reason", "result_code": "applied"})
 	dbfx.Exec(t, `UPDATE "user" SET name='Current Person' WHERE id=$1`, login.User.ID)
 	var page struct {
@@ -203,8 +203,15 @@ func TestAdminHealthAndSettingsDoNotInventAvailabilityOrRetention(t *testing.T) 
 		}
 	}
 	testHandler.AdminReadConfig = AdminReadConfig{Configured: true, AuthMode: "password", RegistrationEnabled: true, RegistrationPolicy: "self_service"}
+	t.Setenv("MULTICA_ADMIN_ALERT_QUEUE_MINUTES", "8")
+	t.Setenv("MULTICA_ADMIN_ALERT_RUN_MINUTES", "invalid")
 	var settings map[string]any
 	passwordCall(t, "GET", "/api/admin/settings", nil, login.Token, testHandler.AdminSettings).Want(200).JSON(&settings)
+	configuration := settings["configuration"].(map[string]any)
+	queue, run := configuration["queue_timeout"].(map[string]any), configuration["run_timeout"].(map[string]any)
+	if queue["minutes"] != float64(8) || queue["invalid"] != false || run["minutes"] != float64(60) || run["invalid"] != true {
+		t.Fatal("unreported effective timeout settings")
+	}
 	retention := settings["retention"].(map[string]any)
 	if retention["audit_days"] != nil || retention["automatic_deletion_enabled"] != false || retention["policy_source"] != "unknown" {
 		t.Fatal("unset policy invented deletion/retention")

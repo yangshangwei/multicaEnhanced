@@ -6,7 +6,7 @@ import zh from "../../locales/zh-Hans/admin.json";
 import { InstallationAxis, InstallationRuntimeStatus } from "./installation-common";
 import styles from "../admin-visual.module.css";
 
-it("localizes known runtime status while retaining future server values", () => {
+it("localizes known runtime status without presenting future codes as readable states", () => {
   render(<I18nProvider locale="zh-Hans" resources={{ "zh-Hans": { admin: zh } }}>
     <p><InstallationRuntimeStatus status="online" /></p>
     <p><InstallationRuntimeStatus status="offline" /></p>
@@ -14,7 +14,8 @@ it("localizes known runtime status while retaining future server values", () => 
   </I18nProvider>);
   expect(screen.getByText("在线")).toBeInTheDocument();
   expect(screen.getByText("离线")).toBeInTheDocument();
-  expect(screen.getByText("future-runtime-state")).toBeInTheDocument();
+  expect(screen.getByText(zh.installations.states.unknown)).toBeInTheDocument();
+  expect(screen.queryByText("future-runtime-state")).not.toBeInTheDocument();
 });
 
 it("uses the selected zone for installation evidence timestamps", () => {

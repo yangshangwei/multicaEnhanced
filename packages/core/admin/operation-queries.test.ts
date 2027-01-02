@@ -6,7 +6,8 @@ import { submitAdminControl, findAdminControlOperation, AdminControlUncertainErr
 import { readAdminControlDraft, saveAdminControlDraft, removeAdminControlDraft } from "./operation-draft";
 const state = vi.hoisted(() => ({ userId: "actor", session: "session", api: {
   getBaseUrl: () => "https://test.invalid", getSessionScope: (): string => state.session,
-  changeAdminAdmission: vi.fn(), cancelAdminExecution: vi.fn(), changeAdminAlert: vi.fn(), changeAdminCollaborationGate: vi.fn(), getAdminOperations: vi.fn(), getAdminOperation: vi.fn(),
+  changeAdminAlertSilence: vi.fn(),
+  changeAdminAlertThresholds: vi.fn(), changeAdminInboxReview: vi.fn(), changeAdminAdmission: vi.fn(), cancelAdminExecution: vi.fn(), changeAdminAlert: vi.fn(), changeAdminCollaborationGate: vi.fn(), getAdminOperations: vi.fn(), getAdminOperation: vi.fn(),
 } }));
 vi.mock("../api", async original => ({ ...await original<typeof import("../api")>(), getApi: () => state.api }));
 vi.mock("../auth", () => ({ useAuthStore: { getState: () => ({ user: { id: state.userId } }) } }));
@@ -16,6 +17,16 @@ const input = { id: "target", key: "original-key", action: "cancel" as const, bo
 let scope: AdminScope;
 beforeEach(() => { vi.resetAllMocks(); state.session = "session"; scope = { apiScope: adminApiScope(), userId: "actor", organizationId: "organization" }; });
 describe("control submission and recovery", () => {
+  it("recovers only the original handover receipt after a committed review conflict", async () => {
+    const handoff = { id: input.id, key: input.key, action: "inbox" as const, body: { action: "handoff" as const, expectedReviewId: "review", expectedVersion: "7", reason: "Shift change" } };
+    const failed = { ...receipt, kind: "operation.handoff", state: "failed", resultCode: "operation_review_conflict" };
+    state.api.changeAdminInboxReview.mockRejectedValueOnce(new ApiError("Changed", 409, "Conflict", { code: "operation_review_conflict" }));
+    state.api.getAdminOperations.mockResolvedValueOnce({ items: [failed], scope: "organization" });
+    await expect(submitAdminControl(scope, handoff)).resolves.toEqual(failed);
+    expect(state.api.getAdminOperations).toHaveBeenCalledWith(input.key);
+    state.api.getAdminOperations.mockResolvedValueOnce({ items: [{ ...failed, kind: "operation.review" }], scope: "organization" });
+    await expect(findAdminControlOperation(scope, handoff)).rejects.toThrow();
+  });
   it("recovers the same alert disposition after a lost response using its action kind", async () => {
     const alertInput = { id: input.id, key: input.key, action: "alert" as const, body: { action: "acknowledge" as const, expectedVersion: "1", reason: "Investigating" } };
     state.api.changeAdminAlert.mockRejectedValueOnce(new TypeError("Lost response"));
@@ -150,4 +161,61 @@ describe("control submission and recovery", () => {
     expect(options.refetchIntervalInBackground).toBe(false);
     expect(options.retry).toBe(false);
   });
+});
+
+it("keeps an uncertain early release until its original key returns the matching receipt", async () => {
+  const release = { id: "organization", key: input.key, action: "alert_silence" as const, body: {
+    rule: "run_timeout" as const, expectedVersion: "2", durationMinutes: 0, reason: "Maintenance finished",
+  } };
+  const cleared = { ...receipt, targetKind: release.action, targetId: release.id, kind: "alert.silence",
+    state: "succeeded", resultCode: "alert_silence_cleared", confirmation: "not_required", reconciliationState: "complete" };
+  state.api.changeAdminAlertSilence.mockRejectedValueOnce(new TypeError("Lost response"));
+  state.api.getAdminOperations.mockResolvedValueOnce({ scope: release.id, items: [{ ...cleared, resultCode: "alert_silenced" }] });
+  await expect(submitAdminControl(scope, release)).rejects.toEqual(new AdminControlUncertainError(release.key));
+  expect(removeAdminControlDraft).not.toHaveBeenCalled();
+
+  state.api.getAdminOperations.mockResolvedValueOnce({ scope: release.id, items: [cleared] });
+  await expect(findAdminControlOperation(scope, release)).resolves.toEqual(cleared);
+  expect(state.api.getAdminOperations.mock.calls).toEqual([[release.key], [release.key]]);
+  expect(state.api.changeAdminAlertSilence).toHaveBeenCalledExactlyOnceWith(release.id, release.body, release.key);
+  expect(removeAdminControlDraft).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ namespace: release.action }), release.id, release.key);
+});
+
+it("recovers a failed silence edit under the original key, never from another control or scope", async () => {
+  const change = { id: "organization", key: input.key, action: "alert_silence" as const, body: {
+    rule: "queue_timeout" as const, expectedVersion: "1", durationMinutes: 60, reason: "Maintenance",
+  } };
+  const failed = { ...receipt, targetKind: "alert_silence", targetId: change.id, kind: "alert.silence",
+    state: "failed", resultCode: "alert_silence_conflict", confirmation: "not_required", reconciliationState: "complete" };
+  state.api.changeAdminAlertSilence.mockRejectedValueOnce(new ApiError("Changed", 409, "Conflict", { code: failed.resultCode }));
+  state.api.getAdminOperations.mockResolvedValueOnce({ scope: change.id, items: [failed] });
+  await expect(submitAdminControl(scope, change)).resolves.toEqual(failed);
+  expect(saveAdminControlDraft).toHaveBeenCalledWith(expect.objectContaining({ namespace: change.action }), change);
+  expect(state.api.changeAdminAlertSilence).toHaveBeenCalledExactlyOnceWith(change.id, change.body, input.key);
+  expect(state.api.getAdminOperations).toHaveBeenCalledWith(input.key);
+  expect(removeAdminControlDraft).toHaveBeenCalledWith(expect.objectContaining({ namespace: change.action }), change.id, change.key);
+  for (const patch of [{ kind: "alert.thresholds" }, { targetKind: "alert_thresholds" }, { targetId: "other" },
+    { state: "succeeded", resultCode: "alert_silence_cleared" }]) {
+    state.api.getAdminOperations.mockResolvedValueOnce({ scope: change.id, items: [{ ...failed, ...patch }] });
+    await expect(findAdminControlOperation(scope, change)).rejects.toThrow();
+  }
+  await expect(submitAdminControl(scope, { ...change, id: "foreign" })).rejects.toThrow();
+  expect(state.api.changeAdminAlertSilence).toHaveBeenCalledTimes(1);
+});
+
+it("reconciles a stale threshold edit under its original key and rejects a gate receipt for the same organization", async () => {
+  const change = { id: "organization", key: input.key, action: "alert_thresholds" as const, body: {
+    expectedVersion: "1", queueMinutes: 4, runMinutes: 90, reason: "Adjust",
+  } };
+  const failed = { ...receipt, targetKind: "alert_thresholds", targetId: change.id, kind: "alert.thresholds",
+    state: "failed", resultCode: "alert_thresholds_conflict", confirmation: "not_required", reconciliationState: "complete" };
+  state.api.changeAdminAlertThresholds.mockRejectedValueOnce(new ApiError("Changed", 409, "Conflict", { code: failed.resultCode }));
+  state.api.getAdminOperations.mockResolvedValueOnce({ scope: change.id, items: [failed] });
+  await expect(submitAdminControl(scope, change)).resolves.toEqual(failed);
+  expect(state.api.changeAdminAlertThresholds).toHaveBeenCalledExactlyOnceWith(change.id, change.body, input.key);
+  expect(state.api.getAdminOperations).toHaveBeenCalledWith(input.key);
+  state.api.getAdminOperations.mockResolvedValueOnce({ scope: change.id, items: [{ ...failed, kind: "collaboration.gate" }] });
+  await expect(findAdminControlOperation(scope, change)).rejects.toThrow();
+  await expect(submitAdminControl(scope, { ...change, id: "foreign" })).rejects.toThrow();
+  expect(state.api.changeAdminAlertThresholds).toHaveBeenCalledTimes(1);
 });

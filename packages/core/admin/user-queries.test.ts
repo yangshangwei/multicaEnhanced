@@ -56,3 +56,9 @@ describe("administrative account requests", () => {
     expect(state.api.getAdminOperations).not.toHaveBeenCalled();
   });
 });
+it("reports a permission loss discovered during recovery to the session boundary", async () => {
+  const denied = new ApiError("Denied", 403, "Forbidden");
+  state.api.changeAdminAccount.mockRejectedValueOnce(new TypeError("Disconnected"));
+  state.api.getAdminOperations.mockRejectedValueOnce(denied);
+  await expect(submitAdminUserChange(scope, input)).rejects.toBe(denied);
+});

@@ -16,26 +16,32 @@ function constrainedAxis(allowed: readonly (typeof installationStates[number])[]
 }
 const installation = z.object({
   id: z.uuid(), deployment_id: z.uuid(), organization_id: z.uuid(), lifecycle: z.enum(["active", "retired", "unknown"]).catch("unknown"), responsible_user_id: optionalId,
+  responsible_user_name: z.string().nullish(),
   display_name: z.string(), groups: z.array(z.string()), desktop_version: z.string().nullish(), os: z.string().nullish(), admission: z.enum(["accepting", "stopped", "unknown"]).catch("unknown"), admission_version: adminVersionSchema,
   allowed_actions: z.array(z.string()).nullish().transform(value => value ?? []),
   created_at: instant, updated_at: instant, runtime_count: counter, binding_count: counter, client_activity: constrainedAxis(["active", "inactive"]), daemon_reachability: constrainedAxis(["reachable", "unreachable"]), execution_readiness: constrainedAxis(["ready", "stopped", "environment_unavailable", "no_permission"]),
 }).transform(value => ({
+  responsibleUserName: value.responsible_user_id ? value.responsible_user_name ?? null : null,
   id: value.id, deploymentId: value.deployment_id, organizationId: value.organization_id, lifecycle: value.lifecycle, responsibleUserId: value.responsible_user_id, displayName: value.display_name, groups: value.groups, desktopVersion: value.desktop_version ?? null, os: value.os ?? null, admission: value.admission, admissionVersion: value.admission_version, allowedActions: value.allowed_actions, createdAt: value.created_at, updatedAt: value.updated_at, runtimeCount: value.runtime_count, bindingCount: value.binding_count, clientActivity: value.client_activity, daemonReachability: value.daemon_reachability, executionReadiness: value.execution_readiness
 }));
 const runtime = z.object({
+  runtime_name: z.string().nullish(),
   id: z.uuid(), workspace_id: z.uuid(), binding_id: optionalId, principal_user_id: optionalId, provider: z.string(), status: z.string(), last_seen_at: optionalInstant, running_tasks: counter.nullish().transform(value => value ?? null)
 }).transform(value => ({
+  runtimeName: value.runtime_name ?? null,
   id: value.id, workspaceId: value.workspace_id, bindingId: value.binding_id, principalUserId: value.principal_user_id, provider: value.provider, status: value.status, lastSeenAt: value.last_seen_at, runningTasks: value.running_tasks
 }));
 const binding = z.object({
+  workspace_name: z.string().nullish(), principal_user_name: z.string().nullish(),
   id: z.uuid(), workspace_id: z.uuid(), principal_user_id: z.uuid(), binding_epoch: counter, state: z.enum(["active", "revoked", "unknown"]).catch("unknown"), capability_version: z.string(), authenticated_at: instant, last_seen_at: optionalInstant, revoked_at: optionalInstant
 }).transform(value => ({
+  workspaceName: value.workspace_name ?? null, principalUserName: value.principal_user_name ?? null,
   id: value.id, workspaceId: value.workspace_id, principalUserId: value.principal_user_id, bindingEpoch: value.binding_epoch, state: value.state, capabilityVersion: value.capability_version, authenticatedAt: value.authenticated_at, lastSeenAt: value.last_seen_at, revokedAt: value.revoked_at
 }));
 const user = z.object({
-  user_id: z.uuid(), first_seen_at: instant, last_seen_at: instant
+  user_name: z.string().nullish(), user_id: z.uuid(), first_seen_at: instant, last_seen_at: instant
 }).transform(value => ({
-  userId: value.user_id, firstSeenAt: value.first_seen_at, lastSeenAt: value.last_seen_at
+  userName: value.user_name ?? null, userId: value.user_id, firstSeenAt: value.first_seen_at, lastSeenAt: value.last_seen_at
 }));
 const page = {
   as_of: instant, scope: z.uuid(), next_cursor: z.string().nullable().default(null), data_quality: z.enum(["complete", "partial", "unavailable"]).catch("unavailable")
@@ -50,8 +56,11 @@ const detail = z.object({
 }));
 const unassociated = z.object({
   items: z.array(z.object({
+    runtime_name: z.string().nullish(), workspace_name: z.string().nullish(), owner_name: z.string().nullish(),
     id: z.uuid(), workspace_id: z.uuid(), owner_id: optionalId, provider: z.string(), status: z.string(), last_seen_at: optionalInstant, created_at: instant, association: z.literal("unassociated")
   }).transform(value => ({
+    runtimeName: value.runtime_name ?? null, workspaceName: value.workspace_name ?? null,
+    ownerName: value.owner_id ? value.owner_name ?? null : null,
     id: value.id, workspaceId: value.workspace_id, ownerId: value.owner_id, provider: value.provider, status: value.status, lastSeenAt: value.last_seen_at, createdAt: value.created_at, association: value.association
   }))), ...page
 }).transform(value => ({

@@ -7,6 +7,7 @@ import { Table, TableHeader, TableBody, TableHead, TableCell, TableRow } from "@
 import { useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { formatAdminTime } from "../executions/list-controls";
+import { RuntimeIdentity } from "./installation-identity";
 import { InstallationTabs, InstallationReadState, InstallationPagination, InstallationRuntimeStatus } from "./installation-common";
 import { useAdminFilterFeedback } from "../filter-feedback";
 export function AdminUnassociatedRuntimesPage() {
@@ -40,18 +41,22 @@ export function AdminUnassociatedRuntimesPage() {
         <Table role="table" className="block w-full lg:table">
           <TableHeader className="sr-only lg:not-sr-only lg:table-header-group">
             <TableRow>
-              <TableHead>ID</TableHead>
-              <TableHead>{t($ => $.installations.workspace)}</TableHead>
+              <TableHead>{t($ => $.executions.runtime_name)}</TableHead>
+              <TableHead>{t($ => $.installations.metadata)}</TableHead>
               <TableHead>{t($ => $.installations.provider)}</TableHead>
               <TableHead>{t($ => $.installations.runtime_status)}</TableHead>
               <TableHead>{t($ => $.installations.last_seen)}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody role="rowgroup" className="block lg:table-row-group">{data?.items.map(item => <TableRow role="row" key={item.id} className="grid grid-cols-2 gap-x-4 gap-y-3 py-4 lg:table-row lg:py-0">
-            <TableCell className="col-span-2 row-start-2 block break-all whitespace-normal text-caption text-muted-foreground lg:table-cell">{item.id}</TableCell>
-            <TableCell className="col-span-2 block break-all whitespace-normal lg:table-cell"><span className="mb-1 block text-caption text-muted-foreground lg:hidden" aria-hidden="true">{t($ => $.installations.workspace)}</span>{item.workspaceId}</TableCell>
-            <TableCell className="row-start-1 block min-w-0 break-words whitespace-normal font-medium lg:table-cell">{item.provider}</TableCell>
-            <TableCell className="row-start-1 block min-w-0 whitespace-normal lg:table-cell"><span className="mb-1 block text-caption text-muted-foreground lg:hidden" aria-hidden="true">{t($ => $.installations.runtime_status)}</span><InstallationRuntimeStatus status={item.status} /></TableCell>
+            <TableCell className="col-span-2 block min-w-0 whitespace-normal lg:table-cell"><RuntimeIdentity runtime={item} userId={item.ownerId} /></TableCell>
+            <TableCell className="col-span-2 block min-w-0 break-words whitespace-normal lg:table-cell">
+              <span className="mb-1 block text-caption text-muted-foreground lg:hidden" aria-hidden="true">{t($ => $.installations.metadata)}</span>
+              {item.workspaceName || t($ => $.installations.no_name)}
+              <p className="text-caption text-muted-foreground">{item.ownerId ? item.ownerName || t($ => $.installations.no_name) : t($ => $.installations.no_owner)}</p>
+            </TableCell>
+            <TableCell className="block min-w-0 break-words whitespace-normal font-medium lg:table-cell">{item.provider || t($ => $.installations.unknown)}</TableCell>
+            <TableCell className="block min-w-0 whitespace-normal lg:table-cell"><span className="mb-1 block text-caption text-muted-foreground lg:hidden" aria-hidden="true">{t($ => $.installations.runtime_status)}</span><InstallationRuntimeStatus status={item.status} /></TableCell>
             <TableCell className="col-span-2 block min-w-0 whitespace-normal lg:table-cell"><span className="mb-1 block text-caption text-muted-foreground lg:hidden" aria-hidden="true">{t($ => $.installations.last_seen)}</span>{item.lastSeenAt ? <time dateTime={item.lastSeenAt}>{formatAdminTime(item.lastSeenAt, timezone)}</time> : t($ => $.installations.unknown)}</TableCell>
           </TableRow>)}</TableBody>
         </Table>

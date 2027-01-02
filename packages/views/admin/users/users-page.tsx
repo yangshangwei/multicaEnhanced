@@ -1,7 +1,7 @@
 "use client";
 
 import type { FormEvent } from "react";
-import { adminApiScope, adminDetailHref, normalizeAdminFilters, useAdminAccess, useAdminUsers, type AdminUserFilters } from "@multica/core/admin";
+import { adminApiScope, adminDetailHref, adminRoles, normalizeAdminFilters, useAdminAccess, useAdminUsers, type AdminUserFilters } from "@multica/core/admin";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@multica/ui/components/ui/table";
@@ -9,7 +9,7 @@ import { AppLink, useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { adminTouchLinkClass, formatAdminTime } from "../executions/list-controls";
 import { AdminFilterSummary } from "../filter-summary";
-import styles from "../admin-visual.module.css";
+import { TechnicalDetails } from "../technical-details";
 import { adminSelectClass, useAdminFilterFeedback } from "../filter-feedback";
 
 export function AdminUsersPage({ administrators = false }: { administrators?: boolean }) {
@@ -34,7 +34,7 @@ export function AdminUsersPage({ administrators = false }: { administrators?: bo
     setup_required: t(($) => $.users.statusSetup), password_change_required: t(($) => $.users.statusChange),
     unknown: t(($) => $.users.statusUnknown),
   };
-  const roleLabel = (role: string | null) => role === "super_admin" ? t(($) => $.users.superAdmin) : role === "platform_observer" ? t(($) => $.users.observer) : t(($) => $.users.noRole);
+  const roleOptions = adminRoles.map(value => ({ value, label: t($ => $.users.roles[value]) }));
   function filter(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const next = normalizeAdminFilters(new FormData(event.currentTarget), { dateOnly: true });
@@ -66,7 +66,7 @@ export function AdminUsersPage({ administrators = false }: { administrators?: bo
         <details open={["role", "time_from", "time_to", "timezone"].some(name => params.has(name)) || undefined}>
           <summary className="cursor-pointer text-body text-muted-foreground">{t(($) => $.executions.filters)}</summary>
           <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <label className="min-w-0 space-y-1 text-caption">{t(($) => $.users.role)}<select name="role" defaultValue={filters.role ?? ""} className={adminSelectClass}><option value={administrators ? "administrators" : ""}>{t(($) => $.users.allRoles)}</option><option value="super_admin">{t(($) => $.users.superAdmin)}</option><option value="platform_observer">{t(($) => $.users.observer)}</option></select></label>
+            <label className="min-w-0 space-y-1 text-caption">{t(($) => $.users.role)}<select name="role" defaultValue={filters.role ?? ""} className={adminSelectClass}><option value={administrators ? "administrators" : ""}>{t(($) => $.users.allRoles)}</option>{roleOptions.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}</select></label>
             <label className="min-w-0 space-y-1 text-caption">{t(($) => $.users.timeFrom)}<Input type="date" name="time_from" defaultValue={filters.timeFrom?.slice(0, 10)} {...feedback.fieldProps("time_from")} />{feedback.message("time_from")}</label>
             <label className="min-w-0 space-y-1 text-caption">{t(($) => $.users.timeTo)}<Input type="date" name="time_to" defaultValue={inclusiveEnd} {...feedback.fieldProps("time_to")} />{feedback.message("time_to")}</label>
             <label className="min-w-0 space-y-1 text-caption">{t(($) => $.executions.timezone)}<Input name="timezone" defaultValue={timezone} {...feedback.fieldProps("timezone")} />{feedback.message("timezone")}</label>
@@ -76,7 +76,7 @@ export function AdminUsersPage({ administrators = false }: { administrators?: bo
         <AdminFilterSummary params={params} fields={[
           { name: "q", label: t($ => $.users.search) },
           { name: "status", label: t($ => $.users.status), options: Object.entries(statuses).map(([value, label]) => ({ value, label })) },
-          { name: "role", label: t($ => $.users.role), options: [{ value: "super_admin", label: t($ => $.users.superAdmin) }, { value: "platform_observer", label: t($ => $.users.observer) }, { value: "administrators", label: t($ => $.users.adminTitle) }] },
+          { name: "role", label: t($ => $.users.role), options: [...roleOptions, { value: "administrators", label: t($ => $.users.adminTitle) }] },
           { name: "time_from", label: t($ => $.users.timeFrom), displayValue: filters.timeFrom?.slice(0, 10) },
           { name: "time_to", label: t($ => $.users.timeTo), displayValue: inclusiveEnd },
           { name: "timezone", label: t($ => $.executions.timezone) },
@@ -87,28 +87,26 @@ export function AdminUsersPage({ administrators = false }: { administrators?: bo
       ) : query.data ? <>
         <p className="text-caption text-muted-foreground">{t(($) => $.users.updated)}: <time dateTime={query.data.asOf}>{formatAdminTime(query.data.asOf, timezone)}</time></p>
         {query.data.items.length === 0 ? <p className="py-8 text-body text-muted-foreground">{query.data.dataQuality === "partial" ? t(($) => $.users.partial) : filters.q || filters.status || filters.role || filters.timeFrom || filters.timeTo ? t(($) => $.users.filteredEmpty) : t(($) => $.users.empty)}</p> : <>
-          <ul aria-label={title} className="divide-y divide-surface-border md:hidden">
-            {query.data.items.map(user => <li key={user.id} className={`${styles.compactRow} space-y-1 first:pt-0`}>
-              <div className="flex items-start justify-between gap-3">
-                <AppLink href={detailHref(user.id)} aria-label={user.name} aria-describedby={`compact-account-${user.id}`} className="flex min-h-11 min-w-11 flex-col justify-center text-body font-medium [overflow-wrap:anywhere] underline-offset-4 hover:underline focus-visible:outline-ring">
-                  <span>{user.name}</span><span id={`compact-account-${user.id}`} className="text-caption font-normal text-muted-foreground">{user.username ?? "—"}</span>
-                </AppLink>
-                <span className={`${styles.statusBadge} ${styles.statusNeutral} max-w-[50%]`}>{statuses[user.status]}</span>
-              </div>
-              <details><summary className="cursor-pointer text-caption text-muted-foreground">{t(($) => $.users.moreDetails)}</summary>
-                <dl className="mt-2 space-y-3 text-body">
-                  <div><dt className="text-caption text-muted-foreground">{t(($) => $.users.id)}</dt><dd className="break-all select-all">{user.id}</dd></div>
-                  <div><dt className="text-caption text-muted-foreground">{t(($) => $.users.role)}</dt><dd>{roleLabel(user.platformRole)}</dd></div>
-                  <div><dt className="text-caption text-muted-foreground">{t(($) => $.users.workspaces)}</dt><dd className="tabular-nums">{user.workspaceCount}</dd></div>
-                  <div><dt className="text-caption text-muted-foreground">{t(($) => $.users.created)}</dt><dd><time dateTime={user.createdAt}>{formatAdminTime(user.createdAt, timezone)}</time></dd></div>
-                </dl>
-              </details>
-            </li>)}
-          </ul>
-          <div className="hidden overflow-x-auto rounded-md border border-surface-border md:block">
-            <Table className="w-full text-left text-body">
-              <TableHeader className="bg-muted/40 text-caption text-muted-foreground"><TableRow>{[t(($) => $.users.name), t(($) => $.users.username), t(($) => $.users.status), t(($) => $.users.role), t(($) => $.users.workspaces), t(($) => $.users.created)].map((label) => <TableHead key={label} scope="col" className="px-4 py-3 font-medium">{label}</TableHead>)}</TableRow></TableHeader>
-              <TableBody>{query.data.items.map((user) => <TableRow key={user.id} className="border-t border-surface-border hover:bg-muted/30"><TableCell className="max-w-64 whitespace-normal break-words px-4 py-3"><AppLink href={detailHref(user.id)} className={`inline-block font-medium underline-offset-4 hover:underline focus-visible:outline-ring ${adminTouchLinkClass}`}>{user.name}</AppLink></TableCell><TableCell className="px-4 py-3">{user.username ?? "—"}</TableCell><TableCell className="px-4 py-3">{statuses[user.status]}</TableCell><TableCell className="px-4 py-3">{roleLabel(user.platformRole)}</TableCell><TableCell className="px-4 py-3 tabular-nums">{user.workspaceCount}</TableCell><TableCell className="whitespace-nowrap px-4 py-3"><time dateTime={user.createdAt}>{formatAdminTime(user.createdAt, timezone)}</time></TableCell></TableRow>)}</TableBody>
+          <div className="overflow-x-auto rounded-md border border-surface-border">
+            <Table role="table" aria-label={title} className="block w-full text-left text-body lg:table">
+              <TableHeader className="sr-only bg-muted/40 text-caption text-muted-foreground lg:not-sr-only lg:table-header-group">
+                <TableRow>{[t($ => $.users.name), t($ => $.users.status), t($ => $.users.role), t($ => $.users.workspaces), t($ => $.users.created)].map(label => <TableHead key={label} scope="col">{label}</TableHead>)}</TableRow>
+              </TableHeader>
+              <TableBody role="rowgroup" className="block lg:table-row-group">{query.data.items.map(user => {
+                const platformRole = user.platformRole;
+                const name = user.name.trim() || user.username || t($ => $.identity.unnamed);
+                return <TableRow key={user.id} role="row" className="grid grid-cols-2 items-start gap-x-3 gap-y-1 py-3 lg:table-row lg:py-0">
+                  <TableCell className="col-span-2 block min-w-0 whitespace-normal [overflow-wrap:anywhere] lg:table-cell lg:max-w-72">
+                    <AppLink href={detailHref(user.id)} aria-describedby={`username-${user.id}`} className={`inline-flex min-w-11 items-center font-medium underline-offset-4 hover:underline focus-visible:outline-ring ${adminTouchLinkClass}`}>{name}</AppLink>
+                    <p id={`username-${user.id}`} className="text-caption text-muted-foreground">{user.username || t($ => $.users.noUsername)}</p>
+                    <TechnicalDetails summary={t($ => $.users.moreDetails)} fields={[{ label: t($ => $.users.id), value: user.id }]} />
+                  </TableCell>
+                  <TableCell className="block min-w-0 whitespace-normal lg:table-cell"><span aria-hidden="true" className="block text-caption text-muted-foreground lg:hidden">{t($ => $.users.status)}</span>{statuses[user.status]}</TableCell>
+                  <TableCell className="block min-w-0 whitespace-normal lg:table-cell"><span aria-hidden="true" className="block text-caption text-muted-foreground lg:hidden">{t($ => $.users.role)}</span>{platformRole === null ? t($ => $.users.noRole) : platformRole === "unknown" ? t($ => $.identity.unknown) : t($ => $.users.roles[platformRole])}</TableCell>
+                  <TableCell className="block min-w-0 tabular-nums lg:table-cell"><span aria-hidden="true" className="block text-caption text-muted-foreground lg:hidden">{t($ => $.users.workspaces)}</span>{user.workspaceCount}</TableCell>
+                  <TableCell className="block min-w-0 whitespace-normal lg:table-cell"><span aria-hidden="true" className="block text-caption text-muted-foreground lg:hidden">{t($ => $.users.created)}</span><time dateTime={user.createdAt}>{formatAdminTime(user.createdAt, timezone)}</time></TableCell>
+                </TableRow>;
+              })}</TableBody>
             </Table>
           </div>
         </>}

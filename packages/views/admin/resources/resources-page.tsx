@@ -8,6 +8,7 @@ import { useT } from "../../i18n";
 import { useNavigation } from "../../navigation";
 import { formatAdminTime } from "../executions/list-controls";
 import { ObservationHeader } from "../observability/common";
+import { TechnicalDetails, TechnicalId } from "../technical-details";
 import styles from "../admin-visual.module.css";
 import { ResourceEditor } from "./resource-editor";
 import { resourceErrorKey } from "./resource-feedback";
@@ -21,7 +22,7 @@ export function AdminResourcesPage() {
   const scope = { apiScope: adminApiScope(), userId: identity?.userId ?? "", organizationId: identity?.organizationId ?? null };
   return <section className="space-y-6">
     <ObservationHeader title={t($ => $.resources.title)} description={t($ => $.resources.description)} />
-    {status === "ready" && identity && <ResourceCatalog key={JSON.stringify([scope.apiScope, scope.userId, scope.organizationId, identity.role, kind])} scope={scope} kind={kind} administrator={identity.role === "super_admin"} />}
+    {status === "ready" && identity && <ResourceCatalog key={JSON.stringify([scope.apiScope, scope.userId, scope.organizationId, identity.role, kind])} scope={scope} kind={kind} administrator={identity.role === "super_admin" || identity.role === "resource_admin"} />}
   </section>;
 }
 function ResourceCatalog({ scope, kind, administrator }: { scope: AdminScope; kind: AdminResourceKind; administrator: boolean }) {
@@ -41,7 +42,7 @@ function ResourceCatalog({ scope, kind, administrator }: { scope: AdminScope; ki
   const canWrite = administrator && data?.enabled === true && data?.canPublish === true && !query.isError;
   function choose(next: Selection) { if (busy || !canWrite) return; setSelection(next); setResult(null); }
   function close() { setSelection(null); newButton.current?.focus(); }
-  function success(receipt: AdminResourceResult) { setResult(receipt); close(); void query.refetch(); }
+  function success(receipt: AdminResourceResult) { setResult(receipt); close(); }
   function changeKind(value: unknown) {
     if (busy || value !== "skill" && value !== "mcp") return;
     const next = new URLSearchParams(nav.searchParams); next.set("kind", value);
@@ -60,10 +61,11 @@ function ResourceCatalog({ scope, kind, administrator }: { scope: AdminScope; ki
     </div>
     <TabsContent value={kind} aria-label={kind === "skill" ? t($ => $.resources.skill) : t($ => $.resources.mcp)} className="space-y-5">
       {query.isPending && <p role="status" className="text-body text-muted-foreground">{t($ => $.resources.loading)}</p>}
-      {query.isError && <p role="alert" className="text-body">{resourceErrorKey(query.error) === "unsupported" ? t($ => $.resources.unsupported) : t($ => $.resources.unavailable)}</p>}
+      {query.isError && <p role="alert" className="text-body">{resourceErrorKey(query.error) === "unsupported" ? t($ => $.resources.unsupported) : data ? t($ => $.identity.stale) : t($ => $.resources.unavailable)}</p>}
       {data?.enabled === false && <p role="status" className="text-body text-muted-foreground">{t($ => $.resources.disabled)}</p>}
       {data && (!administrator || data.enabled === true && data.canPublish === false) && <p role="status" className="text-body text-muted-foreground">{t($ => $.resources.readonly)}</p>}
-      {result && <div role="status" className="space-y-1"><p className="text-body">{result.resource.state === "withdrawn" ? t($ => $.resources.withdrawnSuccess) : t($ => $.resources.publishedSuccess)}</p><p className="break-all text-caption text-muted-foreground">{t($ => $.resources.operation)}: {result.operationId}</p></div>}
+      {result && <div role="status" className="space-y-1"><p className="text-body">{result.resource.state === "withdrawn" ? t($ => $.resources.withdrawnSuccess) : t($ => $.resources.publishedSuccess)}</p><p className="break-words text-body">{result.resource.name || result.resource.key}</p>
+        <TechnicalDetails fields={[{ label: t($ => $.resources.operation), value: result.operationId }, { label: t($ => $.resources.version), value: result.resource.version }]} /></div>}
       {data && <div className={selection ? styles.resourceLayout : undefined}>
         <ul className={styles.resourceList} aria-label={kind === "skill" ? t($ => $.resources.skill) : t($ => $.resources.mcp)}>
           {data.items.length === 0 && <li className="py-8 text-body text-muted-foreground">{t($ => $.resources.empty)}</li>}
@@ -74,7 +76,9 @@ function ResourceCatalog({ scope, kind, administrator }: { scope: AdminScope; ki
             </div>
             {resource.description && <p className="text-body text-muted-foreground [overflow-wrap:anywhere]">{resource.description}</p>}
             <dl className="grid min-w-0 gap-3 text-caption sm:grid-cols-2">
-              <div className="min-w-0"><dt className="text-muted-foreground">{t($ => $.resources.version)}</dt><dd className="mt-1 [overflow-wrap:anywhere]">{resource.version || t($ => $.resources.unknown)}</dd></div>
+              <div className="min-w-0"><dt className="text-muted-foreground">{t($ => $.resources.version)}</dt><dd className="mt-1 [overflow-wrap:anywhere]">{resource.version && resource.version.length > 24
+                ? <TechnicalId label={resource.version.slice(0, 8) + "…"} value={resource.version} />
+                : resource.version || t($ => $.resources.unknown)}</dd></div>
               {(resource.source === "managed" || resource.updatedAt) && <div><dt className="text-muted-foreground">{t($ => $.resources.updated)}</dt><dd className="mt-1">{resource.updatedAt ? <time dateTime={resource.updatedAt}>{formatAdminTime(resource.updatedAt, nav.searchParams.get("timezone") ?? "UTC")}</time> : t($ => $.resources.unknown)}</dd></div>}
             </dl>
             {canWrite && resource.source === "managed" && (resource.state === "published" || resource.state === "withdrawn") ? <div className="flex flex-wrap gap-2" role="group" aria-label={`${t($ => $.resources.actions)}: ${resource.key}`}>

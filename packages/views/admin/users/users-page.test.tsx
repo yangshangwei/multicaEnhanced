@@ -81,7 +81,7 @@ describe("account filter and investigation context", () => {
   it("offers a compact account summary with status and reachable secondary details", () => {
     state.items = [{ id: "account", name: "Example account", username: "example", status: "active", platformRole: null, workspaceCount: 2, createdAt: "2026-10-01T00:00:00Z" }];
     mount();
-    const summary = screen.getByRole("list", { name: "Accounts" });
+    const summary = screen.getByRole("table", { name: "Accounts" });
     expect(within(summary).getByText("Active")).toBeInTheDocument();
     expect(within(summary).getByRole("link", { name: "Example account" })).toBeInTheDocument();
     const details = summary.querySelector("details")!;
@@ -89,7 +89,8 @@ describe("account filter and investigation context", () => {
     fireEvent.click(within(summary).getByText("More account details"));
     expect(details).toHaveAttribute("open");
     expect(within(details).getByText("account")).toBeVisible();
-    expect(within(details).getByText(/UTC/)).toBeVisible();
+    expect(within(summary).getByText(/UTC/)).toBeVisible();
+    expect(screen.getAllByRole("link", { name: "Example account", hidden: true })).toHaveLength(1);
   });
 });
 

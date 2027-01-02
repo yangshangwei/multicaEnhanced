@@ -66,3 +66,12 @@ it("requires workspace identities and preserves the counting window", () => {
   expect(parseAdminWorkspaces(list)).toMatchObject({ items: [{ memberCount: 2, executionCount: 3 }], window: { timezone: window.timezone } });
   expect(parseAdminWorkspaces({ ...list, items: [{ ...list.items[0], id: "bad" }] })).toBeNull();
 });
+
+it("keeps unobserved workbench data separate from zero and bounds elapsed-time buckets", () => {
+  expect(parseAdminOverview(raw)?.inbox).toBeUndefined();
+  const bucket = { ...window, completed: 0, failed: 0 };
+  const value = { ...raw, trend: [bucket], reported_cost_usd_ticks: "90071992547409921", inbox: { pending: 0, overdue: 2, unavailable: 1, failed: 0 } };
+  expect(parseAdminOverview(value)).toMatchObject({ reportedCostTicks: "90071992547409921", inbox: { pending: 0, overdue: 2 } });
+  expect(parseAdminOverview({ ...value, trend: Array(32).fill(bucket) })).toBeNull();
+  expect(parseAdminOverview({ ...value, reported_cost_usd_ticks: 0 })).toBeNull();
+});

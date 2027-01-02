@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import {
-  AdminResourceUncertainError, useAdminResourcePreview, useAdminResourceMutation, useAdminResourceLookup,
+  adminReasonSchema, AdminResourceUncertainError, useAdminResourcePreview, useAdminResourceMutation, useAdminResourceLookup,
   type AdminResource, type AdminResourceKind, type AdminResourceLimits, type AdminResourceMutationInput,
   type AdminResourcePreview, type AdminResourceResult, type AdminScope,
 } from "@multica/core/admin";
@@ -10,6 +10,7 @@ import { Input } from "@multica/ui/components/ui/input";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../../i18n";
+import { TechnicalDetails } from "../technical-details";
 import styles from "../admin-visual.module.css";
 import { resourceErrorKey } from "./resource-feedback";
 
@@ -69,7 +70,7 @@ export function ResourceEditor({ scope, kind, action, target, targetChanged = fa
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (frozen || working || submitting.current || withdrawalChanged) return;
-    if (!reason.trim()) { setReasonInvalid(true); reasonRef.current?.focus(); return; }
+    if (!adminReasonSchema.safeParse(reason).success) { setReasonInvalid(true); reasonRef.current?.focus(); return; }
     if (action === "publish" && (!preview || !file)) return;
     if (action === "publish" && preview?.expectedVersion !== (target?.version ?? null)) { setPreview(null); setFeedback("conflict"); return; }
     if (action === "withdraw" && (!target || target.source !== "managed" || target.state !== "published")) return;
@@ -136,12 +137,12 @@ export function ResourceEditor({ scope, kind, action, target, targetChanged = fa
         <p className="break-all text-caption">{t($ => $.resources.confirmTarget, { key, version: action === "withdraw" ? target?.version : preview?.expectedVersion ?? t($ => $.resources.createRevision) })}</p>
         <p className="text-body text-muted-foreground">{action === "withdraw" ? t($ => $.resources.withdrawImpact) : t($ => $.resources.publishImpact)}</p>
         <div className="space-y-1.5"><label htmlFor={`${id}-reason`} className="text-label font-medium">{t($ => $.resources.reason)}</label>
-          <Textarea id={`${id}-reason`} ref={reasonRef} value={reason} maxLength={1000} disabled={frozen} aria-invalid={reasonInvalid || undefined} aria-describedby={`${id}-reason-hint${reasonInvalid ? ` ${id}-reason-error` : ""}`} onChange={event => { setReason(event.target.value); if (event.target.value.trim()) setReasonInvalid(false); }} />
+          <Textarea id={`${id}-reason`} ref={reasonRef} value={reason} required disabled={frozen} aria-invalid={reasonInvalid || undefined} aria-describedby={`${id}-reason-hint${reasonInvalid ? ` ${id}-reason-error` : ""}`} onChange={event => { setReason(event.target.value); if (reasonInvalid && adminReasonSchema.safeParse(event.target.value).success) setReasonInvalid(false); }} />
           <p id={`${id}-reason-hint`} className="text-caption text-muted-foreground">{t($ => $.resources.reasonHint)}</p>
-          {reasonInvalid && <p id={`${id}-reason-error`} role="alert" className="text-caption text-destructive">{t($ => $.resources.reasonRequired)}</p>}
+          {reasonInvalid && <p id={`${id}-reason-error`} role="alert" className="text-caption text-destructive">{reason.trim() ? t($ => $.operations.reasonTooLong) : t($ => $.resources.reasonRequired)}</p>}
         </div>
       </div>}
-      {uncertain && <div role="status" className="space-y-2"><p className="text-body">{t($ => $.resources.unknownOutcome)}</p><p className="break-all text-caption">{t($ => $.resources.operation)}: {uncertain.operationId}</p></div>}
+      {uncertain && <div role="status" className="space-y-2"><p className="text-body">{t($ => $.resources.unknownOutcome)}</p><TechnicalDetails fields={[{ label: t($ => $.resources.operation), value: uncertain.operationId }]} /></div>}
       {withdrawalChanged ? <p role="alert" className="text-body">{t($ => $.resources.withdrawChanged)}</p> : feedback && <p role="alert" className="text-body">{t($ => $.resources[feedback])}</p>}
       <div className="flex flex-wrap gap-3">
         {(preview || action === "withdraw") && <Button type="submit" variant={action === "withdraw" ? "destructive" : "default"} disabled={frozen || !!working || withdrawalChanged}>{working === "mutation" ? t($ => $.resources.working) : confirmLabel}</Button>}

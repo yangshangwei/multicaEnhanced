@@ -17,3 +17,8 @@ describe("admin account response boundaries",()=>{
   expect(result?.user.status).toBe("unknown");expect(result?.user.allowedActions).toEqual([]);
  });
 });
+
+it("keeps an unrecognized platform role distinct from no platform access", () => {
+  const result = parseAdminUserDetail({ user: { ...user, platform_role: "future" }, memberships: [], scope: id });
+  expect(result?.user.platformRole).toBe("unknown");
+});

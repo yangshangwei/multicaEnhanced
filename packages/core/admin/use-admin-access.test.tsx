@@ -153,3 +153,17 @@ describe("admin access lifecycle", () => {
     expect(result.current.identity?.organizationId).not.toBe(identity.organizationId);
   });
 });
+
+it("shares an active identity probe across late detail controls and rechecks on a fresh entry", async () => {
+  const me = vi.spyOn(api, "getAdminMe").mockResolvedValue(identity);
+  const shell = mount();
+  await waitFor(() => expect(shell.result.current.status).toBe("ready"));
+  const child = mount();
+  expect(child.result.current.status).toBe("ready");
+  expect(me).toHaveBeenCalledTimes(1);
+  child.unmount();
+  shell.unmount();
+  const next = mount();
+  await waitFor(() => expect(next.result.current.status).toBe("ready"));
+  expect(me).toHaveBeenCalledTimes(2);
+});

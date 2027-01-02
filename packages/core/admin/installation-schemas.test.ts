@@ -61,3 +61,18 @@ it("does not mix one status axis into another", () => {
   });
   expect(parsed?.items[0]?.clientActivity.state).toBe("unknown");
 });
+
+it("links only scoped display fields to actual installation and runtime identities", () => {
+  const result = parseAdminInstallationDetail({
+    installation: { ...installation, responsible_user_id: id, responsible_user_name: "Operator" },
+    runtimes: [{ id, workspace_id: id, runtime_name: "Pool", status: "online", provider: "codex", name: "PRIVATE" }],
+    bindings: [{ id, workspace_id: id, principal_user_id: id, workspace_name: "Release", principal_user_name: "Operator", binding_epoch: 1, state: "active", capability_version: "2", authenticated_at: date }],
+    users: [{ user_id: id, user_name: "Operator", first_seen_at: date, last_seen_at: date }],
+    scope: id, as_of: date,
+  });
+  expect(result?.installation.responsibleUserName).toBe("Operator");
+  expect(result?.bindings[0]).toMatchObject({ workspaceName: "Release", principalUserName: "Operator" });
+  expect(result?.users[0]?.userName).toBe("Operator");
+  expect(result?.runtimes[0]?.runtimeName).toBe("Pool");
+  expect(JSON.stringify(result)).not.toContain("PRIVATE");
+});

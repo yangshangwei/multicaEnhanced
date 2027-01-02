@@ -3,14 +3,16 @@ import { parseWithFallback } from "../api/schema";
 import { adminVersionSchema, executionFenceSchema } from "./control-schema";
 
 const optionalTime = z.iso.datetime({ offset: true }).nullish().transform(value => value ?? null);
+export const operationState = z.enum(["applied", "succeeded", "failed", "unknown"]).catch("unknown");
+export const operationConfirmation = z.enum(["pending", "unconfirmed", "confirmed", "not_required", "unavailable", "unknown"]).catch("unknown");
 export const adminOperationSchema = z.object({
   id: z.uuid(), organization_id: z.uuid(), target_id: z.uuid(),
   actor_id: z.uuid().nullish().transform(value => value ?? null),
   target_kind: z.string().nullish().transform(value => value ?? null),
   kind: z.string(),
-  state: z.enum(["applied", "succeeded", "failed", "unknown"]).catch("unknown"),
+  state: operationState,
   result_code: z.string(),
-  confirmation: z.enum(["pending", "unconfirmed", "confirmed", "not_required", "unavailable", "unknown"]).catch("unknown"),
+  confirmation: operationConfirmation,
   reconciliation_state: z.enum(["pending", "unconfirmed", "complete", "unknown"]).catch("unknown"),
   root_operation_id: z.uuid().nullish().transform(value => value ?? null),
   version: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),

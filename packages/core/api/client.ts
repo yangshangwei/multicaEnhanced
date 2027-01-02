@@ -135,10 +135,14 @@ import { AdminCollaborationChangeSchema, parseAdminCollaborationIssueList, parse
   parseAdminCollaborationCandidates, parseAdminCollaborationResult, matchesAdminCollaborationResult,
   AdminCollaborationMemoryPurgeSchema, parseAdminCollaborationMemoryVersions, parseAdminCollaborationMemoryResult, matchesAdminCollaborationMemoryResult,
   type AdminCollaborationChange, type AdminCollaborationMemoryPurge } from "../admin/collaboration-schema";
+import { parseAdminAlertThresholdResult, type AdminAlertThresholdChange } from "../admin/alert-threshold-schema";
+import { parseAdminAlertSilenceResult, type AdminAlertSilenceChange } from "../admin/alert-silence-schema";
+import { parseAdminInbox, parseAdminInboxReview, type InboxReviewChange } from "../admin/operation-inbox-schema";
 import { parseAdminOperation, parseAdminAdmissionResult, parseAdminCancellationResult } from "../admin/operation-schema";
 import type { AdminAdmissionChange, AdminCollaborationGateChange, AdminExecutionCancellation } from "../admin/control-schema";
 import { parseAdminCollaborationGate, parseAdminCollaborationGateResult } from "../admin/collaboration-gate-schema";
 import { parseAdminOverview, parseAdminHealth, parseAdminSettings, parseAdminWorkspaces, parseAdminAudit } from "../admin/observability-schema";
+import { parseAdminAlertDeliveries } from "../admin/alert-delivery-schema";
 import { parseAdminAlert, parseAdminAlerts, parseAdminAlertResult, type AdminAlertChange } from "../admin/alert-schema";
 import { configStore } from "../config";
 import type {
@@ -2624,6 +2628,17 @@ export class ApiClient {
     }));
   }
 
+  async getAdminInbox(params: URLSearchParams, options?: { signal?: AbortSignal }) {
+    return parseAdminInbox(await this.fetch<unknown>(`/api/admin/operation-inbox?${params}`, { signal: options?.signal }));
+  }
+
+  async changeAdminInboxReview(id: string, body: InboxReviewChange, key: string) {
+    return parseAdminInboxReview(await this.fetch<unknown>(`/api/admin/operation-inbox/${encodeURIComponent(id)}/${body.action}`, {
+      method: "POST", headers: { "Idempotency-Key": key },
+      body: JSON.stringify({ expected_version: body.expectedVersion, expected_review_id: body.expectedReviewId, reason: body.reason }),
+    }));
+  }
+
   async getAdminOperations(key: string, options?: { signal?: AbortSignal }) {
     const params = new URLSearchParams({ idempotency_key: key });
     return parseAdminUserOperations(await this.fetch<unknown>(`/api/admin/operations?${params}`, { signal: options?.signal }));
@@ -2635,6 +2650,10 @@ export class ApiClient {
 
   async getAdminOverview(params: URLSearchParams, options?: { signal?: AbortSignal }) {
     return parseAdminOverview(await this.fetch<unknown>(`/api/admin/overview?${params}`, { signal: options?.signal }));
+  }
+
+  async getAdminAlertDeliveries(params: URLSearchParams, options?: { signal?: AbortSignal }) {
+    return parseAdminAlertDeliveries(await this.fetch<unknown>(`/api/admin/alert-deliveries?${params}`, { signal: options?.signal }));
   }
 
   async getAdminAlerts(params: URLSearchParams, options?: { signal?: AbortSignal }) {
@@ -2669,6 +2688,26 @@ export class ApiClient {
 
   async getAdminSettings(options?: { signal?: AbortSignal }) {
     return parseAdminSettings(await this.fetch<unknown>("/api/admin/settings", { signal: options?.signal }));
+  }
+
+  async changeAdminAlertThresholds(organizationId: string, body: AdminAlertThresholdChange, key: string) {
+    return parseAdminAlertThresholdResult(await this.fetch<unknown>("/api/admin/alert-thresholds", {
+      method: "POST", headers: { "Idempotency-Key": key },
+      body: JSON.stringify({
+        organization_id: organizationId, expected_version: body.expectedVersion,
+        queue_minutes: body.queueMinutes, run_minutes: body.runMinutes, reason: body.reason,
+      }),
+    }));
+  }
+
+  async changeAdminAlertSilence(organizationId: string, body: AdminAlertSilenceChange, key: string) {
+    return parseAdminAlertSilenceResult(await this.fetch<unknown>("/api/admin/alert-silences", {
+      method: "POST", headers: { "Idempotency-Key": key },
+      body: JSON.stringify({
+        organization_id: organizationId, expected_version: body.expectedVersion, rule: body.rule,
+        duration_minutes: body.durationMinutes, reason: body.reason,
+      }),
+    }));
   }
 
   async getAdminCollaborationGate(options?: { signal?: AbortSignal }) {

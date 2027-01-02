@@ -34,3 +34,12 @@ it("removes write controls immediately when the current identity becomes an obse
   expect(screen.queryByLabelText("Snapshot")).not.toBeInTheDocument();
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
 });
+
+it("allows operations administrators to cancel but removes that action when switched to on-call", () => {
+  state.role = "ops_admin";
+  const view = render(content());
+  expect(screen.getByRole("button", { name: en.operations.cancel })).toBeEnabled();
+  state.role = "on_call";
+  view.rerender(content());
+  expect(screen.queryByRole("button")).not.toBeInTheDocument();
+});

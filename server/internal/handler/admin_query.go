@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 // AdminListScope binds a cursor to its authorization and resource. Window=0
@@ -30,9 +31,11 @@ type AdminListQuery struct {
 	Limit                     int32
 	scope                     AdminListScope
 	fingerprint               string
+	thresholdMinutes          int32
 }
 type adminCursor struct {
-	Version                                    int `json:"v"`
+	Version                                    int   `json:"v"`
+	ThresholdMinutes                           int32 `json:"threshold_minutes,omitempty"`
 	Resource, Actor, Organization, Fingerprint string
 	AsOf, CreatedAt                            time.Time
 	ID                                         string
@@ -99,6 +102,7 @@ func ParseAdminListQuery(r *http.Request, scope AdminListScope, filterNames []st
 			return p, adminQueryError()
 		}
 		p.AsOf, p.AfterTime, p.AfterID = c.AsOf, c.CreatedAt, c.ID
+		p.thresholdMinutes = c.ThresholdMinutes
 	}
 	p.To = p.AsOf
 	for name, target := range map[string]*time.Time{"time_from": &p.From, "time_to": &p.To} {
@@ -119,7 +123,7 @@ func ParseAdminListQuery(r *http.Request, scope AdminListScope, filterNames []st
 	return p, nil
 }
 func (p AdminListQuery) Cursor(createdAt time.Time, id string) (string, error) {
-	c := adminCursor{Version: 1, Resource: p.scope.Resource, Actor: p.scope.ActorID, Organization: p.scope.OrganizationID, Fingerprint: p.fingerprint, AsOf: p.AsOf, CreatedAt: createdAt, ID: id}
+	c := adminCursor{Version: 1, ThresholdMinutes: p.thresholdMinutes, Resource: p.scope.Resource, Actor: p.scope.ActorID, Organization: p.scope.OrganizationID, Fingerprint: p.fingerprint, AsOf: p.AsOf, CreatedAt: createdAt, ID: id}
 	payload, err := json.Marshal(c)
 	if err != nil {
 		return "", err
@@ -156,7 +160,7 @@ func decodeAdminCursor(token string) (adminCursor, error) {
 func parseAdminQuery(r *http.Request, resource, actor, org string, now time.Time) (AdminListQuery, error) {
 	filters := []string{"q", "workspace_id", "issue_id", "status"}
 	if resource == "tasks" {
-		filters = append(filters, "task_id", "runtime_id", "user_id", "installation_id", "source", "time_basis", "state_scope")
+		filters = append(filters, "task_id", "runtime_id", "user_id", "installation_id", "source", "time_basis", "state_scope", "problem", "failure_code", "agent_id")
 	}
 	window := 31 * 24 * time.Hour
 	if resource == "tasks" && r.URL.Query().Get("state_scope") == "current" {
@@ -172,11 +176,32 @@ func parseAdminQuery(r *http.Request, resource, actor, org string, now time.Time
 			return p, adminQueryError()
 		}
 	}
-	for _, name := range []string{"workspace_id", "task_id", "issue_id", "runtime_id", "user_id", "installation_id"} {
+	for _, name := range []string{"workspace_id", "task_id", "issue_id", "runtime_id", "user_id", "installation_id", "agent_id"} {
 		if value := p.Filters[name]; value != "" {
 			if _, err := uuid.Parse(value); err != nil {
 				return p, adminQueryError()
 			}
+		}
+	}
+	if problem := p.Filters["problem"]; problem != "" {
+		status := p.Filters["status"]
+		current := p.Filters["state_scope"] == "current"
+		if !(problem == "long_queue" && current && status == "queued" ||
+			problem == "long_run" && current && status == "running" ||
+			problem == "consecutive" && p.Filters["time_basis"] == "finished" && status == "failed") {
+			return p, adminQueryError()
+		}
+	}
+	if code := p.Filters["failure_code"]; code != "" {
+		valid := false
+		for _, reason := range taskfailure.AllReasons() {
+			if reason.String() == code {
+				valid = true
+				break
+			}
+		}
+		if !valid || p.Filters["status"] != "failed" {
+			return p, adminQueryError()
 		}
 	}
 	if len(p.Filters["q"]) > 128 || strings.ContainsRune(p.Filters["q"], 0) {

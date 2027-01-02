@@ -31,6 +31,15 @@ func TestAdminMeUsesHumanSessionWithoutWorkspace(t *testing.T) {
 	login := adminHandlerSetup(t)
 	var me map[string]any
 	passwordCall(t, "GET", "/api/admin/me", nil, login.Token, testHandler.AdminMe).Want(200).JSON(&me)
+	org, err := testHandler.Queries.GetInternalOrganization(t.Context())
+	if err != nil || me["organization_name"] != org.Name {
+		t.Fatal("identity missing current internal organization name")
+	}
+	var page struct{ Items []adminUserResponse }
+	passwordCall(t, "GET", "/api/admin/users?q="+login.User.ID, nil, login.Token, testHandler.AdminUsers).Want(200).JSON(&page)
+	if len(page.Items) != 1 || page.Items[0].ID != login.User.ID {
+		t.Fatal("exact user id unavailable in search")
+	}
 	if me["user_id"] != login.User.ID || me["role"] != "super_admin" || me["supported"] != true {
 		t.Fatalf("identity: %+v", me)
 	}
@@ -80,6 +89,12 @@ func TestAdminFeatureGateAndRoleOperationRecovery(t *testing.T) {
 	passwordCall(t, "GET", "/api/admin/operations?idempotency_key="+key, nil, login.Token, testHandler.AdminOperations).Want(200).JSON(&found)
 	if len(found.Items) != 1 || found.Items[0]["id"] != first["id"] {
 		t.Fatalf("lost response lookup: %+v", found)
+	}
+	dbfx.Exec(t, `UPDATE "user" SET name='Changed after grant' WHERE id=$1`, target.User.ID)
+	var audit struct{ Items []map[string]any }
+	passwordCall(t, "GET", "/api/admin/audit?target_id="+target.User.ID, nil, login.Token, testHandler.AdminAudit).Want(200).JSON(&audit)
+	if len(audit.Items) != 1 || audit.Items[0]["target_display_name"] != target.User.Name || audit.Items[0]["actor_display_name"] != login.User.Name {
+		t.Fatal("role audit must keep the original target and actor names")
 	}
 	passwordCall(t, "GET", "/api/me", nil, target.Token, testHandler.GetMe).Want(401)
 	passwordCall(t, "GET", "/api/me", nil, login.Token, testHandler.GetMe).Want(200)

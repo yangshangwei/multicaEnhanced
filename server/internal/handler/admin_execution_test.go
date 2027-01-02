@@ -66,6 +66,9 @@ func TestAdminExecutionsProjectionPaginationAndIssueCounts(t *testing.T) {
 		if strings.Contains(string(b), "PRIVATE") || strings.Contains(string(b), "/home/") {
 			t.Fatalf("private data leaked: %s", b)
 		}
+		if item["workspace_name"] != "S03 workspace" || item["issue_identifier"] == nil || item["issue_created_at"] == nil || item["agent_name"] != nil || item["runtime_name"] != nil {
+			t.Fatal("nonmember must only see workspace and issue metadata")
+		}
 		if item["title"] != nil || item["content_access"] != false {
 			t.Fatalf("nonmember content access: %v", item)
 		}
@@ -94,6 +97,9 @@ func TestAdminExecutionsProjectionPaginationAndIssueCounts(t *testing.T) {
 	call("/api/admin/tasks?workspace_id=" + ws + "&status=failed&source=issue&issue_id=" + issue).Want(200).JSON(&page)
 	if len(page.Items) != 1 || page.Items[0]["id"] != first {
 		t.Fatalf("combined filters: %+v", page)
+	}
+	if page.Items[0]["agent_name"] != "PRIVATE AGENT" || page.Items[0]["runtime_name"] != "PRIVATE RUNTIME" || page.Items[0]["issue_identifier"] != issues.Items[0]["identifier"] || issues.Items[0]["workspace_name"] != "S03 workspace" {
+		t.Fatal("member missing own agent, runtime, or scoped business identity")
 	}
 	call("/api/admin/tasks/" + uuid.NewString()).Want(http.StatusNotFound)
 	ordinary := passwordRegister(t, fmt.Sprintf("s03ordinary%d", time.Now().UnixNano()))
@@ -194,6 +200,9 @@ func TestAdminExecutionChatContentMatchesOriginalVisibility(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+login.Token)
 		var detail map[string]any
 		testutil.Call(t, router.ServeHTTP, req).Want(200).JSON(&detail)
+		if originalStatus == 403 && detail["agent_name"] != nil {
+			t.Fatal("private agent name visible to another member")
+		}
 		if detail["content_access"] != access {
 			t.Fatalf("metadata content access %v, want %v", detail, access)
 		}

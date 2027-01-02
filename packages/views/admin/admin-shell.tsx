@@ -14,6 +14,7 @@ import {
 import { useT } from "../i18n";
 import { AppLink, useNavigation } from "../navigation";
 import { useLogout } from "../auth/use-logout";
+import { TechnicalDetails } from "./technical-details";
 import styles from "./admin-visual.module.css";
 
 // Content controls keep their desktop density for fine pointers and reach 44px on narrow or
@@ -32,11 +33,17 @@ function ScopeDetails({ identity }: { identity: AdminIdentity }) {
     <dl className="grid min-w-0 gap-5 sm:grid-cols-2">
       <div className="min-w-0 space-y-1">
         <dt className="text-caption text-muted-foreground">{t(($) => $.shell.organization)}</dt>
-        <dd className="break-all text-body">{identity.organizationId}</dd>
+        <dd className="break-all text-body">{identity.organizationName || t($ => $.identity.missing)}</dd>
       </div>
       <div className="min-w-0 space-y-1">
         <dt className="text-caption text-muted-foreground">{t(($) => $.shell.role)}</dt>
-        <dd className="break-all text-body">{identity.role}</dd>
+        <dd className="break-all text-body">{t($ => $.users.roles[identity.role])}</dd>
+      </div>
+      <div className="sm:col-span-2">
+        <TechnicalDetails fields={[
+          { label: t($ => $.identity.organization), value: identity.organizationId },
+          { label: t($ => $.shell.role), value: identity.role },
+        ]} />
       </div>
     </dl>
   );
@@ -44,7 +51,7 @@ function ScopeDetails({ identity }: { identity: AdminIdentity }) {
 
 export function AdminShell({ children }: { children?: ReactNode }) {
   const { t } = useT("admin");
-  const { status, identity, retry } = useAdminAccess();
+  const { status, identity, retry, scopeId } = useAdminAccess();
   const logout = useLogout();
   const { pathname } = useNavigation();
   const isMobile = useIsMobile();
@@ -57,6 +64,11 @@ export function AdminShell({ children }: { children?: ReactNode }) {
       if (!isMobile) selectedLink.current?.focus();
     }
   }, [isMobile, menuOpen, ready]);
+  const previousPath = useRef(pathname);
+  useEffect(() => {
+    if (ready && previousPath.current !== pathname) retry();
+    previousPath.current = pathname;
+  }, [pathname, ready, retry]);
   const showAccess = pathname === "/admin" || pathname === "/admin/";
   const matches = (href: string) => href === "/admin"
     ? showAccess : pathname === href || pathname.startsWith(`${href}/`);
@@ -64,7 +76,6 @@ export function AdminShell({ children }: { children?: ReactNode }) {
     href: string;
     label: string;
     icon: LucideIcon;
-    related?: string;
     children?: { href: string; label: string }[];
   }[] = [
     { href: "/admin", label: t(($) => $.observability.title), icon: LayoutDashboard },
@@ -80,6 +91,8 @@ export function AdminShell({ children }: { children?: ReactNode }) {
     ] },
     { href: "/admin/alerts", label: t(($) => $.shell.monitoring), icon: Bell, children: [
       { href: "/admin/alerts", label: t(($) => $.alerts.title) },
+      { href: "/admin/alert-deliveries", label: t(($) => $.deliveries.title) },
+      { href: "/admin/operations", label: t(($) => $.operationInbox.title) },
       { href: "/admin/health", label: t(($) => $.health.title) },
     ] },
     { href: "/admin/settings", label: t(($) => $.shell.system), icon: Settings, children: [
@@ -90,43 +103,45 @@ export function AdminShell({ children }: { children?: ReactNode }) {
     ] },
   ];
   const current = destinations.find(item => matches(item.href) ||
-    (item.related && matches(item.related)) || item.children?.some(child => matches(child.href)));
+    item.children?.some(child => matches(child.href)));
   const currentChild = current?.children?.find(item => matches(item.href));
   const closeMenu = () => setMenuOpen(false);
   const linkClass = "flex min-h-11 min-w-0 items-center gap-3 rounded-md px-3 py-2 text-body outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring md:min-h-10 pointer-coarse:min-h-11";
   const navigation = ready && (
-    <nav aria-label={t(($) => $.shell.navigation)} className="min-h-0 flex-1 overflow-y-auto p-3">
-      <ul className="space-y-1">
+    <nav aria-label={t(($) => $.shell.navigation)} className="min-h-0 flex-1 overflow-y-auto px-3 py-1">
+      <ul>
         {destinations.map(item => {
           const active = item === current;
           const Icon = item.icon;
           return (
             <li key={item.href}>
-              <AppLink href={item.href} onClick={closeMenu}
-                ref={active && !item.children ? selectedLink : undefined}
-                aria-current={active && !item.children ? "page" : undefined}
-                className={cn(linkClass, active
-                  ? "bg-sidebar-accent font-semibold text-sidebar-accent-foreground hover:bg-sidebar-accent"
-                  : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground")}>
-                <Icon className="size-4 shrink-0" aria-hidden="true" />
-                <span className="min-w-0 [overflow-wrap:anywhere]">{item.label}</span>
-              </AppLink>
-              {active && item.children && (
-                <ul aria-label={t(($) => $.shell.section_navigation)} className="my-2 ml-5 space-y-1 border-l border-sidebar-border pl-3">
+              {item.children ? <>
+                <div className="flex items-center gap-2 px-3 pt-1 text-caption font-medium text-muted-foreground">
+                  <Icon className="size-4 shrink-0" aria-hidden="true" />{item.label}
+                </div>
+                <ul aria-label={item.label}>
                   {item.children.map(child => (
                     <li key={child.href}>
                       <AppLink href={child.href} onClick={closeMenu}
                         ref={child === currentChild ? selectedLink : undefined}
                         aria-current={child === currentChild ? "page" : undefined}
-                        className={cn(linkClass, "text-label", child === currentChild
-                          ? "font-semibold text-sidebar-foreground hover:bg-sidebar-accent"
-                          : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground")}>
+                        className={cn(linkClass, "py-1 pl-9 md:min-h-8", child === currentChild
+                          ? "bg-sidebar-accent font-semibold text-sidebar-accent-foreground"
+                          : "hover:bg-sidebar-accent hover:text-sidebar-foreground")}>
                         <span className="min-w-0 [overflow-wrap:anywhere]">{child.label}</span>
                       </AppLink>
                     </li>
                   ))}
                 </ul>
-              )}
+              </> : <AppLink href={item.href} onClick={closeMenu}
+                ref={active ? selectedLink : undefined}
+                aria-current={active ? "page" : undefined}
+                className={cn(linkClass, "md:min-h-9", active
+                  ? "bg-sidebar-accent font-semibold text-sidebar-accent-foreground"
+                  : "hover:bg-sidebar-accent hover:text-sidebar-foreground")}>
+                <Icon className="size-4 shrink-0" aria-hidden="true" />
+                <span className="min-w-0 [overflow-wrap:anywhere]">{item.label}</span>
+              </AppLink>}
             </li>
           );
         })}
@@ -134,7 +149,7 @@ export function AdminShell({ children }: { children?: ReactNode }) {
     </nav>
   );
   const footer = (
-    <div className="mt-auto shrink-0 space-y-1 border-t border-sidebar-border p-3">
+    <div className="mt-auto shrink-0 border-t border-sidebar-border px-3 py-1.5">
       <AppLink href="/login" onClick={closeMenu} className={cn(linkClass, "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground")}>
         <ArrowLeft className="size-4 shrink-0" aria-hidden="true" />{t(($) => $.shell.return_to_app)}
       </AppLink>
@@ -195,7 +210,7 @@ export function AdminShell({ children }: { children?: ReactNode }) {
             <Button variant="outline" onClick={retry}>{t(($) => $.state.retry)}</Button>
           </section>
         ) : (
-          <div className={cn(styles.pageContent, "min-w-0 space-y-6")}>
+          <div key={JSON.stringify([scopeId, identity.organizationId, identity.role])} className={cn(styles.pageContent, "min-w-0 space-y-6")}>
             {showAccess ? children : <div className={styles.pagePanel}>{children}</div>}
             {showAccess && <details className={cn(styles.access, "space-y-4 text-body")}>
               <summary className="cursor-pointer text-muted-foreground">{t(($) => $.access.title)}</summary>

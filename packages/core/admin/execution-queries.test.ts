@@ -41,3 +41,15 @@ it("rejects malformed lists and responses from a different organization", async 
   });
   await expect(new QueryClient().fetchQuery(adminExecutionListOptions(scope, new URLSearchParams()))).rejects.toThrow();
 });
+it("strips UI-only navigation context before requests and cache key generation", async () => {
+  const scope = { apiScope: adminApiScope(), userId, organizationId };
+  const params = new URLSearchParams({ status: "failed", return_to: "/admin/issues?cursor=source" });
+  const spy = vi.spyOn(api, "getAdminTasks").mockResolvedValue({
+    items: [], nextCursor: null, asOf: "2026-10-01T00:00:00Z", scope: organizationId, timeFrom: null, timeTo: null
+  });
+  const options = adminExecutionListOptions(scope, params);
+  await new QueryClient().fetchQuery(options);
+  expect(spy.mock.calls[0]?.[0].toString()).toBe("status=failed");
+  expect(options.queryKey).toEqual(adminExecutionListOptions(scope, new URLSearchParams("status=failed")).queryKey);
+  expect(params.has("return_to")).toBe(true);
+});

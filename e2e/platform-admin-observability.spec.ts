@@ -86,7 +86,7 @@ test.describe("platform observability", () => {
       await mkdir(reportDir, { recursive: true });
       await page.screenshot({ path: resolve(reportDir, "overview-desktop.png"), fullPage: true });
       await page.goto(`${web}/admin/alerts?subject_id=${queued}`);
-      await expect(page.getByRole("link", { name: "Execution queued for over five minutes", exact: true })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Queue timeout", exact: true })).toBeVisible();
 
       let writes = 0;
       let originalKey: string | undefined;
@@ -103,11 +103,32 @@ test.describe("platform observability", () => {
       });
       await page.goto(`${web}/admin/alerts/${failureId}`);
       await page.getByRole("button", { name: "Acknowledge alert", exact: true }).click();
-      await page.getByLabel("Reason", { exact: true }).fill("Investigating the synthetic failed execution");
+      const reason = page.getByLabel("Reason", { exact: true });
+      const confirm = page.getByRole("button", { name: "Confirm operation", exact: true });
+      const failNextRead = async () => {
+        await page.route(`**/api/admin/alerts/${failureId}`, route =>
+          route.fulfill({ status: 503, json: { error: "Temporary read failure" } }), { times: 1 });
+        const stale = page.getByRole("alert").filter({ hasText: "Refresh failed" });
+        await expect(stale).toBeVisible({ timeout: 12_000 });
+        return stale;
+      };
+      await reason.fill("Investigating the synthetic failed execution");
+      const staleDraft = await failNextRead();
+      await expect(reason).toHaveValue("Investigating the synthetic failed execution");
+      await expect(confirm).toBeDisabled();
+      await staleDraft.getByRole("button", { name: "Try again" }).click();
+      await expect(confirm).toBeEnabled();
+      await expect(reason).toHaveValue("Investigating the synthetic failed execution");
       await page.getByRole("button", { name: "Confirm operation", exact: true }).click();
       await expect(page.getByText(/The outcome is uncertain/)).toBeVisible();
       await page.reload();
-      await expect(page.getByText("The alert was acknowledged. Recovery remains a separate observation.", { exact: true })).toBeVisible();
+      const acknowledged = page.getByText("The alert was acknowledged. Recovery remains a separate observation.", { exact: true });
+      await expect(acknowledged).toBeVisible();
+      const staleReceipt = await failNextRead();
+      await expect(acknowledged).toBeVisible();
+      await staleReceipt.getByRole("button", { name: "Try again" }).click();
+      await expect(staleReceipt).toHaveCount(0);
+      await expect(acknowledged).toBeVisible();
       expect(writes).toBe(1);
       const operation = await administrator.requestJSON<{ items: { id: string; kind: string; state: string }[] }>(`/api/admin/operations?idempotency_key=${originalKey}`);
       expect(operation.items).toHaveLength(1);

@@ -1,3 +1,4 @@
+export * from "./roles";
 export type { AdminIdentity } from "./schema";
 export { parseAdminMe } from "./schema";
 export {
@@ -22,12 +23,16 @@ export * from "./installation-schemas";
 export * from "./installation-queries";
 export * from "./control-schema";
 export * from "./operation-schema";
+export * from "./operation-inbox-schema";
 export * from "./operation-queries";
 export * from "./operation-draft";
 export * from "./observability-schema";
 export * from "./collaboration-gate-schema";
 export * from "./observability-queries";
 export * from "./alert-schema";
+export * from "./alert-silence-schema";
+export * from "./alert-threshold-schema";
+export * from "./alert-delivery-schema";
 export * from "./view-params";
 export * from "./resource-schema";
 export * from "./resource-queries";

@@ -22,10 +22,10 @@ type adminInstallationAxis struct {
 	ReasonCode string  `json:"reason_code"`
 }
 type adminInstallationRuntimeEvidence struct {
-	RuntimeID, BindingID, WorkspaceID, PrincipalID, Provider, Status, OfflineCode, Capability string
-	Authorized                                                                                bool
-	LastSeen, BindingSeen                                                                     pgtype.Timestamptz
-	RunningTasks                                                                              int64
+	RuntimeID, RuntimeName, BindingID, WorkspaceID, PrincipalID, Provider, Status, OfflineCode, Capability string
+	Authorized                                                                                             bool
+	LastSeen, BindingSeen                                                                                  pgtype.Timestamptz
+	RunningTasks                                                                                           int64
 }
 
 func installationAxis(state, source, freshness, reason string, observed pgtype.Timestamptz) adminInstallationAxis {
@@ -46,7 +46,7 @@ func installationLatest(a, b pgtype.Timestamptz) pgtype.Timestamptz {
 // concurrency and the exact RuntimeClaimFreshnessSeconds DB heartbeat fence.
 func installationAxes(now time.Time, lifecycle, admission string, clientSeen pgtype.Timestamptz, runtimes []adminInstallationRuntimeEvidence, alive map[string]bool, storeConfigured, storeOK bool) (adminInstallationAxis, adminInstallationAxis, adminInstallationAxis) {
 	client := installationAxis("unknown", "client_report", "unknown", "client_report_missing", clientSeen)
-	if clientSeen.Valid {
+	if clientSeen.Valid && !clientSeen.Time.After(now.Add(time.Minute)) {
 		client = installationAxis("inactive", "client_report", "stale", "client_report_stale", clientSeen)
 		if installationRecent(now, clientSeen, 180*time.Second) {
 			client = installationAxis("active", "client_report", "fresh", "client_report_recent", clientSeen)
@@ -174,14 +174,20 @@ func installationReadQuery(r *http.Request, resource string, identity service.Pl
 	if p.Filters["lifecycle"] != "" && !adminContains([]string{"active", "retired"}, p.Filters["lifecycle"]) {
 		return p, adminQueryError()
 	}
+	if value := p.Filters["condition"]; value != "" && !adminContains([]string{"reachable", "unreachable", "blocked", "ready", "stopped", "daemon_unknown", "readiness_unknown"}, value) {
+		return p, adminQueryError()
+	}
 	if p.Filters["client_state"] != "" && !adminContains([]string{"active", "inactive", "unknown"}, p.Filters["client_state"]) {
 		return p, adminQueryError()
 	}
 	return p, nil
 }
 
-func (h *Handler) installationEvidence(ctx context.Context, identity service.PlatformAdminIdentity, deployment pgtype.UUID, ids []pgtype.UUID) (map[string][]adminInstallationRuntimeEvidence, map[string]bool, bool, bool, bool, error) {
-	rows, err := h.Queries.ListAdminInstallationEvidence(ctx, db.ListAdminInstallationEvidenceParams{OrganizationID: identity.OrganizationID, DeploymentID: deployment, InstallationIds: ids})
+func (h *Handler) installationEvidence(ctx context.Context, identity service.PlatformAdminIdentity, deployment pgtype.UUID, ids []pgtype.UUID, details bool) (map[string][]adminInstallationRuntimeEvidence, map[string]bool, bool, bool, bool, error) {
+	if len(ids) == 0 {
+		return nil, nil, false, true, false, nil
+	}
+	rows, err := h.Queries.ListAdminInstallationEvidence(ctx, db.ListAdminInstallationEvidenceParams{ActorID: identity.UserID, IncludeDetails: details, OrganizationID: identity.OrganizationID, DeploymentID: deployment, InstallationIds: ids})
 	if err != nil {
 		return nil, nil, false, false, false, err
 	}
@@ -192,7 +198,7 @@ func (h *Handler) installationEvidence(ctx context.Context, identity service.Pla
 	grouped := map[string][]adminInstallationRuntimeEvidence{}
 	runtimeIDs := []string{}
 	for _, row := range rows {
-		item := adminInstallationRuntimeEvidence{RuntimeID: uuidToString(row.RuntimeID), BindingID: uuidToString(row.BindingID), WorkspaceID: uuidToString(row.WorkspaceID), PrincipalID: uuidToString(row.PrincipalUserID), Provider: row.Provider, Status: row.RuntimeStatus, OfflineCode: row.OfflineCode, Capability: row.CapabilityVersion, Authorized: row.Authorized && !auth.IsTemporarilyDisabledUser(uuidToString(row.PrincipalUserID), row.PrincipalEmail), LastSeen: row.LastSeenAt, BindingSeen: row.BindingSeenAt, RunningTasks: row.RunningTasks}
+		item := adminInstallationRuntimeEvidence{RuntimeName: row.RuntimeName, RuntimeID: uuidToString(row.RuntimeID), BindingID: uuidToString(row.BindingID), WorkspaceID: uuidToString(row.WorkspaceID), PrincipalID: uuidToString(row.PrincipalUserID), Provider: row.Provider, Status: row.RuntimeStatus, OfflineCode: row.OfflineCode, Capability: row.CapabilityVersion, Authorized: row.Authorized && !auth.IsTemporarilyDisabledUser(uuidToString(row.PrincipalUserID), row.PrincipalEmail), LastSeen: row.LastSeenAt, BindingSeen: row.BindingSeenAt, RunningTasks: row.RunningTasks}
 		grouped[uuidToString(row.InstallationID)] = append(grouped[uuidToString(row.InstallationID)], item)
 		if row.RuntimeID.Valid {
 			runtimeIDs = append(runtimeIDs, item.RuntimeID)
@@ -215,7 +221,7 @@ func installationReadResponse(row db.ListAdminInstallationsRow, now time.Time, e
 			ready = installationAxis("unknown", "none", "unknown", "evidence_truncated", pgtype.Timestamptz{})
 		}
 	}
-	return map[string]any{"id": uuidToString(row.ID), "deployment_id": uuidToString(row.DeploymentID), "organization_id": uuidToString(row.OrganizationID), "lifecycle": row.Lifecycle, "responsible_user_id": uuidToPtr(row.ResponsibleUserID), "display_name": row.DisplayName, "groups": row.Groups, "desktop_version": textToPtr(row.DesktopVersion), "os": textToPtr(row.Os), "admission": row.Admission, "admission_version": strconv.FormatInt(row.AdmissionVersion, 10), "created_at": timestampToString(row.CreatedAt), "updated_at": timestampToString(row.UpdatedAt), "runtime_count": row.RuntimeCount, "binding_count": row.BindingCount, "client_activity": client, "daemon_reachability": daemon, "execution_readiness": ready, "allowed_actions": installationAdmissionActions(row, canWrite)}
+	return map[string]any{"id": uuidToString(row.ID), "deployment_id": uuidToString(row.DeploymentID), "organization_id": uuidToString(row.OrganizationID), "lifecycle": row.Lifecycle, "responsible_user_id": uuidToPtr(row.ResponsibleUserID), "responsible_user_name": textToPtr(row.ResponsibleUserName), "display_name": row.DisplayName, "groups": row.Groups, "desktop_version": textToPtr(row.DesktopVersion), "os": textToPtr(row.Os), "admission": row.Admission, "admission_version": strconv.FormatInt(row.AdmissionVersion, 10), "created_at": timestampToString(row.CreatedAt), "updated_at": timestampToString(row.UpdatedAt), "runtime_count": row.RuntimeCount, "binding_count": row.BindingCount, "client_activity": client, "daemon_reachability": daemon, "execution_readiness": ready, "allowed_actions": installationAdmissionActions(row, canWrite)}
 }
 
 func installationListParams(identity service.PlatformAdminIdentity, deployment pgtype.UUID, p AdminListQuery, now time.Time) db.ListAdminInstallationsParams {
@@ -228,48 +234,74 @@ func (h *Handler) AdminInstallations(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UTC()
-	p, err := installationReadQuery(r, "installations", identity, deployment, now, []string{"q", "lifecycle", "version", "os", "group", "client_state"})
+	p, err := installationReadQuery(r, "installations", identity, deployment, now, []string{"q", "lifecycle", "version", "os", "group", "client_state", "condition"})
 	if err != nil {
 		adminServiceError(w, r, err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	rows, err := h.Queries.ListAdminInstallations(ctx, installationListParams(identity, deployment, p, now))
-	if err != nil {
-		adminServiceError(w, r, err)
-		return
+	// The daemon axis depends on live evidence outside SQL. Scan bounded keyset
+	// batches, advancing past examined rows only; sparse results can have a continuation.
+	condition := p.Filters["condition"]
+	args := installationListParams(identity, deployment, p, now)
+	if condition != "" {
+		args.PageLimit = 101
 	}
+	items := make([]map[string]any, 0, p.Limit)
 	var next *string
-	if len(rows) > int(p.Limit) {
-		rows = rows[:p.Limit]
-		last := rows[len(rows)-1]
-		token, err := p.Cursor(last.CreatedAt.Time, uuidToString(last.ID))
+	quality := "complete"
+	canWrite := service.PlatformRoleAllows(identity.Role, service.PlatformActionAdmission)
+	for batch := 0; batch < 4; batch++ {
+		rows, err := h.Queries.ListAdminInstallations(ctx, args)
 		if err != nil {
 			adminServiceError(w, r, err)
 			return
 		}
-		next = &token
-	}
-	ids := make([]pgtype.UUID, 0, len(rows))
-	for _, row := range rows {
-		ids = append(ids, row.ID)
-	}
-	evidence, alive, configured, storeOK, truncated, err := h.installationEvidence(ctx, identity, deployment, ids)
-	if err != nil {
-		adminServiceError(w, r, err)
-		return
-	}
-	items := make([]map[string]any, 0, len(rows))
-	for _, row := range rows {
-		items = append(items, installationReadResponse(row, now, evidence[uuidToString(row.ID)], alive, configured, storeOK, truncated, identity.Role == service.PlatformRoleSuperAdmin))
-	}
-	quality := "complete"
-	if truncated {
-		quality = "partial"
-	}
-	if configured && !storeOK {
-		quality = "unavailable"
+		more := len(rows) == int(args.PageLimit)
+		if more {
+			rows = rows[:len(rows)-1]
+		}
+		ids := make([]pgtype.UUID, 0, len(rows))
+		for _, row := range rows {
+			ids = append(ids, row.ID)
+		}
+		evidence, alive, configured, storeOK, truncated, err := h.installationEvidence(ctx, identity, deployment, ids, false)
+		if err != nil {
+			adminServiceError(w, r, err)
+			return
+		}
+		if truncated && quality == "complete" {
+			quality = "partial"
+		}
+		if configured && !storeOK {
+			quality = "unavailable"
+		}
+		var last db.ListAdminInstallationsRow
+		for i, row := range rows {
+			last = row
+			item := installationReadResponse(row, now, evidence[uuidToString(row.ID)], alive, configured, storeOK, truncated, canWrite)
+			if matchesInstallationCondition(condition, item["daemon_reachability"].(adminInstallationAxis).State, item["execution_readiness"].(adminInstallationAxis).State) {
+				items = append(items, item)
+				if len(items) == int(p.Limit) {
+					more = more || i+1 < len(rows)
+					break
+				}
+			}
+		}
+		if !more {
+			break
+		}
+		if len(items) == int(p.Limit) || batch == 3 {
+			token, err := p.Cursor(last.CreatedAt.Time, uuidToString(last.ID))
+			if err != nil {
+				adminServiceError(w, r, err)
+				return
+			}
+			next = &token
+			break
+		}
+		args.AfterTime, args.AfterID = last.CreatedAt, last.ID
 	}
 	writeJSON(w, 200, map[string]any{"items": items, "next_cursor": next, "as_of": p.AsOf.Format(time.RFC3339Nano), "scope": uuidToString(identity.OrganizationID), "data_quality": quality})
 }
@@ -298,7 +330,7 @@ func (h *Handler) AdminInstallation(w http.ResponseWriter, r *http.Request) {
 		adminError(w, r, 404, "admin_not_found", "The installation was not found")
 		return
 	}
-	evidence, alive, configured, storeOK, truncated, err := h.installationEvidence(ctx, identity, deployment, []pgtype.UUID{id})
+	evidence, alive, configured, storeOK, truncated, err := h.installationEvidence(ctx, identity, deployment, []pgtype.UUID{id}, true)
 	if err != nil {
 		adminServiceError(w, r, err)
 		return
@@ -325,9 +357,9 @@ func (h *Handler) AdminInstallation(w http.ResponseWriter, r *http.Request) {
 		if item.RuntimeID == "" {
 			continue
 		}
-		runtimeItems = append(runtimeItems, map[string]any{"id": item.RuntimeID, "binding_id": item.BindingID, "workspace_id": item.WorkspaceID, "principal_user_id": item.PrincipalID, "provider": item.Provider, "status": item.Status, "last_seen_at": timestampToPtr(item.LastSeen), "running_tasks": item.RunningTasks})
+		runtimeItems = append(runtimeItems, map[string]any{"id": item.RuntimeID, "runtime_name": adminOptionalText(item.RuntimeName), "binding_id": item.BindingID, "workspace_id": item.WorkspaceID, "principal_user_id": item.PrincipalID, "provider": item.Provider, "status": item.Status, "last_seen_at": timestampToPtr(item.LastSeen), "running_tasks": item.RunningTasks})
 	}
-	writeJSON(w, 200, map[string]any{"installation": installationReadResponse(rows[0], now, evidence[uuidToString(id)], alive, configured, storeOK, truncated, identity.Role == service.PlatformRoleSuperAdmin), "bindings": bindings, "users": users, "runtimes": runtimeItems, "details_truncated": more, "as_of": now.Format(time.RFC3339Nano), "scope": uuidToString(identity.OrganizationID)})
+	writeJSON(w, 200, map[string]any{"installation": installationReadResponse(rows[0], now, evidence[uuidToString(id)], alive, configured, storeOK, truncated, service.PlatformRoleAllows(identity.Role, service.PlatformActionAdmission)), "bindings": bindings, "users": users, "runtimes": runtimeItems, "details_truncated": more, "as_of": now.Format(time.RFC3339Nano), "scope": uuidToString(identity.OrganizationID)})
 }
 
 func (h *Handler) AdminUnassociatedRuntimes(w http.ResponseWriter, r *http.Request) {
@@ -351,7 +383,7 @@ func (h *Handler) AdminUnassociatedRuntimes(w http.ResponseWriter, r *http.Reque
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	rows, err := h.Queries.ListAdminUnassociatedRuntimes(ctx, db.ListAdminUnassociatedRuntimesParams{OrganizationID: identity.OrganizationID, DeploymentID: deployment, AsOf: adminTimestamp(p.AsOf), TimeFrom: adminTimestamp(p.From), TimeTo: adminTimestamp(p.To), WorkspaceID: workspace, AfterTime: adminOptionalTimestamp(p.AfterTime), AfterID: adminFilterID(p.AfterID), PageLimit: p.Limit + 1})
+	rows, err := h.Queries.ListAdminUnassociatedRuntimes(ctx, db.ListAdminUnassociatedRuntimesParams{ActorID: identity.UserID, OrganizationID: identity.OrganizationID, DeploymentID: deployment, AsOf: adminTimestamp(p.AsOf), TimeFrom: adminTimestamp(p.From), TimeTo: adminTimestamp(p.To), WorkspaceID: workspace, AfterTime: adminOptionalTimestamp(p.AfterTime), AfterID: adminFilterID(p.AfterID), PageLimit: p.Limit + 1})
 	if err != nil {
 		adminServiceError(w, r, err)
 		return
@@ -369,7 +401,7 @@ func (h *Handler) AdminUnassociatedRuntimes(w http.ResponseWriter, r *http.Reque
 	}
 	items := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, map[string]any{"id": uuidToString(row.ID), "workspace_id": uuidToString(row.WorkspaceID), "owner_id": uuidToPtr(row.OwnerID), "provider": row.Provider, "status": row.Status, "last_seen_at": timestampToPtr(row.LastSeenAt), "created_at": timestampToString(row.CreatedAt), "association": "unassociated", "allowed_actions": []string{}})
+		items = append(items, map[string]any{"id": uuidToString(row.ID), "workspace_id": uuidToString(row.WorkspaceID), "owner_id": uuidToPtr(row.OwnerID), "owner_name": textToPtr(row.OwnerName), "workspace_name": row.WorkspaceName, "runtime_name": adminOptionalText(row.RuntimeName), "provider": row.Provider, "status": row.Status, "last_seen_at": timestampToPtr(row.LastSeenAt), "created_at": timestampToString(row.CreatedAt), "association": "unassociated", "allowed_actions": []string{}})
 	}
 	writeJSON(w, 200, map[string]any{"items": items, "next_cursor": next, "as_of": p.AsOf.Format(time.RFC3339Nano), "scope": uuidToString(identity.OrganizationID), "data_quality": "complete"})
 }
@@ -385,4 +417,22 @@ func installationAdmissionActions(row db.ListAdminInstallationsRow, canWrite boo
 		return []string{"resume_admission"}
 	}
 	return []string{}
+}
+
+func matchesInstallationCondition(condition, daemon, readiness string) bool {
+	switch condition {
+	case "":
+		return true
+	case "reachable", "unreachable":
+		return daemon == condition
+	case "ready", "stopped":
+		return readiness == condition
+	case "blocked":
+		return readiness == "environment_unavailable" || readiness == "no_permission"
+	case "daemon_unknown":
+		return daemon == "unknown" || daemon == "unavailable"
+	case "readiness_unknown":
+		return readiness == "unknown" || readiness == "unavailable"
+	}
+	return false
 }

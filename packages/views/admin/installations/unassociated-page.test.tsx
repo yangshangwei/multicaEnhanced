@@ -39,3 +39,13 @@ it("keeps legacy runtimes distinct and identifies the status as last reported", 
   expect(screen.getByText(/Names, IP addresses/)).toBeInTheDocument();
   expect(screen.getByText("Offline")).toBeInTheDocument();
 });
+it("keeps unassociated runtime and workspace IDs in technical details", () => {
+  render(<I18nProvider locale="en" resources={{ en: { admin: en } }}>
+    <NavigationProvider value={{
+      pathname: "/admin/installations/unassociated", searchParams: new URLSearchParams(), hash: "", push: vi.fn(), replace: vi.fn(), back: vi.fn(), getShareableUrl: p => p
+    }}><AdminUnassociatedRuntimesPage /></NavigationProvider>
+  </I18nProvider>);
+  expect(screen.getByText("runtime")).not.toBeVisible();
+  expect(screen.getByText("workspace")).not.toBeVisible();
+  expect(screen.getByRole("link", { name: /View runtime executions/ })).toHaveAttribute("href", expect.stringContaining("runtime_id=runtime"));
+});

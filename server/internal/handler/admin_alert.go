@@ -35,8 +35,20 @@ func adminAlertResponse(alert db.AdminAlert, canWrite bool) map[string]any {
 		code := service.AdminAlertResolutionCode(*resolution)
 		resolution = &code
 	}
-	return map[string]any{"id": uuidToString(alert.ID), "organization_id": uuidToString(alert.OrganizationID), "rule": alert.Rule, "severity": alert.Severity, "subject_kind": alert.SubjectKind, "subject_id": uuidToString(alert.SubjectID), "status": alert.Status, "condition_active": alert.ConditionActive, "first_seen_at": timestampToString(alert.FirstSeenAt), "last_seen_at": timestampToString(alert.LastSeenAt), "last_observed_at": timestampToString(alert.LastObservedAt), "occurrence_count": alert.OccurrenceCount, "assignee_id": uuidToPtr(alert.AssigneeID), "acknowledged_at": timestampToPtr(alert.AcknowledgedAt), "resolved_at": timestampToPtr(alert.ResolvedAt), "closed_at": timestampToPtr(alert.ClosedAt), "version": strconv.FormatInt(alert.Version, 10), "resolution_code": resolution, "related_task_id": uuidToPtr(alert.RelatedTaskID), "operation_id": uuidToPtr(alert.OperationID), "allowed_actions": actions}
+	response := map[string]any{"id": uuidToString(alert.ID), "organization_id": uuidToString(alert.OrganizationID), "rule": alert.Rule, "severity": alert.Severity, "subject_kind": alert.SubjectKind, "subject_id": uuidToString(alert.SubjectID), "status": alert.Status, "condition_active": alert.ConditionActive, "first_seen_at": timestampToString(alert.FirstSeenAt), "last_seen_at": timestampToString(alert.LastSeenAt), "last_observed_at": timestampToString(alert.LastObservedAt), "occurrence_count": alert.OccurrenceCount, "assignee_id": uuidToPtr(alert.AssigneeID), "acknowledged_at": timestampToPtr(alert.AcknowledgedAt), "resolved_at": timestampToPtr(alert.ResolvedAt), "closed_at": timestampToPtr(alert.ClosedAt), "version": strconv.FormatInt(alert.Version, 10), "resolution_code": resolution, "related_task_id": uuidToPtr(alert.RelatedTaskID), "operation_id": uuidToPtr(alert.OperationID), "allowed_actions": actions}
+	if alert.Rule == service.AdminAlertConsecutiveFailures {
+		response["failure_task_ids"] = alert.FailureTaskIds
+	}
+	return response
 }
+func adminAlertReadResponse(row db.ListAdminAlertsRow, canWrite bool) map[string]any {
+	view := adminAlertResponse(row.AdminAlert, canWrite)
+	view["subject_name"] = adminOptionalText(row.SubjectName)
+	view["subject_workspace_name"] = textToPtr(row.SubjectWorkspaceName)
+	view["assignee_name"] = textToPtr(row.AssigneeName)
+	return view
+}
+
 func parseAdminAlertQuery(r *http.Request, actor service.PlatformAdminIdentity, now time.Time) (AdminListQuery, error) {
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
@@ -68,13 +80,13 @@ func parseAdminAlertQuery(r *http.Request, actor service.PlatformAdminIdentity, 
 	if values.Has("time_from") && p.To.Sub(p.From) > 31*24*time.Hour {
 		return p, adminQueryError()
 	}
-	if p.Filters["rule"] != "" && !adminContains([]string{service.AdminAlertInstallationUnreachable, service.AdminAlertQueueTimeout, service.AdminAlertExecutionFailed}, p.Filters["rule"]) {
+	if p.Filters["rule"] != "" && !adminContains(service.AdminAlertRules(), p.Filters["rule"]) {
 		return p, adminQueryError()
 	}
 	if p.Filters["severity"] != "" && !adminContains([]string{"warning", "critical"}, p.Filters["severity"]) {
 		return p, adminQueryError()
 	}
-	if p.Filters["subject_kind"] != "" && !adminContains([]string{"installation", "task"}, p.Filters["subject_kind"]) {
+	if p.Filters["subject_kind"] != "" && !adminContains([]string{"installation", "task", "agent"}, p.Filters["subject_kind"]) {
 		return p, adminQueryError()
 	}
 	for _, key := range []string{"subject_id", "assignee_id"} {
@@ -101,7 +113,7 @@ func (h *Handler) AdminAlerts(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	rows, err := h.Queries.ListAdminAlerts(ctx, db.ListAdminAlertsParams{OrganizationID: actor.OrganizationID, AsOf: adminTimestamp(p.AsOf), TimeFrom: adminOptionalTime(p.From), TimeTo: adminTimestamp(p.To), Status: p.Filters["status"], Rule: p.Filters["rule"], Severity: p.Filters["severity"], SubjectKind: p.Filters["subject_kind"], SubjectID: adminFilterID(p.Filters["subject_id"]), AssigneeID: adminFilterID(p.Filters["assignee_id"]), Search: p.Filters["q"], AfterTime: adminOptionalTime(p.AfterTime), AfterID: adminFilterID(p.AfterID), PageLimit: p.Limit + 1})
+	rows, err := h.Queries.ListAdminAlerts(ctx, db.ListAdminAlertsParams{ActorID: actor.UserID, DeploymentID: adminFilterID(auth.ManagedDeploymentID()), OrganizationID: actor.OrganizationID, AsOf: adminTimestamp(p.AsOf), TimeFrom: adminOptionalTime(p.From), TimeTo: adminTimestamp(p.To), Status: p.Filters["status"], Rule: p.Filters["rule"], Severity: p.Filters["severity"], SubjectKind: p.Filters["subject_kind"], SubjectID: adminFilterID(p.Filters["subject_id"]), AssigneeID: adminFilterID(p.Filters["assignee_id"]), Search: p.Filters["q"], AfterTime: adminOptionalTime(p.AfterTime), AfterID: adminFilterID(p.AfterID), PageLimit: p.Limit + 1})
 	if err != nil {
 		adminServiceError(w, r, err)
 		return
@@ -109,7 +121,7 @@ func (h *Handler) AdminAlerts(w http.ResponseWriter, r *http.Request) {
 	var next *string
 	if len(rows) > int(p.Limit) {
 		rows = rows[:p.Limit]
-		last := rows[len(rows)-1]
+		last := rows[len(rows)-1].AdminAlert
 		value, e := p.Cursor(last.FirstSeenAt.Time, uuidToString(last.ID))
 		if e != nil {
 			adminServiceError(w, r, e)
@@ -119,7 +131,7 @@ func (h *Handler) AdminAlerts(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, adminAlertResponse(row, actor.Role == service.PlatformRoleSuperAdmin))
+		items = append(items, adminAlertReadResponse(row, service.PlatformRoleAllows(actor.Role, service.PlatformActionAlerts)))
 	}
 	health, err := h.adminAlertService().DetectorHealth(ctx, actor.OrganizationID)
 	if err != nil {
@@ -159,12 +171,16 @@ func (h *Handler) AdminAlert(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	alert, err := h.Queries.GetAdminAlert(ctx, db.GetAdminAlertParams{ID: id, OrganizationID: actor.OrganizationID})
+	rows, err := h.Queries.ListAdminAlerts(ctx, db.ListAdminAlertsParams{ActorID: actor.UserID, AlertID: id, OrganizationID: actor.OrganizationID, DeploymentID: adminFilterID(auth.ManagedDeploymentID()), PageLimit: 1})
 	if err != nil {
 		adminServiceError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, adminAlertResponse(alert, actor.Role == service.PlatformRoleSuperAdmin))
+	if len(rows) == 0 {
+		adminError(w, r, 404, "admin_not_found", "The requested object was not found")
+		return
+	}
+	writeJSON(w, 200, adminAlertReadResponse(rows[0], service.PlatformRoleAllows(actor.Role, service.PlatformActionAlerts)))
 }
 func (h *Handler) AdminAcknowledgeAlert(w http.ResponseWriter, r *http.Request) {
 	h.mutateAdminAlert(w, r, "acknowledge")
@@ -176,7 +192,7 @@ func (h *Handler) AdminCloseAlert(w http.ResponseWriter, r *http.Request) {
 	h.mutateAdminAlert(w, r, "close")
 }
 func (h *Handler) mutateAdminAlert(w http.ResponseWriter, r *http.Request, action string) {
-	actor, ok := h.requirePlatformAccess(w, r, true)
+	actor, ok := h.requirePlatformAction(w, r, service.PlatformActionAlerts)
 	if !ok {
 		return
 	}

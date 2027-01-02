@@ -138,3 +138,12 @@ it("leaves a conclusively rejected old admission request only after the current 
   finishRefresh();
   await waitFor(() => expect(state.close).toHaveBeenCalledOnce());
 });
+it("prevents an oversized control reason before saving the intent", () => {
+  mount();
+  const reason = screen.getByLabelText("Reason");
+  fireEvent.change(reason, { target: { value: "中".repeat(334) } });
+  fireEvent.click(screen.getByRole("button", { name: "Confirm operation" }));
+  expect(state.submit).not.toHaveBeenCalled();
+  expect(reason).toHaveAccessibleDescription(/1000/);
+  expect(reason).toHaveFocus();
+});

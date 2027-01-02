@@ -17,7 +17,7 @@ function audit(action: string, snapshotVersion: unknown) {
       target_kind: "resource", target_id: id, action, phase: "applied",
       result_code: "succeeded", request_id: "resource-publish", reason: "Publish test resource",
       before_state: {},
-      after_state: { version: snapshotVersion, state: "published", config: { token: "PRIVATE" } },
+      after_state: { kind: "skill", key: "sample", version: snapshotVersion, state: "published", config: { token: "PRIVATE" } },
       created_at: "2026-10-05T04:00:00Z",
     }],
   };
@@ -25,7 +25,7 @@ function audit(action: string, snapshotVersion: unknown) {
 
 it.each(["resource.publish", "resource.withdraw"])("retains UUID revisions for %s without exposing resource content", (action) => {
   const parsed = parseAdminAudit(audit(action, version));
-  expect(parsed?.items[0]).toMatchObject({ action, afterState: { version, state: "published" } });
+  expect(parsed?.items[0]).toMatchObject({ action, afterState: { kind: "skill", key: "sample", version, state: "published" } });
   expect(parsed?.items[0]?.afterState).not.toHaveProperty("config");
   expect(JSON.stringify(parsed)).not.toContain("PRIVATE");
 });
@@ -39,4 +39,13 @@ it("rejects malformed versions while keeping authentication versions numeric", (
   const raw = audit("resource.publish", version);
   Object.assign(raw.items[0]!.after_state, { auth_version: version });
   expect(parseAdminAudit(raw)).toBeNull();
+});
+
+it("uses the event target snapshot independently of the actor and never infers missing names", () => {
+  const raw = audit("user.disable", 1);
+  const event = raw.items[0]!;
+  event.target_kind = "user";
+  expect(parseAdminAudit(raw)?.items[0]?.targetDisplayName).toBeNull();
+  Object.assign(event, { target_display_name: "Account at time of change" });
+  expect(parseAdminAudit(raw)?.items[0]).toMatchObject({ actorDisplayName: "Publisher", targetDisplayName: "Account at time of change" });
 });

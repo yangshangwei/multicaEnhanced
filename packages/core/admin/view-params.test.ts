@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { adminDetailHref, adminListParams, adminReturnHref, adminInstantInput, normalizeAdminFilters, validateAdminFilters } from "./view-params";
+import { adminRelatedHref, adminDetailHref, adminListParams, adminReturnHref, adminInstantInput, normalizeAdminFilters, validateAdminFilters } from "./view-params";
 
 const now = new Date("2026-10-04T11:30:00Z");
 const fields = (values: Record<string, string>) => {
@@ -84,5 +84,35 @@ describe("administration list/detail context", () => {
   });
   it.each(["https://evil.test/admin/tasks", "//evil.test/admin/tasks", "/admin/users", "/admin/tasks/other", "/admin/tasks/../users", "/admin/tasks\\evil"])("rejects an unrelated or external return target %s", (target) => {
     expect(adminReturnHref(new URLSearchParams({ return_to: target }), "/admin/tasks")).toBe("/admin/tasks");
+  });
+});
+
+describe("related administrative objects", () => {
+  const alert = "/admin/alerts/00000000-0000-4000-8000-000000000001";
+  const tasks = "/admin/tasks";
+  const execution = tasks + "/00000000-0000-4000-8000-000000000002";
+  const installation = "/admin/installations/00000000-0000-4000-8000-000000000003";
+  const parse = (path: string) => new URL(path, "https://example.test");
+  it.each([execution, installation])("returns from %s to the alert and its exact list", (detail) => {
+    const list = new URLSearchParams("status=open&cursor=page2&timezone=Asia%2FShanghai");
+    const original = adminDetailHref(alert, "/admin/alerts", list);
+    const related = parse(adminRelatedHref(detail, alert, parse(original).searchParams));
+    expect(related.searchParams.get("timezone")).toBe("Asia/Shanghai");
+    const restored = adminReturnHref(related.searchParams, detail.slice(0, detail.lastIndexOf("/")));
+    expect(restored).toBe(original);
+    expect(adminReturnHref(parse(restored).searchParams, "/admin/alerts")).toBe("/admin/alerts?" + list);
+    expect(adminListParams(related.searchParams, tasks).toString()).toBe("timezone=Asia%2FShanghai");
+  });
+  it("preserves the originating device through a filtered directory and execution detail", () => {
+    const directory = parse(adminRelatedHref(tasks, installation, new URLSearchParams("timezone=UTC"), { runtime_id: "runtime" }));
+    const detail = parse(adminDetailHref(execution, tasks, directory.searchParams));
+    expect(adminReturnHref(detail.searchParams, tasks)).toBe(directory.pathname + directory.search);
+    expect(adminReturnHref(directory.searchParams, tasks)).toBe(installation + "?timezone=UTC");
+  });
+  it.each([alert + "/../tasks", alert + "%2F..", "/admin/alerts/not-id", "//x.invalid" + alert,
+    alert + "?return_to=https%3A%2F%2Fevil.test", alert + "?return_to=%2Fadmin%2Fsettings", alert + "#fragment",
+    alert + "\t", "/admin/login", "/admin/tasks?return_to=%2Fadmin%2Ftasks%2Fother",
+  ])("rejects untrusted related paths %s", (target) => {
+    expect(adminReturnHref(new URLSearchParams({ return_to: target }), tasks)).toBe(tasks);
   });
 });

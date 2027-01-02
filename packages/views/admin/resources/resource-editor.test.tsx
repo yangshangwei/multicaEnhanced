@@ -6,7 +6,8 @@ import { ResourceEditor } from "./resource-editor";
 import en from "../../locales/en/admin.json";
 import zh from "../../locales/zh-Hans/admin.json";
 const state = vi.hoisted(() => ({ preview: vi.fn(), mutate: vi.fn(), lookup: vi.fn(), close: vi.fn(), settled: vi.fn(), reset: vi.fn(), busy: vi.fn(), Uncertain: class extends Error {} }));
-vi.mock("@multica/core/admin", () => ({
+vi.mock("@multica/core/admin", async original => ({
+  ...await original<typeof import("@multica/core/admin")>(),
   useAdminResourcePreview: () => ({ mutateAsync: state.preview, reset: state.reset }),
   useAdminResourceMutation: () => ({ mutateAsync: state.mutate, reset: state.reset }),
   useAdminResourceLookup: () => ({ mutateAsync: state.lookup, reset: state.reset }),
@@ -96,4 +97,16 @@ it("keeps receipt recovery available when the catalog becomes unavailable", asyn
   await screen.findByText(en.resources.unknownOutcome);
   view.rerender(editor("en", "publish", true));
   expect(screen.getByRole("button", { name: en.resources.check })).toBeEnabled();
+});
+
+it("keeps a 1002-byte reason editable without sending the resource mutation", async () => {
+  render(editor()); selectFile();
+  fireEvent.click(screen.getByRole("button", { name: en.resources.preview }));
+  await screen.findByText("references/style.md");
+  const reason = screen.getByLabelText(en.resources.reason);
+  fireEvent.change(reason, { target: { value: "中".repeat(334) } });
+  fireEvent.click(screen.getByRole("button", { name: en.resources.confirmPublish }));
+  expect(state.mutate).not.toHaveBeenCalled();
+  expect(reason).toHaveFocus();
+  expect(reason).toHaveAttribute("aria-invalid", "true");
 });

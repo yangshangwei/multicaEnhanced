@@ -58,8 +58,8 @@ func (q *Queries) CompleteAdminAlertDetectorBatch(ctx context.Context, arg Compl
 
 const createAdminAlert = `-- name: CreateAdminAlert :one
 INSERT INTO admin_alert (organization_id,rule,subject_kind,subject_id,fingerprint,severity,
- first_seen_at,last_seen_at,last_observed_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$7) RETURNING id, organization_id, rule, subject_kind, subject_id, fingerprint, severity, status, condition_active, first_seen_at, last_seen_at, last_observed_at, occurrence_count, assignee_id, acknowledged_at, resolved_at, closed_at, resolution_code, related_task_id, version, operation_id, created_at, updated_at
+ first_seen_at,last_seen_at,last_observed_at,failure_task_ids,streak_failed_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$7,$8,$9) RETURNING id, organization_id, rule, subject_kind, subject_id, fingerprint, severity, status, condition_active, first_seen_at, last_seen_at, last_observed_at, occurrence_count, assignee_id, acknowledged_at, resolved_at, closed_at, resolution_code, related_task_id, version, operation_id, created_at, updated_at, failure_task_ids, streak_failed_at, streak_succeeded_at
 `
 
 type CreateAdminAlertParams struct {
@@ -70,6 +70,8 @@ type CreateAdminAlertParams struct {
 	Fingerprint    string             `json:"fingerprint"`
 	Severity       string             `json:"severity"`
 	FirstSeenAt    pgtype.Timestamptz `json:"first_seen_at"`
+	FailureTaskIds []pgtype.UUID      `json:"failure_task_ids"`
+	StreakFailedAt pgtype.Timestamptz `json:"streak_failed_at"`
 }
 
 func (q *Queries) CreateAdminAlert(ctx context.Context, arg CreateAdminAlertParams) (AdminAlert, error) {
@@ -81,6 +83,8 @@ func (q *Queries) CreateAdminAlert(ctx context.Context, arg CreateAdminAlertPara
 		arg.Fingerprint,
 		arg.Severity,
 		arg.FirstSeenAt,
+		arg.FailureTaskIds,
+		arg.StreakFailedAt,
 	)
 	var i AdminAlert
 	err := row.Scan(
@@ -107,6 +111,9 @@ func (q *Queries) CreateAdminAlert(ctx context.Context, arg CreateAdminAlertPara
 		&i.OperationID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FailureTaskIds,
+		&i.StreakFailedAt,
+		&i.StreakSucceededAt,
 	)
 	return i, err
 }
@@ -213,7 +220,7 @@ func (q *Queries) FinishAdminAlertOperation(ctx context.Context, arg FinishAdmin
 }
 
 const getAdminAlert = `-- name: GetAdminAlert :one
-SELECT id, organization_id, rule, subject_kind, subject_id, fingerprint, severity, status, condition_active, first_seen_at, last_seen_at, last_observed_at, occurrence_count, assignee_id, acknowledged_at, resolved_at, closed_at, resolution_code, related_task_id, version, operation_id, created_at, updated_at FROM admin_alert WHERE id=$1 AND organization_id=$2
+SELECT id, organization_id, rule, subject_kind, subject_id, fingerprint, severity, status, condition_active, first_seen_at, last_seen_at, last_observed_at, occurrence_count, assignee_id, acknowledged_at, resolved_at, closed_at, resolution_code, related_task_id, version, operation_id, created_at, updated_at, failure_task_ids, streak_failed_at, streak_succeeded_at FROM admin_alert WHERE id=$1 AND organization_id=$2
 `
 
 type GetAdminAlertParams struct {
@@ -248,12 +255,15 @@ func (q *Queries) GetAdminAlert(ctx context.Context, arg GetAdminAlertParams) (A
 		&i.OperationID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FailureTaskIds,
+		&i.StreakFailedAt,
+		&i.StreakSucceededAt,
 	)
 	return i, err
 }
 
 const getAdminAlertForUpdate = `-- name: GetAdminAlertForUpdate :one
-SELECT id, organization_id, rule, subject_kind, subject_id, fingerprint, severity, status, condition_active, first_seen_at, last_seen_at, last_observed_at, occurrence_count, assignee_id, acknowledged_at, resolved_at, closed_at, resolution_code, related_task_id, version, operation_id, created_at, updated_at FROM admin_alert WHERE id=$1 AND organization_id=$2 FOR UPDATE
+SELECT id, organization_id, rule, subject_kind, subject_id, fingerprint, severity, status, condition_active, first_seen_at, last_seen_at, last_observed_at, occurrence_count, assignee_id, acknowledged_at, resolved_at, closed_at, resolution_code, related_task_id, version, operation_id, created_at, updated_at, failure_task_ids, streak_failed_at, streak_succeeded_at FROM admin_alert WHERE id=$1 AND organization_id=$2 FOR UPDATE
 `
 
 type GetAdminAlertForUpdateParams struct {
@@ -288,12 +298,15 @@ func (q *Queries) GetAdminAlertForUpdate(ctx context.Context, arg GetAdminAlertF
 		&i.OperationID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FailureTaskIds,
+		&i.StreakFailedAt,
+		&i.StreakSucceededAt,
 	)
 	return i, err
 }
 
 const getLatestAdminAlert = `-- name: GetLatestAdminAlert :one
-SELECT id, organization_id, rule, subject_kind, subject_id, fingerprint, severity, status, condition_active, first_seen_at, last_seen_at, last_observed_at, occurrence_count, assignee_id, acknowledged_at, resolved_at, closed_at, resolution_code, related_task_id, version, operation_id, created_at, updated_at FROM admin_alert WHERE organization_id=$1 AND fingerprint=$2
+SELECT id, organization_id, rule, subject_kind, subject_id, fingerprint, severity, status, condition_active, first_seen_at, last_seen_at, last_observed_at, occurrence_count, assignee_id, acknowledged_at, resolved_at, closed_at, resolution_code, related_task_id, version, operation_id, created_at, updated_at, failure_task_ids, streak_failed_at, streak_succeeded_at FROM admin_alert WHERE organization_id=$1 AND fingerprint=$2
 ORDER BY first_seen_at DESC,id DESC LIMIT 1 FOR UPDATE
 `
 
@@ -329,6 +342,9 @@ func (q *Queries) GetLatestAdminAlert(ctx context.Context, arg GetLatestAdminAle
 		&i.OperationID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FailureTaskIds,
+		&i.StreakFailedAt,
+		&i.StreakSucceededAt,
 	)
 	return i, err
 }
@@ -370,7 +386,7 @@ UPDATE admin_alert_detector_state SET lease_owner=$1::uuid,
  version=version+1,updated_at=now()
 WHERE organization_id=$4::uuid AND rule=$5::text
  AND (lease_until IS NULL OR lease_until<$3::timestamptz)
-RETURNING organization_id, rule, cursor_time, cursor_id, cycle_started_at, last_started_at, last_successful_at, last_error_code, source_state, scan_complete, version, lease_owner, lease_until, created_at, updated_at, cycle_unknown_count
+RETURNING organization_id, rule, cursor_time, cursor_id, cycle_started_at, last_started_at, last_successful_at, last_error_code, source_state, scan_complete, version, lease_owner, lease_until, created_at, updated_at, cycle_unknown_count, silence_version, silenced_until
 `
 
 type LeaseAdminAlertDetectorParams struct {
@@ -407,12 +423,116 @@ func (q *Queries) LeaseAdminAlertDetector(ctx context.Context, arg LeaseAdminAle
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.CycleUnknownCount,
+		&i.SilenceVersion,
+		&i.SilencedUntil,
 	)
 	return i, err
 }
 
+const listAdminAlertConsecutiveCandidates = `-- name: ListAdminAlertConsecutiveCandidates :many
+WITH active AS (
+ SELECT subject_id,streak_failed_at,failure_task_ids[1] AS trigger_id
+ FROM admin_alert
+ WHERE organization_id=$1::uuid AND rule='consecutive_failures' AND condition_active
+), candidates AS (
+ SELECT t.agent_id AS subject_id
+ FROM agent_task_queue t
+ JOIN agent a ON a.id=t.agent_id
+ JOIN organization_workspace ow ON ow.workspace_id=a.workspace_id AND ow.organization_id=$1::uuid
+ WHERE t.status='failed' AND t.completed_at>=$2::timestamptz
+   AND t.completed_at<$3::timestamptz
+   AND ($5::uuid IS NULL OR t.agent_id>$5)
+ GROUP BY t.agent_id HAVING count(*)>=3
+ UNION
+ SELECT active.subject_id FROM active
+ WHERE $5::uuid IS NULL OR active.subject_id>$5
+ ORDER BY subject_id LIMIT $4::int
+)
+SELECT c.subject_id, (ow.workspace_id IS NOT NULL)::boolean AS in_scope,
+       streak.failure_task_ids,streak.first_failed_at,streak.last_failed_at,
+       success.id AS success_task_id,success.completed_at AS succeeded_at
+FROM candidates c
+LEFT JOIN active ON active.subject_id=c.subject_id
+LEFT JOIN agent a ON a.id=c.subject_id
+LEFT JOIN organization_workspace ow ON ow.workspace_id=a.workspace_id AND ow.organization_id=$1::uuid
+LEFT JOIN LATERAL (
+ SELECT array_agg(recent.id ORDER BY recent.completed_at DESC,recent.id DESC)::uuid[] AS failure_task_ids,
+        min(recent.completed_at)::timestamptz AS first_failed_at,max(recent.completed_at)::timestamptz AS last_failed_at
+ FROM (
+   SELECT t.id,t.status,t.completed_at FROM agent_task_queue t
+   WHERE t.agent_id=c.subject_id AND ow.workspace_id IS NOT NULL AND t.status IN ('completed','failed')
+     AND t.completed_at>=$2::timestamptz AND t.completed_at<$3::timestamptz
+   ORDER BY t.completed_at DESC NULLS LAST,t.id DESC LIMIT 3
+ ) recent HAVING count(*)=3 AND bool_and(recent.status='failed')
+) streak ON true
+LEFT JOIN LATERAL (
+ SELECT t.id,t.completed_at FROM agent_task_queue t
+ WHERE t.agent_id=c.subject_id AND ow.workspace_id IS NOT NULL AND t.status='completed'
+   AND (t.completed_at,t.id)>(active.streak_failed_at,active.trigger_id)
+   AND t.completed_at<$3::timestamptz
+ ORDER BY t.completed_at DESC NULLS LAST,t.id DESC LIMIT 1
+) success ON true
+ORDER BY c.subject_id
+`
+
+type ListAdminAlertConsecutiveCandidatesParams struct {
+	OrganizationID pgtype.UUID        `json:"organization_id"`
+	WindowFrom     pgtype.Timestamptz `json:"window_from"`
+	ObservedAt     pgtype.Timestamptz `json:"observed_at"`
+	BatchLimit     int32              `json:"batch_limit"`
+	CursorID       pgtype.UUID        `json:"cursor_id"`
+}
+
+type ListAdminAlertConsecutiveCandidatesRow struct {
+	SubjectID      pgtype.UUID        `json:"subject_id"`
+	InScope        bool               `json:"in_scope"`
+	FailureTaskIds []pgtype.UUID      `json:"failure_task_ids"`
+	FirstFailedAt  pgtype.Timestamptz `json:"first_failed_at"`
+	LastFailedAt   pgtype.Timestamptz `json:"last_failed_at"`
+	SuccessTaskID  pgtype.UUID        `json:"success_task_id"`
+	SucceededAt    pgtype.Timestamptz `json:"succeeded_at"`
+}
+
+// Only agents with enough failures or an outstanding episode need inspection.
+// Page by agent, never by execution: the three outcomes must share a snapshot.
+// A success can break a streak even if it has left the rolling window or
+// another three failures have already occurred since the previous scan.
+func (q *Queries) ListAdminAlertConsecutiveCandidates(ctx context.Context, arg ListAdminAlertConsecutiveCandidatesParams) ([]ListAdminAlertConsecutiveCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listAdminAlertConsecutiveCandidates,
+		arg.OrganizationID,
+		arg.WindowFrom,
+		arg.ObservedAt,
+		arg.BatchLimit,
+		arg.CursorID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAdminAlertConsecutiveCandidatesRow{}
+	for rows.Next() {
+		var i ListAdminAlertConsecutiveCandidatesRow
+		if err := rows.Scan(
+			&i.SubjectID,
+			&i.InScope,
+			&i.FailureTaskIds,
+			&i.FirstFailedAt,
+			&i.LastFailedAt,
+			&i.SuccessTaskID,
+			&i.SucceededAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAdminAlertDetectorHealth = `-- name: ListAdminAlertDetectorHealth :many
-SELECT organization_id, rule, cursor_time, cursor_id, cycle_started_at, last_started_at, last_successful_at, last_error_code, source_state, scan_complete, version, lease_owner, lease_until, created_at, updated_at, cycle_unknown_count FROM admin_alert_detector_state WHERE organization_id=$1 ORDER BY rule
+SELECT organization_id, rule, cursor_time, cursor_id, cycle_started_at, last_started_at, last_successful_at, last_error_code, source_state, scan_complete, version, lease_owner, lease_until, created_at, updated_at, cycle_unknown_count, silence_version, silenced_until FROM admin_alert_detector_state WHERE organization_id=$1 ORDER BY rule
 `
 
 func (q *Queries) ListAdminAlertDetectorHealth(ctx context.Context, organizationID pgtype.UUID) ([]AdminAlertDetectorState, error) {
@@ -441,6 +561,8 @@ func (q *Queries) ListAdminAlertDetectorHealth(ctx context.Context, organization
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.CycleUnknownCount,
+			&i.SilenceVersion,
+			&i.SilencedUntil,
 		); err != nil {
 			return nil, err
 		}
@@ -755,26 +877,124 @@ func (q *Queries) ListAdminAlertQueueCandidates(ctx context.Context, arg ListAdm
 	return items, nil
 }
 
+const listAdminAlertRunCandidates = `-- name: ListAdminAlertRunCandidates :many
+WITH candidates AS (
+ SELECT t.id AS subject_id,t.created_at AS cursor_time,t.status,t.started_at,true AS subject_exists
+ FROM agent_task_queue t JOIN agent a ON a.id=t.agent_id
+ JOIN organization_workspace ow ON ow.workspace_id=a.workspace_id
+ WHERE ow.organization_id=$5::uuid AND t.status='running'
+ UNION ALL
+ SELECT alert.subject_id,COALESCE(t.created_at,alert.first_seen_at) AS cursor_time,
+  COALESCE(t.status,'') AS status,t.started_at,
+  EXISTS(SELECT 1 FROM agent_task_queue existing WHERE existing.id=alert.subject_id) AS subject_exists
+ FROM admin_alert alert LEFT JOIN agent_task_queue t ON t.id=alert.subject_id
+  AND EXISTS(SELECT 1 FROM agent a JOIN organization_workspace ow ON ow.workspace_id=a.workspace_id
+   WHERE a.id=t.agent_id AND ow.organization_id=alert.organization_id)
+ WHERE alert.organization_id=$5::uuid AND alert.rule='run_timeout'
+  AND alert.condition_active AND t.status IS DISTINCT FROM 'running'
+)
+SELECT subject_id, cursor_time, status, started_at, subject_exists FROM candidates WHERE cursor_time<=$1::timestamptz
+ AND ($2::timestamptz IS NULL OR (cursor_time,subject_id)>($2,$3::uuid))
+ORDER BY cursor_time,subject_id LIMIT $4::int
+`
+
+type ListAdminAlertRunCandidatesParams struct {
+	ObservedAt     pgtype.Timestamptz `json:"observed_at"`
+	CursorTime     pgtype.Timestamptz `json:"cursor_time"`
+	CursorID       pgtype.UUID        `json:"cursor_id"`
+	BatchLimit     int32              `json:"batch_limit"`
+	OrganizationID pgtype.UUID        `json:"organization_id"`
+}
+
+type ListAdminAlertRunCandidatesRow struct {
+	SubjectID     pgtype.UUID        `json:"subject_id"`
+	CursorTime    pgtype.Timestamptz `json:"cursor_time"`
+	Status        string             `json:"status"`
+	StartedAt     pgtype.Timestamptz `json:"started_at"`
+	SubjectExists bool               `json:"subject_exists"`
+}
+
+// Use created_at for the cursor only. A missing or future started_at is
+// evidence of an unknown clock, not permission to infer a timeout or recovery.
+func (q *Queries) ListAdminAlertRunCandidates(ctx context.Context, arg ListAdminAlertRunCandidatesParams) ([]ListAdminAlertRunCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listAdminAlertRunCandidates,
+		arg.ObservedAt,
+		arg.CursorTime,
+		arg.CursorID,
+		arg.BatchLimit,
+		arg.OrganizationID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAdminAlertRunCandidatesRow{}
+	for rows.Next() {
+		var i ListAdminAlertRunCandidatesRow
+		if err := rows.Scan(
+			&i.SubjectID,
+			&i.CursorTime,
+			&i.Status,
+			&i.StartedAt,
+			&i.SubjectExists,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAdminAlerts = `-- name: ListAdminAlerts :many
-SELECT id, organization_id, rule, subject_kind, subject_id, fingerprint, severity, status, condition_active, first_seen_at, last_seen_at, last_observed_at, occurrence_count, assignee_id, acknowledged_at, resolved_at, closed_at, resolution_code, related_task_id, version, operation_id, created_at, updated_at FROM admin_alert WHERE organization_id=$1::uuid
- AND first_seen_at<=$2::timestamptz
- AND ($3::timestamptz IS NULL OR first_seen_at>=$3)
- AND first_seen_at<$4::timestamptz
- AND ($5::text='all' OR status=$5
-  OR ($5='active' AND status IN ('open','acknowledged')))
- AND ($6::text='' OR rule=$6)
- AND ($7::text='' OR severity=$7)
- AND ($8::text='' OR subject_kind=$8)
- AND ($9::uuid IS NULL OR subject_id=$9)
- AND ($10::uuid IS NULL OR assignee_id=$10)
- AND ($11::text='' OR id::text ILIKE '%'||$11||'%'
-  OR subject_id::text ILIKE '%'||$11||'%')
- AND ($12::timestamptz IS NULL OR (first_seen_at,id)<($12,$13::uuid))
-ORDER BY first_seen_at DESC,id DESC LIMIT $14::int
+WITH page AS (
+ SELECT id FROM admin_alert WHERE organization_id=$1::uuid
+ AND (id=$4::uuid OR ($4::uuid IS NULL
+ AND first_seen_at<=$5::timestamptz
+ AND ($6::timestamptz IS NULL OR first_seen_at>=$6)
+ AND first_seen_at<$7::timestamptz
+ AND ($8::text='all' OR status=$8
+  OR ($8='active' AND status IN ('open','acknowledged')))
+ AND ($9::text='' OR rule=$9)
+ AND ($10::text='' OR severity=$10)
+ AND ($11::text='' OR subject_kind=$11)
+ AND ($12::uuid IS NULL OR subject_id=$12)
+ AND ($13::uuid IS NULL OR assignee_id=$13)
+ AND ($14::text='' OR id::text ILIKE '%'||$14||'%'
+  OR subject_id::text ILIKE '%'||$14||'%')
+ AND ($15::timestamptz IS NULL OR (first_seen_at,id)<($15,$16::uuid))
+ ))
+ ORDER BY first_seen_at DESC,id DESC LIMIT $17::int
+)
+SELECT alert.id, alert.organization_id, alert.rule, alert.subject_kind, alert.subject_id, alert.fingerprint, alert.severity, alert.status, alert.condition_active, alert.first_seen_at, alert.last_seen_at, alert.last_observed_at, alert.occurrence_count, alert.assignee_id, alert.acknowledged_at, alert.resolved_at, alert.closed_at, alert.resolution_code, alert.related_task_id, alert.version, alert.operation_id, alert.created_at, alert.updated_at, alert.failure_task_ids, alert.streak_failed_at, alert.streak_succeeded_at, assignee.name AS assignee_name, w.name AS subject_workspace_name,
+ coalesce(device.display_name, w.issue_prefix || '-' || i.number::text,
+   -- Match ListAdminTasks: platform access alone does not grant private agent names.
+   CASE WHEN alert.subject_kind='agent' AND m.user_id IS NOT NULL AND a.kind='user' AND
+       (a.owner_id=m.user_id OR m.role IN ('owner','admin')
+        OR (a.permission_mode='public_to' AND EXISTS (
+          SELECT 1 FROM agent_invocation_target target WHERE target.agent_id=a.id
+          AND (target.target_type='workspace' OR (target.target_type='member' AND target.target_id=m.user_id)))))
+     THEN a.name END, '')::text AS subject_name
+FROM page JOIN admin_alert alert ON alert.id=page.id AND alert.organization_id=$1::uuid
+LEFT JOIN "user" assignee ON assignee.id=alert.assignee_id
+LEFT JOIN managed_installation device ON alert.subject_kind='installation' AND device.id=alert.subject_id
+ AND device.organization_id=alert.organization_id AND device.deployment_id=$2::uuid
+LEFT JOIN agent_task_queue task ON alert.subject_kind='task' AND task.id=alert.subject_id
+LEFT JOIN agent a ON a.id=CASE WHEN alert.subject_kind='agent' THEN alert.subject_id ELSE task.agent_id END
+LEFT JOIN organization_workspace ow ON ow.workspace_id=a.workspace_id AND ow.organization_id=alert.organization_id
+LEFT JOIN workspace w ON w.id=ow.workspace_id
+LEFT JOIN member m ON m.workspace_id=w.id AND m.user_id=$3::uuid AND alert.subject_kind='agent'
+LEFT JOIN issue i ON i.id=task.issue_id AND i.workspace_id=w.id
+ORDER BY alert.first_seen_at DESC,alert.id DESC
 `
 
 type ListAdminAlertsParams struct {
 	OrganizationID pgtype.UUID        `json:"organization_id"`
+	DeploymentID   pgtype.UUID        `json:"deployment_id"`
+	ActorID        pgtype.UUID        `json:"actor_id"`
+	AlertID        pgtype.UUID        `json:"alert_id"`
 	AsOf           pgtype.Timestamptz `json:"as_of"`
 	TimeFrom       pgtype.Timestamptz `json:"time_from"`
 	TimeTo         pgtype.Timestamptz `json:"time_to"`
@@ -790,9 +1010,21 @@ type ListAdminAlertsParams struct {
 	PageLimit      int32              `json:"page_limit"`
 }
 
-func (q *Queries) ListAdminAlerts(ctx context.Context, arg ListAdminAlertsParams) ([]AdminAlert, error) {
+type ListAdminAlertsRow struct {
+	AdminAlert           AdminAlert  `json:"admin_alert"`
+	AssigneeName         pgtype.Text `json:"assignee_name"`
+	SubjectWorkspaceName pgtype.Text `json:"subject_workspace_name"`
+	SubjectName          string      `json:"subject_name"`
+}
+
+// Lists and detail share the same scoped projection of current names. Historical
+// alerts remain visible even when a subject has left this scope.
+func (q *Queries) ListAdminAlerts(ctx context.Context, arg ListAdminAlertsParams) ([]ListAdminAlertsRow, error) {
 	rows, err := q.db.Query(ctx, listAdminAlerts,
 		arg.OrganizationID,
+		arg.DeploymentID,
+		arg.ActorID,
+		arg.AlertID,
 		arg.AsOf,
 		arg.TimeFrom,
 		arg.TimeTo,
@@ -811,33 +1043,39 @@ func (q *Queries) ListAdminAlerts(ctx context.Context, arg ListAdminAlertsParams
 		return nil, err
 	}
 	defer rows.Close()
-	items := []AdminAlert{}
+	items := []ListAdminAlertsRow{}
 	for rows.Next() {
-		var i AdminAlert
+		var i ListAdminAlertsRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.OrganizationID,
-			&i.Rule,
-			&i.SubjectKind,
-			&i.SubjectID,
-			&i.Fingerprint,
-			&i.Severity,
-			&i.Status,
-			&i.ConditionActive,
-			&i.FirstSeenAt,
-			&i.LastSeenAt,
-			&i.LastObservedAt,
-			&i.OccurrenceCount,
-			&i.AssigneeID,
-			&i.AcknowledgedAt,
-			&i.ResolvedAt,
-			&i.ClosedAt,
-			&i.ResolutionCode,
-			&i.RelatedTaskID,
-			&i.Version,
-			&i.OperationID,
-			&i.CreatedAt,
-			&i.UpdatedAt,
+			&i.AdminAlert.ID,
+			&i.AdminAlert.OrganizationID,
+			&i.AdminAlert.Rule,
+			&i.AdminAlert.SubjectKind,
+			&i.AdminAlert.SubjectID,
+			&i.AdminAlert.Fingerprint,
+			&i.AdminAlert.Severity,
+			&i.AdminAlert.Status,
+			&i.AdminAlert.ConditionActive,
+			&i.AdminAlert.FirstSeenAt,
+			&i.AdminAlert.LastSeenAt,
+			&i.AdminAlert.LastObservedAt,
+			&i.AdminAlert.OccurrenceCount,
+			&i.AdminAlert.AssigneeID,
+			&i.AdminAlert.AcknowledgedAt,
+			&i.AdminAlert.ResolvedAt,
+			&i.AdminAlert.ClosedAt,
+			&i.AdminAlert.ResolutionCode,
+			&i.AdminAlert.RelatedTaskID,
+			&i.AdminAlert.Version,
+			&i.AdminAlert.OperationID,
+			&i.AdminAlert.CreatedAt,
+			&i.AdminAlert.UpdatedAt,
+			&i.AdminAlert.FailureTaskIds,
+			&i.AdminAlert.StreakFailedAt,
+			&i.AdminAlert.StreakSucceededAt,
+			&i.AssigneeName,
+			&i.SubjectWorkspaceName,
+			&i.SubjectName,
 		); err != nil {
 			return nil, err
 		}
@@ -850,7 +1088,7 @@ func (q *Queries) ListAdminAlerts(ctx context.Context, arg ListAdminAlertsParams
 }
 
 const lockAdminAlertDetectorLease = `-- name: LockAdminAlertDetectorLease :one
-SELECT organization_id, rule, cursor_time, cursor_id, cycle_started_at, last_started_at, last_successful_at, last_error_code, source_state, scan_complete, version, lease_owner, lease_until, created_at, updated_at, cycle_unknown_count FROM admin_alert_detector_state
+SELECT organization_id, rule, cursor_time, cursor_id, cycle_started_at, last_started_at, last_successful_at, last_error_code, source_state, scan_complete, version, lease_owner, lease_until, created_at, updated_at, cycle_unknown_count, silence_version, silenced_until FROM admin_alert_detector_state
 WHERE organization_id=$1 AND rule=$2 AND lease_owner=$3 AND version=$4 FOR UPDATE
 `
 
@@ -886,6 +1124,8 @@ func (q *Queries) LockAdminAlertDetectorLease(ctx context.Context, arg LockAdmin
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.CycleUnknownCount,
+		&i.SilenceVersion,
+		&i.SilencedUntil,
 	)
 	return i, err
 }
@@ -902,7 +1142,7 @@ func (q *Queries) LockAdminAlertFingerprint(ctx context.Context, fingerprintLock
 const observeAdminAlertCondition = `-- name: ObserveAdminAlertCondition :one
 UPDATE admin_alert SET last_seen_at=GREATEST(last_seen_at,$1::timestamptz),
  last_observed_at=GREATEST(last_observed_at,$1::timestamptz),updated_at=now()
-WHERE id=$2::uuid AND condition_active RETURNING id, organization_id, rule, subject_kind, subject_id, fingerprint, severity, status, condition_active, first_seen_at, last_seen_at, last_observed_at, occurrence_count, assignee_id, acknowledged_at, resolved_at, closed_at, resolution_code, related_task_id, version, operation_id, created_at, updated_at
+WHERE id=$2::uuid AND condition_active RETURNING id, organization_id, rule, subject_kind, subject_id, fingerprint, severity, status, condition_active, first_seen_at, last_seen_at, last_observed_at, occurrence_count, assignee_id, acknowledged_at, resolved_at, closed_at, resolution_code, related_task_id, version, operation_id, created_at, updated_at, failure_task_ids, streak_failed_at, streak_succeeded_at
 `
 
 type ObserveAdminAlertConditionParams struct {
@@ -937,6 +1177,9 @@ func (q *Queries) ObserveAdminAlertCondition(ctx context.Context, arg ObserveAdm
 		&i.OperationID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FailureTaskIds,
+		&i.StreakFailedAt,
+		&i.StreakSucceededAt,
 	)
 	return i, err
 }
@@ -946,20 +1189,30 @@ UPDATE admin_alert SET condition_active=false,
  status=CASE WHEN status IN ('open','acknowledged') THEN 'resolved' ELSE status END,
  resolved_at=CASE WHEN condition_active THEN $1::timestamptz ELSE resolved_at END,
  resolution_code=CASE WHEN condition_active THEN $2::text ELSE resolution_code END,
+ related_task_id=COALESCE($3::uuid,related_task_id),
+ streak_succeeded_at=COALESCE($4::timestamptz,streak_succeeded_at),
  version=version+CASE WHEN condition_active THEN 1 ELSE 0 END,
  last_observed_at=$1::timestamptz,updated_at=now()
-WHERE id=$3::uuid AND rule<>'execution_failed'
- AND last_observed_at<=$1::timestamptz RETURNING id, organization_id, rule, subject_kind, subject_id, fingerprint, severity, status, condition_active, first_seen_at, last_seen_at, last_observed_at, occurrence_count, assignee_id, acknowledged_at, resolved_at, closed_at, resolution_code, related_task_id, version, operation_id, created_at, updated_at
+WHERE id=$5::uuid AND rule<>'execution_failed'
+ AND last_observed_at<=$1::timestamptz RETURNING id, organization_id, rule, subject_kind, subject_id, fingerprint, severity, status, condition_active, first_seen_at, last_seen_at, last_observed_at, occurrence_count, assignee_id, acknowledged_at, resolved_at, closed_at, resolution_code, related_task_id, version, operation_id, created_at, updated_at, failure_task_ids, streak_failed_at, streak_succeeded_at
 `
 
 type ObserveAdminAlertRecoveryParams struct {
-	ObservedAt     pgtype.Timestamptz `json:"observed_at"`
-	ResolutionCode string             `json:"resolution_code"`
-	ID             pgtype.UUID        `json:"id"`
+	ObservedAt        pgtype.Timestamptz `json:"observed_at"`
+	ResolutionCode    string             `json:"resolution_code"`
+	SuccessTaskID     pgtype.UUID        `json:"success_task_id"`
+	StreakSucceededAt pgtype.Timestamptz `json:"streak_succeeded_at"`
+	ID                pgtype.UUID        `json:"id"`
 }
 
 func (q *Queries) ObserveAdminAlertRecovery(ctx context.Context, arg ObserveAdminAlertRecoveryParams) (AdminAlert, error) {
-	row := q.db.QueryRow(ctx, observeAdminAlertRecovery, arg.ObservedAt, arg.ResolutionCode, arg.ID)
+	row := q.db.QueryRow(ctx, observeAdminAlertRecovery,
+		arg.ObservedAt,
+		arg.ResolutionCode,
+		arg.SuccessTaskID,
+		arg.StreakSucceededAt,
+		arg.ID,
+	)
 	var i AdminAlert
 	err := row.Scan(
 		&i.ID,
@@ -985,6 +1238,9 @@ func (q *Queries) ObserveAdminAlertRecovery(ctx context.Context, arg ObserveAdmi
 		&i.OperationID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FailureTaskIds,
+		&i.StreakFailedAt,
+		&i.StreakSucceededAt,
 	)
 	return i, err
 }
@@ -996,7 +1252,7 @@ UPDATE admin_alert SET status=$1::text,assignee_id=$2::uuid,
  resolution_code=$6::text,related_task_id=$7::uuid,
  operation_id=$8::uuid,version=version+1,updated_at=now()
 WHERE id=$9::uuid AND organization_id=$10::uuid
- AND version=$11::bigint AND version<9223372036854775807 RETURNING id, organization_id, rule, subject_kind, subject_id, fingerprint, severity, status, condition_active, first_seen_at, last_seen_at, last_observed_at, occurrence_count, assignee_id, acknowledged_at, resolved_at, closed_at, resolution_code, related_task_id, version, operation_id, created_at, updated_at
+ AND version=$11::bigint AND version<9223372036854775807 RETURNING id, organization_id, rule, subject_kind, subject_id, fingerprint, severity, status, condition_active, first_seen_at, last_seen_at, last_observed_at, occurrence_count, assignee_id, acknowledged_at, resolved_at, closed_at, resolution_code, related_task_id, version, operation_id, created_at, updated_at, failure_task_ids, streak_failed_at, streak_succeeded_at
 `
 
 type UpdateAdminAlertActionParams struct {
@@ -1052,6 +1308,9 @@ func (q *Queries) UpdateAdminAlertAction(ctx context.Context, arg UpdateAdminAle
 		&i.OperationID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FailureTaskIds,
+		&i.StreakFailedAt,
+		&i.StreakSucceededAt,
 	)
 	return i, err
 }

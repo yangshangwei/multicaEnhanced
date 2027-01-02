@@ -11,6 +11,7 @@ function assertCurrentScope(scope: AdminScope) {
 }
 function normalizedParams(params: URLSearchParams) {
   const copy = new URLSearchParams(params);
+  copy.delete("return_to");
   copy.sort();
   return copy;
 }

@@ -104,8 +104,10 @@ LEFT JOIN platform_role_binding b ON b.user_id = u.id
 WHERE u.created_at <= $2
  AND ($3::timestamptz IS NULL OR u.created_at >= $3)
  AND ($4::timestamptz IS NULL OR u.created_at < $4)
- AND ($5::text = '' OR u.name ILIKE '%' || $5 || '%' OR c.username ILIKE '%' || $5 || '%')
- AND ($6::text = '' OR ($6 = 'administrators' AND b.role IS NOT NULL) OR b.role = $6)
+ AND ($5::text = '' OR u.id::text = lower($5) OR u.name ILIKE '%' || $5 || '%' OR c.username ILIKE '%' || $5 || '%')
+ AND ($6::text = '' OR ($6 = 'administrators' AND b.role IS NOT NULL)
+      OR ($6 = 'responders' AND b.role IN ('super_admin','ops_admin','on_call'))
+      OR b.role = $6)
  AND ($7::timestamptz IS NULL OR (u.created_at,u.id) < ($7,$8::uuid))
 ORDER BY u.created_at DESC, u.id DESC LIMIT $9
 `

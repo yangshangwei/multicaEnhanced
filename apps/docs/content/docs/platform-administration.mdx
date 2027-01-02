@@ -56,10 +56,17 @@ Select the existing account by UUID. Bootstrap requires that no effective super 
 
 ## Roles and private content
 
-| Role | Access |
+Each account has at most one platform role. All seven roles can read platform metadata, service health, alert and delivery history, the operations inbox and audit projections.
+
+| Role | Additional actions |
 | --- | --- |
-| `platform_observer` | Read platform metadata, alerts, health, and audit projections |
-| `super_admin` | Observer access plus permitted account, role, installation, execution, and alert actions |
+| Super administrator (`super_admin`) | All permitted platform actions, including role grants and collaboration administration |
+| Operations administrator (`ops_admin`) | On-call actions, editing organization alert thresholds, starting and ending silences, cancelling executions and stopping or resuming admission |
+| On-call responder (`on_call`) | Acknowledge, assign and close alerts, take ownership of operations, hand over and record reviews |
+| User administrator (`user_admin`) | Disable, restore or recover passwords for other accounts without a platform role |
+| Resource administrator (`resource_admin`) | Preview, publish or withdraw managed Skills and MCP resources |
+| Auditor (`auditor`) | Read only |
+| Read-only observer (`platform_observer`) | Read only |
 
 Administration requires a complete human password session. Personal access tokens, task/daemon credentials, legacy sessions, and temporary-password sessions cannot administer the platform. Role changes and account restrictions are checked by the server on subsequent requests and within write transactions.
 
@@ -67,9 +74,15 @@ Platform metadata access does not grant access to private task titles, prompts, 
 
 ## Read installation and execution state
 
-One installation may have several runtimes and workspace bindings. The client, daemon, and execution engine have separate observations: an open Desktop window does not prove its daemon or engine is healthy. Unknown or stale evidence remains visible. Older clients and historical tasks can remain unassociated with an installation; their IDs are not retroactively treated as trusted installation proof.
+Start at `/admin`. Check system health, detector status and the observation time before interpreting alert counts. When the detector is stale, unavailable or missing evidence, investigate **Service health** even if the alert count is zero.
 
-A business issue can have several execution attempts. Use the execution list and attempt details to inspect the recorded source, destination, state, and available usage. Outcome metrics use the selected finish-time window. Current queued and running counts cover active work regardless of age. Drilldown links retain the relevant window and timezone. Missing usage is unknown; token counts are not a bill.
+- The default 24-hour window rolls forward every 15 seconds while the page is visible. Choose 7 or 30 days for a longer trend. **Freeze this window** keeps the historical boundaries fixed while current counts continue to refresh.
+- Current queue and running counts include older active attempts. Today's activity counts distinct accountable users, workspaces and agents on attempts created since midnight in the selected timezone. Missing user attribution is reported separately.
+- Each business issue may have several execution attempts. Historical outcomes use the finish time, including the start and excluding the end of the window. The success rate divides completed attempts by completed plus failed attempts. It excludes cancellations and remains blank without samples. Failure impact counts distinct subjects of failed attempts in that window, including subjects that have since recovered.
+- Use execution filters for long queues, long runs or agents whose last three completed or failed attempts in the window all failed. Follow a failure reason to find similar attempts. The longest verified wait uses recorded queue transitions. A migrated observation can establish a lower bound for an alert without proving the exact wait.
+- Token counts and the reported USD subtotal measure different things. The subtotal sums only reports with a supplied price. Check missing and unpriced usage before comparing periods. An absent price remains unknown. Use provider billing records to reconcile actual charges.
+
+One installation can have several runtimes and workspace bindings. Filter by client activity, daemon reachability, inability to execute or stopped admission. An inactive client can still have a reachable daemon. Ready counts installations that meet observed prerequisites. Free concurrency depends on task-specific limits. If evidence is incomplete or the overview exceeds 10,000 active installations or evidence rows, consult the paginated list. A sparse filter can require another page. Older clients and historical attempts may have no verified installation association.
 
 ## Apply controls and recover uncertain results
 
@@ -81,11 +94,84 @@ Every management write includes a reason and a request identity. If a response i
 
 Account disable, role changes, and password recovery can revoke existing credentials and affect execution owned by the target account. Review the impact shown by the confirmation form. Restoring an account does not restore its old credentials. The server protects the last effective super administrator from ordinary removal or disablement.
 
+### Hand over an unresolved operation
+
+Open **Operations inbox** at `/admin/operations` to filter by pending, overdue, unavailable or failed. The inbox groups repeat cancellations under the original operation across all dates. Your original receipt remains private to you. Other responders can use the shared status, linked object and audit trail.
+
+Choose **Take ownership** and enter a reason. Taking over replaces the current owner. The owner can **Hand over** with the checks already performed and the next step, or **Record review** with the evidence. Handing over puts the operation back in the queue for the next shift to claim. Manual reviews preserve the original confirmation state and counts. A valid late daemon response can still confirm a cancellation after the ten-minute deadline.
+
 ## Handle alerts
 
-The initial rules cover prolonged queueing, a failed execution attempt, and proven installation loss with in-flight work. Acknowledge an alert to record handling; assignment is limited to eligible active super administrators. Recovery is a separate source observation.
+The server checks for long queues, long runs, failed execution attempts, consecutive failures by an agent and verified installation loss with work in flight even when no console is open. Until the first organization override, the detector uses deployment settings. Use the same values on every API replica. Invalid values fall back to the defaults below.
 
-A failed execution is a recorded historical failure. Closing it requires a disposition; a successful-retry disposition must link to a verified successful descendant attempt. Closing a failure does not erase its deduplication history. Other alerts close after observed recovery. Source outages pause opening and recovery rather than declaring all installations offline or recovered.
+```dotenv
+MULTICA_ADMIN_ALERT_QUEUE_MINUTES=5
+MULTICA_ADMIN_ALERT_RUN_MINUTES=60
+```
+
+Open **Deployment settings** at `/admin/settings` to check the effective thresholds and their source. Super administrators and operations administrators can select **Edit alert thresholds**. Enter queue and run timeouts as whole minutes from 1 to 43,200, give a reason and confirm. Saving overrides both values for this organization. Later changes to the environment variables have no effect, even if one of the saved values matches its deployment default.
+
+The overview and execution filters use the new values on their next read. The detector starts a fresh scan without a restart. After an increase, a migration observation that only establishes a lower bound on queue time cannot prove recovery. If another administrator changed the thresholds first, refresh and review the new values before submitting again. Follow the receipt to the audit entry for the actor, reason and both pairs of values.
+
+Detection runs in batches. Crossing a threshold starts eligibility for detection. It never cancels the attempt. Assign alerts to active super administrators, operations administrators or on-call responders who have completed password setup. Acknowledgement records handling. Recovery requires fresh source evidence. If an attempt leaves the running state, its timeout can resolve while a cancellation still awaits process confirmation.
+
+A failed execution remains a historical failure. Closing it requires a disposition. A successful-retry disposition must link to a verified successful descendant attempt. Closing a failure preserves its deduplication history. Other alerts close after observed recovery. Source outages pause opening and recovery.
+
+### Investigate consecutive failures
+
+Filter **Alerts** by **Consecutive failures**. For each agent in the organization, the detector checks the last 24 hours by finish time, breaking ties by execution ID. It counts successes and failures only, skipping cancellations, in-flight attempts and records without a reliable finish time. Three failures at the end of the window open one warning. Individual failure records remain available. Changing the execution list's time range leaves the detector's 24-hour window unchanged.
+
+Open the alert to inspect the three triggering executions, newest first. Further failures and repeat scans preserve this evidence without sending another opening. A later successful execution by that agent resolves the alert and links to the success. Window expiry, deletion, acknowledgement and cancellation cannot establish recovery. A new streak after a success opens a separate alert.
+
+The first scan considers only streaks still present at the end of the window. If the newest triggering failure predates a channel's first activation, that channel skips both opening and recovery. Existing channels may receive alerts for ongoing streaks from the 24 hours before upgrade. Check that receivers accept the `consecutive_failures` rule before upgrading. Stop delivery workers on all older API replicas before starting new detectors. Older workers can claim and permanently reject events for the new rule.
+
+### Pause notifications during maintenance
+
+In **Deployment settings**, open **Alert silences**. Super administrators and operations administrators can silence one rule for the current organization. Enter a whole number of minutes from 1 to 1,440, give a reason and confirm. Other platform roles can see the expiry time. If maintenance finishes early, select **End silence** and confirm the reason. Follow either receipt to its audit entry.
+
+All channels pause new sends and retries for this rule. Detection, evidence collection and alert handling continue. Requests already in flight and the independent watchdog are unaffected. **Notification history** shows the deadline. Filter by **Suppressed** to find events that will stay in the history without being sent.
+
+- When the silence expires or ends early, pending notifications keep their event IDs and retry delays. Ending a silence never resends a delivered opening.
+- If the alert recovers during the silence, channels with an unsent opening or a pending retry retain both events as **Suppressed**. Channels that already delivered the opening can send the recovery after the silence. Manually closing a historical failure during the silence also suppresses its pending opening.
+- If the opening is in flight at recovery, the recipient may already have received it. The send can finish. A lost response can lead to a retry with the same event ID after the silence, followed by the recovery.
+
+### Send notifications on a private network
+
+Notifications default to off. Configure a trusted internal Webhook or SMTP relay in the protected deployment environment. Keep the same settings on every API replica. Recreate the API containers after changes. Keep destination URLs and credentials out of tickets, logs and audit reasons.
+
+| Setting | Destination |
+| --- | --- |
+| `MULTICA_ADMIN_ALERT_WEBHOOK_URL` | Internal HTTP or HTTPS endpoint accepting JSON. Prefer HTTPS. Redirects are rejected. |
+| `MULTICA_ADMIN_ALERT_EMAIL_TO` | One address or distribution list. Configure the SMTP relay with `SMTP_HOST`, `SMTP_PORT` and `SMTP_FROM_EMAIL`. |
+| `MULTICA_ADMIN_ALERT_WECOM_URL`, `MULTICA_ADMIN_ALERT_DINGTALK_URL`, `MULTICA_ADMIN_ALERT_FEISHU_URL` | Optional compatible text robot endpoints reachable from the deployment |
+
+Open **Notification history** at `/admin/alert-deliveries` to check enabled channels, errors and retries. It defaults to the last 31 days. Regular channels receive new alerts and observed recoveries in order. Failures predating first channel activation are excluded. Closing a historical failure manually sends no recovery. Deduplicate single-event Webhook retries by `event_id`, also sent as `Idempotency-Key`. A receiver can see a duplicate if its acknowledgement is lost.
+
+Transient errors use up to five send attempts with delays of 15 seconds, 1 minute, 5 minutes and 15 minutes. A rejection may fail immediately. Channel acceptance does not establish human acknowledgement. Disabling a channel pauses queued deliveries. Drain pending work before changing an address because retries use the current destination.
+
+### Escalate unacknowledged alerts
+
+Apply migration 979 and upgrade every API replica and the Web app. Set `MULTICA_ADMIN_ALERT_ESCALATION_URL` to a dedicated internal webhook on every API replica and restart them. A blank URL disables escalation. You can enable this channel independently. Set `MULTICA_ADMIN_ALERT_ESCALATION_MINUTES` to a whole number from 1 to 43200. It defaults to 15. An invalid address or delay disables this channel and displays a warning in **Notification history**.
+
+- All five rules start the clock when a new alert enters the queue. Changing the delay affects new alerts only. An alert still awaiting acknowledgement at the deadline escalates once with the event type `escalated`. Issue grouping adds the wait to the end of the 15-second window. Queue load and retries can also delay delivery.
+- Assignment leaves the timer running. Acknowledgement, verified recovery or manual closure suppresses pending escalations and retries. Silence pauses sends while the clock continues. An overdue alert can escalate when the silence ends if it still needs acknowledgement.
+- Filter **Notification history** by **On-call webhook** for scheduled times, attempts and results. Only a successful 2xx escalation response qualifies the channel for a subsequent `recovered` event. In-flight sends cannot be recalled. Recovery waits for the response. If a response is lost, the receiver may see an escalation without its recovery. Check the alert details for the current state. On-call recoveries inherit the grouping policy of their escalation. Check outstanding escalations before switching receivers or disabling grouping. Regular channels and the independent watchdog keep their existing behavior.
+
+### Group notifications by issue
+
+Several executions of one issue can time out together. To send one summary, apply migrations 977 and 978, upgrade every API replica and the Web app, and check that receivers accept grouped payloads. Set `MULTICA_ADMIN_ALERT_GROUP_BY_ISSUE=true` on every API replica and restart them. Grouping is off by default. Turning it off affects new alerts. Existing entries and their on-call recoveries keep their original grouping policy.
+
+- Consecutive failures qualify for grouping only when all three triggering executions belong to the same issue. Like queue timeouts, run timeouts and individual execution failures, they use four fixed 15-second windows per minute based on database enqueue time. An event on the boundary starts the next window. After the window closes, up to 10 eligible events with the same organization, issue, channel, rule, severity and event type share a message. A single event keeps its original format. Critical alerts, alerts without a verified issue and independent probes skip this wait.
+- **Notification history** retains each event and shows the size of its latest grouped attempt. Expand **Technical details** for the group ID and original event ID. Each recovery waits for its opening to finish on that channel. A recovery applies only to the listed alerts. Other executions may still have problems.
+- A grouped Webhook carries `group_id`, `group_size`, `event`, `rule`, `severity` and `events`. Each entry contains `event_id`, `alert_id`, `observed_at` and `path`. The `Idempotency-Key` header carries the group ID, which stays stable when retrying the same members. If some alerts recover during a silence and their notifications are suppressed, remaining events receive a new group ID or use the single-event format. Always deduplicate by individual `event_id`.
+
+### Monitor the detector independently
+
+An API or database outage can prevent queued notification delivery. Run a supervised `admin-watchdog` on a separate host with a protected API base URL (`MULTICA_WATCHDOG_API_URL`) and read-only database connection (`MULTICA_WATCHDOG_DATABASE_URL`). The login needs database connection, schema usage and read access to the required organization and detector columns. The source distribution lists the exact grants in `server/cmd/admin-watchdog/README.md`.
+
+Run `admin-watchdog -once` for a local snapshot without sending notifications. Exit codes are 0 for healthy, 1 for uncertain or abnormal and 2 for configuration errors. Optionally configure `MULTICA_WATCHDOG_MODEL_URL` to check an internal gateway health endpoint without invoking a model.
+
+For continuous monitoring, omit `-once` and set `MULTICA_WATCHDOG_WEBHOOK_URL`. Two abnormal samples at 30-second intervals open an incident. After five minutes it escalates to `MULTICA_WATCHDOG_ESCALATION_URL` or the primary receiver. Two healthy samples trigger recovery. Watchdog incidents live in memory, so a restart can repeat a notification. They are separate from the console's delivery records.
 
 ## Health, audit, and retention
 
@@ -110,5 +196,7 @@ server password-recover --user USER_UUID --reason "Approved account recovery"
 ```
 
 The command reads the temporary password from protected standard input, never an argument or environment variable. Add `--username NAME` only for a historical account without password credentials. Recovering the last effective super administrator also requires `--break-glass`; no effective administrator remains until that user completes the mandatory password change.
+
+Apply migrations 966–980, then upgrade every API replica, the Web console and the independent watchdog before silencing alerts, editing organization thresholds, granting new roles or enabling notifications. Migration 980 refuses rollback when a consecutive failure checkpoint, alert or delivery exists. Migration 979 preserves on-call activation and delivery history. Migration 977 preserves issue attribution. Either record blocks rollback of its migration. Migration 976 refuses rollback after a silence has been set or a delivery has been suppressed. Migration 975 refuses rollback once an organization has saved its thresholds. Before reverting, stop the watchdog and delivery workers and preserve the database. Migration 974 refuses rollback with running-timeout alerts or detector checkpoints. Migration 967 protects channel activations and delivery history. Migration 966 rejects role narrowing while new roles are assigned. Use the current console to reassign those roles with an audited reason. Preserve evidence and use a forward fix if a rollback is blocked.
 
 Turning off the console does not undo account revocations, stopped admission, or pending cancellation coordination. Preserve the security-capable backend and existing data when rolling back the UI. Used credentials, audit, installation bindings, and control history block destructive down migrations. Stop all writers before a maintenance rollback and prefer a forward fix. Restoring an old database can revive previously revoked credentials and requires a separate recovery plan.

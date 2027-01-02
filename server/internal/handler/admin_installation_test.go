@@ -115,11 +115,14 @@ func TestAdminInstallationReadModelDeduplicatesAndRedacts(t *testing.T) {
 		t.Fatal("private runtime/key material leaked")
 	}
 	states := result.Items[0]
+	if states["responsible_user_name"] != login.User.Name {
+		t.Fatal("responsible account name missing")
+	}
 	if states["client_activity"].(map[string]any)["state"] != "inactive" || states["daemon_reachability"].(map[string]any)["state"] != "reachable" || states["execution_readiness"].(map[string]any)["state"] != "ready" {
 		t.Fatalf("incorrect axes: %+v", states)
 	}
 	passwordCall(t, "GET", "/api/admin/installations/unassociated?workspace_id="+ws, nil, login.Token, testHandler.AdminUnassociatedRuntimes).Want(200).JSON(&result)
-	if len(result.Items) != 1 || result.Items[0]["id"] != legacy {
+	if len(result.Items) != 1 || result.Items[0]["id"] != legacy || result.Items[0]["workspace_name"] != "Installation workspace" || result.Items[0]["owner_name"] != login.User.Name || result.Items[0]["runtime_name"] != "PRIVATE LEGACY" {
 		t.Fatalf("legacy association inferred: %+v", result)
 	}
 	original := testHandler.LivenessStore
@@ -147,6 +150,10 @@ func TestAdminInstallationReadModelDeduplicatesAndRedacts(t *testing.T) {
 	callDetail(inst).Want(200).JSON(&detail)
 	if len(detail["bindings"].([]any)) != 1 || len(detail["runtimes"].([]any)) != 1 {
 		t.Fatalf("invalid detail association: %v", detail)
+	}
+	bindingView := detail["bindings"].([]any)[0].(map[string]any)
+	if bindingView["workspace_name"] != "Installation workspace" || bindingView["principal_user_name"] != login.User.Name || detail["runtimes"].([]any)[0].(map[string]any)["runtime_name"] != "PRIVATE SECOND" {
+		t.Fatal("missing visible binding / runtime metadata")
 	}
 	if detail["runtimes"].([]any)[0].(map[string]any)["running_tasks"] != float64(1) {
 		t.Fatal("capacity-bearing directory waiter missing from in-flight count")
@@ -180,6 +187,14 @@ func TestAdminInstallationCursorAndDeploymentIsolation(t *testing.T) {
 		t.Fatalf("missing page: %+v", page)
 	}
 	first := page.Items[0]["id"]
+	dbfx.Exec(t, "UPDATE managed_installation SET admission='stopped' WHERE deployment_id=$1 AND id<>$2", deployment, first)
+	var filtered struct{ Items []map[string]any }
+	passwordCall(t, "GET", "/api/admin/installations?limit=1&condition=stopped", nil, login.Token, testHandler.AdminInstallations).Want(200).JSON(&filtered)
+	if len(filtered.Items) != 1 || filtered.Items[0]["id"] == first {
+		t.Fatal("condition must search beyond the first raw page")
+	}
+	passwordCall(t, "GET", "/api/admin/installations?condition=offline", nil, login.Token, testHandler.AdminInstallations).Want(400)
+	passwordCall(t, "GET", "/api/admin/installations?condition=ready&limit=1&cursor="+url.QueryEscape(*page.Cursor), nil, login.Token, testHandler.AdminInstallations).Want(400)
 	cursor := *page.Cursor
 	page.Items = nil
 	path := "/api/admin/installations?limit=1&cursor=" + url.QueryEscape(cursor)

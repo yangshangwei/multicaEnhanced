@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -135,5 +136,83 @@ func TestAdminAlertHTTPNeverReturnsUncontrolledResolutionText(t *testing.T) {
 	encoded, _ := json.Marshal(response)
 	if strings.Contains(string(encoded), "PRIVATE") || strings.Contains(string(encoded), "/home/") {
 		t.Fatal("uncontrolled resolution text escaped metadata DTO")
+	}
+}
+
+func TestAdminAlertScopedIdentities(t *testing.T) {
+	login, router := alertHTTPFixture(t)
+	ws := dbfx.Workspace(t, "Related workspace", "alert-context-"+uuid.NewString())
+	if _, err := testHandler.Queries.AssignWorkspaceOrganization(t.Context(), parseUUID(ws)); err != nil {
+		t.Fatal(err)
+	}
+	dbfx.Cleanup(t, "DELETE FROM organization_workspace WHERE workspace_id=$1", ws)
+	fx := testutil.New(testPool, ws, login.User.ID)
+	agent := fx.Agent(t, "PRIVATE agent", "")
+	issue := fx.Issue(t, "PRIVATE title")
+	task := fx.Task(t, agent, testutil.Cols{"issue_id": issue, "status": "failed", "completed_at": time.Now()})
+	alert := createAlertHTTPRow(t, "open", time.Now().Add(-time.Hour))
+	fx.Exec(t, "UPDATE admin_alert SET assignee_id=$1,subject_id=$2 WHERE id=$3", login.User.ID, task, alert)
+	var detail map[string]any
+	var list struct{ Items []map[string]any }
+	alertHTTPCall(t, router, login.Token, "GET", "/api/admin/alerts?q="+alert, nil, "").Want(200).JSON(&list)
+	if len(list.Items) != 1 {
+		t.Fatal("expected a single filtered alert")
+	}
+	alertHTTPCall(t, router, login.Token, "GET", "/api/admin/alerts/"+alert, nil, "").Want(200).JSON(&detail)
+	for _, row := range []map[string]any{list.Items[0], detail} {
+		raw, _ := json.Marshal(row)
+		if strings.Contains(string(raw), "PRIVATE") || row["assignee_name"] != login.User.Name || row["subject_workspace_name"] != "Related workspace" || row["subject_name"] == nil || row["subject_name"] != detail["subject_name"] {
+			t.Fatal("alert missing scoped metadata or leaking private content")
+		}
+	}
+	dbfx.Exec(t, "DELETE FROM organization_workspace WHERE workspace_id=$1", ws)
+	detail = nil
+	alertHTTPCall(t, router, login.Token, "GET", "/api/admin/alerts/"+alert, nil, "").Want(200).JSON(&detail)
+	if detail["subject_name"] != nil || detail["subject_workspace_name"] != nil {
+		t.Fatal("removed scope exposed live identity")
+	}
+}
+
+func TestAdminAlertConsecutiveAgentEvidence(t *testing.T) {
+	login, router := alertHTTPFixture(t)
+	ws := dbfx.Workspace(t, "Alert evidence", "alert-agent-"+uuid.NewString())
+	if _, err := testHandler.Queries.AssignWorkspaceOrganization(t.Context(), parseUUID(ws)); err != nil {
+		t.Fatal(err)
+	}
+	dbfx.Cleanup(t, "DELETE FROM organization_workspace WHERE workspace_id=$1", ws)
+	fx := testutil.New(testPool, ws, login.User.ID)
+	agent := fx.Agent(t, "PRIVATE agent", "")
+	now := time.Now().UTC()
+	failures := []string{uuid.NewString(), uuid.NewString(), uuid.NewString()}
+	id := createAlertHTTPRow(t, "open", now.Add(-time.Hour))
+	fx.Exec(t, `UPDATE admin_alert SET rule='consecutive_failures',subject_kind='agent',
+		subject_id=$2, failure_task_ids=$3::uuid[],streak_failed_at=$4 WHERE id=$1`, id, agent, failures, now.Add(-2*time.Hour))
+	var page struct {
+		Items  []map[string]any
+		Health []struct{ Rule string } `json:"detector_health"`
+	}
+	path := "/api/admin/alerts?rule=consecutive_failures&subject_kind=agent&subject_id=" + agent
+	alertHTTPCall(t, router, login.Token, "GET", path, nil, "").Want(200).JSON(&page)
+	if len(page.Items) != 1 || page.Items[0]["subject_id"] != agent || page.Items[0]["subject_name"] != nil ||
+		page.Items[0]["subject_workspace_name"] != "Alert evidence" || page.Items[0]["rule"] != "consecutive_failures" {
+		t.Fatalf("incorrect agent projection: %+v", page.Items)
+	}
+	if !slices.ContainsFunc(page.Health, func(row struct{ Rule string }) bool { return row.Rule == "consecutive_failures" }) {
+		t.Fatal("streak detector missing from alert health")
+	}
+	fx.Member(t, ws, login.User.ID, "owner")
+	var detail struct {
+		Name string   `json:"subject_name"`
+		IDs  []string `json:"failure_task_ids"`
+	}
+	alertHTTPCall(t, router, login.Token, "GET", "/api/admin/alerts/"+id, nil, "").Want(200).JSON(&detail)
+	if detail.Name != "PRIVATE agent" || !slices.Equal(detail.IDs, failures) {
+		t.Fatalf("authorized agent evidence missing: %+v", detail)
+	}
+	dbfx.Exec(t, "DELETE FROM organization_workspace WHERE workspace_id=$1", ws)
+	var removed map[string]any
+	alertHTTPCall(t, router, login.Token, "GET", "/api/admin/alerts/"+id, nil, "").Want(200).JSON(&removed)
+	if removed["subject_name"] != nil || removed["subject_workspace_name"] != nil {
+		t.Fatal("live identity followed agent outside organization")
 	}
 }

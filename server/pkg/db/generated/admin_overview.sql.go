@@ -11,13 +11,51 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const getAdminExecutionActivity = `-- name: GetAdminExecutionActivity :one
+SELECT count(DISTINCT t.accountable_user_id)::bigint AS users,
+ count(*) FILTER(WHERE t.accountable_user_id IS NULL)::bigint AS unattributed,
+ count(DISTINCT a.workspace_id)::bigint AS workspaces,count(DISTINCT t.agent_id)::bigint AS agents
+FROM agent_task_queue t JOIN agent a ON a.id=t.agent_id
+JOIN organization_workspace ow ON ow.workspace_id=a.workspace_id
+WHERE ow.organization_id=$1::uuid
+AND t.created_at>=$2::timestamptz AND t.created_at<$3::timestamptz
+`
+
+type GetAdminExecutionActivityParams struct {
+	OrganizationID pgtype.UUID        `json:"organization_id"`
+	DayStart       pgtype.Timestamptz `json:"day_start"`
+	AsOf           pgtype.Timestamptz `json:"as_of"`
+}
+
+type GetAdminExecutionActivityRow struct {
+	Users        int64 `json:"users"`
+	Unattributed int64 `json:"unattributed"`
+	Workspaces   int64 `json:"workspaces"`
+	Agents       int64 `json:"agents"`
+}
+
+// These are subjects of newly created attempts, not login or billing identities.
+func (q *Queries) GetAdminExecutionActivity(ctx context.Context, arg GetAdminExecutionActivityParams) (GetAdminExecutionActivityRow, error) {
+	row := q.db.QueryRow(ctx, getAdminExecutionActivity, arg.OrganizationID, arg.DayStart, arg.AsOf)
+	var i GetAdminExecutionActivityRow
+	err := row.Scan(
+		&i.Users,
+		&i.Unattributed,
+		&i.Workspaces,
+		&i.Agents,
+	)
+	return i, err
+}
+
 const getAdminOverviewCounts = `-- name: GetAdminOverviewCounts :one
 SELECT
  (SELECT count(*) FROM managed_installation WHERE organization_id=$1::uuid AND deployment_id=$2::uuid)::bigint AS installations,
  (SELECT count(*) FROM managed_installation WHERE organization_id=$1::uuid AND deployment_id=$2::uuid AND lifecycle='retired')::bigint AS retired,
  (SELECT count(*) FROM managed_installation WHERE organization_id=$1::uuid AND deployment_id=$2::uuid AND lifecycle='active' AND client_seen_at>$3::timestamptz-interval '180 seconds' AND client_seen_at<=$3::timestamptz+interval '1 minute')::bigint AS client_active,
  (SELECT count(*) FROM agent_runtime r JOIN organization_workspace ow ON ow.workspace_id=r.workspace_id WHERE ow.organization_id=$1::uuid
+  AND $2::uuid IS NOT NULL
   AND NOT EXISTS(SELECT 1 FROM installation_daemon_binding b JOIN managed_installation i ON i.id=b.installation_id WHERE b.workspace_id=r.workspace_id AND b.daemon_id=r.daemon_id AND b.principal_user_id=r.owner_id AND b.state='active' AND i.lifecycle='active' AND i.organization_id=ow.organization_id AND i.deployment_id=$2::uuid))::bigint AS unassociated,
+ (SELECT count(*) FROM admin_alert WHERE organization_id=$1::uuid AND status IN ('open','acknowledged') AND severity='critical')::bigint AS alerts_critical,
  (SELECT count(*) FROM admin_alert WHERE organization_id=$1::uuid AND status='open')::bigint AS alerts_open,
  (SELECT count(*) FROM admin_alert WHERE organization_id=$1::uuid AND status='acknowledged')::bigint AS alerts_acknowledged,
  (SELECT count(*) FROM admin_alert WHERE organization_id=$1::uuid AND status='resolved' AND first_seen_at>=$4::timestamptz AND first_seen_at<$5::timestamptz AND first_seen_at<=$3::timestamptz)::bigint AS alerts_resolved,
@@ -37,6 +75,7 @@ type GetAdminOverviewCountsRow struct {
 	Retired            int64 `json:"retired"`
 	ClientActive       int64 `json:"client_active"`
 	Unassociated       int64 `json:"unassociated"`
+	AlertsCritical     int64 `json:"alerts_critical"`
 	AlertsOpen         int64 `json:"alerts_open"`
 	AlertsAcknowledged int64 `json:"alerts_acknowledged"`
 	AlertsResolved     int64 `json:"alerts_resolved"`
@@ -57,6 +96,7 @@ func (q *Queries) GetAdminOverviewCounts(ctx context.Context, arg GetAdminOvervi
 		&i.Retired,
 		&i.ClientActive,
 		&i.Unassociated,
+		&i.AlertsCritical,
 		&i.AlertsOpen,
 		&i.AlertsAcknowledged,
 		&i.AlertsResolved,
@@ -67,7 +107,7 @@ func (q *Queries) GetAdminOverviewCounts(ctx context.Context, arg GetAdminOvervi
 
 const getAdminOverviewExecutions = `-- name: GetAdminOverviewExecutions :one
 WITH finished AS NOT MATERIALIZED (
- SELECT t.id,t.status,t.queued_at,t.queued_at_source,t.dispatched_at,t.started_at,t.completed_at
+ SELECT t.id,t.agent_id,a.workspace_id,t.accountable_user_id,t.status,t.queued_at,t.queued_at_source,t.dispatched_at,t.started_at,t.completed_at
  FROM agent_task_queue t JOIN agent a ON a.id=t.agent_id
  JOIN organization_workspace ow ON ow.workspace_id=a.workspace_id
  WHERE ow.organization_id=$1::uuid
@@ -78,6 +118,10 @@ WITH finished AS NOT MATERIALIZED (
  SELECT count(*) FILTER(WHERE status='completed')::bigint AS completed,
  count(*) FILTER(WHERE status='failed')::bigint AS failed,
  count(*) FILTER(WHERE status='cancelled')::bigint AS cancelled,
+ count(DISTINCT agent_id) FILTER(WHERE status='failed')::bigint AS affected_agents,
+ count(DISTINCT workspace_id) FILTER(WHERE status='failed')::bigint AS affected_workspaces,
+ count(DISTINCT accountable_user_id) FILTER(WHERE status='failed')::bigint AS affected_users,
+ count(*) FILTER(WHERE status='failed' AND accountable_user_id IS NULL)::bigint AS failed_without_user,
  count(*) FILTER(WHERE status NOT IN ('completed','failed','cancelled'))::bigint AS unknown_status,
  count(*) FILTER(WHERE queued_at_source='transition' AND dispatched_at>=queued_at)::bigint AS queue_samples,
  count(*) FILTER(WHERE queued_at_source='observation' AND dispatched_at>=queued_at)::bigint AS queue_lower_bound_samples,
@@ -93,11 +137,16 @@ WITH finished AS NOT MATERIALIZED (
  SELECT count(DISTINCT u.task_id)::bigint AS reported_tasks,
  count(*) FILTER(WHERE u.task_id IS NULL)::bigint AS missing_tasks,
  count(DISTINCT u.task_id) FILTER(WHERE u.cost_usd_ticks IS NULL)::bigint AS unpriced_tasks,
+ coalesce(sum(u.cost_usd_ticks)::text,'')::text AS reported_cost_ticks,
  coalesce(sum(u.input_tokens),0)::bigint AS input_tokens,coalesce(sum(u.output_tokens),0)::bigint AS output_tokens,
  coalesce(sum(u.cache_read_tokens),0)::bigint AS cache_read_tokens,coalesce(sum(u.cache_write_tokens),0)::bigint AS cache_write_tokens
  FROM finished f LEFT JOIN task_usage u ON u.task_id=f.id
 ), current_states AS (
  SELECT count(*) FILTER(WHERE t.status NOT IN ('completed','failed','cancelled'))::bigint AS unfinished,
+ count(*) FILTER(WHERE t.status='queued' AND t.queued_at_source='transition' AND t.queued_at<=$4::timestamptz-$6::int*interval '1 minute')::bigint AS long_queue,
+ count(*) FILTER(WHERE t.status='running' AND t.started_at<=$4::timestamptz-$7::int*interval '1 minute')::bigint AS long_run,
+ count(*) FILTER(WHERE t.status='queued' AND (t.queued_at_source IS DISTINCT FROM 'transition' OR t.queued_at IS NULL OR t.queued_at>$4::timestamptz))::bigint AS uncertain_queue,
+ coalesce(max(extract(epoch FROM $4::timestamptz-t.queued_at)) FILTER(WHERE t.status='queued' AND t.queued_at_source='transition' AND t.queued_at<=$4::timestamptz),-1)::double precision AS longest_wait,
  count(*) FILTER(WHERE t.status='queued')::bigint AS queued,count(*) FILTER(WHERE t.status='dispatched')::bigint AS dispatched,
  count(*) FILTER(WHERE t.status='running')::bigint AS running,count(*) FILTER(WHERE t.status='waiting_local_directory')::bigint AS waiting_local_directory,
  count(*) FILTER(WHERE t.status='deferred')::bigint AS deferred
@@ -106,7 +155,7 @@ WITH finished AS NOT MATERIALIZED (
  AND ow.organization_id=$1::uuid AND t.created_at<=$4::timestamptz
  AND ($5::uuid IS NULL OR a.workspace_id=$5)
 )
-SELECT outcome.completed, outcome.failed, outcome.cancelled, outcome.unknown_status, outcome.queue_samples, outcome.queue_lower_bound_samples, outcome.run_samples, outcome.queue_p50, outcome.queue_p95, outcome.run_p50, outcome.run_p95, outcome.finished_count,usage.reported_tasks, usage.missing_tasks, usage.unpriced_tasks, usage.input_tokens, usage.output_tokens, usage.cache_read_tokens, usage.cache_write_tokens,current_states.unfinished, current_states.queued, current_states.dispatched, current_states.running, current_states.waiting_local_directory, current_states.deferred FROM outcome CROSS JOIN usage CROSS JOIN current_states
+SELECT outcome.completed, outcome.failed, outcome.cancelled, outcome.affected_agents, outcome.affected_workspaces, outcome.affected_users, outcome.failed_without_user, outcome.unknown_status, outcome.queue_samples, outcome.queue_lower_bound_samples, outcome.run_samples, outcome.queue_p50, outcome.queue_p95, outcome.run_p50, outcome.run_p95, outcome.finished_count,usage.reported_tasks, usage.missing_tasks, usage.unpriced_tasks, usage.reported_cost_ticks, usage.input_tokens, usage.output_tokens, usage.cache_read_tokens, usage.cache_write_tokens,current_states.unfinished, current_states.long_queue, current_states.long_run, current_states.uncertain_queue, current_states.longest_wait, current_states.queued, current_states.dispatched, current_states.running, current_states.waiting_local_directory, current_states.deferred FROM outcome CROSS JOIN usage CROSS JOIN current_states
 `
 
 type GetAdminOverviewExecutionsParams struct {
@@ -115,12 +164,18 @@ type GetAdminOverviewExecutionsParams struct {
 	TimeTo         pgtype.Timestamptz `json:"time_to"`
 	AsOf           pgtype.Timestamptz `json:"as_of"`
 	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	QueueMinutes   int32              `json:"queue_minutes"`
+	RunMinutes     int32              `json:"run_minutes"`
 }
 
 type GetAdminOverviewExecutionsRow struct {
 	Completed              int64   `json:"completed"`
 	Failed                 int64   `json:"failed"`
 	Cancelled              int64   `json:"cancelled"`
+	AffectedAgents         int64   `json:"affected_agents"`
+	AffectedWorkspaces     int64   `json:"affected_workspaces"`
+	AffectedUsers          int64   `json:"affected_users"`
+	FailedWithoutUser      int64   `json:"failed_without_user"`
 	UnknownStatus          int64   `json:"unknown_status"`
 	QueueSamples           int64   `json:"queue_samples"`
 	QueueLowerBoundSamples int64   `json:"queue_lower_bound_samples"`
@@ -133,11 +188,16 @@ type GetAdminOverviewExecutionsRow struct {
 	ReportedTasks          int64   `json:"reported_tasks"`
 	MissingTasks           int64   `json:"missing_tasks"`
 	UnpricedTasks          int64   `json:"unpriced_tasks"`
+	ReportedCostTicks      string  `json:"reported_cost_ticks"`
 	InputTokens            int64   `json:"input_tokens"`
 	OutputTokens           int64   `json:"output_tokens"`
 	CacheReadTokens        int64   `json:"cache_read_tokens"`
 	CacheWriteTokens       int64   `json:"cache_write_tokens"`
 	Unfinished             int64   `json:"unfinished"`
+	LongQueue              int64   `json:"long_queue"`
+	LongRun                int64   `json:"long_run"`
+	UncertainQueue         int64   `json:"uncertain_queue"`
+	LongestWait            float64 `json:"longest_wait"`
 	Queued                 int64   `json:"queued"`
 	Dispatched             int64   `json:"dispatched"`
 	Running                int64   `json:"running"`
@@ -155,12 +215,18 @@ func (q *Queries) GetAdminOverviewExecutions(ctx context.Context, arg GetAdminOv
 		arg.TimeTo,
 		arg.AsOf,
 		arg.WorkspaceID,
+		arg.QueueMinutes,
+		arg.RunMinutes,
 	)
 	var i GetAdminOverviewExecutionsRow
 	err := row.Scan(
 		&i.Completed,
 		&i.Failed,
 		&i.Cancelled,
+		&i.AffectedAgents,
+		&i.AffectedWorkspaces,
+		&i.AffectedUsers,
+		&i.FailedWithoutUser,
 		&i.UnknownStatus,
 		&i.QueueSamples,
 		&i.QueueLowerBoundSamples,
@@ -173,11 +239,16 @@ func (q *Queries) GetAdminOverviewExecutions(ctx context.Context, arg GetAdminOv
 		&i.ReportedTasks,
 		&i.MissingTasks,
 		&i.UnpricedTasks,
+		&i.ReportedCostTicks,
 		&i.InputTokens,
 		&i.OutputTokens,
 		&i.CacheReadTokens,
 		&i.CacheWriteTokens,
 		&i.Unfinished,
+		&i.LongQueue,
+		&i.LongRun,
+		&i.UncertainQueue,
+		&i.LongestWait,
 		&i.Queued,
 		&i.Dispatched,
 		&i.Running,
@@ -185,6 +256,59 @@ func (q *Queries) GetAdminOverviewExecutions(ctx context.Context, arg GetAdminOv
 		&i.Deferred,
 	)
 	return i, err
+}
+
+const listAdminOutcomeTrend = `-- name: ListAdminOutcomeTrend :many
+SELECT floor(extract(epoch FROM t.completed_at-$1::timestamptz)/$2::int)::int AS bucket,
+ count(*) FILTER(WHERE t.status='completed')::bigint AS completed,
+ count(*) FILTER(WHERE t.status='failed')::bigint AS failed
+FROM agent_task_queue t JOIN agent a ON a.id=t.agent_id
+JOIN organization_workspace ow ON ow.workspace_id=a.workspace_id
+WHERE ow.organization_id=$3::uuid AND t.status IN ('completed','failed')
+AND t.completed_at>=$1::timestamptz AND t.completed_at<$4::timestamptz
+AND t.completed_at<=$5::timestamptz
+GROUP BY 1 ORDER BY 1
+`
+
+type ListAdminOutcomeTrendParams struct {
+	TimeFrom       pgtype.Timestamptz `json:"time_from"`
+	Seconds        int32              `json:"seconds"`
+	OrganizationID pgtype.UUID        `json:"organization_id"`
+	TimeTo         pgtype.Timestamptz `json:"time_to"`
+	AsOf           pgtype.Timestamptz `json:"as_of"`
+}
+
+type ListAdminOutcomeTrendRow struct {
+	Bucket    int32 `json:"bucket"`
+	Completed int64 `json:"completed"`
+	Failed    int64 `json:"failed"`
+}
+
+// Elapsed-time buckets share the exact half-open drilldown boundary, even across DST.
+func (q *Queries) ListAdminOutcomeTrend(ctx context.Context, arg ListAdminOutcomeTrendParams) ([]ListAdminOutcomeTrendRow, error) {
+	rows, err := q.db.Query(ctx, listAdminOutcomeTrend,
+		arg.TimeFrom,
+		arg.Seconds,
+		arg.OrganizationID,
+		arg.TimeTo,
+		arg.AsOf,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAdminOutcomeTrendRow{}
+	for rows.Next() {
+		var i ListAdminOutcomeTrendRow
+		if err := rows.Scan(&i.Bucket, &i.Completed, &i.Failed); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listAdminOverviewEvidence = `-- name: ListAdminOverviewEvidence :many

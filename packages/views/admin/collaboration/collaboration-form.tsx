@@ -78,7 +78,7 @@ export function AdminCollaborationForm({ scope, snapshot, action, current, refre
             {candidateItems.map(candidate => <label key={candidate.userId} className="flex min-h-11 min-w-0 cursor-pointer items-start gap-3 rounded-md border border-surface-border px-3 py-2 has-checked:bg-accent has-checked:font-medium">
               <input type="radio" name={`${id}-successor`} value={candidate.userId} checked={successor === candidate.userId} disabled={blocked}
                 onChange={() => { setSuccessor(candidate.userId); setExpired(false); setInvalid(null); }} className="mt-1 size-4 shrink-0 accent-primary" />
-              <span className="min-w-0 text-body">{candidate.name || candidate.userId}{candidate.external && <span className="mt-1 block text-caption text-muted-foreground">{t($ => $.collaboration.external)}</span>}</span>
+              <span className="min-w-0 text-body">{candidate.name?.trim() || t($ => $.identity.missing) + " · " + candidate.userId.slice(0, 8)}{candidate.external && <span className="mt-1 block text-caption text-muted-foreground">{t($ => $.collaboration.external)}</span>}</span>
             </label>)}
           </div>}
         {expired && <p role="status" className="text-body">{t($ => $.collaboration.successorExpired)}</p>}

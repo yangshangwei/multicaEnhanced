@@ -1,6 +1,7 @@
 "use client";
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { normalizeAdminFilters, observationParams } from "@multica/core/admin";
+import { ApiError } from "@multica/core/api";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { Info } from "lucide-react";
@@ -22,8 +23,8 @@ type ObservationField = { name: string; label: string; emptyLabel?: string; opti
 const quickRanges = [["last24Hours", 1], ["last7Days", 7], ["last30Days", 30]] as const;
 const windowFields = new Set(["time_from", "time_to", "timezone"]);
 /** `advanced` keeps choice filters and quick ranges visible and moves typed identifiers and the exact window into a disclosure. */
-export function ObservationFilters({ params, fields = [], windowed = true, advanced = false, maxWindowDays = 31 }: {
-  params: URLSearchParams; fields?: ObservationField[]; windowed?: boolean; advanced?: boolean; maxWindowDays?: number;
+export function ObservationFilters({ params, fields = [], windowed = true, advanced = false, rolling = false, maxWindowDays = 31 }: {
+  params: URLSearchParams; fields?: ObservationField[]; windowed?: boolean; advanced?: boolean; rolling?: boolean; maxWindowDays?: number;
 }) {
   const { t } = useT("admin");
   const nav = useNavigation();
@@ -44,6 +45,13 @@ export function ObservationFilters({ params, fields = [], windowed = true, advan
     const next = new URLSearchParams(nav.searchParams);
     const now = Date.now();
     next.delete("cursor");
+    if (rolling) {
+      next.delete("time_from");
+      next.delete("time_to");
+      next.set("range", days === 1 ? "24h" : days + "d");
+      push(next);
+      return;
+    }
     next.set("time_from", new Date(now - days * 86_400_000).toISOString());
     next.set("time_to", new Date(now).toISOString());
     push(next);
@@ -60,7 +68,7 @@ export function ObservationFilters({ params, fields = [], windowed = true, advan
   </div>;
   const actions = <div className="flex flex-wrap gap-2"><Button type="submit">{t($ => $.observability.apply)}</Button><Button type="reset" variant="ghost">{t($ => $.observability.reset)}</Button></div>;
   const presets = windowed && <div role="group" aria-label={t($ => $.observability.window)} className="flex flex-wrap gap-2">
-    {quickRanges.map(([key, days]) => <Button key={key} type="button" variant="ghost" onClick={() => quickRange(days)}>{t($ => $.filters[key])}</Button>)}
+    {quickRanges.map(([key, days]) => <Button key={key} type="button" aria-pressed={rolling ? (nav.searchParams.get("range") ?? (nav.searchParams.has("time_from") || nav.searchParams.has("time_to") ? "" : "24h")) === (days === 1 ? "24h" : days + "d") : undefined} className="aria-pressed:bg-muted" variant="ghost" onClick={() => quickRange(days)}>{t($ => $.filters[key])}</Button>)}
   </div>;
   const hint = windowed && <p className="max-w-prose text-caption text-muted-foreground">{t($ => $.observability.windowHint, { days: maxWindowDays })}</p>;
   return <form key={params.toString()} noValidate onSubmit={submit} onReset={() => { feedback.reset(); nav.push(nav.pathname); }} className="space-y-3">
@@ -73,24 +81,33 @@ export function ObservationFilters({ params, fields = [], windowed = true, advan
       </details>}
     </> : <>{presets}{hint}</>}
     <AdminFilterSummary params={nav.searchParams} fields={inputs} />
-    {windowed && <AdminTimezoneOptions id={zones} />}
+    {windowed && feedback.showZones && <AdminTimezoneOptions id={zones} />}
   </form>;
 }
-export function ObservationState({ pending, error, quality, asOf, empty = false, timezone = "UTC", retry, children }: {
-  pending: boolean; error: boolean; quality?: "complete" | "partial" | "stale" | "unavailable" | "unknown"; asOf?: string; empty?: boolean; timezone?: string; retry(): void; children: ReactNode;
+export function isAdminRefreshFailure(error: unknown) {
+  return error instanceof ApiError ? error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500
+    : error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError");
+}
+
+export function ObservationState({ pending, error, stale = false, quality, asOf, updatedLabel, empty = false, timezone = "UTC", retry, children }: {
+  pending: boolean; error: boolean; stale?: boolean; updatedLabel?: string; quality?: "complete" | "partial" | "stale" | "unavailable" | "unknown"; asOf?: string; empty?: boolean; timezone?: string; retry(): void; children: ReactNode;
 }) {
   const { t } = useT("admin");
   const nav = useNavigation();
-  if (error || quality === "unavailable") return <section role="alert" className="space-y-3 py-8"><h2 className="text-title font-semibold">{t($ => $.observability.error)}</h2><p className="max-w-prose text-body text-muted-foreground">{t($ => $.observability.errorHint)}</p><Button variant="outline" onClick={retry}>{t($ => $.observability.refresh)}</Button></section>;
+  if ((error && !stale) || quality === "unavailable") return <section role="alert" className="space-y-3 py-8"><h2 className="text-title font-semibold">{t($ => $.observability.error)}</h2><p className="max-w-prose text-body text-muted-foreground">{t($ => $.observability.errorHint)}</p><Button variant="outline" onClick={retry}>{t($ => $.observability.refresh)}</Button></section>;
   if (pending) return <p role="status" className="py-8 text-body text-muted-foreground">{t($ => $.observability.loading)}</p>;
   return <>
+    {stale && <div role="alert" className="flex flex-wrap items-center gap-3 text-body">
+      <p>{t($ => $.identity.stale)}</p>
+      <Button variant="outline" onClick={retry}>{t($ => $.state.retry)}</Button>
+    </div>}
     {(quality && quality !== "complete" || asOf) && (
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-caption text-muted-foreground">
         {quality && quality !== "complete" && <p role="status" className="inline-flex items-center gap-1.5 rounded-md border border-surface-border px-2 py-1">
           <Info className="size-3.5 shrink-0" aria-hidden="true" />
           {t($ => $.observability.quality[quality])}
         </p>}
-        {asOf && <p>{t($ => $.observability.updated)} <time dateTime={asOf}>{formatAdminTime(asOf, timezone)}</time></p>}
+        {asOf && <p>{updatedLabel ?? t($ => $.observability.updated)} <time dateTime={asOf}>{formatAdminTime(asOf, timezone)}</time></p>}
       </div>
     )}
     {empty ? <p className="py-8 text-body text-muted-foreground">{nav.searchParams.size ? t($ => $.observability.filteredEmpty) : t($ => $.observability.empty)}</p> : children}

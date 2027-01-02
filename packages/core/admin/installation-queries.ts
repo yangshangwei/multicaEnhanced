@@ -13,6 +13,7 @@ const polling = {
 };
 function sortedParams(input: URLSearchParams) {
   const params = new URLSearchParams(input);
+  params.delete("return_to");
   params.sort();
   return params;
 }

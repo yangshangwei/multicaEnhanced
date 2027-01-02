@@ -41,7 +41,7 @@ describe("administration shell", () => {
     expect(screen.getByText("Authorized detail")).toBeInTheDocument();
     const sidebar = screen.getByRole("complementary");
     const navigation = within(sidebar).getByRole("navigation", { name: en.shell.navigation });
-    expect(within(navigation).getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["/admin", "/admin/users", "/admin/installations", "/admin/tasks", "/admin/alerts", "/admin/settings"]);
+    expect(within(navigation).getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["/admin", "/admin/users", "/admin/workspaces", "/admin/installations", "/admin/tasks", "/admin/issues", "/admin/alerts", "/admin/alert-deliveries", "/admin/operations", "/admin/health", "/admin/administrators", "/admin/resources", "/admin/audit", "/admin/settings"]);
     expect(within(sidebar).getByRole("link", { name: "Return to Multica" })).toHaveAttribute("href", "/login");
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     expect(state.logout).toHaveBeenCalledOnce();
@@ -75,7 +75,7 @@ it("gives child pages the main heading and marks their navigation", () => {
 it("keeps the selected child with its parent in the sidebar", () => {
   mount("/admin/settings");
   const sidebar = screen.getByRole("complementary");
-  const parent = within(sidebar).getByRole("link", { name: "System management" });
+  const parent = within(sidebar).getByText("System management");
   const group = parent.closest("li")!;
   expect(within(group).getByRole("link", { name: "Deployment settings" })).toHaveAttribute("aria-current", "page");
   expect(within(group).getByRole("link", { name: "Administrators" })).toHaveAttribute("href", "/admin/administrators");
@@ -126,5 +126,14 @@ it("dismisses compact navigation when access is lost so the denial is visible", 
 it("marks resource publishing as the selected system destination", () => {
   mount("/admin/resources");
   expect(screen.getByRole("link", { name: "Resource publishing" })).toHaveAttribute("aria-current", "page");
-  expect(screen.getByRole("link", { name: "System management" })).toBeInTheDocument();
+  expect(within(screen.getByRole("navigation")).getByText("System management")).toBeInTheDocument();
+});
+
+it.each([
+  ["/admin/alert-deliveries", en.deliveries.title],
+  ["/admin/operations/11111111-1111-4111-8111-111111111111/review", en.operationInbox.title],
+])("marks the monitoring destination for %s", (path, label) => {
+  mount(path);
+  expect(screen.getByRole("link", { name: label })).toHaveAttribute("aria-current", "page");
+  expect(screen.getAllByRole("link").filter(item => item.hasAttribute("aria-current"))).toHaveLength(1);
 });

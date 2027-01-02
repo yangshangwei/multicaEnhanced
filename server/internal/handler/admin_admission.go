@@ -9,7 +9,7 @@ import (
 )
 
 func (h *Handler) AdminChangeAdmission(w http.ResponseWriter, r *http.Request) {
-	actor, ok := h.requirePlatformAccess(w, r, true)
+	actor, ok := h.requirePlatformAction(w, r, service.PlatformActionAdmission)
 	if !ok {
 		return
 	}

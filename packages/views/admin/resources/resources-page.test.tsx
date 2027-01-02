@@ -48,3 +48,12 @@ it("clears upload drafts on a principal change", () => {
   view.rerender(page());
   expect(screen.queryByDisplayValue("private file draft")).not.toBeInTheDocument();
 });
+
+it("restricts delegated publishing to resource administrators when the deployment allows it", () => {
+  state.role = "resource_admin";
+  const view = render(page());
+  expect(screen.getByRole("button", { name: en.resources.update })).toBeEnabled();
+  state.role = "ops_admin";
+  view.rerender(page());
+  expect(screen.queryByRole("button", { name: en.resources.update })).not.toBeInTheDocument();
+});

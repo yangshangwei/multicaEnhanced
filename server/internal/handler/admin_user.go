@@ -37,7 +37,7 @@ func adminUserDTO(actor service.PlatformAdminIdentity, id pgtype.UUID, name stri
 		status = "password_change_required"
 	}
 	actions := []string{}
-	if actor.Role == service.PlatformRoleSuperAdmin {
+	if actor.Role == service.PlatformRoleSuperAdmin || actor.Role == service.PlatformRoleUsers && !role.Valid {
 		if actor.UserID != id && !blocked {
 			actions = append(actions, "recover-password")
 			if disabled.Valid {
@@ -46,7 +46,7 @@ func adminUserDTO(actor service.PlatformAdminIdentity, id pgtype.UUID, name stri
 				actions = append(actions, "disable")
 			}
 		}
-		if role.Valid || status == "active" && version.Valid {
+		if actor.Role == service.PlatformRoleSuperAdmin && (role.Valid || status == "active" && version.Valid) {
 			actions = append(actions, "role")
 		}
 	}
@@ -67,7 +67,7 @@ func (h *Handler) AdminUsers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	status, role := p.Filters["status"], p.Filters["role"]
-	if len(p.Filters["q"]) > 128 || strings.ContainsRune(p.Filters["q"], 0) || status != "" && !adminContains([]string{"active", "disabled", "setup_required", "password_change_required"}, status) || role != "" && !adminContains([]string{"administrators", "super_admin", "platform_observer"}, role) {
+	if len(p.Filters["q"]) > 128 || strings.ContainsRune(p.Filters["q"], 0) || status != "" && !adminContains([]string{"active", "disabled", "setup_required", "password_change_required"}, status) || role != "" && role != "administrators" && role != "responders" && !service.PlatformRoleAllows(role, service.PlatformActionRead) {
 		adminServiceError(w, r, adminQueryError())
 		return
 	}
@@ -161,7 +161,7 @@ func (h *Handler) AdminRecoverPassword(w http.ResponseWriter, r *http.Request) {
 	h.adminChangeAccount(w, r, "recover-password")
 }
 func (h *Handler) adminChangeAccount(w http.ResponseWriter, r *http.Request, action string) {
-	actor, ok := h.requirePlatformAccess(w, r, true)
+	actor, ok := h.requirePlatformAction(w, r, "users."+action)
 	if !ok {
 		return
 	}

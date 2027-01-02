@@ -19,6 +19,9 @@ const taskSchema = z.object({
   id: z.uuid(), workspace_id: z.uuid(), agent_id: z.uuid(), issue_id: optionalId, runtime_id: optionalId, chat_session_id: optionalId,
   autopilot_run_id: optionalId, parent_task_id: optionalId, retry_of_task_id: optionalId, rerun_of_task_id: optionalId,
   accountable_user_id: optionalId, submitted_installation_id: optionalId, execution_installation_id: optionalId,
+  workspace_name: z.string().nullish(), issue_identifier: z.string().nullish(), issue_created_at: optionalTime,
+  agent_name: z.string().nullish(), runtime_name: z.string().nullish(), accountable_user_name: z.string().nullish(),
+  execution_installation_name: z.string().nullish(),
   status: z.enum(executionStatuses).catch("unknown"), source: z.enum(executionSources).catch("unknown"), attempt: z.number().int().positive(),
   created_at: time, dispatched_at: optionalTime, started_at: optionalTime, completed_at: optionalTime,
   provider: z.string().nullable().optional(), model: z.string().nullable().optional(), failure_code: z.string().nullable().optional(),
@@ -31,6 +34,11 @@ const taskSchema = z.object({
   chatSessionId: v.chat_session_id, autopilotRunId: v.autopilot_run_id, parentTaskId: v.parent_task_id,
   retryOfTaskId: v.retry_of_task_id, rerunOfTaskId: v.rerun_of_task_id, accountableUserId: v.accountable_user_id,
   submittedInstallationId: v.submitted_installation_id, executionInstallationId: v.execution_installation_id,
+  workspaceName: v.workspace_name ?? null, agentName: v.agent_name ?? null,
+  issueIdentifier: v.issue_id ? v.issue_identifier ?? null : null, issueCreatedAt: v.issue_id ? v.issue_created_at : null,
+  runtimeName: v.runtime_id ? v.runtime_name ?? null : null,
+  accountableUserName: v.accountable_user_id ? v.accountable_user_name ?? null : null,
+  executionInstallationName: v.execution_installation_id ? v.execution_installation_name ?? null : null,
   status: v.status, source: v.source, attempt: v.attempt, createdAt: v.created_at, dispatchedAt: v.dispatched_at,
   startedAt: v.started_at, completedAt: v.completed_at, provider: v.provider ?? null, model: v.model ?? null,
   failureCode: v.failure_code ?? null, usage: v.usage,
@@ -39,8 +47,10 @@ const taskSchema = z.object({
   title: v.content_access === true && v.content_url !== null ? v.title ?? null : null, contentUrl: v.content_access === true ? v.content_url : null,
 }));
 const issueSchema = z.object({
+  workspace_name: z.string().nullish(), status_name: z.string().nullish(),
   id: z.uuid(), workspace_id: z.uuid(), number: z.number().int().nonnegative(), identifier: z.string(), status: z.string(), created_at: time, updated_at: time, execution_count: z.number().int().nonnegative(), ...content
 }).transform((v) => ({
+  workspaceName: v.workspace_name ?? null, statusName: v.status_name ?? null,
   id: v.id, workspaceId: v.workspace_id, number: v.number, identifier: v.identifier, status: v.status, createdAt: v.created_at, updatedAt: v.updated_at, executionCount: v.execution_count, contentAccess: v.content_access === true && v.content_url !== null, title: v.content_access === true && v.content_url !== null ? v.title ?? null : null, contentUrl: v.content_access === true ? v.content_url : null
 }));
 const envelope = {

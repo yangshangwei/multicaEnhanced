@@ -84,7 +84,9 @@ export function adminMeOptions(scope: AdminScope) {
     staleTime: 0,
     gcTime: 0,
     retry: false,
-    refetchOnMount: "always",
+    // TanStack subscribes before checking mount freshness. Only the first
+    // observer owns re-entry. Later controls share its live identity.
+    refetchOnMount: query => query.getObserversCount() <= 1,
     refetchOnWindowFocus: true,
     refetchInterval: 15_000,
     refetchIntervalInBackground: false,

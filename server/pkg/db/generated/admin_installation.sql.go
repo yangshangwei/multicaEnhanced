@@ -12,8 +12,11 @@ import (
 )
 
 const listAdminInstallationBindings = `-- name: ListAdminInstallationBindings :many
-SELECT b.id,b.workspace_id,b.principal_user_id,b.binding_epoch,b.state,b.capability_version,b.authenticated_at,b.last_seen_at,b.revoked_at
+SELECT b.id,b.workspace_id,w.name AS workspace_name,b.principal_user_id,u.name AS principal_user_name,b.binding_epoch,b.state,b.capability_version,b.authenticated_at,b.last_seen_at,b.revoked_at
 FROM installation_daemon_binding b JOIN managed_installation i ON i.id=b.installation_id
+LEFT JOIN organization_workspace ow ON ow.workspace_id=b.workspace_id AND ow.organization_id=i.organization_id
+LEFT JOIN workspace w ON w.id=ow.workspace_id
+LEFT JOIN "user" u ON u.id=b.principal_user_id
 WHERE i.id=$1 AND i.organization_id=$2 AND i.deployment_id=$3
 ORDER BY b.created_at DESC,b.id DESC LIMIT 101
 `
@@ -27,7 +30,9 @@ type ListAdminInstallationBindingsParams struct {
 type ListAdminInstallationBindingsRow struct {
 	ID                pgtype.UUID        `json:"id"`
 	WorkspaceID       pgtype.UUID        `json:"workspace_id"`
+	WorkspaceName     pgtype.Text        `json:"workspace_name"`
 	PrincipalUserID   pgtype.UUID        `json:"principal_user_id"`
+	PrincipalUserName pgtype.Text        `json:"principal_user_name"`
 	BindingEpoch      int64              `json:"binding_epoch"`
 	State             string             `json:"state"`
 	CapabilityVersion string             `json:"capability_version"`
@@ -48,7 +53,9 @@ func (q *Queries) ListAdminInstallationBindings(ctx context.Context, arg ListAdm
 		if err := rows.Scan(
 			&i.ID,
 			&i.WorkspaceID,
+			&i.WorkspaceName,
 			&i.PrincipalUserID,
+			&i.PrincipalUserName,
 			&i.BindingEpoch,
 			&i.State,
 			&i.CapabilityVersion,
@@ -75,18 +82,25 @@ SELECT b.installation_id,b.id AS binding_id,b.workspace_id,b.principal_user_id,b
  AND EXISTS(SELECT 1 FROM member m WHERE m.workspace_id=b.workspace_id AND m.user_id=b.principal_user_id)
  AND EXISTS(SELECT 1 FROM daemon_token dt WHERE dt.installation_binding_id=b.id AND dt.installation_binding_epoch=b.binding_epoch
   AND dt.user_id=b.principal_user_id AND dt.auth_version=b.auth_version AND dt.workspace_id=b.workspace_id AND dt.daemon_id=b.daemon_id AND dt.expires_at>now())),false)::boolean AS authorized,
- (SELECT count(*) FROM agent_task_queue t WHERE t.runtime_id=r.id AND t.status IN ('preparing','dispatched','running','waiting_local_directory'))::bigint AS running_tasks
+ -- The list only consumes the readiness axes. Per-runtime counts and names are detail-only.
+ CASE WHEN $1::boolean AND (r.owner_id=$2::uuid OR r.visibility='public')
+  AND EXISTS(SELECT 1 FROM member viewer WHERE viewer.workspace_id=r.workspace_id AND viewer.user_id=$2::uuid)
+ THEN r.name ELSE '' END::text AS runtime_name,
+ CASE WHEN $1::boolean THEN
+ (SELECT count(*) FROM agent_task_queue t WHERE t.runtime_id=r.id AND t.status IN ('preparing','dispatched','running','waiting_local_directory')) ELSE 0 END::bigint AS running_tasks
 FROM managed_installation i JOIN installation_daemon_binding b ON b.installation_id=i.id AND b.state='active'
 JOIN organization_workspace ow ON ow.workspace_id=b.workspace_id AND ow.organization_id=i.organization_id
 LEFT JOIN agent_runtime r ON r.workspace_id=b.workspace_id AND r.daemon_id=b.daemon_id AND r.owner_id=b.principal_user_id
 LEFT JOIN "user" u ON u.id=b.principal_user_id
 LEFT JOIN user_password_credential c ON c.user_id=b.principal_user_id
-WHERE i.organization_id=$1::uuid AND i.deployment_id=$2::uuid
-AND i.id=ANY($3::uuid[])
+WHERE i.organization_id=$3::uuid AND i.deployment_id=$4::uuid
+AND i.id=ANY($5::uuid[])
 ORDER BY i.id,b.id,r.id LIMIT 2001
 `
 
 type ListAdminInstallationEvidenceParams struct {
+	IncludeDetails  bool          `json:"include_details"`
+	ActorID         pgtype.UUID   `json:"actor_id"`
 	OrganizationID  pgtype.UUID   `json:"organization_id"`
 	DeploymentID    pgtype.UUID   `json:"deployment_id"`
 	InstallationIds []pgtype.UUID `json:"installation_ids"`
@@ -106,13 +120,20 @@ type ListAdminInstallationEvidenceRow struct {
 	OfflineCode       string             `json:"offline_code"`
 	PrincipalEmail    string             `json:"principal_email"`
 	Authorized        bool               `json:"authorized"`
+	RuntimeName       string             `json:"runtime_name"`
 	RunningTasks      int64              `json:"running_tasks"`
 }
 
 // Exact verified binding identity only. Never infer associations from names,
 // device_info, paths, IPs or the legacy daily-usage installation identifier.
 func (q *Queries) ListAdminInstallationEvidence(ctx context.Context, arg ListAdminInstallationEvidenceParams) ([]ListAdminInstallationEvidenceRow, error) {
-	rows, err := q.db.Query(ctx, listAdminInstallationEvidence, arg.OrganizationID, arg.DeploymentID, arg.InstallationIds)
+	rows, err := q.db.Query(ctx, listAdminInstallationEvidence,
+		arg.IncludeDetails,
+		arg.ActorID,
+		arg.OrganizationID,
+		arg.DeploymentID,
+		arg.InstallationIds,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -134,6 +155,7 @@ func (q *Queries) ListAdminInstallationEvidence(ctx context.Context, arg ListAdm
 			&i.OfflineCode,
 			&i.PrincipalEmail,
 			&i.Authorized,
+			&i.RuntimeName,
 			&i.RunningTasks,
 		); err != nil {
 			return nil, err
@@ -147,8 +169,9 @@ func (q *Queries) ListAdminInstallationEvidence(ctx context.Context, arg ListAdm
 }
 
 const listAdminInstallationUsers = `-- name: ListAdminInstallationUsers :many
-SELECT iu.user_id,iu.first_seen_at,iu.last_seen_at
+SELECT iu.user_id,u.name AS user_name,iu.first_seen_at,iu.last_seen_at
 FROM installation_user iu JOIN managed_installation i ON i.id=iu.installation_id
+LEFT JOIN "user" u ON u.id=iu.user_id
 WHERE i.id=$1 AND i.organization_id=$2 AND i.deployment_id=$3
 ORDER BY iu.last_seen_at DESC,iu.user_id DESC LIMIT 101
 `
@@ -161,6 +184,7 @@ type ListAdminInstallationUsersParams struct {
 
 type ListAdminInstallationUsersRow struct {
 	UserID      pgtype.UUID        `json:"user_id"`
+	UserName    pgtype.Text        `json:"user_name"`
 	FirstSeenAt pgtype.Timestamptz `json:"first_seen_at"`
 	LastSeenAt  pgtype.Timestamptz `json:"last_seen_at"`
 }
@@ -174,7 +198,12 @@ func (q *Queries) ListAdminInstallationUsers(ctx context.Context, arg ListAdminI
 	items := []ListAdminInstallationUsersRow{}
 	for rows.Next() {
 		var i ListAdminInstallationUsersRow
-		if err := rows.Scan(&i.UserID, &i.FirstSeenAt, &i.LastSeenAt); err != nil {
+		if err := rows.Scan(
+			&i.UserID,
+			&i.UserName,
+			&i.FirstSeenAt,
+			&i.LastSeenAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -186,14 +215,14 @@ func (q *Queries) ListAdminInstallationUsers(ctx context.Context, arg ListAdminI
 }
 
 const listAdminInstallations = `-- name: ListAdminInstallations :many
-SELECT i.id,i.deployment_id,i.organization_id,i.lifecycle,i.responsible_user_id,
+SELECT i.id,i.deployment_id,i.organization_id,i.lifecycle,i.responsible_user_id,u.name AS responsible_user_name,
  i.display_name,i.groups,i.desktop_version,i.os,i.client_seen_at,i.admission,i.admission_version,i.key_version,i.created_at,i.updated_at,
  (SELECT count(DISTINCT r.id) FROM installation_daemon_binding b JOIN agent_runtime r
   ON r.workspace_id=b.workspace_id AND r.daemon_id=b.daemon_id AND r.owner_id=b.principal_user_id
   JOIN organization_workspace ow ON ow.workspace_id=b.workspace_id AND ow.organization_id=i.organization_id
   WHERE b.installation_id=i.id AND b.state='active')::bigint AS runtime_count,
  (SELECT count(*) FROM installation_daemon_binding b WHERE b.installation_id=i.id AND b.state='active')::bigint AS binding_count
-FROM managed_installation i
+FROM managed_installation i LEFT JOIN "user" u ON u.id=i.responsible_user_id
 WHERE i.organization_id=$1::uuid AND i.deployment_id=$2::uuid
 AND i.created_at<=$3::timestamptz
 AND i.created_at>=$4::timestamptz AND i.created_at<$5::timestamptz
@@ -204,6 +233,7 @@ AND ($9::text='' OR i.os=$9)
 AND ($10::text='' OR $10=ANY(i.groups))
 AND ($11::text='' OR i.id::text ILIKE '%'||$11||'%' OR i.display_name ILIKE '%'||$11||'%')
 AND ($12::text='' OR CASE WHEN i.client_seen_at IS NULL THEN 'unknown'
+ WHEN i.client_seen_at>$13::timestamptz+interval '1 minute' THEN 'unknown'
  WHEN i.client_seen_at>$13::timestamptz-interval '180 seconds' THEN 'active' ELSE 'inactive' END=$12)
 AND ($14::timestamptz IS NULL OR (i.created_at,i.id)<($14,$15::uuid))
 ORDER BY i.created_at DESC,i.id DESC LIMIT $16::int
@@ -229,23 +259,24 @@ type ListAdminInstallationsParams struct {
 }
 
 type ListAdminInstallationsRow struct {
-	ID                pgtype.UUID        `json:"id"`
-	DeploymentID      pgtype.UUID        `json:"deployment_id"`
-	OrganizationID    pgtype.UUID        `json:"organization_id"`
-	Lifecycle         string             `json:"lifecycle"`
-	ResponsibleUserID pgtype.UUID        `json:"responsible_user_id"`
-	DisplayName       string             `json:"display_name"`
-	Groups            []string           `json:"groups"`
-	DesktopVersion    pgtype.Text        `json:"desktop_version"`
-	Os                pgtype.Text        `json:"os"`
-	ClientSeenAt      pgtype.Timestamptz `json:"client_seen_at"`
-	Admission         string             `json:"admission"`
-	AdmissionVersion  int64              `json:"admission_version"`
-	KeyVersion        int64              `json:"key_version"`
-	CreatedAt         pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
-	RuntimeCount      int64              `json:"runtime_count"`
-	BindingCount      int64              `json:"binding_count"`
+	ID                  pgtype.UUID        `json:"id"`
+	DeploymentID        pgtype.UUID        `json:"deployment_id"`
+	OrganizationID      pgtype.UUID        `json:"organization_id"`
+	Lifecycle           string             `json:"lifecycle"`
+	ResponsibleUserID   pgtype.UUID        `json:"responsible_user_id"`
+	ResponsibleUserName pgtype.Text        `json:"responsible_user_name"`
+	DisplayName         string             `json:"display_name"`
+	Groups              []string           `json:"groups"`
+	DesktopVersion      pgtype.Text        `json:"desktop_version"`
+	Os                  pgtype.Text        `json:"os"`
+	ClientSeenAt        pgtype.Timestamptz `json:"client_seen_at"`
+	Admission           string             `json:"admission"`
+	AdmissionVersion    int64              `json:"admission_version"`
+	KeyVersion          int64              `json:"key_version"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+	RuntimeCount        int64              `json:"runtime_count"`
+	BindingCount        int64              `json:"binding_count"`
 }
 
 func (q *Queries) ListAdminInstallations(ctx context.Context, arg ListAdminInstallationsParams) ([]ListAdminInstallationsRow, error) {
@@ -280,6 +311,7 @@ func (q *Queries) ListAdminInstallations(ctx context.Context, arg ListAdminInsta
 			&i.OrganizationID,
 			&i.Lifecycle,
 			&i.ResponsibleUserID,
+			&i.ResponsibleUserName,
 			&i.DisplayName,
 			&i.Groups,
 			&i.DesktopVersion,
@@ -304,19 +336,25 @@ func (q *Queries) ListAdminInstallations(ctx context.Context, arg ListAdminInsta
 }
 
 const listAdminUnassociatedRuntimes = `-- name: ListAdminUnassociatedRuntimes :many
-SELECT r.id,r.workspace_id,r.owner_id,r.provider,r.status,r.last_seen_at,r.created_at
-FROM agent_runtime r JOIN organization_workspace ow ON ow.workspace_id=r.workspace_id AND ow.organization_id=$1::uuid
-WHERE r.created_at<=$2::timestamptz
-AND r.created_at>=$3::timestamptz AND r.created_at<$4::timestamptz
-AND ($5::uuid IS NULL OR r.workspace_id=$5)
+SELECT r.id,r.workspace_id,w.name AS workspace_name,r.owner_id,u.name AS owner_name,r.provider,r.status,r.last_seen_at,r.created_at,
+ CASE WHEN (r.owner_id=$1::uuid OR r.visibility='public')
+  AND EXISTS(SELECT 1 FROM member viewer WHERE viewer.workspace_id=r.workspace_id AND viewer.user_id=$1::uuid)
+ THEN r.name ELSE '' END::text AS runtime_name
+FROM agent_runtime r JOIN organization_workspace ow ON ow.workspace_id=r.workspace_id AND ow.organization_id=$2::uuid
+JOIN workspace w ON w.id=r.workspace_id
+LEFT JOIN "user" u ON u.id=r.owner_id
+WHERE r.created_at<=$3::timestamptz
+AND r.created_at>=$4::timestamptz AND r.created_at<$5::timestamptz
+AND ($6::uuid IS NULL OR r.workspace_id=$6)
 AND NOT EXISTS(SELECT 1 FROM installation_daemon_binding b JOIN managed_installation i ON i.id=b.installation_id
  WHERE b.workspace_id=r.workspace_id AND b.daemon_id=r.daemon_id AND b.principal_user_id=r.owner_id AND b.state='active'
- AND i.organization_id=ow.organization_id AND i.deployment_id=$6::uuid AND i.lifecycle='active')
-AND ($7::timestamptz IS NULL OR (r.created_at,r.id)<($7,$8::uuid))
-ORDER BY r.created_at DESC,r.id DESC LIMIT $9::int
+ AND i.organization_id=ow.organization_id AND i.deployment_id=$7::uuid AND i.lifecycle='active')
+AND ($8::timestamptz IS NULL OR (r.created_at,r.id)<($8,$9::uuid))
+ORDER BY r.created_at DESC,r.id DESC LIMIT $10::int
 `
 
 type ListAdminUnassociatedRuntimesParams struct {
+	ActorID        pgtype.UUID        `json:"actor_id"`
 	OrganizationID pgtype.UUID        `json:"organization_id"`
 	AsOf           pgtype.Timestamptz `json:"as_of"`
 	TimeFrom       pgtype.Timestamptz `json:"time_from"`
@@ -329,17 +367,21 @@ type ListAdminUnassociatedRuntimesParams struct {
 }
 
 type ListAdminUnassociatedRuntimesRow struct {
-	ID          pgtype.UUID        `json:"id"`
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	OwnerID     pgtype.UUID        `json:"owner_id"`
-	Provider    string             `json:"provider"`
-	Status      string             `json:"status"`
-	LastSeenAt  pgtype.Timestamptz `json:"last_seen_at"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	ID            pgtype.UUID        `json:"id"`
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	WorkspaceName string             `json:"workspace_name"`
+	OwnerID       pgtype.UUID        `json:"owner_id"`
+	OwnerName     pgtype.Text        `json:"owner_name"`
+	Provider      string             `json:"provider"`
+	Status        string             `json:"status"`
+	LastSeenAt    pgtype.Timestamptz `json:"last_seen_at"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	RuntimeName   string             `json:"runtime_name"`
 }
 
 func (q *Queries) ListAdminUnassociatedRuntimes(ctx context.Context, arg ListAdminUnassociatedRuntimesParams) ([]ListAdminUnassociatedRuntimesRow, error) {
 	rows, err := q.db.Query(ctx, listAdminUnassociatedRuntimes,
+		arg.ActorID,
 		arg.OrganizationID,
 		arg.AsOf,
 		arg.TimeFrom,
@@ -360,11 +402,14 @@ func (q *Queries) ListAdminUnassociatedRuntimes(ctx context.Context, arg ListAdm
 		if err := rows.Scan(
 			&i.ID,
 			&i.WorkspaceID,
+			&i.WorkspaceName,
 			&i.OwnerID,
+			&i.OwnerName,
 			&i.Provider,
 			&i.Status,
 			&i.LastSeenAt,
 			&i.CreatedAt,
+			&i.RuntimeName,
 		); err != nil {
 			return nil, err
 		}

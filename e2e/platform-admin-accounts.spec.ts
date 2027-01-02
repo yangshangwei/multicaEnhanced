@@ -125,7 +125,7 @@ test.describe("platform account administration", () => {
       const observer = await observerContext.newPage();
       await observer.goto(`${web}/admin/users/${user.id}`);
       await login(observer, username, personalPassword);
-      await expect(observer.getByText("Only a super administrator can reset another account's password. Your access is read-only.")).toBeVisible();
+      await expect(observer.getByText("Your role cannot reset this account’s password.")).toBeVisible();
       await expect(observer.getByRole("button", { name: "Reset password", exact: true })).toBeDisabled();
       await expect(observer.getByRole("button", { name: "Disable account", exact: true })).toHaveCount(0);
       await capture(observer, "observer-account-readonly");

@@ -346,7 +346,7 @@ func (q *Queries) ListAdminCollaborationReopenCandidates(ctx context.Context, ar
 }
 
 const lockAdminCollaborationOrganization = `-- name: LockAdminCollaborationOrganization :one
-SELECT id, name, state, internal, created_at, updated_at FROM organization WHERE id=$1 FOR SHARE
+SELECT id, name, state, internal, created_at, updated_at, alert_queue_minutes, alert_run_minutes, alert_thresholds_version FROM organization WHERE id=$1 FOR SHARE
 `
 
 func (q *Queries) LockAdminCollaborationOrganization(ctx context.Context, id pgtype.UUID) (Organization, error) {
@@ -359,6 +359,9 @@ func (q *Queries) LockAdminCollaborationOrganization(ctx context.Context, id pgt
 		&i.Internal,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AlertQueueMinutes,
+		&i.AlertRunMinutes,
+		&i.AlertThresholdsVersion,
 	)
 	return i, err
 }

@@ -91,7 +91,7 @@ export function useAdminResourceMutation(scope: AdminScope) {
     mutationKey: adminKeys.resource(scope, "resource-action"),
     mutationFn: (input: AdminResourceMutationInput) => submitAdminResource(scope, input),
     retry: false, gcTime: 0,
-    onSuccess: () => { assertScope(scope); void client.invalidateQueries({ queryKey: adminKeys.all }); },
+    onSuccess: result => { assertScope(scope); void client.invalidateQueries({ queryKey: adminKeys.resource(scope, "resources", { kind: result.resource.kind }) }); },
   });
 }
 export function useAdminResourceLookup(scope: AdminScope) {
@@ -100,6 +100,6 @@ export function useAdminResourceLookup(scope: AdminScope) {
     mutationKey: adminKeys.resource(scope, "resource-receipt"),
     mutationFn: (input: AdminResourceMutationInput) => findAdminResourceOperation(scope, input),
     retry: false, gcTime: 0,
-    onSuccess: result => { assertScope(scope); if (result) void client.invalidateQueries({ queryKey: adminKeys.all }); },
+    onSuccess: result => { assertScope(scope); if (result) void client.invalidateQueries({ queryKey: adminKeys.resource(scope, "resources", { kind: result.resource.kind }) }); },
   });
 }

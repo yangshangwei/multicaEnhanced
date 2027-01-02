@@ -64,3 +64,18 @@ describe("platform execution response boundary", () => {
     });
   });
 });
+
+it("projects only supplied execution identities and never promotes an issue number into content access", () => {
+  const result = parseAdminExecution({
+    ...task, workspace_name: "Delivery", issue_id: id, issue_identifier: "DEL-5", issue_created_at: date,
+    agent_name: "Deployment assistant", runtime_name: "Build pool", runtime_id: id, accountable_user_id: id,
+    accountable_user_name: "Build operator", execution_installation_name: "Build laptop", execution_installation_id: id,
+    title: "PRIVATE", prompt: "PRIVATE",
+  });
+  expect(result).toMatchObject({
+    workspaceName: "Delivery", issueIdentifier: "DEL-5", issueCreatedAt: date, agentName: "Deployment assistant",
+    runtimeName: "Build pool", accountableUserName: "Build operator", executionInstallationName: "Build laptop", title: null, contentAccess: false,
+  });
+  expect(JSON.stringify(result)).not.toContain("PRIVATE");
+  expect(parseAdminExecution({ ...task, issue_identifier: "orphan" })?.issueIdentifier).toBeNull();
+});

@@ -268,9 +268,11 @@ func (q *Queries) GetAdminOperationForActor(ctx context.Context, arg GetAdminOpe
 }
 
 const getPlatformAdminAccount = `-- name: GetPlatformAdminAccount :one
-SELECT u.id, u.email, u.disabled_at, c.session_version, c.must_change_password, b.role
+SELECT u.id, u.email, u.disabled_at, c.session_version, c.must_change_password, b.role,
+       org.id AS organization_id, org.name AS organization_name
 FROM "user" u JOIN user_password_credential c ON c.user_id = u.id
 LEFT JOIN platform_role_binding b ON b.user_id = u.id
+LEFT JOIN organization org ON org.internal AND org.state = 'active'
 WHERE u.id = $1
 `
 
@@ -281,10 +283,13 @@ type GetPlatformAdminAccountRow struct {
 	SessionVersion     int64              `json:"session_version"`
 	MustChangePassword bool               `json:"must_change_password"`
 	Role               pgtype.Text        `json:"role"`
+	OrganizationID     pgtype.UUID        `json:"organization_id"`
+	OrganizationName   pgtype.Text        `json:"organization_name"`
 }
 
 // One snapshot prevents a pre-grant credential version from being combined
 // with the newly granted role by separate authorization reads.
+// Keep a missing organization distinct from an invalid session or role.
 func (q *Queries) GetPlatformAdminAccount(ctx context.Context, id pgtype.UUID) (GetPlatformAdminAccountRow, error) {
 	row := q.db.QueryRow(ctx, getPlatformAdminAccount, id)
 	var i GetPlatformAdminAccountRow
@@ -295,6 +300,8 @@ func (q *Queries) GetPlatformAdminAccount(ctx context.Context, id pgtype.UUID) (
 		&i.SessionVersion,
 		&i.MustChangePassword,
 		&i.Role,
+		&i.OrganizationID,
+		&i.OrganizationName,
 	)
 	return i, err
 }

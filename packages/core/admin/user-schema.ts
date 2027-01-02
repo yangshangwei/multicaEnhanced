@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { adminRoles, type AdminRole } from "./roles";
 import { parseWithFallback } from "../api/schema";
 import { adminOperationSchema as OperationSchema, adminOperationsSchema as OperationsSchema } from "./operation-schema";
 
@@ -6,7 +7,7 @@ const UserSchema = z.object({
   id: z.uuid(),
   name: z.string(),
   username: z.string().nullable(),
-  platform_role: z.enum(["super_admin", "platform_observer"]).nullable().catch(null),
+  platform_role: z.enum([...adminRoles, "unknown"]).nullable().catch("unknown"),
   status: z.enum(["active", "disabled", "setup_required", "password_change_required", "unknown"]).catch("unknown"),
   auth_version: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   workspace_count: z.number().int().nonnegative(),
@@ -81,8 +82,8 @@ export interface AdminAccountChange {
   username?: string;
 }
 export interface AdminRoleChange {
-  role: "super_admin" | "platform_observer" | null;
-  expectedRole: "super_admin" | "platform_observer" | null;
+  role: AdminRole | null;
+  expectedRole: AdminRole | null;
   expectedAuthVersion: number;
   reason: string;
   password: string;

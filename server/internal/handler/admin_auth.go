@@ -70,6 +70,18 @@ func (h *Handler) requirePlatformAccess(w http.ResponseWriter, r *http.Request, 
 	return identity, true
 }
 
+func (h *Handler) requirePlatformAction(w http.ResponseWriter, r *http.Request, action string) (service.PlatformAdminIdentity, bool) {
+	actor, ok := h.requirePlatformAccess(w, r, false)
+	if !ok {
+		return service.PlatformAdminIdentity{}, false
+	}
+	if !service.PlatformRoleAllows(actor.Role, action) {
+		adminError(w, r, http.StatusForbidden, "admin_forbidden", "The platform role does not allow this action")
+		return service.PlatformAdminIdentity{}, false
+	}
+	return actor, true
+}
+
 // RequirePlatformRead is the route guard; handlers repeat the same gate so
 // registering one on a different authenticated route cannot broaden access.
 func (h *Handler) RequirePlatformRead(next http.Handler) http.Handler {
@@ -86,7 +98,7 @@ func (h *Handler) AdminMe(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, 200, map[string]any{"user_id": uuidToString(identity.UserID), "organization_id": uuidToString(identity.OrganizationID), "role": identity.Role, "allowed_actions": identity.AllowedActions, "supported": true})
+	writeJSON(w, 200, map[string]any{"user_id": uuidToString(identity.UserID), "organization_id": uuidToString(identity.OrganizationID), "organization_name": identity.OrganizationName, "role": identity.Role, "allowed_actions": identity.AllowedActions, "supported": true})
 }
 
 func adminOperationResponse(op db.AdminOperation) map[string]any {

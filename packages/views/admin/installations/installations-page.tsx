@@ -10,13 +10,24 @@ import { adminSelectClass, useAdminFilterFeedback } from "../filter-feedback";
 import { AdminFilterSummary } from "../filter-summary";
 import { adminTouchLinkClass, formatAdminTime } from "../executions/list-controls";
 import { InstallationAxis, InstallationTabs, InstallationReadState, InstallationPagination } from "./installation-common";
-import { InstallationIdentifier } from "./installation-identity";
+import { InstallationIdentifier, InstallationName } from "./installation-identity";
 import styles from "../admin-visual.module.css";
 export function AdminInstallationsPage() {
   const { t } = useT("admin");
   const nav = useNavigation();
   const query = useAdminInstallations(nav.searchParams);
   const data = query.data;
+  const names = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const item of data?.items ?? []) {
+    const name = item.displayName.trim();
+    if (names.has(name)) duplicates.add(name);
+    names.add(name);
+  }
+  const conditions = [
+    ...(["ready", "reachable"] as const).map(value => ({ value, label: t($ => $.installations.states[value]) })),
+    ...(["unreachable", "blocked", "stopped", "daemon_unknown", "readiness_unknown"] as const).map(value => ({ value, label: t($ => $.workbench[value]) })),
+  ];
   const feedback = useAdminFilterFeedback(nav.searchParams);
   function filter(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -39,6 +50,12 @@ export function AdminInstallationsPage() {
           <option value="active">{t($ => $.installations.active)}</option>
           <option value="retired">{t($ => $.installations.retired)}</option>
         </select></label>
+        <label className="space-y-1.5 text-caption">{t($ => $.workbench.condition)}
+          <select name="condition" className={adminSelectClass} defaultValue={nav.searchParams.get("condition") ?? ""}>
+            <option value="">{t($ => $.installations.all)}</option>
+            {conditions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+        </label>
         <div className="flex gap-2">
           <Button type="submit">{t($ => $.installations.apply)}</Button>
           <Button type="reset" variant="ghost">{t($ => $.installations.reset)}</Button>
@@ -64,6 +81,7 @@ export function AdminInstallationsPage() {
           { value: "active", label: t($ => $.installations.active) },
           { value: "retired", label: t($ => $.installations.retired) },
         ] },
+        { name: "condition", label: t($ => $.workbench.condition), options: conditions },
         { name: "client_state", label: t($ => $.installations.client), options: [
           { value: "active", label: t($ => $.installations.states.active) },
           { value: "inactive", label: t($ => $.installations.states.inactive) },
@@ -76,7 +94,7 @@ export function AdminInstallationsPage() {
       ]} />
     </form>
     {data?.dataQuality === "unavailable" && <p role="status" className="text-body text-muted-foreground">{t($ => $.installations.dependency_unavailable)}</p>}{data?.dataQuality === "partial" && <p role="status" className="text-body text-muted-foreground">{t($ => $.installations.truncated)}</p>}
-    <InstallationReadState pending={query.isPending} error={query.isError} empty={!data?.items.length} retry={() => void query.refetch()}>
+    <InstallationReadState pending={query.isPending} error={query.isError} empty={!data?.items.length} more={!!data?.nextCursor} retry={() => void query.refetch()}>
       <div className="overflow-x-auto">
         <Table role="table" className="block w-full lg:table">
           <TableHeader className="sr-only lg:not-sr-only lg:table-header-group">
@@ -89,14 +107,12 @@ export function AdminInstallationsPage() {
               <TableHead>{t($ => $.installations.version)}</TableHead>
             </TableRow>
           </TableHeader>
-          <TableBody role="rowgroup" className="block lg:table-row-group">{data?.items.map(item => {
-            const hasName = Boolean(item.displayName?.trim());
-            const shortId = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(item.id) ? `${item.id.slice(0, 8)}...${item.id.slice(-4)}` : item.id;
-            return <TableRow role="row" key={item.id} className={`${styles.compactRow} grid grid-cols-2 gap-x-4 gap-y-3 py-4 lg:table-row lg:py-0`}>
+          <TableBody role="rowgroup" className="block lg:table-row-group">{data?.items.map(item => <TableRow role="row" key={item.id} className={`${styles.compactRow} grid grid-cols-2 gap-x-4 gap-y-3 py-4 lg:table-row lg:py-0`}>
             <TableCell className="col-span-2 block min-w-0 whitespace-normal lg:table-cell lg:w-64">
-              <AppLink href={adminDetailHref(`/admin/installations/${item.id}`, nav.pathname, nav.searchParams)} title={item.id} aria-label={hasName ? undefined : item.id} className={`block break-words text-body font-medium underline underline-offset-4 ${adminTouchLinkClass}`}>{hasName ? item.displayName : shortId}</AppLink>
+              <AppLink href={adminDetailHref(`/admin/installations/${item.id}`, nav.pathname, nav.searchParams)} title={item.id} className={`block break-words text-body font-medium underline underline-offset-4 ${adminTouchLinkClass}`}><InstallationName item={item} duplicate={duplicates.has(item.displayName.trim())} /></AppLink>
               <p className="text-caption text-muted-foreground">{item.os ?? t($ => $.installations.unknown)}</p>
-              <InstallationIdentifier id={item.id} />
+              <p className="break-words text-caption text-muted-foreground">{item.responsibleUserId ? item.responsibleUserName?.trim() || t($ => $.installations.no_name) : t($ => $.installations.unassigned)}</p>
+              <InstallationIdentifier item={item} />
             </TableCell>
             <TableCell className="block min-w-0 whitespace-normal lg:table-cell"><span className="mb-1 block text-caption text-muted-foreground lg:hidden" aria-hidden="true">{t($ => $.installations.client)}</span>
               <InstallationAxis axis={item.clientActivity} />
@@ -109,8 +125,7 @@ export function AdminInstallationsPage() {
             </TableCell>
             <TableCell className="block min-w-0 whitespace-normal lg:table-cell"><span className="mb-1 block text-caption text-muted-foreground lg:hidden" aria-hidden="true">{t($ => $.installations.runtime_count)}</span>{item.runtimeCount}</TableCell>
             <TableCell className="block min-w-0 whitespace-normal lg:table-cell"><span className="mb-1 block text-caption text-muted-foreground lg:hidden" aria-hidden="true">{t($ => $.installations.version)}</span>{item.desktopVersion ?? t($ => $.installations.unknown)}</TableCell>
-          </TableRow>;
-          })}</TableBody>
+          </TableRow>)}</TableBody>
         </Table>
       </div>
     </InstallationReadState>

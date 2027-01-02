@@ -22,29 +22,62 @@ type ActivityLog struct {
 }
 
 type AdminAlert struct {
-	ID              pgtype.UUID        `json:"id"`
-	OrganizationID  pgtype.UUID        `json:"organization_id"`
-	Rule            string             `json:"rule"`
-	SubjectKind     string             `json:"subject_kind"`
-	SubjectID       pgtype.UUID        `json:"subject_id"`
-	Fingerprint     string             `json:"fingerprint"`
-	Severity        string             `json:"severity"`
-	Status          string             `json:"status"`
-	ConditionActive bool               `json:"condition_active"`
-	FirstSeenAt     pgtype.Timestamptz `json:"first_seen_at"`
-	LastSeenAt      pgtype.Timestamptz `json:"last_seen_at"`
-	LastObservedAt  pgtype.Timestamptz `json:"last_observed_at"`
-	OccurrenceCount int64              `json:"occurrence_count"`
-	AssigneeID      pgtype.UUID        `json:"assignee_id"`
-	AcknowledgedAt  pgtype.Timestamptz `json:"acknowledged_at"`
-	ResolvedAt      pgtype.Timestamptz `json:"resolved_at"`
-	ClosedAt        pgtype.Timestamptz `json:"closed_at"`
-	ResolutionCode  pgtype.Text        `json:"resolution_code"`
-	RelatedTaskID   pgtype.UUID        `json:"related_task_id"`
-	Version         int64              `json:"version"`
-	OperationID     pgtype.UUID        `json:"operation_id"`
-	CreatedAt       pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+	ID                pgtype.UUID        `json:"id"`
+	OrganizationID    pgtype.UUID        `json:"organization_id"`
+	Rule              string             `json:"rule"`
+	SubjectKind       string             `json:"subject_kind"`
+	SubjectID         pgtype.UUID        `json:"subject_id"`
+	Fingerprint       string             `json:"fingerprint"`
+	Severity          string             `json:"severity"`
+	Status            string             `json:"status"`
+	ConditionActive   bool               `json:"condition_active"`
+	FirstSeenAt       pgtype.Timestamptz `json:"first_seen_at"`
+	LastSeenAt        pgtype.Timestamptz `json:"last_seen_at"`
+	LastObservedAt    pgtype.Timestamptz `json:"last_observed_at"`
+	OccurrenceCount   int64              `json:"occurrence_count"`
+	AssigneeID        pgtype.UUID        `json:"assignee_id"`
+	AcknowledgedAt    pgtype.Timestamptz `json:"acknowledged_at"`
+	ResolvedAt        pgtype.Timestamptz `json:"resolved_at"`
+	ClosedAt          pgtype.Timestamptz `json:"closed_at"`
+	ResolutionCode    pgtype.Text        `json:"resolution_code"`
+	RelatedTaskID     pgtype.UUID        `json:"related_task_id"`
+	Version           int64              `json:"version"`
+	OperationID       pgtype.UUID        `json:"operation_id"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
+	FailureTaskIds    []pgtype.UUID      `json:"failure_task_ids"`
+	StreakFailedAt    pgtype.Timestamptz `json:"streak_failed_at"`
+	StreakSucceededAt pgtype.Timestamptz `json:"streak_succeeded_at"`
+}
+
+type AdminAlertChannel struct {
+	OrganizationID pgtype.UUID        `json:"organization_id"`
+	Channel        string             `json:"channel"`
+	ActivatedAt    pgtype.Timestamptz `json:"activated_at"`
+}
+
+type AdminAlertDelivery struct {
+	ID                pgtype.UUID        `json:"id"`
+	OrganizationID    pgtype.UUID        `json:"organization_id"`
+	AlertID           pgtype.UUID        `json:"alert_id"`
+	Channel           string             `json:"channel"`
+	Event             string             `json:"event"`
+	Rule              string             `json:"rule"`
+	Severity          string             `json:"severity"`
+	ObservedAt        pgtype.Timestamptz `json:"observed_at"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	Status            string             `json:"status"`
+	Attempts          int32              `json:"attempts"`
+	AvailableAt       pgtype.Timestamptz `json:"available_at"`
+	LeaseToken        pgtype.UUID        `json:"lease_token"`
+	LeaseUntil        pgtype.Timestamptz `json:"lease_until"`
+	LastError         pgtype.Text        `json:"last_error"`
+	FinishedAt        pgtype.Timestamptz `json:"finished_at"`
+	IssueID           pgtype.UUID        `json:"issue_id"`
+	GroupID           pgtype.UUID        `json:"group_id"`
+	GroupSize         pgtype.Int4        `json:"group_size"`
+	EscalationStopped bool               `json:"escalation_stopped"`
+	PendingRecoveryAt pgtype.Timestamptz `json:"pending_recovery_at"`
 }
 
 type AdminAlertDetectorState struct {
@@ -64,6 +97,8 @@ type AdminAlertDetectorState struct {
 	CreatedAt         pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
 	CycleUnknownCount int64              `json:"cycle_unknown_count"`
+	SilenceVersion    int64              `json:"silence_version"`
+	SilencedUntil     pgtype.Timestamptz `json:"silenced_until"`
 }
 
 type AdminAuditEvent struct {
@@ -2792,12 +2827,15 @@ type NotificationPreference struct {
 }
 
 type Organization struct {
-	ID        pgtype.UUID        `json:"id"`
-	Name      string             `json:"name"`
-	State     string             `json:"state"`
-	Internal  bool               `json:"internal"`
-	CreatedAt pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+	ID                     pgtype.UUID        `json:"id"`
+	Name                   string             `json:"name"`
+	State                  string             `json:"state"`
+	Internal               bool               `json:"internal"`
+	CreatedAt              pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt              pgtype.Timestamptz `json:"updated_at"`
+	AlertQueueMinutes      pgtype.Int4        `json:"alert_queue_minutes"`
+	AlertRunMinutes        pgtype.Int4        `json:"alert_run_minutes"`
+	AlertThresholdsVersion int64              `json:"alert_thresholds_version"`
 }
 
 type OrganizationWorkspace struct {

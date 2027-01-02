@@ -782,6 +782,16 @@ func main() {
 	}
 	alertSvc := service.NewAdminAlertService(queries, pool, auth.ManagedDeploymentID(), liveness)
 	if auth.PasswordMode() && os.Getenv("MULTICA_PLATFORM_ADMIN_ENABLED") == "true" {
+		channels, invalid, err := alertSvc.StartDeliveries(sweepCtx, os.Getenv, h.EmailService)
+		if err != nil {
+			slog.Error("failed to initialize platform alert delivery")
+			os.Exit(1)
+		}
+		h.AdminReadConfig.AlertChannels, h.AdminReadConfig.InvalidAlertChannels = channels, invalid
+		h.AdminReadConfig.AlertEscalationMinutes = alertSvc.EscalationMinutes()
+		if len(invalid) > 0 {
+			slog.Warn("invalid platform alert configuration, affected channels disabled", "channels", invalid)
+		}
 		bus.Subscribe(protocol.EventTaskFailed, func(event events.Event) {
 			payload, ok := event.Payload.(map[string]any)
 			if !ok {

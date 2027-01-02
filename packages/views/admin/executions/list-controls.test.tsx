@@ -13,7 +13,7 @@ it("preserves the finished reporting basis when filters change", () => {
   fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
   expect(new URL(push.mock.calls[0]![0], "https://test.invalid").searchParams.get("time_basis")).toBe("finished");
 });
-it.each([["queued", "", true], ["failed", "", false], ["queued", "2026-10-01T00:00:00Z", false]])("keeps current-state scope only for a legal %s filter (%s)", (status, from, current) => {
+it.each([["preparing", "", true], ["queued", "", true], ["failed", "", false], ["queued", "2026-10-01T00:00:00Z", false]])("keeps current-state scope only for a legal %s filter (%s)", (status, from, current) => {
   // An open-ended time_from is measured against now and must stay inside the
   // 31-day window, so pin Date (timers stay real) to the day after the fixture.
   vi.useFakeTimers({ toFake: ["Date"] });

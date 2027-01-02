@@ -28,6 +28,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.isPending = false;
   state.isError = false;
+  Object.assign(state.data.items[0]!, { id: "task", workspaceName: null, agentName: null, issueIdentifier: null });
   state.data.items[0]!.title = null;
   state.data.items[0]!.contentAccess = false;
   state.data.items[0]!.contentUrl = null;
@@ -35,7 +36,7 @@ beforeEach(() => {
 it("renders restricted metadata and navigates using the opaque next cursor", () => {
   mount();
   expect(screen.getByText("Restricted task")).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Restricted task" }).getAttribute("href")).toMatch(/^\/admin\/tasks\/task\?/);
+  expect(screen.getByRole("link", { name: "Business task" }).getAttribute("href")).toMatch(/^\/admin\/tasks\/task\?/);
   fireEvent.click(screen.getByRole("button", { name: "Next page" }));
   expect(state.push).toHaveBeenCalledWith("/admin/tasks?cursor=cursor");
 });
@@ -67,4 +68,17 @@ it("shows retryable errors without pretending an empty result", () => {
   expect(screen.getByRole("alert")).toHaveTextContent("Cannot load this view");
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(state.refetch).toHaveBeenCalledOnce();
+});
+it("uses the business identifier and permitted names ahead of technical identifiers", () => {
+  const item = state.data.items[0]!;
+  Object.assign(item, {
+    id: "00000000-0000-4000-8000-000000000005", issueIdentifier: "DEL-7",
+    workspaceName: "Delivery", agentName: "Release helper", title: "PRIVATE",
+  });
+  mount();
+  expect(screen.getByRole("link", { name: "DEL-7" })).toBeVisible();
+  expect(screen.getByText(/Delivery/)).toBeVisible();
+  expect(screen.getByText(/Release helper/)).toBeVisible();
+  expect(screen.queryByText("PRIVATE")).not.toBeInTheDocument();
+  expect(screen.getByText(item.id)).not.toBeVisible();
 });

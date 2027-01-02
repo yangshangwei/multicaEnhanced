@@ -72,6 +72,7 @@ export function useAdminAccess() {
 
   return {
     status,
+    scopeId,
     identity: status === "ready" ? identity : undefined,
     retry: () => {
       if (reason) {

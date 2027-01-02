@@ -7,8 +7,8 @@ ORDER BY first_seen_at DESC,id DESC LIMIT 1 FOR UPDATE;
 
 -- name: CreateAdminAlert :one
 INSERT INTO admin_alert (organization_id,rule,subject_kind,subject_id,fingerprint,severity,
- first_seen_at,last_seen_at,last_observed_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$7) RETURNING *;
+ first_seen_at,last_seen_at,last_observed_at,failure_task_ids,streak_failed_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$7,$8,$9) RETURNING *;
 
 -- name: ObserveAdminAlertCondition :one
 UPDATE admin_alert SET last_seen_at=GREATEST(last_seen_at,sqlc.arg('observed_at')::timestamptz),
@@ -20,6 +20,8 @@ UPDATE admin_alert SET condition_active=false,
  status=CASE WHEN status IN ('open','acknowledged') THEN 'resolved' ELSE status END,
  resolved_at=CASE WHEN condition_active THEN sqlc.arg('observed_at')::timestamptz ELSE resolved_at END,
  resolution_code=CASE WHEN condition_active THEN sqlc.arg('resolution_code')::text ELSE resolution_code END,
+ related_task_id=COALESCE(sqlc.narg('success_task_id')::uuid,related_task_id),
+ streak_succeeded_at=COALESCE(sqlc.narg('streak_succeeded_at')::timestamptz,streak_succeeded_at),
  version=version+CASE WHEN condition_active THEN 1 ELSE 0 END,
  last_observed_at=sqlc.arg('observed_at')::timestamptz,updated_at=now()
 WHERE id=sqlc.arg('id')::uuid AND rule<>'execution_failed'
@@ -64,7 +66,11 @@ WITH RECURSIVE lineage AS (
 SELECT EXISTS(SELECT 1 FROM lineage WHERE id=sqlc.arg('original_task_id')::uuid AND depth>0);
 
 -- name: ListAdminAlerts :many
-SELECT * FROM admin_alert WHERE organization_id=sqlc.arg('organization_id')::uuid
+-- Lists and detail share the same scoped projection of current names. Historical
+-- alerts remain visible even when a subject has left this scope.
+WITH page AS (
+ SELECT id FROM admin_alert WHERE organization_id=sqlc.arg('organization_id')::uuid
+ AND (id=sqlc.narg('alert_id')::uuid OR (sqlc.narg('alert_id')::uuid IS NULL
  AND first_seen_at<=sqlc.arg('as_of')::timestamptz
  AND (sqlc.narg('time_from')::timestamptz IS NULL OR first_seen_at>=sqlc.narg('time_from'))
  AND first_seen_at<sqlc.arg('time_to')::timestamptz
@@ -78,7 +84,29 @@ SELECT * FROM admin_alert WHERE organization_id=sqlc.arg('organization_id')::uui
  AND (sqlc.arg('search')::text='' OR id::text ILIKE '%'||sqlc.arg('search')||'%'
   OR subject_id::text ILIKE '%'||sqlc.arg('search')||'%')
  AND (sqlc.narg('after_time')::timestamptz IS NULL OR (first_seen_at,id)<(sqlc.narg('after_time'),sqlc.narg('after_id')::uuid))
-ORDER BY first_seen_at DESC,id DESC LIMIT sqlc.arg('page_limit')::int;
+ ))
+ ORDER BY first_seen_at DESC,id DESC LIMIT sqlc.arg('page_limit')::int
+)
+SELECT sqlc.embed(alert), assignee.name AS assignee_name, w.name AS subject_workspace_name,
+ coalesce(device.display_name, w.issue_prefix || '-' || i.number::text,
+   -- Match ListAdminTasks: platform access alone does not grant private agent names.
+   CASE WHEN alert.subject_kind='agent' AND m.user_id IS NOT NULL AND a.kind='user' AND
+       (a.owner_id=m.user_id OR m.role IN ('owner','admin')
+        OR (a.permission_mode='public_to' AND EXISTS (
+          SELECT 1 FROM agent_invocation_target target WHERE target.agent_id=a.id
+          AND (target.target_type='workspace' OR (target.target_type='member' AND target.target_id=m.user_id)))))
+     THEN a.name END, '')::text AS subject_name
+FROM page JOIN admin_alert alert ON alert.id=page.id AND alert.organization_id=sqlc.arg('organization_id')::uuid
+LEFT JOIN "user" assignee ON assignee.id=alert.assignee_id
+LEFT JOIN managed_installation device ON alert.subject_kind='installation' AND device.id=alert.subject_id
+ AND device.organization_id=alert.organization_id AND device.deployment_id=sqlc.narg('deployment_id')::uuid
+LEFT JOIN agent_task_queue task ON alert.subject_kind='task' AND task.id=alert.subject_id
+LEFT JOIN agent a ON a.id=CASE WHEN alert.subject_kind='agent' THEN alert.subject_id ELSE task.agent_id END
+LEFT JOIN organization_workspace ow ON ow.workspace_id=a.workspace_id AND ow.organization_id=alert.organization_id
+LEFT JOIN workspace w ON w.id=ow.workspace_id
+LEFT JOIN member m ON m.workspace_id=w.id AND m.user_id=sqlc.arg('actor_id')::uuid AND alert.subject_kind='agent'
+LEFT JOIN issue i ON i.id=task.issue_id AND i.workspace_id=w.id
+ORDER BY alert.first_seen_at DESC,alert.id DESC;
 
 -- name: EnsureAdminAlertDetector :exec
 INSERT INTO admin_alert_detector_state (organization_id,rule) VALUES ($1,$2)
@@ -183,3 +211,74 @@ WHERE ow.organization_id=sqlc.arg('organization_id')::uuid AND t.status='failed'
  AND t.id=ANY(sqlc.arg('task_ids')::uuid[])
  AND t.completed_at>=sqlc.arg('window_from')::timestamptz AND t.completed_at<=sqlc.arg('observed_at')::timestamptz
 ORDER BY t.completed_at,t.id LIMIT 200;
+
+-- name: ListAdminAlertRunCandidates :many
+-- Use created_at for the cursor only. A missing or future started_at is
+-- evidence of an unknown clock, not permission to infer a timeout or recovery.
+WITH candidates AS (
+ SELECT t.id AS subject_id,t.created_at AS cursor_time,t.status,t.started_at,true AS subject_exists
+ FROM agent_task_queue t JOIN agent a ON a.id=t.agent_id
+ JOIN organization_workspace ow ON ow.workspace_id=a.workspace_id
+ WHERE ow.organization_id=sqlc.arg('organization_id')::uuid AND t.status='running'
+ UNION ALL
+ SELECT alert.subject_id,COALESCE(t.created_at,alert.first_seen_at) AS cursor_time,
+  COALESCE(t.status,'') AS status,t.started_at,
+  EXISTS(SELECT 1 FROM agent_task_queue existing WHERE existing.id=alert.subject_id) AS subject_exists
+ FROM admin_alert alert LEFT JOIN agent_task_queue t ON t.id=alert.subject_id
+  AND EXISTS(SELECT 1 FROM agent a JOIN organization_workspace ow ON ow.workspace_id=a.workspace_id
+   WHERE a.id=t.agent_id AND ow.organization_id=alert.organization_id)
+ WHERE alert.organization_id=sqlc.arg('organization_id')::uuid AND alert.rule='run_timeout'
+  AND alert.condition_active AND t.status IS DISTINCT FROM 'running'
+)
+SELECT * FROM candidates WHERE cursor_time<=sqlc.arg('observed_at')::timestamptz
+ AND (sqlc.narg('cursor_time')::timestamptz IS NULL OR (cursor_time,subject_id)>(sqlc.narg('cursor_time'),sqlc.narg('cursor_id')::uuid))
+ORDER BY cursor_time,subject_id LIMIT sqlc.arg('batch_limit')::int;
+
+-- name: ListAdminAlertConsecutiveCandidates :many
+-- Only agents with enough failures or an outstanding episode need inspection.
+-- Page by agent, never by execution: the three outcomes must share a snapshot.
+WITH active AS (
+ SELECT subject_id,streak_failed_at,failure_task_ids[1] AS trigger_id
+ FROM admin_alert
+ WHERE organization_id=sqlc.arg('organization_id')::uuid AND rule='consecutive_failures' AND condition_active
+), candidates AS (
+ SELECT t.agent_id AS subject_id
+ FROM agent_task_queue t
+ JOIN agent a ON a.id=t.agent_id
+ JOIN organization_workspace ow ON ow.workspace_id=a.workspace_id AND ow.organization_id=sqlc.arg('organization_id')::uuid
+ WHERE t.status='failed' AND t.completed_at>=sqlc.arg('window_from')::timestamptz
+   AND t.completed_at<sqlc.arg('observed_at')::timestamptz
+   AND (sqlc.narg('cursor_id')::uuid IS NULL OR t.agent_id>sqlc.narg('cursor_id'))
+ GROUP BY t.agent_id HAVING count(*)>=3
+ UNION
+ SELECT active.subject_id FROM active
+ WHERE sqlc.narg('cursor_id')::uuid IS NULL OR active.subject_id>sqlc.narg('cursor_id')
+ ORDER BY subject_id LIMIT sqlc.arg('batch_limit')::int
+)
+SELECT c.subject_id, (ow.workspace_id IS NOT NULL)::boolean AS in_scope,
+       streak.failure_task_ids,streak.first_failed_at,streak.last_failed_at,
+       success.id AS success_task_id,success.completed_at AS succeeded_at
+FROM candidates c
+LEFT JOIN active ON active.subject_id=c.subject_id
+LEFT JOIN agent a ON a.id=c.subject_id
+LEFT JOIN organization_workspace ow ON ow.workspace_id=a.workspace_id AND ow.organization_id=sqlc.arg('organization_id')::uuid
+LEFT JOIN LATERAL (
+ SELECT array_agg(recent.id ORDER BY recent.completed_at DESC,recent.id DESC)::uuid[] AS failure_task_ids,
+        min(recent.completed_at)::timestamptz AS first_failed_at,max(recent.completed_at)::timestamptz AS last_failed_at
+ FROM (
+   SELECT t.id,t.status,t.completed_at FROM agent_task_queue t
+   WHERE t.agent_id=c.subject_id AND ow.workspace_id IS NOT NULL AND t.status IN ('completed','failed')
+     AND t.completed_at>=sqlc.arg('window_from')::timestamptz AND t.completed_at<sqlc.arg('observed_at')::timestamptz
+   ORDER BY t.completed_at DESC NULLS LAST,t.id DESC LIMIT 3
+ ) recent HAVING count(*)=3 AND bool_and(recent.status='failed')
+) streak ON true
+-- A success can break a streak even if it has left the rolling window or
+-- another three failures have already occurred since the previous scan.
+LEFT JOIN LATERAL (
+ SELECT t.id,t.completed_at FROM agent_task_queue t
+ WHERE t.agent_id=c.subject_id AND ow.workspace_id IS NOT NULL AND t.status='completed'
+   AND (t.completed_at,t.id)>(active.streak_failed_at,active.trigger_id)
+   AND t.completed_at<sqlc.arg('observed_at')::timestamptz
+ ORDER BY t.completed_at DESC NULLS LAST,t.id DESC LIMIT 1
+) success ON true
+ORDER BY c.subject_id;

@@ -47,7 +47,10 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,(SELECT name FROM
 -- name: GetPlatformAdminAccount :one
 -- One snapshot prevents a pre-grant credential version from being combined
 -- with the newly granted role by separate authorization reads.
-SELECT u.id, u.email, u.disabled_at, c.session_version, c.must_change_password, b.role
+SELECT u.id, u.email, u.disabled_at, c.session_version, c.must_change_password, b.role,
+       org.id AS organization_id, org.name AS organization_name
 FROM "user" u JOIN user_password_credential c ON c.user_id = u.id
 LEFT JOIN platform_role_binding b ON b.user_id = u.id
+-- Keep a missing organization distinct from an invalid session or role.
+LEFT JOIN organization org ON org.internal AND org.state = 'active'
 WHERE u.id = $1;

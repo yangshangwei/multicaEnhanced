@@ -272,7 +272,14 @@ func resourceTestRouter() http.Handler {
 }
 
 func TestAdminResourcesPermissionAndPublication(t *testing.T) {
+	for _, role := range []string{"super_admin", "resource_admin"} {
+		t.Run(role, func(t *testing.T) { checkAdminResourcePublication(t, role) })
+	}
+}
+
+func checkAdminResourcePublication(t *testing.T, role string) {
 	login := adminHandlerSetup(t)
+	dbfx.Exec(t, "UPDATE platform_role_binding SET role=$2 WHERE user_id=$1", login.User.ID, role)
 	old := testHandler.ResourcePublisher
 	publisher := &service.ResourcePublisher{Root: t.TempDir()}
 	testHandler.ResourcePublisher = publisher

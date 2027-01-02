@@ -72,7 +72,7 @@ func (h *Handler) AdminResources(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	enabled := strings.TrimSpace(publisher.Root) != ""
-	writeJSON(w, 200, map[string]any{"enabled": enabled, "can_publish": enabled && actor.Role == service.PlatformRoleSuperAdmin, "items": items, "limits": service.ResourcePublishingLimits()})
+	writeJSON(w, 200, map[string]any{"enabled": enabled, "can_publish": enabled && service.PlatformRoleAllows(actor.Role, service.PlatformActionPublish), "items": items, "limits": service.ResourcePublishingLimits()})
 }
 
 func (h *Handler) resourceWriteLimit(w http.ResponseWriter, r *http.Request, actor service.PlatformAdminIdentity) bool {
@@ -165,7 +165,7 @@ func readResourceMultipart(w http.ResponseWriter, r *http.Request, allowed map[s
 }
 
 func (h *Handler) AdminResourcePreview(w http.ResponseWriter, r *http.Request) {
-	actor, ok := h.requirePlatformAccess(w, r, true)
+	actor, ok := h.requirePlatformAction(w, r, service.PlatformActionPublish)
 	if !ok || !h.requireResourcePublishing(w, r) || !h.resourceWriteLimit(w, r, actor) {
 		return
 	}
@@ -214,7 +214,7 @@ func validateResourceExpectedVersion(version string, required bool) error {
 }
 
 func (h *Handler) AdminResourcePublish(w http.ResponseWriter, r *http.Request) {
-	actor, ok := h.requirePlatformAccess(w, r, true)
+	actor, ok := h.requirePlatformAction(w, r, service.PlatformActionPublish)
 	if !ok || !h.requireResourcePublishing(w, r) || !h.resourceWriteLimit(w, r, actor) {
 		return
 	}
@@ -253,7 +253,7 @@ func (h *Handler) AdminResourcePublish(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) AdminResourceWithdraw(w http.ResponseWriter, r *http.Request) {
-	actor, ok := h.requirePlatformAccess(w, r, true)
+	actor, ok := h.requirePlatformAction(w, r, service.PlatformActionPublish)
 	if !ok || !h.requireResourcePublishing(w, r) || !h.resourceWriteLimit(w, r, actor) {
 		return
 	}
@@ -337,7 +337,7 @@ func (h *Handler) resourceCommitGuard(actor service.PlatformAdminIdentity, p ser
 			return empty, err
 		}
 		q := db.New(tx)
-		current, err := service.NewPlatformAdminService(q, nil).Authorize(ctx, true)
+		current, err := service.NewPlatformAdminService(q, nil).AuthorizeAction(ctx, service.PlatformActionPublish)
 		if err != nil {
 			return empty, err
 		}

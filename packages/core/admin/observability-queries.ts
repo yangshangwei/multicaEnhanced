@@ -32,6 +32,9 @@ export function adminAlertsOptions(scope: AdminScope, params: URLSearchParams) {
 export function adminWorkspacesOptions(scope: AdminScope, params: URLSearchParams) {
   return scopedRead(scope, "workspaces", params, (filters, signal) => getApi().getAdminWorkspaces(filters, { signal }));
 }
+export function adminInboxOptions(scope: AdminScope, params: URLSearchParams) {
+  return scopedRead(scope, "operation-inbox", params, (filters, signal) => getApi().getAdminInbox(filters, { signal }));
+}
 export function adminAuditOptions(scope: AdminScope, params: URLSearchParams) {
   return scopedRead(scope, "audit", params, (filters, signal) => getApi().getAdminAudit(filters, { signal }));
 }
@@ -78,8 +81,14 @@ export function useAdminObservationScope() {
   return { scope: { apiScope: adminApiScope(), userId: access.identity?.userId ?? "", organizationId: access.identity?.organizationId ?? null }, enabled: access.status === "ready", identity: access.identity };
 }
 export function useAdminOverview(params: URLSearchParams) { const { scope, enabled } = useAdminObservationScope(); return useQuery({ ...adminOverviewOptions(scope, params), enabled }); }
+export function useAdminAlertDeliveries(params: URLSearchParams) {
+  const { scope, enabled } = useAdminObservationScope();
+  const options = scopedRead(scope, "alert-deliveries", params, (filters, signal) => getApi().getAdminAlertDeliveries(filters, { signal }));
+  return useQuery({ ...options, enabled });
+}
 export function useAdminAlerts(params: URLSearchParams) { const { scope, enabled } = useAdminObservationScope(); return useQuery({ ...adminAlertsOptions(scope, params), enabled }); }
 export function useAdminWorkspaces(params: URLSearchParams) { const { scope, enabled } = useAdminObservationScope(); return useQuery({ ...adminWorkspacesOptions(scope, params), enabled }); }
+export function useAdminInbox(params: URLSearchParams) { const { scope, enabled } = useAdminObservationScope(); return useQuery({ ...adminInboxOptions(scope, params), enabled }); }
 export function useAdminAudit(params: URLSearchParams) { const { scope, enabled } = useAdminObservationScope(); return useQuery({ ...adminAuditOptions(scope, params), enabled }); }
 export function useAdminHealth() { const { scope, enabled } = useAdminObservationScope(); return useQuery({ ...adminHealthOptions(scope), enabled }); }
 export function useAdminSettings() { const { scope, enabled } = useAdminObservationScope(); return useQuery({ ...adminSettingsOptions(scope), enabled }); }

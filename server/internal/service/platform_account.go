@@ -68,7 +68,7 @@ func (s *PlatformAdminService) ChangeAccount(ctx context.Context, p PlatformAcco
 	if err := validateAdminReason(p.Reason, p.RequestID); err != nil {
 		return result, err
 	}
-	actor, err := s.Authorize(ctx, true)
+	actor, err := s.AuthorizeAction(ctx, delegatedOperationAction(kind))
 	if err != nil {
 		return result, err
 	}
@@ -133,7 +133,7 @@ func (s *PlatformAdminService) ChangeAccount(ctx context.Context, p PlatformAcco
 		return result, err
 	}
 	q := db.New(tx)
-	if _, err = authorizePlatformAdmin(ctx, q, true); err != nil {
+	if _, err = NewPlatformAdminService(q, nil).AuthorizeAction(ctx, delegatedOperationAction(kind)); err != nil {
 		return result, err
 	}
 	currentActor, err := q.GetPasswordCredential(ctx, actor.UserID)
@@ -221,7 +221,7 @@ func (s *PlatformAdminService) ChangeAccount(ctx context.Context, p PlatformAcco
 	if err != nil {
 		return PlatformRoleChangeResult{}, err
 	}
-	after := accountAuditState{Disabled: target.DisabledAt.Valid, MustChangePassword: updated.MustChangePassword, AuthVersion: updated.SessionVersion}
+	after := accountAuditState{TargetDisplayName: target.Name, Disabled: target.DisabledAt.Valid, MustChangePassword: updated.MustChangePassword, AuthVersion: updated.SessionVersion}
 	if p.Action == "disable" {
 		after.Disabled = true
 	}
@@ -243,7 +243,8 @@ func (s *PlatformAdminService) ChangeAccount(ctx context.Context, p PlatformAcco
 }
 
 type accountAuditState struct {
-	Disabled           bool  `json:"disabled"`
-	MustChangePassword bool  `json:"must_change_password"`
-	AuthVersion        int64 `json:"auth_version"`
+	TargetDisplayName  string `json:"target_display_name,omitempty"`
+	Disabled           bool   `json:"disabled"`
+	MustChangePassword bool   `json:"must_change_password"`
+	AuthVersion        int64  `json:"auth_version"`
 }
