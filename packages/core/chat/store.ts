@@ -17,8 +17,13 @@ const logger = createLogger("chat.store");
 let hostWorkspaceSlugBinding: { token: symbol; slug: string } | null = null;
 const hostRehydrators = new Set<() => void>();
 
+/** The visible account panel, independent of the sidebar's preview workspace. */
+export function getChatHostWorkspaceSlug(): string | null {
+  return hostWorkspaceSlugBinding?.slug ?? null;
+}
+
 function getEffectiveChatSlug(): string | null {
-  return getCurrentSlug() ?? hostWorkspaceSlugBinding?.slug ?? null;
+  return getCurrentSlug() ?? getChatHostWorkspaceSlug();
 }
 
 /** Bind an explicit workspace panel host (e.g. unified account inbox) when no route workspace is active. */
@@ -81,20 +86,21 @@ export const DRAFT_NEW_SESSION = "__new__";
 const LEGACY_NEW_SESSION_PREFIX = `${DRAFT_NEW_SESSION}:`;
 const CHAT_WIDTH_KEY = "multica:chat:width";
 const CHAT_HEIGHT_KEY = "multica:chat:height";
+const CHAT_POSITION_KEY = "multica:chat:position";
 const CHAT_EXPANDED_KEY = "multica:chat:expanded";
 /**
  * Open/closed preference, persisted globally (not per-workspace) — most users
  * have one habitual chat-panel preference across workspaces. Missing key =
  * new user (or cleared storage); default to CLOSED so opening a workspace
- * never pops the chat window uninvited (the FAB keeps it discoverable).
+ * never pops the chat window uninvited.
  * Once the user toggles even once, their explicit choice is respected on
  * every subsequent reload.
  */
 const OPEN_KEY = "multica:chat:isOpen";
 /**
- * Whether the floating chat window (FAB + overlay) is available at all,
+ * Whether the floating chat window and its controls are available at all,
  * persisted globally like OPEN_KEY. This is the floating-chat preference in
- * Settings → Preferences: when off, the FAB/overlay never mount and Chat
+ * Settings → Preferences: when off, these controls never mount and Chat
  * lives only in its tab. Missing key = default ON — the floating window is
  * on by default and can be turned off from Settings → Preferences.
  */
@@ -293,9 +299,25 @@ function loadDraftSlots(
 }
 
 export const CHAT_MIN_W = 360;
-export const CHAT_MIN_H = 480;
-export const CHAT_DEFAULT_W = 380;
+export const CHAT_MIN_H = 420;
+export const CHAT_DEFAULT_W = 420;
 export const CHAT_DEFAULT_H = 600;
+
+const chatPositionSchema = z.object({ x: z.number().nonnegative(), y: z.number().nonnegative() });
+type ChatPosition = z.infer<typeof chatPositionSchema>;
+
+function readChatPosition(storage: StorageAdapter): ChatPosition | null {
+  try {
+    const raw = storage.getItem(CHAT_POSITION_KEY);
+    return raw ? chatPositionSchema.parse(JSON.parse(raw)) : null;
+  } catch {
+    return null;
+  }
+}
+
+function validDimension(value: number) {
+  return Number.isFinite(value) && value > 0;
+}
 
 export const CHAT_WORKBENCH_LIMIT = 6;
 
@@ -346,6 +368,8 @@ export interface PendingSendRestore {
 
 export interface ChatState {
   isOpen: boolean;
+  /** Only an explicitly minimized chat offers a restore control. */
+  isMinimized: boolean;
   /** Settings preference: is the floating chat window available at all. */
   floatingChatEnabled: boolean;
   activeSessionId: string | null;
@@ -365,6 +389,7 @@ export interface ChatState {
   /** Raw user-chosen size — no clamp applied. UI layer clamps at render time. */
   chatWidth: number;
   chatHeight: number;
+  chatPosition: ChatPosition | null;
   isExpanded: boolean;
   setOpen: (open: boolean) => void;
   toggle: () => void;
@@ -400,6 +425,7 @@ export interface ChatState {
   dequeuePendingSendRestore: (sessionId: string, restoreId: string) => void;
   /** Persist raw size and auto-exit expanded mode. */
   setChatSize: (width: number, height: number) => void;
+  setChatBounds: (x: number, y: number, width: number, height: number) => void;
   setExpanded: (expanded: boolean) => void;
   getWorkbench: (workspaceId: string, viewerId: string) => ChatWorkbenchPreferences;
   setWorkbench: (workspaceId: string, viewerId: string, prefs: ChatWorkbenchPreferences) => void;
@@ -418,16 +444,11 @@ export function createChatStore(options: ChatStoreOptions) {
     return slug ? `${base}:${slug}` : base;
   };
 
-  // Resolve initial isOpen from storage. The three-state read (null /
-  // "true" / "false") keeps the "new user → closed" default while still
-  // honouring an explicit "I opened it" choice on every reload.
-  const storedOpen = storage.getItem(OPEN_KEY);
-  const initialIsOpen = storedOpen === "true";
-
-  // Default ON: the floating window is enabled unless the user explicitly
-  // turned it off ("false") from Settings → Preferences. A missing key
-  // (new user) resolves to enabled.
+  // The open preference is global. A restore control belongs only to a
+  // workspace where the user minimized a window during this login.
+  const minimizedWorkspaces = new Set<string>();
   const initialFloatingEnabled = storage.getItem(FLOATING_KEY) !== "false";
+  let openPreference = initialFloatingEnabled && storage.getItem(OPEN_KEY) === "true";
 
   const initialAgentId = storage.getItem(wsKey(AGENT_STORAGE_KEY));
   const initialDraftSlots = loadDraftSlots(
@@ -437,8 +458,24 @@ export function createChatStore(options: ChatStoreOptions) {
     initialAgentId,
   );
 
+  const width = Number(storage.getItem(CHAT_WIDTH_KEY));
+  const height = Number(storage.getItem(CHAT_HEIGHT_KEY));
+  const saveBounds = (w: number, h: number, position: ChatPosition | null) => {
+    if (!validDimension(w) || !validDimension(h)) return;
+    try {
+      storage.setItem(CHAT_WIDTH_KEY, String(w));
+      storage.setItem(CHAT_HEIGHT_KEY, String(h));
+      if (position) storage.setItem(CHAT_POSITION_KEY, JSON.stringify(position));
+      storage.removeItem(wsKey(CHAT_EXPANDED_KEY));
+    } catch {
+      logger.warn("Unable to save chat window geometry");
+    }
+    store.setState({ chatWidth: w, chatHeight: h, chatPosition: position, isExpanded: false });
+  };
+
   const store = create<ChatState>((set, get) => ({
-    isOpen: initialIsOpen,
+    isOpen: openPreference,
+    isMinimized: false,
     floatingChatEnabled: initialFloatingEnabled,
     activeSessionId: storage.getItem(wsKey(SESSION_STORAGE_KEY)),
     selectedAgentId: initialAgentId,
@@ -447,27 +484,31 @@ export function createChatStore(options: ChatStoreOptions) {
     inputDraftAttachments: initialDraftSlots.inputDraftAttachments,
     appliedDraftRestoreIds: readAppliedRestores(storage, wsKey(APPLIED_RESTORES_KEY)),
     pendingSendRestores: readPendingSendRestores(storage, wsKey(PENDING_SEND_RESTORES_KEY)),
-    chatWidth: Number(storage.getItem(CHAT_WIDTH_KEY)) || CHAT_DEFAULT_W,
-    chatHeight: Number(storage.getItem(CHAT_HEIGHT_KEY)) || CHAT_DEFAULT_H,
+    chatWidth: validDimension(width) ? width : CHAT_DEFAULT_W,
+    chatHeight: validDimension(height) ? height : CHAT_DEFAULT_H,
+    chatPosition: readChatPosition(storage),
     isExpanded: storage.getItem(wsKey(CHAT_EXPANDED_KEY)) === "true",
     setOpen: (open) => {
-      logger.debug("setOpen", { from: get().isOpen, to: open });
+      if (get().isOpen === open || !get().floatingChatEnabled) return;
+      const slug = getEffectiveChatSlug();
+      if (slug) {
+        if (open) minimizedWorkspaces.delete(slug);
+        else minimizedWorkspaces.add(slug);
+      }
+      openPreference = open;
       storage.setItem(OPEN_KEY, String(open));
-      set({ isOpen: open });
+      set({ isOpen: open, isMinimized: !open });
     },
-    toggle: () => {
-      const next = !get().isOpen;
-      logger.debug("toggle", { to: next });
-      storage.setItem(OPEN_KEY, String(next));
-      set({ isOpen: next });
-    },
+    toggle: () => get().setOpen(!get().isOpen),
     setFloatingChatEnabled: (enabled) => {
       logger.info("setFloatingChatEnabled", { to: enabled });
       storage.setItem(FLOATING_KEY, String(enabled));
-      // Turning the feature off should also collapse an open overlay so it
-      // does not linger until the next toggle.
-      set(enabled ? { floatingChatEnabled: true } : { floatingChatEnabled: false, isOpen: false });
-      if (!enabled) storage.setItem(OPEN_KEY, "false");
+      if (!enabled) {
+        minimizedWorkspaces.clear();
+        openPreference = false;
+        storage.setItem(OPEN_KEY, "false");
+      }
+      set(enabled ? { floatingChatEnabled: true } : { floatingChatEnabled: false, isOpen: false, isMinimized: false });
     },
     setActiveSession: (id) => {
       logger.info("setActiveSession", { from: get().activeSessionId, to: id });
@@ -664,13 +705,10 @@ export function createChatStore(options: ChatStoreOptions) {
       writeDraftAttachments(storage, wsKey(DRAFT_ATTACHMENTS_KEY), nextAttachments);
       set({ inputDrafts: nextDrafts, inputDraftAttachments: nextAttachments });
     },
-    setChatSize: (w, h) => {
-      logger.debug("setChatSize", { w, h });
-      storage.setItem(CHAT_WIDTH_KEY, String(w));
-      storage.setItem(CHAT_HEIGHT_KEY, String(h));
-      // Dragging = user chose a manual size → exit expanded mode
-      storage.removeItem(wsKey(CHAT_EXPANDED_KEY));
-      set({ chatWidth: w, chatHeight: h, isExpanded: false });
+    setChatSize: (w, h) => saveBounds(w, h, get().chatPosition),
+    setChatBounds: (x, y, w, h) => {
+      const position = chatPositionSchema.safeParse({ x, y });
+      if (position.success) saveBounds(w, h, position.data);
     },
     setExpanded: (expanded) => {
       logger.info("setExpanded", { to: expanded });
@@ -705,12 +743,16 @@ export function createChatStore(options: ChatStoreOptions) {
   // drafts, their attachments, and the applied-restore ledger survived a
   // client-side logout into the next login on the same tab). All are
   // workspace-scoped (persisted through `wsKey`, i.e. `${base}:${slug}`), and
-  // each entry resets only its own in-memory slice. The server-less restore
-  // queue is registered too so its recoverable text does not outlive the user.
+  // the text-draft reset also releases the previous viewer's selection and
+  // minimized windows. The restore queue must not outlive the user either.
   registerDraftCleanup({
     storageKey: DRAFTS_KEY,
     workspaceScoped: true,
-    resetInMemory: () => { draftGeneration++; store.setState({ inputDrafts: {} }); },
+    resetInMemory: () => {
+      draftGeneration++;
+      minimizedWorkspaces.clear();
+      store.setState({ inputDrafts: {}, activeSessionId: null, isMinimized: false });
+    },
   });
   registerDraftCleanup({
     storageKey: DRAFT_ATTACHMENTS_KEY,
@@ -729,6 +771,8 @@ export function createChatStore(options: ChatStoreOptions) {
   });
 
   const rehydrate = () => {
+    const slug = getEffectiveChatSlug();
+    const isMinimized = slug !== null && minimizedWorkspaces.has(slug);
     const nextSession = storage.getItem(wsKey(SESSION_STORAGE_KEY));
     const nextAgent = storage.getItem(wsKey(AGENT_STORAGE_KEY));
     const nextProject = storage.getItem(wsKey(PROJECT_STORAGE_KEY));
@@ -752,6 +796,8 @@ export function createChatStore(options: ChatStoreOptions) {
       draftAttachmentCount: Object.keys(nextDraftAttachments).length,
     });
     store.setState({
+      isOpen: openPreference && !isMinimized,
+      isMinimized,
       activeSessionId: nextSession,
       selectedAgentId: nextAgent,
       selectedProjectId: nextProject,

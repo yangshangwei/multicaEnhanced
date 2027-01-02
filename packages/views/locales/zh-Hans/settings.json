@@ -289,7 +289,7 @@
   "chat": {
     "floating_title": "悬浮窗",
     "floating_label": "悬浮聊天窗",
-    "floating_hint": "在每个页面右下角显示悬浮聊天按钮，默认开启。关闭后，仍可在聊天页面使用聊天。"
+    "floating_hint": "在大屏幕上可拖动窗口、调整大小。最小化后，点击右下角的按钮恢复对话。关闭悬浮窗后，仍可在 AI 对话页面聊天。"
   },
   "issue": {
     "quick_create_title": "通过智能体创建",

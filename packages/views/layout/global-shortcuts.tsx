@@ -15,7 +15,7 @@ import {
 } from "@multica/core/shortcuts";
 import { getApi } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
-import { useChatStore } from "@multica/core/chat";
+import { getChatHostWorkspaceSlug, useChatStore } from "@multica/core/chat";
 import { openCreateIssueWithPreference } from "@multica/core/issues/stores";
 import { useModalStore } from "@multica/core/modals";
 import {
@@ -70,7 +70,7 @@ function isSequenceBlocked(target: EventTarget | null): boolean {
   if (isPortalLayerShortcutTarget(target)) return true;
   if (
     typeof document !== "undefined" &&
-    document.querySelector('[role="dialog"], [role="alertdialog"]') !== null
+    document.querySelector('[role="dialog"]:not([inert]), [role="alertdialog"]') !== null
   ) {
     return true;
   }
@@ -99,7 +99,6 @@ export function GlobalShortcuts({ navigationWorkspace }: GlobalShortcutsProps = 
   useEffect(() => {
     const targetSlug = activeSlug ?? navigationWorkspace?.slug ?? null;
     const workspacePaths = targetSlug ? paths.workspace(targetSlug) : null;
-    const chatPath = workspacePaths?.chat() ?? null;
     const destinations: Partial<Record<ShortcutActionId, string>> = workspacePaths
       ? {
           goChat: workspacePaths.chat(),
@@ -126,14 +125,14 @@ export function GlobalShortcuts({ navigationWorkspace }: GlobalShortcutsProps = 
     }
     const sequenceTracker = createSequenceTracker();
 
-    // Read at press time rather than subscribing: the preference only matters
-    // the instant the chord fires, and the overlay is gone from the Chat tab
-    // and outside active workspace routes.
-    const canToggleFloatingChat = () =>
-      activeSlug !== null &&
-      chatPath !== null &&
-      useChatStore.getState().floatingChatEnabled &&
-      !isFloatingChatRouteSuppressed(navigation.pathname, chatPath);
+    // Account panels can bind and unbind without remounting the shell.
+    // A sidebar preview alone does not own a chat window.
+    const canToggleFloatingChat = () => {
+      const slug = activeSlug ?? getChatHostWorkspaceSlug();
+      return slug !== null &&
+        useChatStore.getState().floatingChatEnabled &&
+        !isFloatingChatRouteSuppressed(navigation.pathname, paths.workspace(slug).chat());
+    };
 
     const executeAction = (actionId: ShortcutActionId) => {
       if (actionId === "openSearch") {
@@ -248,9 +247,9 @@ export function GlobalShortcuts({ navigationWorkspace }: GlobalShortcutsProps = 
         if (!action.allowInEditable && isEditableShortcutTarget(event.target)) {
           return false;
         }
-        if (candidate === "toggleChat" && !canToggleFloatingChat()) return false;
         if (candidate === "createIssue" && !activeSlug && !navigationWorkspace) return false;
-        return shortcutMatchesEvent(getShortcut(candidate), event);
+        return shortcutMatchesEvent(getShortcut(candidate), event) &&
+          (candidate !== "toggleChat" || canToggleFloatingChat());
       });
       if (actionId) {
         sequenceTracker.reset();

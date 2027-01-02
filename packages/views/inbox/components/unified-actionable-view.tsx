@@ -42,7 +42,9 @@ import {
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { useIsCompact } from "@multica/ui/hooks/use-mobile";
 import { cn } from "@multica/ui/lib/utils";
+import { FloatingChat } from "../../chat/floating-chat";
 import { CollaborationDetail } from "../../collaboration/collaboration-detail";
+import { CollaborationSelectionHost } from "../../collaboration/collaboration-selection-host";
 import { useT } from "../../i18n";
 import { IssueDetail } from "../../issues/components";
 import { PageHeader } from "../../layout/page-header";
@@ -225,6 +227,7 @@ export function UnifiedActionableView({
   const client = useQueryClient();
   const navigation = useNavigation();
   const isCompact = useIsCompact();
+  const [chatContainer, setChatContainer] = useState<HTMLDivElement | null>(null);
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
     id: "multica_inbox_actionable_split_v1",
   });
@@ -930,8 +933,11 @@ export function UnifiedActionableView({
     </div>
   );
 
+  const readableCollaborationIssueId = selected?.source === "collaboration" && selected.notification.can_open
+    ? selected.notification.issue_id
+    : null;
   const detailPane = (
-    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+    <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
       {isCompact && selected && (
         <PageHeader
           leading={
@@ -1006,20 +1012,18 @@ export function UnifiedActionableView({
           )}
           <ModalRegistry workspaceOnly />
           <SelectionActionHost />
+          <FloatingChat container={chatContainer} />
         </WorkspaceScopeProvider>
       ) : (
-        <>
-          <ActionableCollaborationRealtime
-            scope={scope}
-            issueId={selected.notification.can_open ? selected.notification.issue_id : null}
-          />
+        <CollaborationSelectionHost scope={scope} issueId={readableCollaborationIssueId} chatContainer={chatContainer}>
+          <ActionableCollaborationRealtime scope={scope} issueId={readableCollaborationIssueId} />
           <section
             data-tab-scroll-root="account-detail"
             className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 pb-10 pt-4 lg:px-8"
           >
-            {selected.notification.can_open && selected.notification.issue_id ? (
+            {readableCollaborationIssueId ? (
               <CollaborationDetail
-                key={`${scope.apiScope}:${scope.userId}:${selected.notification.issue_id}`}
+                key={`${scope.apiScope}:${scope.userId}:${readableCollaborationIssueId}`}
                 scope={scope}
                 destination={buildCollaborationDestination(selected)}
               />
@@ -1029,7 +1033,7 @@ export function UnifiedActionableView({
               </p>
             )}
           </section>
-        </>
+        </CollaborationSelectionHost>
       )}
     </div>
   );
@@ -1046,17 +1050,9 @@ export function UnifiedActionableView({
     />
   );
 
-  if (isCompact) {
-    return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {compactShowDetail && selected ? detailPane : listPane}
-        {snoozePicker}
-      </div>
-    );
-  }
-
-  return (
-    <>
+  const panes = isCompact
+    ? (compactShowDetail && selected ? detailPane : listPane)
+    : (
       <ResizablePanelGroup
         orientation="horizontal"
         defaultLayout={defaultLayout}
@@ -1077,7 +1073,12 @@ export function UnifiedActionableView({
           {detailPane}
         </ResizablePanel>
       </ResizablePanelGroup>
+    );
+
+  return (
+    <div ref={setChatContainer} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      {panes}
       {snoozePicker}
-    </>
+    </div>
   );
 }

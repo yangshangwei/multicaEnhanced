@@ -1,5 +1,5 @@
 import { forwardRef, useImperativeHandle, useRef } from "react";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -99,8 +99,9 @@ vi.mock("../../editor", async () => ({
     </>;
   }),
 }));
+const geometry = vi.hoisted(() => ({ toggleExpand: vi.fn(), startDrag: vi.fn() }));
 vi.mock("./use-chat-resize", () => ({
-  useChatResize: () => ({ renderWidth: 480, renderHeight: 640, isAtMax: false, boundsReady: true, isDragging: false, toggleExpand: vi.fn(), startDrag: vi.fn() }),
+  useChatResize: () => ({ renderX: 30, renderY: 40, renderWidth: 480, renderHeight: 640, boundsReady: true, isDragging: false, ...geometry }),
 }));
 
 const clients: QueryClient[] = [];
@@ -128,6 +129,8 @@ function renderChat(withProject = false, cold = false) {
 }
 
 beforeEach(() => {
+  geometry.toggleExpand.mockClear();
+  geometry.startDrag.mockClear();
   useChatStore.setState(initialStore, true);
   requests.sessions.mockReset();
   requests.messages.mockReset();
@@ -146,18 +149,29 @@ describe("ChatWindow visibility and focus", () => {
     expect(composer?.closest('[aria-hidden="true"]')).not.toBeNull();
     expect(screen.queryByRole("textbox", { name: "Chat message" })).not.toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: "AI Chat" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Restore AI Chat" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Ask Multica" })).toBeEnabled();
   });
 
-  it("renders as a right-edge full-height slide-over drawer with a left-edge resize handle only", async () => {
+  it("moves and expands from the title bar without stealing clicks on its controls", async () => {
     const user = userEvent.setup();
     renderChat();
     await user.click(screen.getByRole("button", { name: "Ask Multica" }));
     const dialog = screen.getByRole("dialog", { name: "AI Chat" });
     expect(dialog).toHaveAttribute("id", "floating-chat-window");
-    expect(dialog).toHaveClass("right-0", "top-0", "bottom-0", "border-l");
-    expect(dialog.querySelectorAll("[data-chat-resize-handle]")).toHaveLength(1);
-    expect(dialog.querySelector('[data-chat-resize-handle="left"]')).not.toBeNull();
+    expect(dialog).toHaveStyle({ left: "30px", top: "40px", width: "480px", height: "640px" });
+    expect(dialog.querySelectorAll("[data-chat-resize-handle]")).toHaveLength(8);
+    const bar = dialog.querySelector("[data-chat-titlebar]")!;
+    fireEvent.pointerDown(bar, { button: 0 });
+    fireEvent.doubleClick(bar);
+    const button = within(dialog).getByRole("button", { name: "New chat", expanded: false });
+    fireEvent.pointerDown(button);
+    fireEvent.doubleClick(button);
+    expect(geometry.startDrag).toHaveBeenCalledExactlyOnceWith(expect.anything(), "move");
+    expect(geometry.toggleExpand).toHaveBeenCalledOnce();
+    act(() => useChatStore.getState().setExpanded(true));
+    expect(dialog.querySelector("[data-chat-resize-handle]")).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Restore" })).toBeEnabled();
   });
 
   it("opens on the composer and restores the launcher without losing a draft", async () => {
@@ -171,11 +185,36 @@ describe("ChatWindow visibility and focus", () => {
     await user.click(within(dialog).getByRole("button", { name: "Minimize" }));
     expect(screen.queryByRole("dialog", { name: "AI Chat" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Ask Multica" })).toHaveFocus();
-    await user.click(screen.getByRole("button", { name: "Ask Multica" }));
+    const restore = screen.getByRole("button", { name: "Restore AI Chat" });
+    expect(restore).toHaveTextContent("Draft");
+    await user.click(restore);
+    expect(restore).not.toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Chat message" })).toBe(composer);
     expect(composer).toHaveValue("Unsent chat draft");
     expect(useChatStore.getState().inputDrafts[DRAFT_NEW_SESSION]).toBe("Unsent chat draft");
     expect(composer).toHaveFocus();
+  });
+
+  it("shows running and unread changes for the minimized session without opening it", async () => {
+    const { client } = renderChat();
+    const session = { id: "session-1", agent_id: "agent-1", title: "Current", status: "active", has_unread: false };
+    act(() => {
+      client.setQueryData(chatKeys.sessions("ws-1"), [session]);
+      client.setQueryData(chatKeys.messagesPage(session.id), { pages: [{ messages: [] }], pageParams: [null] });
+      client.setQueryData(chatKeys.pendingTask(session.id), { task_id: "task-1", status: "running" });
+      useChatStore.getState().setActiveSession(session.id);
+      useChatStore.getState().setOpen(true);
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Minimize" }));
+    const restore = screen.getByRole("button", { name: "Restore AI Chat" });
+    expect(restore).toHaveTextContent("Running");
+    act(() => {
+      client.setQueryData(chatKeys.pendingTask(session.id), {});
+      client.setQueryData(chatKeys.sessions("ws-1"), [{ ...session, has_unread: true }]);
+    });
+    await waitFor(() => expect(restore).toHaveTextContent("Unread"));
+    expect(restore).not.toHaveTextContent("Running");
+    expect(useChatStore.getState().isOpen).toBe(false);
   });
 
   it("dismisses an open history popup and returns focus when chat closes from a portal", async () => {

@@ -13,7 +13,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEv
  * Opening the window is one of those moments (MUL-5522). Wait for its measured
  * bounds before focusing, because a not-yet-visible window is inert. Closing
  * returns focus to the opener only while focus still belongs to chat, including
- * its portalled controls. The FAB remounts on close and is the fallback when
+ * its portalled controls. The restore button is the fallback when
  * the original opener has gone away.
  *
  * The ref is seeded with the mount-time value so only a real closed → open
@@ -106,7 +106,8 @@ export function useChatInputFocus(
         const opener = openerRef.current;
         const target = opener?.isConnected && !opener.closest("[inert], [hidden], [aria-hidden='true']") && !opener.matches(":disabled")
           ? opener
-          : document.querySelector<HTMLElement>("[data-chat-launcher]");
+          : document.querySelector<HTMLElement>("[data-chat-restore]") ??
+            document.querySelector<HTMLElement>("[data-chat-launcher]");
         target?.focus({ preventScroll: true });
       }
       openerRef.current = null;

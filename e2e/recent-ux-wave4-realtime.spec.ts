@@ -33,7 +33,7 @@ async function setupActor(page: Page) {
 }
 
 test.describe("UX Wave 4, Realtime WS Patching & Editor/Markdown", () => {
-  test("Cmd+J toggles the floating AI Chat drawer and Live Dispatch Pulse popover renders health telemetry", async ({
+  test("Cmd+J toggles the floating AI Chat window and Live Dispatch Pulse popover renders health telemetry", async ({
     page,
   }) => {
     const { api, workspace } = await setupActor(page);
@@ -43,17 +43,42 @@ test.describe("UX Wave 4, Realtime WS Patching & Editor/Markdown", () => {
       await expect(launcher).toBeVisible({ timeout: 20_000 });
       await expect(launcher).toHaveAttribute("aria-expanded", "false");
 
-      // Cmd+J opens the right-edge AI Chat drawer (mounted slide-over toggling aria-hidden + inert).
+      // The restore button only appears after an explicit minimize.
+      const restore = page.getByRole("button", { name: "Restore AI Chat", exact: true });
+      await expect(restore).toHaveCount(0);
       const mod = process.platform === "darwin" ? "Meta" : "Control";
       await page.keyboard.press(`${mod}+j`);
       const chatWindow = page.locator("#floating-chat-window");
       await expect(chatWindow).toHaveAttribute("aria-hidden", "false", { timeout: 10_000 });
       await expect(launcher).toHaveAttribute("aria-expanded", "true");
 
-      // Cmd+J again dismisses the drawer cleanly.
+      // A handle can be visible but underneath the composer in the stacking order.
+      const handles = chatWindow.locator("[data-chat-resize-handle]");
+      await expect(handles).toHaveCount(8);
+      expect(await handles.evaluateAll((nodes) => nodes.every((handle) => {
+        const rect = handle.getBoundingClientRect();
+        return handle.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+      }))).toBe(true);
+      const grip = chatWindow.getByTitle("Drag to move or double-click to maximize");
+      const origin = await grip.boundingBox();
+      const initial = await chatWindow.boundingBox();
+      if (!origin || !initial) throw new Error("Chat title bar is missing its move handle");
+      const x = origin.x + origin.width / 2;
+      const y = origin.y + origin.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x - 100, y - 40, { steps: 8 });
+      await page.mouse.up();
+      await expect.poll(() => chatWindow.boundingBox()).toEqual({ ...initial, x: initial.x - 100, y: initial.y - 40 });
+      const moved = await chatWindow.boundingBox();
       await page.keyboard.press(`${mod}+j`);
       await expect(chatWindow).toHaveAttribute("aria-hidden", "true", { timeout: 10_000 });
       await expect(launcher).toHaveAttribute("aria-expanded", "false");
+      await restore.click();
+      await expect(chatWindow).toHaveAttribute("aria-hidden", "false");
+      expect(await chatWindow.boundingBox()).toEqual(moved);
+      await chatWindow.getByRole("button", { name: "Minimize" }).click();
+      await expect(restore).toBeVisible();
 
       // Live Dispatch Pulse in workspace sidebar opens telemetry popover.
       const pulse = page.locator('[data-dispatch-pulse="workspace"]:visible, [data-dispatch-pulse="rail"]:visible').first();

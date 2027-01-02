@@ -1,6 +1,7 @@
 "use client";
 
 import { lazy, Suspense, useLayoutEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { bindChatHostWorkspaceSlug, useChatStore } from "@multica/core/chat";
 import { useWorkspacePaths, useWorkspaceScope } from "@multica/core/paths";
 import { usePopupVisibility } from "@multica/ui/components/ui/popup-visibility";
@@ -12,8 +13,7 @@ const ChatWindow = lazy(() =>
 );
 
 /**
- * Mount point for the right-edge chat context drawer (triggered via Cmd+J or
- * the sidebar rail launcher). Rendered once in each app shell's dashboard
+ * Mount point for the floating chat and its restore button. Rendered once in each app shell's dashboard
  * layout and inside explicit workspace panels (such as the unified account
  * inbox); owns the gates that decide whether the overlay exists at all:
  *
@@ -23,15 +23,12 @@ const ChatWindow = lazy(() =>
  *     owns the conversation, so a floating copy of the same `activeSessionId`
  *     would be pure duplication — hide it there.
  */
-export function FloatingChat() {
+export function FloatingChat({ container }: { container?: HTMLElement | null } = {}) {
   const enabled = useChatStore((s) => s.floatingChatEnabled);
   const isOpen = useChatStore((s) => s.isOpen);
-  const [hasOpened, setHasOpened] = useState(isOpen);
-  const [openedOnDemand, setOpenedOnDemand] = useState(false);
-  if (isOpen && !hasOpened) {
-    setHasOpened(true);
-    setOpenedOnDemand(true);
-  }
+  const minimized = useChatStore((s) => s.isMinimized);
+  // Mounting an already open workspace should not steal the page's focus.
+  const [initiallyOpen] = useState(isOpen);
   const { pathname } = useNavigation();
   const wsPaths = useWorkspacePaths();
   const explicitScope = useWorkspaceScope();
@@ -48,11 +45,15 @@ export function FloatingChat() {
   // Suppress on the Chat tab — it renders the same conversation full-page.
   if (isFloatingChatRouteSuppressed(pathname, wsPaths.chat())) return null;
 
-  if (!hasOpened) return null;
+  if ((!isOpen && !minimized) || container === null) return null;
 
-  return (
-    <Suspense fallback={null}>
-      <ChatWindow autoFocusOnMount={openedOnDemand} />
-    </Suspense>
+  const layer = (
+    <div className="pointer-events-none absolute inset-0 z-floating overflow-hidden" data-floating-chat-layer="">
+      <Suspense fallback={null}>
+        <ChatWindow autoFocusOnMount={isOpen && !initiallyOpen} />
+      </Suspense>
+    </div>
   );
+  // Keep the selected workspace context, but let the window cross split panes.
+  return container ? createPortal(layer, container) : layer;
 }

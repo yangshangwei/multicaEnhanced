@@ -171,6 +171,8 @@
   "window": {
     "new_chat_tooltip": "新对话",
     "restore_tooltip": "还原",
+    "restore_chat": "恢复 AI 对话",
+    "move_hint": "拖动可移动窗口，双击可最大化",
     "expand_tooltip": "展开",
     "minimize_tooltip": "最小化",
     "another_running": "另一个对话正在运行",

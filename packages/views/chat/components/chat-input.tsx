@@ -505,7 +505,10 @@ export function ChatInput({
         setIsEmpty(false);
         return true;
       });
-      if (consumed) toast.success(tSelection(($) => $.chat.draft_saved));
+      // A moved chat can end up under the confirmation while resizing.
+      if (consumed) toast.success(tSelection(($) => $.chat.draft_saved), {
+        position: "top-center", duration: 1800, style: { pointerEvents: "none" },
+      });
     };
     void deliver();
     return () => { cancelled = true; cancelAnimationFrame(frame); };

@@ -1,9 +1,11 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { UnifiedActionableItem } from "@multica/core/inbox";
-import type { AccountInboxDestination } from "@multica/core/paths";
+import { createChatStore, registerChatStore, useChatStore } from "@multica/core/chat";
+import { useWorkspaceInboxRealtime, type UnifiedActionableItem } from "@multica/core/inbox";
+import { useWorkspaceScope, type AccountInboxDestination } from "@multica/core/paths";
+import { workspaceKeys } from "@multica/core/workspace/queries";
 import { renderWithI18n } from "../../test/i18n";
 import { UnifiedActionableView } from "./unified-actionable-view";
 
@@ -31,6 +33,7 @@ vi.mock("@multica/ui/hooks/use-mobile", () => ({
 
 vi.mock("../../navigation", () => ({
   useNavigation: () => ({
+    pathname: "/account",
     push: mockPush,
     replace: mockReplace,
     back: vi.fn(),
@@ -44,6 +47,8 @@ vi.mock("@multica/core/realtime", () => ({
 
 vi.mock("@multica/core/collaboration", () => ({
   useCollaborationScope: () => ({ apiScope: "https://api.test", userId: "user-1" }),
+  collaborationIssueOptions: (_client: unknown, _scope: unknown, id: string) => ({ queryKey: ["collab-issue", id], queryFn: vi.fn() }),
+  personalWorkIssueOptions: (_client: unknown, _scope: unknown, id: string) => ({ queryKey: ["personal-work", id], queryFn: vi.fn() }),
   useUpdateCollaborationIssueNotifications: () => ({
     mutate: mockCollabUpdate,
     mutateAsync: mockCollabUpdateAsync,
@@ -72,7 +77,7 @@ vi.mock("../../issues/components", () => ({
 }));
 
 vi.mock("../../collaboration/collaboration-detail", () => ({
-  CollaborationDetail: () => <div data-testid="collab-detail" />,
+  CollaborationDetail: () => <div data-testid="collab-detail">{useWorkspaceScope()?.id}</div>,
 }));
 
 vi.mock("../../modals/registry", () => ({
@@ -80,7 +85,11 @@ vi.mock("../../modals/registry", () => ({
 }));
 
 vi.mock("../../selection-actions/selection-action-host", () => ({
-  SelectionActionHost: () => null,
+  SelectionActionHost: () => <div data-testid="selection-host">{useWorkspaceScope()?.id}</div>,
+}));
+
+vi.mock("../../chat/components/chat-window", () => ({
+  ChatWindow: () => <div data-testid="chat-window">{useWorkspaceScope()?.id}</div>,
 }));
 
 vi.mock("./inbox-snooze-picker", () => ({
@@ -195,9 +204,12 @@ function renderView(destination: AccountInboxDestination = BASE_DEST) {
   return { ...result, queryClient: qc };
 }
 
+registerChatStore(createChatStore({ storage: localStorage }));
+
 describe("UnifiedActionableView", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    useChatStore.getState().setOpen(false);
     mockArchiveAsync.mockResolvedValue(undefined);
     mockSnoozeAsync.mockResolvedValue(undefined);
     mockCollabUpdateAsync.mockResolvedValue(undefined);
@@ -206,6 +218,29 @@ describe("UnifiedActionableView", () => {
       makeWorkspaceEntry(ITEM_ID_1, WS_ID_1, false),
       makeCollabEntry(NOTIF_ID_2, COLLAB_ISSUE_ID_2),
     ];
+  });
+
+  it("opens the chat drawer in the selected workspace without leaving the actionable issue", async () => {
+    renderView();
+    expect(await screen.findByTestId("selection-host")).toHaveTextContent(WS_ID_1);
+    act(() => useChatStore.getState().setOpen(true));
+    expect(await screen.findByTestId("chat-window")).toHaveTextContent(WS_ID_1);
+    expect(screen.getByTestId("issue-detail")).toHaveTextContent(ISSUE_ID_1);
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it("shares the collaboration issue's source workspace across its detail, selection actions and chat", async () => {
+    const { queryClient } = renderView({ ...BASE_DEST, notificationId: NOTIF_ID_2 });
+    queryClient.setQueryData(workspaceKeys.list(), [
+      { id: WS_ID_1, slug: "first" }, { id: WS_ID_99, slug: "source" },
+    ]);
+    queryClient.setQueryData(["collab-issue", COLLAB_ISSUE_ID_2], { source_workspace: { id: WS_ID_99 } });
+    expect(await screen.findByTestId("collab-detail")).toHaveTextContent(WS_ID_99);
+    expect(screen.getByTestId("selection-host")).toHaveTextContent(WS_ID_99);
+    act(() => useChatStore.getState().setOpen(true));
+    expect(await screen.findByTestId("chat-window")).toHaveTextContent(WS_ID_99);
+    expect(useWorkspaceInboxRealtime).toHaveBeenLastCalledWith(WS_ID_99);
+    expect(mockPush).not.toHaveBeenCalled();
   });
 
   it("auto-marks selected unread workspace items as read without auto-reading collaboration items", async () => {

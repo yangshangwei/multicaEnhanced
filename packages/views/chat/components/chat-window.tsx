@@ -2,8 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { motion, useReducedMotion } from "motion/react";
-import { Minus, Maximize2, Minimize2, ChevronDown, ChevronLeft, ChevronRight, Clock, BellRing, Plus, Check, Archive, Pencil, Loader2, Square } from "lucide-react";
+import { GripHorizontal, MessageCircle, Minus, Maximize2, Minimize2, ChevronDown, ChevronLeft, ChevronRight, Clock, BellRing, Plus, Check, Archive, Pencil, Loader2, Square } from "lucide-react";
 import { Button } from "@multica/ui/components/ui/button";
 import { cn } from "@multica/ui/lib/utils";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
@@ -59,7 +58,7 @@ import {
   useUnsnoozeChatSession,
   useUpdateChatSession,
 } from "@multica/core/chat/mutations";
-import { useChatStore } from "@multica/core/chat";
+import { DRAFT_NEW_SESSION, useChatStore } from "@multica/core/chat";
 import { upsertChatMessageToCaches } from "@multica/core/chat/message-cache";
 import { chatQuickActionsPendingOptions } from "@multica/core/chat/queries";
 import { useQuickActionsPendingTimeout } from "@multica/core/chat/use-quick-actions-pending-timeout";
@@ -112,10 +111,10 @@ export function ChatWindow({
   const isOpen = useChatStore((s) => s.isOpen);
   const isExpanded = useChatStore((s) => s.isExpanded);
   const windowRef = useRef<HTMLDivElement>(null);
-  const { renderWidth, isAtMax, boundsReady, isDragging, toggleExpand, startDrag } = useChatResize(windowRef);
-  const shouldReduceMotion = useReducedMotion() ?? false;
+  const { renderX, renderY, renderWidth, renderHeight, boundsReady, isDragging, toggleExpand, startDrag } = useChatResize(windowRef);
+  const isMinimized = useChatStore((s) => s.isMinimized);
   const toggleChatShortcut = useShortcut("toggleChat");
-  const isVisible = isOpen && (isExpanded || boundsReady);
+  const isVisible = isOpen && boundsReady;
   const activeSessionId = useChatStore((s) => s.activeSessionId);
   const { data: quickActionsPending = null } = useQuery(
     chatQuickActionsPendingOptions(activeSessionId ?? ""),
@@ -782,74 +781,28 @@ export function ChatWindow({
   // a real message, or a pending task whose timeline will stream in.
   const hasMessages = messages.length > 0 || !!pendingTaskId;
 
-  // Small screens drop the floating-card form entirely — a 90%-of-375px
-  // "window" is all chrome and no content, so the panel goes full-screen
-  // (Lark/IM-style) and the resize/expand affordances disappear with it.
   const isMobile = useIsMobile();
 
-  // `@container`: the drawer is user-resizable from 360px to 90% of the
-  // viewport, so the chat body's gutter (CHAT_GUTTER) has to key off the
-  // drawer's own width, not the page behind it.
-  const containerClass = cn(
-    "absolute z-floating flex flex-col overflow-hidden bg-surface-raised @container",
-    isMobile
-      ? "inset-x-0"
-      : "right-0 top-0 bottom-0 border-l border-surface-border shadow-[var(--floating-shadow)]",
-  );
-  // Soft keyboards shrink only the *visual* viewport — the layout viewport
-  // (and this panel's bottom-anchored parent) keeps its full height, so
-  // without correction the panel's lower half, composer included, sits
-  // behind the keyboard while iOS pans the page and chops the panel's top
-  // instead. While the keyboard is up, pin the panel to the visual
-  // viewport: bottom glued to its bottom edge (occludedBottom tracks any
-  // pan), height bounded by the visible strip, so the composer rides the
-  // keyboard's top edge.
-  //
-  // Every branch writes the SAME style keys with explicit values: motion.div
-  // applies styles imperatively and never unsets a key that merely
-  // disappears from the style prop, so a conditional spread here would
-  // leave the keyboard geometry stuck on the DOM after the keyboard closes.
   const keyboard = useVisualViewportKeyboard();
-  const containerStyle: React.CSSProperties = {
-    pointerEvents: isVisible ? "auto" : "none",
-    ...(isMobile
-      ? {
-          // Full-screen panel anchored to the visible bottom edge;
-          // width/height live in the motion animate below.
-          top: "auto",
-          bottom: keyboard ? keyboard.occludedBottom : 0,
-          maxHeight: "none",
-        }
-      : {
-          // Right-edge full-height slide-over context drawer.
-          top: keyboard ? "auto" : 0,
-          bottom: keyboard ? keyboard.occludedBottom : 0,
-          maxHeight: "none",
-        }),
-  };
-
-  // Width/height are ALWAYS owned by motion, in both modes: useIsMobile
-  // resolves after the first client render, and a key that merely vanishes
-  // from `animate` keeps its last DOM value — a phone's first frame would
-  // otherwise leave the desktop drawer's inline width stuck on the
-  // full-screen panel. Mixed units (px <-> "100%") skip interpolation and
-  // jump, which is the behavior we want for keyboard snaps anyway.
-  const motionSize = isMobile
-    ? {
-        width: "100%",
-        height: keyboard ? keyboard.viewportHeight : "100%",
-      }
-    : {
-        width: renderWidth,
-        height: keyboard ? keyboard.viewportHeight : "100%",
-      };
-
   const contextItems = useChatContextItems(wsId);
   const queuedTasks = pendingTask?.queued_tasks ?? [];
-  const hiddenX = shouldReduceMotion ? 0 : "100%";
+  const canMove = !isMobile && !isExpanded && !keyboard;
+  const toggleLabel = isExpanded ? t(($) => $.window.restore_tooltip) : t(($) => $.window.expand_tooltip);
 
-  return (
-    <motion.div
+  // The soft keyboard changes the visual viewport without resizing the parent.
+  // Keep transient keyboard geometry out of the user's saved window bounds.
+  const containerStyle = {
+    WebkitAppRegion: "no-drag",
+    left: isMobile ? 0 : renderX,
+    top: keyboard ? "auto" : isMobile ? 0 : renderY,
+    bottom: keyboard?.occludedBottom,
+    width: isMobile ? "100%" : renderWidth,
+    height: keyboard?.viewportHeight ?? (isMobile ? "100%" : renderHeight),
+    maxHeight: "100%",
+  } as React.CSSProperties;
+
+  const chatWindow = (
+    <div
       ref={windowRef}
       id="floating-chat-window"
       role="dialog"
@@ -858,28 +811,28 @@ export function ChatWindow({
       inert={!isVisible}
       tabIndex={-1}
       onFocusCapture={onFocusCapture}
-      className={containerClass}
+      className={cn(
+        "absolute flex flex-col overflow-hidden bg-surface-raised @container",
+        isVisible ? "pointer-events-auto" : "invisible pointer-events-none opacity-0",
+        !isExpanded && !isMobile && "rounded-2xl border border-surface-border shadow-floating",
+        isDragging && "select-none",
+      )}
       style={containerStyle}
-      initial={{ opacity: 0, x: hiddenX, ...motionSize }}
-      animate={{
-        opacity: isVisible ? 1 : 0,
-        x: isVisible ? 0 : hiddenX,
-        ...motionSize,
-      }}
-      transition={
-        shouldReduceMotion
-          ? { duration: 0 }
-          : {
-              width: isDragging ? { duration: 0 } : { type: "spring", duration: 0.25, bounce: 0 },
-              height: { duration: 0 },
-              x: { type: "spring", duration: 0.24, bounce: 0 },
-              opacity: { duration: 0.15 },
-            }
-      }
     >
-      {!isMobile && <ChatResizeHandles onDragStart={startDrag} />}
-      {/* Header — ⊕ new + session dropdown | window tools */}
-      {isVisible && <div className="flex items-center justify-between border-b px-4 py-2.5 gap-2">
+      {canMove && <ChatResizeHandles onDragStart={startDrag} />}
+      {isVisible && <div
+        data-chat-titlebar=""
+        className={cn(
+          "flex shrink-0 items-center justify-between gap-2 border-b border-surface-border px-3 py-2.5",
+          canMove && "touch-none cursor-grab select-none active:cursor-grabbing",
+        )}
+        onPointerDown={(event) => {
+          if (canMove && isTitleBarTarget(event)) startDrag(event, "move");
+        }}
+        onDoubleClick={(event) => {
+          if (!isMobile && isTitleBarTarget(event)) toggleExpand();
+        }}
+      >
         <div className="flex items-center gap-1 min-w-0">
           <Tooltip>
             <TooltipTrigger
@@ -911,6 +864,11 @@ export function ChatWindow({
             onSelectSession={handleSelectSession}
           />
         </div>
+        {!isMobile && (
+          <div className="flex h-7 min-w-10 flex-1 items-center justify-center" title={canMove ? t(($) => $.window.move_hint) : toggleLabel}>
+            {canMove && <GripHorizontal aria-hidden className="pointer-events-none size-4 text-muted-foreground" />}
+          </div>
+        )}
         <div className="flex items-center gap-0.5 shrink-0">
           {!isMobile && (
             <Tooltip>
@@ -920,15 +878,15 @@ export function ChatWindow({
                     variant="ghost"
                     size="icon-sm"
                     className="text-muted-foreground"
-                    aria-label={isExpanded || isAtMax ? t(($) => $.window.restore_tooltip) : t(($) => $.window.expand_tooltip)}
+                    aria-label={toggleLabel}
                     onClick={toggleExpand}
                   />
                 }
               >
-                {isExpanded || isAtMax ? <Minimize2 /> : <Maximize2 />}
+                {isExpanded ? <Minimize2 /> : <Maximize2 />}
               </TooltipTrigger>
               <TooltipContent side="bottom">
-                {isExpanded || isAtMax ? t(($) => $.window.restore_tooltip) : t(($) => $.window.expand_tooltip)}
+                {toggleLabel}
               </TooltipContent>
             </Tooltip>
           )}
@@ -997,6 +955,7 @@ export function ChatWindow({
         <div className="flex-1" />
       ) : (
         <EmptyState
+          compact={!isMobile && renderHeight < 520}
           agent={activeAgent}
           hasSessions={sessions.length > 0}
           onPickPrompt={prefillConversationStarter}
@@ -1091,7 +1050,51 @@ export function ChatWindow({
         contextItems={contextItems}
         focusRequest={focusRequest}
       />
-    </motion.div>
+    </div>
+  );
+
+  return <>
+    {chatWindow}
+    {isMinimized && <ChatRestoreButton running={!!pendingTaskId} unread={currentHasUnread} />}
+  </>;
+}
+
+// Popovers inside the title bar can bubble through their React portal.
+function isTitleBarTarget(event: React.MouseEvent) {
+  return event.target instanceof Element && event.currentTarget.contains(event.target) &&
+    !event.target.closest("button, a, input, [role='button']");
+}
+
+function ChatRestoreButton({ running, unread }: { running: boolean; unread: boolean }) {
+  const { t } = useT("chat");
+  const setOpen = useChatStore((s) => s.setOpen);
+  const hasDraft = useChatStore((s) => {
+    const key = s.activeSessionId ?? DRAFT_NEW_SESSION;
+    return Boolean(s.inputDrafts[key]?.trim() || s.inputDraftAttachments[key]?.length);
+  });
+  const label = t(($) => $.window.restore_chat);
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      data-chat-restore=""
+      aria-label={label}
+      title={label}
+      aria-haspopup="dialog"
+      aria-expanded={false}
+      aria-controls="floating-chat-window"
+      aria-describedby="floating-chat-status"
+      onClick={() => setOpen(true)}
+      className="pointer-events-auto absolute right-4 bottom-4 h-10 max-w-[calc(100%-2rem)] gap-2 rounded-full border-surface-border bg-surface-raised px-4 shadow-floating pointer-coarse:min-h-11"
+    >
+      <MessageCircle aria-hidden className="size-4 text-brand" />
+      {t(($) => $.page.title)}
+      <span id="floating-chat-status" aria-live="polite" className="flex min-w-0 items-center gap-2 text-caption text-muted-foreground empty:hidden">
+        {running && <span className="inline-flex items-center gap-1"><Loader2 aria-hidden className="size-3 motion-safe:animate-spin" />{t(($) => $.window.running)}</span>}
+        {unread && <span className="inline-flex items-center gap-1 text-brand"><span className="size-1.5 rounded-full bg-brand" />{t(($) => $.window.unread)}</span>}
+        {hasDraft && <span>{t(($) => $.workbench.draft)}</span>}
+      </span>
+    </Button>
   );
 }
 

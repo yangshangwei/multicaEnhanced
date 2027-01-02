@@ -1,5 +1,6 @@
 export {
   bindChatHostWorkspaceSlug,
+  getChatHostWorkspaceSlug,
   createChatStore,
   CHAT_MIN_W,
   CHAT_MIN_H,

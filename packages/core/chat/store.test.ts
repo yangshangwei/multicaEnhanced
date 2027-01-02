@@ -2,11 +2,15 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   bindChatHostWorkspaceSlug,
+  CHAT_MIN_H,
+  CHAT_MIN_W,
   createChatStore,
   DEFAULT_CHAT_WORKBENCH,
   DRAFT_NEW_SESSION,
+  getChatHostWorkspaceSlug,
   type ChatWorkbenchPreferences,
 } from "./store";
+import { resetAllRegisteredDrafts } from "../drafts/cleanup-registry";
 import type { StorageAdapter } from "../types";
 import type { Attachment } from "../types";
 
@@ -178,6 +182,87 @@ describe("chat store — open/closed default", () => {
 
     const reloaded = createChatStore({ storage });
     expect(reloaded.getState().isOpen).toBe(true);
+  });
+});
+
+describe("floating chat window", () => {
+  it("only marks a previously open window as minimized and restores the same session", () => {
+    const storage = memStorage();
+    storage.setItem("multica:chat:isOpen", "false");
+    const store = createChatStore({ storage });
+    const chat = store.getState();
+    chat.setOpen(false);
+    expect(store.getState().isMinimized).toBe(false);
+    chat.setActiveSession("session-a");
+    chat.setInputDraft("session-a", "Unsent");
+    chat.setOpen(true);
+    chat.setOpen(false);
+    expect(store.getState()).toMatchObject({ isOpen: false, isMinimized: true });
+    chat.toggle();
+    expect(store.getState()).toMatchObject({
+      isOpen: true, isMinimized: false, activeSessionId: "session-a", inputDrafts: { "session-a": "Unsent" },
+    });
+    chat.toggle();
+    expect(store.getState().isMinimized).toBe(true);
+    chat.setFloatingChatEnabled(false);
+    chat.setFloatingChatEnabled(true);
+    expect(store.getState()).toMatchObject({ isOpen: false, isMinimized: false });
+  });
+
+  it("keeps minimized windows local to their workspace and clears them on logout", () => {
+    const store = createChatStore({ storage: memStorage() });
+    const chat = store.getState();
+    const releaseA = bindChatHostWorkspaceSlug("space-a");
+    chat.setOpen(true);
+    chat.toggle();
+    const releaseB = bindChatHostWorkspaceSlug("space-b");
+    try {
+      releaseA();
+      expect(getChatHostWorkspaceSlug()).toBe("space-b");
+      expect(store.getState()).toMatchObject({ isOpen: false, isMinimized: false });
+      chat.setOpen(true);
+    } finally {
+      releaseB();
+    }
+    const releaseAgain = bindChatHostWorkspaceSlug("space-a");
+    try {
+      expect(store.getState()).toMatchObject({ isOpen: false, isMinimized: true });
+      resetAllRegisteredDrafts();
+      expect(store.getState().isMinimized).toBe(false);
+    } finally {
+      releaseAgain();
+    }
+    expect(getChatHostWorkspaceSlug()).toBeNull();
+  });
+
+  it("preserves the last manual position and size across maximize, restore and reload", () => {
+    const storage = memStorage();
+    const store = createChatStore({ storage });
+    expect(store.getState()).toMatchObject({ chatWidth: 420, chatHeight: 600, chatPosition: null });
+    expect([CHAT_MIN_W, CHAT_MIN_H]).toEqual([360, 420]);
+    store.getState().setChatBounds(0, 91, 514, 536);
+    store.getState().setExpanded(true);
+    const restored = createChatStore({ storage });
+    expect(restored.getState().isExpanded).toBe(true);
+    restored.getState().setExpanded(false);
+    expect(restored.getState()).toMatchObject({ chatWidth: 514, chatHeight: 536, chatPosition: { x: 0, y: 91 } });
+    restored.getState().setChatSize(390, 500);
+    expect(createChatStore({ storage }).getState()).toMatchObject({
+      chatWidth: 390, chatHeight: 500, chatPosition: { x: 0, y: 91 },
+    });
+  });
+
+  it("ignores invalid bounds and reads valid legacy dimensions independently", () => {
+    const storage = memStorage();
+    storage.setItem("multica:chat:width", "380");
+    storage.setItem("multica:chat:height", "Infinity");
+    storage.setItem("multica:chat:position", '{"x":-5,"y":0}');
+    const store = createChatStore({ storage });
+    store.getState().setChatBounds(NaN, 10, 500, 500);
+    store.getState().setChatBounds(20, 10, 500, -1);
+    expect(store.getState()).toMatchObject({ chatWidth: 380, chatHeight: 600, chatPosition: null });
+    storage.setItem("multica:chat:position", "{");
+    expect(createChatStore({ storage }).getState().chatPosition).toBeNull();
   });
 });
 

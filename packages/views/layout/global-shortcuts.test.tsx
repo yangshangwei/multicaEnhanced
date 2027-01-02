@@ -6,6 +6,7 @@ import {
   useShortcutStore,
 } from "@multica/core/shortcuts";
 import type { Workspace } from "@multica/core/types";
+import { bindChatHostWorkspaceSlug } from "@multica/core/chat";
 import { useModalStore } from "@multica/core/modals";
 import { useSearchStore } from "../search/search-store";
 import { GlobalShortcuts } from "./global-shortcuts";
@@ -61,7 +62,8 @@ vi.mock("@multica/core/auth", () => ({
   }),
 }));
 
-vi.mock("@multica/core/chat", () => ({
+vi.mock("@multica/core/chat", async (original) => ({
+  ...await original<typeof import("@multica/core/chat")>(),
   useChatStore: Object.assign(vi.fn(), {
     getState: () => ({
       floatingChatEnabled: state.floatingChatEnabled,
@@ -244,7 +246,7 @@ describe("GlobalShortcuts", () => {
     fireEvent.keyDown(document, { key: "b", metaKey: true });
     expect(state.toggleSidebar).toHaveBeenCalledOnce();
 
-    // Cmd+J does not toggle workspace-only floating chat in /account.
+    // A preview workspace alone cannot host floating chat.
     fireEvent.keyDown(document, { key: "j", metaKey: true });
     expect(state.chatToggle).not.toHaveBeenCalled();
 
@@ -271,6 +273,52 @@ describe("GlobalShortcuts", () => {
       userId: "user-1",
     });
     expect(state.push).toHaveBeenCalledExactlyOnceWith("/beta/issues");
+  });
+
+  it("toggles chat only while an account panel hosts it, including custom shortcuts", () => {
+    state.activeSlug = null;
+    state.pathname = "/account";
+    render(<GlobalShortcuts />);
+    const release = bindChatHostWorkspaceSlug("inbox-workspace");
+    try {
+      fireEvent.keyDown(document, { key: "j", metaKey: true });
+      expect(state.chatToggle).toHaveBeenCalledOnce();
+      act(() => useShortcutStore.getState().setShortcut("toggleChat", createShortcutChord("J", { primary: true, shift: true })));
+      fireEvent.keyDown(document, { key: "j", metaKey: true });
+      expect(state.chatToggle).toHaveBeenCalledOnce();
+      fireEvent.keyDown(document, { key: "j", metaKey: true, shiftKey: true });
+      expect(state.chatToggle).toHaveBeenCalledTimes(2);
+      state.floatingChatEnabled = false;
+      fireEvent.keyDown(document, { key: "j", metaKey: true, shiftKey: true });
+      expect(state.chatToggle).toHaveBeenCalledTimes(2);
+    } finally {
+      release();
+    }
+    state.floatingChatEnabled = true;
+    fireEvent.keyDown(document, { key: "j", metaKey: true, shiftKey: true });
+    expect(state.chatToggle).toHaveBeenCalledTimes(2);
+    expect(state.push).not.toHaveBeenCalled();
+  });
+
+  it("toggles from a workspace with Ctrl+J but leaves the full chat page alone", () => {
+    configureShortcutPlatform("windows");
+    const view = render(<GlobalShortcuts />);
+    fireEvent.keyDown(document, { key: "j", ctrlKey: true });
+    expect(state.chatToggle).toHaveBeenCalledOnce();
+    state.pathname = "/acme/chat";
+    view.rerender(<GlobalShortcuts />);
+    fireEvent.keyDown(document, { key: "j", ctrlKey: true });
+    expect(state.chatToggle).toHaveBeenCalledOnce();
+  });
+
+  it("keeps navigation shortcuts available when the minimized chat dialog stays mounted", () => {
+    render(<>
+      <GlobalShortcuts />
+      <div role="dialog" aria-hidden="true" inert />
+    </>);
+    fireEvent.keyDown(document, { key: "g" });
+    fireEvent.keyDown(document, { key: "k" });
+    expect(state.push).toHaveBeenCalledWith("/account?view=knowledge");
   });
 
   it("keeps C as a safe no-op in /account when the user has zero workspaces", () => {

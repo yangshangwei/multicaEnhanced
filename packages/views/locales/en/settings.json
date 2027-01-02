@@ -289,7 +289,7 @@
   "chat": {
     "floating_title": "Floating window",
     "floating_label": "Floating chat window",
-    "floating_hint": "Show the floating chat button in the corner of every page. On by default. When off, you can still use the Chat page."
+    "floating_hint": "Move and resize the chat window on larger screens. After minimizing, use the button in the bottom-right corner to restore it. You can still use the Chat page when this is off."
   },
   "issue": {
     "quick_create_title": "Create with agent",

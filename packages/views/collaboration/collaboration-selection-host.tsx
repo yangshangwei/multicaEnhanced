@@ -7,10 +7,12 @@ import {
   personalWorkIssueOptions,
   type CollaborationScope,
 } from "@multica/core/collaboration";
+import { useWorkspaceInboxRealtime } from "@multica/core/inbox";
 import { navigationScope, useScopeHistoryStore } from "@multica/core/navigation";
 import { WorkspaceScopeProvider } from "@multica/core/paths";
 import type { Workspace } from "@multica/core/types";
 import { workspaceListOptions } from "@multica/core/workspace/queries";
+import { usePopupVisibility } from "@multica/ui/components/ui/popup-visibility";
 import { FloatingChat } from "../chat/floating-chat";
 import { SelectionActionHost } from "../selection-actions/selection-action-host";
 
@@ -24,10 +26,12 @@ const EMPTY_WORKSPACES: Workspace[] = [];
 export function CollaborationSelectionHost({
   scope,
   issueId,
+  chatContainer,
   children,
 }: {
   scope: CollaborationScope;
   issueId?: string | null;
+  chatContainer?: HTMLElement | null;
   children: ReactNode;
 }) {
   const client = useQueryClient();
@@ -82,6 +86,10 @@ export function CollaborationSelectionHost({
     return defaultWorkspace;
   }, [workspaces, manualWorkspaceId, defaultWorkspace]);
 
+  // The collaboration issue subscription does not deliver private chat replies.
+  const visible = usePopupVisibility();
+  useWorkspaceInboxRealtime(visible && activeWorkspace ? activeWorkspace.id : null);
+
   if (!activeWorkspace) {
     return <>{children}</>;
   }
@@ -96,7 +104,7 @@ export function CollaborationSelectionHost({
           onSelectWorkspace: setManualWorkspaceId,
         }}
       />
-      <FloatingChat />
+      <FloatingChat container={chatContainer} />
     </WorkspaceScopeProvider>
   );
 }

@@ -175,6 +175,8 @@
   "window": {
     "new_chat_tooltip": "New chat",
     "restore_tooltip": "Restore",
+    "restore_chat": "Restore AI Chat",
+    "move_hint": "Drag to move or double-click to maximize",
     "expand_tooltip": "Expand",
     "minimize_tooltip": "Minimize",
     "another_running": "Another chat is running",

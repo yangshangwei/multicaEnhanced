@@ -1,142 +1,125 @@
 "use client";
 
-import React, { useRef, useCallback, useState, useEffect } from "react";
+import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { CHAT_MIN_W, CHAT_MIN_H, useChatStore } from "@multica/core/chat";
+import type { ChatResizeDirection } from "./chat-resize-handles";
 
-type DragDir = "left" | "top" | "corner";
+const INSET = 16;
+type Direction = ChatResizeDirection | "move";
+type Size = { width: number; height: number };
+type Bounds = Size & { x: number; y: number };
 
-const MAX_RATIO = 0.9;
-const FALLBACK_MAX_W = 800;
-const FALLBACK_MAX_H = 700;
-
-function clamp(v: number, min: number, max: number) {
-  return Math.max(min, Math.min(max, v));
+function clamp(value: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, value));
 }
 
-export function useChatResize(
-  windowRef: React.RefObject<HTMLDivElement | null>,
-) {
+function dragBounds(start: Bounds, area: Size, direction: Direction, dx: number, dy: number): Bounds {
+  if (direction === "move") {
+    return {
+      ...start,
+      x: clamp(start.x + dx, 0, area.width - start.width),
+      y: clamp(start.y + dy, 0, area.height - start.height),
+    };
+  }
+
+  // Only the grabbed edges move. The other edges anchor the minimum size.
+  const { x, y } = start;
+  const right = x + start.width;
+  const bottom = y + start.height;
+  const minWidth = Math.min(CHAT_MIN_W, area.width);
+  const minHeight = Math.min(CHAT_MIN_H, area.height);
+  const leftEdge = direction.includes("left") ? clamp(x + dx, 0, right - minWidth) : x;
+  const topEdge = direction.includes("top") ? clamp(y + dy, 0, bottom - minHeight) : y;
+  const rightEdge = direction.includes("right") ? clamp(right + dx, x + minWidth, area.width) : right;
+  const bottomEdge = direction.includes("bottom") ? clamp(bottom + dy, y + minHeight, area.height) : bottom;
+  return { x: leftEdge, y: topEdge, width: rightEdge - leftEdge, height: bottomEdge - topEdge };
+}
+
+export function useChatResize(windowRef: RefObject<HTMLDivElement | null>) {
   const chatWidth = useChatStore((s) => s.chatWidth);
   const chatHeight = useChatStore((s) => s.chatHeight);
+  const position = useChatStore((s) => s.chatPosition);
   const isExpanded = useChatStore((s) => s.isExpanded);
-  const setChatSize = useChatStore((s) => s.setChatSize);
+  const isOpen = useChatStore((s) => s.isOpen);
   const setExpanded = useChatStore((s) => s.setExpanded);
+  const [area, setArea] = useState<Size>({ width: 0, height: 0 });
+  const [preview, setPreview] = useState<Bounds | null>(null);
+  const cancelDrag = useRef<(() => void) | null>(null);
 
-  // ── Container bounds via ResizeObserver ────────────────────────────────
-  const boundsRef = useRef({ maxW: FALLBACK_MAX_W, maxH: FALLBACK_MAX_H });
-  const [boundsReady, setBoundsReady] = useState(false);
-  const [isDragging, setIsDragging] = useState(false);
-  const [, setRevision] = useState(0);
-
-  useEffect(() => {
-    const el = windowRef.current;
-    const parent = el?.parentElement;
+  useLayoutEffect(() => {
+    const parent = windowRef.current?.parentElement;
     if (!parent) return;
-
-    const update = () => {
-      const maxW = Math.floor(parent.clientWidth * MAX_RATIO);
-      const maxH = Math.floor(parent.clientHeight * MAX_RATIO);
-      setBoundsReady(true); // idempotent once true
-      // Only trigger a re-render if the bounds actually changed. Without this
-      // guard, any spurious ResizeObserver notification (including sub-pixel
-      // layout jitter during mount) schedules a setState that feeds back into
-      // the observer, producing "Maximum update depth exceeded".
-      const prev = boundsRef.current;
-      if (prev.maxW === maxW && prev.maxH === maxH) return;
-      boundsRef.current = { maxW, maxH };
-      setRevision((r) => r + 1);
+    const measure = () => {
+      const width = parent.clientWidth;
+      const height = parent.clientHeight;
+      setArea((old) => old.width === width && old.height === height ? old : { width, height });
     };
-
-    // Measure immediately (parent is already in DOM at this point)
-    update();
-
-    const ro = new ResizeObserver(update);
-    ro.observe(parent);
-    return () => ro.disconnect();
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(parent);
+    return () => observer.disconnect();
   }, [windowRef]);
 
-  // ── Derive rendered size ──────────────────────────────────────────────
-  const { maxW, maxH } = boundsRef.current;
+  // A resize of the host invalidates the gesture's frame of reference.
+  useLayoutEffect(() => () => cancelDrag.current?.(), [area, isOpen, isExpanded]);
 
-  const renderWidth = isExpanded ? maxW : clamp(chatWidth, CHAT_MIN_W, maxW);
-  const renderHeight = isExpanded ? maxH : clamp(chatHeight, CHAT_MIN_H, maxH);
+  const width = clamp(chatWidth, CHAT_MIN_W, area.width);
+  const height = clamp(chatHeight, CHAT_MIN_H, area.height);
+  const normal = {
+    width, height,
+    x: clamp(position?.x ?? area.width - width - INSET, 0, area.width - width),
+    y: clamp(position?.y ?? area.height - height - INSET, 0, area.height - height),
+  };
+  const bounds = isExpanded ? { ...area, x: 0, y: 0 } : preview ?? normal;
+  const boundsReady = area.width > 0 && area.height > 0;
 
-  // ── Expand / Restore ──────────────────────────────────────────────────
-  // Right-edge context drawer always fills container height; expand/restore
-  // toggles horizontal drawer width.
-  const isAtMax = renderWidth >= maxW;
-
-  const toggleExpand = useCallback(() => {
-    if (isExpanded || isAtMax) {
-      setChatSize(CHAT_MIN_W, CHAT_MIN_H);
-    } else {
-      setExpanded(true);
+  function startDrag(event: ReactPointerEvent<HTMLElement>, direction: Direction) {
+    if (isExpanded || !boundsReady || event.button !== 0 || !event.isPrimary || cancelDrag.current) return;
+    event.preventDefault();
+    const { currentTarget: handle, pointerId, clientX, clientY } = event;
+    handle.setPointerCapture?.(pointerId);
+    const controller = new AbortController();
+    const options = { signal: controller.signal, capture: true };
+    let next = normal;
+    function move(pointer: PointerEvent) {
+      if (pointer.pointerId !== pointerId) return;
+      const dx = Math.round(pointer.clientX - clientX);
+      const dy = Math.round(pointer.clientY - clientY);
+      // Do not turn ordinary header clicks or a double click into a move.
+      if (direction === "move" && next === normal && Math.max(Math.abs(dx), Math.abs(dy)) < 3) return;
+      next = dragBounds(normal, area, direction, dx, dy);
+      setPreview(next);
     }
-  }, [isExpanded, isAtMax, setChatSize, setExpanded]);
+    function cancel() {
+      controller.abort();
+      cancelDrag.current = null;
+      if (handle.hasPointerCapture?.(pointerId)) handle.releasePointerCapture(pointerId);
+      setPreview(null);
+    }
+    function finish(pointer: PointerEvent) {
+      if (pointer.pointerId !== pointerId) return;
+      cancel();
+      if (pointer.type !== "pointerup") return;
+      const { x, y, width, height } = next;
+      if (x === normal.x && y === normal.y && width === normal.width && height === normal.height) return;
+      // A smaller host can temporarily constrain one or both dimensions.
+      // Moving the window must not silently overwrite those preferences.
+      useChatStore.getState().setChatBounds(
+        x, y,
+        width === normal.width ? chatWidth : width,
+        height === normal.height ? chatHeight : height,
+      );
+    }
+    cancelDrag.current = cancel;
+    document.addEventListener("pointermove", move, options);
+    document.addEventListener("pointerup", finish, options);
+    document.addEventListener("pointercancel", finish, options);
+    handle.addEventListener("lostpointercapture", finish, options);
+    window.addEventListener("blur", cancel, options);
+  }
 
-  // ── Drag ──────────────────────────────────────────────────────────────
-  const dragRef = useRef<{
-    startX: number;
-    startY: number;
-    startW: number;
-    startH: number;
-    dir: DragDir;
-  } | null>(null);
-
-  const startDrag = useCallback(
-    (e: React.PointerEvent, dir: DragDir) => {
-      e.preventDefault();
-      (e.target as HTMLElement).setPointerCapture(e.pointerId);
-
-      dragRef.current = {
-        startX: e.clientX,
-        startY: e.clientY,
-        startW: renderWidth,
-        startH: renderHeight,
-        dir,
-      };
-      setIsDragging(true);
-
-      const onPointerMove = (ev: PointerEvent) => {
-        const d = dragRef.current;
-        if (!d) return;
-
-        const { maxW: mw, maxH: mh } = boundsRef.current;
-
-        const rawW =
-          dir === "left" || dir === "corner"
-            ? d.startW - (ev.clientX - d.startX)
-            : d.startW;
-        const rawH =
-          dir === "top" || dir === "corner"
-            ? d.startH - (ev.clientY - d.startY)
-            : d.startH;
-
-        setChatSize(clamp(rawW, CHAT_MIN_W, mw), clamp(rawH, CHAT_MIN_H, mh));
-      };
-
-      const onPointerUp = () => {
-        dragRef.current = null;
-        setIsDragging(false);
-        document.removeEventListener("pointermove", onPointerMove);
-        document.removeEventListener("pointerup", onPointerUp);
-        document.body.style.cursor = "";
-        document.body.style.userSelect = "";
-      };
-
-      document.addEventListener("pointermove", onPointerMove);
-      document.addEventListener("pointerup", onPointerUp);
-
-      const cursorMap: Record<DragDir, string> = {
-        left: "col-resize",
-        top: "row-resize",
-        corner: "nw-resize",
-      };
-      document.body.style.cursor = cursorMap[dir];
-      document.body.style.userSelect = "none";
-    },
-    [renderWidth, renderHeight, setChatSize],
-  );
-
-  return { renderWidth, renderHeight, isAtMax, boundsReady, isDragging, toggleExpand, startDrag };
+  return {
+    renderX: bounds.x, renderY: bounds.y, renderWidth: bounds.width, renderHeight: bounds.height,
+    boundsReady, isDragging: preview !== null, toggleExpand: () => setExpanded(!isExpanded), startDrag,
+  };
 }

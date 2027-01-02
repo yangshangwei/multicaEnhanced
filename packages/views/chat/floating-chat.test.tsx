@@ -1,10 +1,11 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PopupVisibilityProvider } from "@multica/ui/components/ui/popup-visibility";
 
 const mocks = vi.hoisted(() => ({
   enabled: true,
   isOpen: true,
+  isMinimized: false,
   pathname: "/account/inbox",
   explicitScope: { id: "ws-1", slug: "space" } as { id: string; slug: string } | null,
   bindSlug: vi.fn(),
@@ -17,8 +18,8 @@ vi.mock("@multica/core/chat", () => ({
     mocks.bindSlug(slug);
     return mocks.unbindSlug;
   },
-  useChatStore: (select: (state: { floatingChatEnabled: boolean; isOpen: boolean }) => unknown) =>
-    select({ floatingChatEnabled: mocks.enabled, isOpen: mocks.isOpen }),
+  useChatStore: (select: (state: { floatingChatEnabled: boolean; isOpen: boolean; isMinimized: boolean }) => unknown) =>
+    select({ floatingChatEnabled: mocks.enabled, isOpen: mocks.isOpen, isMinimized: mocks.isMinimized }),
 }));
 vi.mock("@multica/core/paths", () => ({
   useWorkspacePaths: () => ({ chat: () => "/space/chat" }),
@@ -40,11 +41,28 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.enabled = true;
   mocks.isOpen = true;
+  mocks.isMinimized = false;
   mocks.pathname = "/account/inbox";
   mocks.explicitScope = { id: "ws-1", slug: "space" };
 });
 
 describe("FloatingChat", () => {
+  it("restores a minimized workspace across panel remounts without duplicating the chat page", async () => {
+    mocks.isOpen = false;
+    mocks.isMinimized = true;
+    const panel = document.createElement("div");
+    const view = render(<FloatingChat container={panel} />);
+    expect(await within(panel).findByTestId("chat-window")).toHaveAttribute("data-autofocus", "false");
+    expect(view.container).toBeEmptyDOMElement();
+    mocks.pathname = "/space/chat";
+    view.rerender(<FloatingChat container={panel} />);
+    expect(panel).toBeEmptyDOMElement();
+    mocks.pathname = "/account";
+    mocks.enabled = false;
+    view.rerender(<FloatingChat container={panel} />);
+    expect(panel).toBeEmptyDOMElement();
+  });
+
   it("binds and unbinds the explicit panel workspace slug and hides when inactive", async () => {
     const view = render(
       <PopupVisibilityProvider visible>
