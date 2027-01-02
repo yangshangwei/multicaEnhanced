@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("@multica/core/admin", async original => ({
   ...await original<typeof import("@multica/core/admin")>(),
+  useAdminAccess: () => ({ status: "ready", identity: { role: "platform_observer", allowedActions: [] } }),
   useAdminExecutions: () => state, executionStatuses: ["queued", "failed", "unknown"], executionSources: ["issue", "chat", "unknown"]
 }));
 function mount(params = new URLSearchParams()) {

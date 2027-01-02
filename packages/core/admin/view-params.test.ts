@@ -32,10 +32,18 @@ describe("administration filter boundaries", () => {
     ["timezone", "Mars/Phobos", "invalidTimezone"],
     ["timezone", "Local", "invalidTimezone"],
     ["workspace_id", "abc", "invalidId"],
+    ["model", "gpt 4", "invalidModel"],
+    ["model", "/fast", "invalidModel"],
+    ["model", "a".repeat(129), "tooLong"],
     ["q", "a".repeat(129), "tooLong"],
     ["time_to", "2026-10-06T00:00:00Z", "futureTime"],
   ])("identifies invalid %s at its field", (name, value, code) => {
     expect(validateAdminFilters(new URLSearchParams({ [name]: value }), { now })[name]).toBe(code);
+  });
+  it("accepts the same model identifiers as a ranked drilldown", () => {
+    for (const model of ["family/fast+1", "v2.0_model@host:latest~1-2", "x".repeat(128)]) {
+      expect(validateAdminFilters(new URLSearchParams({ model }), { now })).toEqual({});
+    }
   });
   it("does not coerce an impossible calendar day into another date", () => {
     const params = normalizeAdminFilters(fields({ time_from: "2026-02-30" }), { dateOnly: true, now });

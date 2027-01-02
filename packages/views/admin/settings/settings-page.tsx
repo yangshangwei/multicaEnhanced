@@ -31,7 +31,13 @@ export function AdminSettingsPage() {
         <MetricRows layout="settings" rows={[
           { label: t($ => $.alerts.rules.queue_timeout), value: data.alertThresholds?.queueMinutes ?? data.configuration.queueTimeout?.minutes },
           { label: t($ => $.alerts.rules.run_timeout), value: data.alertThresholds?.runMinutes ?? data.configuration.runTimeout?.minutes },
+          ...(data.alertThresholds?.offlineMinutes == null ? [] : [
+            { label: t($ => $.alerts.rules.installation_offline), value: data.alertThresholds.offlineMinutes },
+          ]),
         ]} />
+        {data.aggregateNotificationsEnabled !== undefined && <p className="max-w-prose text-body text-muted-foreground">
+          {data.aggregateNotificationsEnabled === true ? t($ => $.settings.thresholds.external) : t($ => $.settings.thresholds.monitorOnly)}
+        </p>}
         {(data.configuration.queueTimeout?.invalid || data.configuration.runTimeout?.invalid) &&
           <p role="status" className="text-body">{t($ => $.settings.invalidTimeout)}</p>}
         {data.alertThresholds && <AlertThresholdControls organizationId={data.scope} thresholds={data.alertThresholds}
@@ -97,7 +103,7 @@ function AlertThresholdControls({ organizationId, thresholds, stale, onRefresh }
     targetName={identity.organizationName ?? t($ => $.audit.targetKinds.alertThresholds)}
     label={t($ => $.settings.thresholds.edit)} onRefresh={onRefresh}
     target={{ id: organizationId, action: "alert_thresholds", version: thresholds.version,
-      queueMinutes: thresholds.queueMinutes, runMinutes: thresholds.runMinutes }} />;
+      queueMinutes: thresholds.queueMinutes, runMinutes: thresholds.runMinutes, offlineMinutes: thresholds.offlineMinutes }} />;
 }
 
 // Kept outside the deployment read so its refresh failures cannot unmount an

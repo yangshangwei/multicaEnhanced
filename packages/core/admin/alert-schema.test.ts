@@ -72,3 +72,63 @@ it("keeps the original three failures in order and requires recovery before clos
   expect(parseAdminAlert({ ...streak, subject_kind: "task" })).toBeNull();
   expect(parseAdminAlert(raw)?.failureTaskIds).toBeNull();
 });
+
+it("binds each new detector's trigger evidence to its subject and drops unrelated fields", () => {
+  const offline = { ...raw, rule: "installation_offline", subject_kind: "installation",
+    evidence: { last_seen_at: "2026-09-30T23:30:00Z", offline_minutes: 30, diagnostic: "private" } };
+  expect(parseAdminAlert(offline)?.evidence).toEqual({
+    rule: "installation_offline", lastSeenAt: offline.evidence.last_seen_at, offlineMinutes: 30,
+  });
+  const rate = { ...raw, rule: "failure_rate", subject_kind: "organization",
+    evidence: { window_from: "2026-09-30T23:45:00Z", window_to: raw.first_seen_at, total: 25, failed: 10,
+      previous_total: 0, previous_failed: 0, affected_workspaces: 2, top_failure_code: "idle_watchdog" } };
+  expect(parseAdminAlert(rate)).toMatchObject({ subjectKind: "organization", evidence: {
+    rule: "failure_rate", failed: 10, total: 25, previousTotal: 0, previousFailed: 0, affectedWorkspaces: 2,
+    windowFrom: rate.evidence.window_from, windowTo: raw.first_seen_at, topFailureCode: "idle_watchdog",
+  } });
+  const capacity = { ...raw, rule: "capacity_shortage", subject_kind: "agent",
+    evidence: { queued: 4, reason: "concurrency_full", oldest_queued_at: offline.evidence.last_seen_at } };
+  expect(parseAdminAlert(capacity)?.evidence).toEqual({
+    rule: "capacity_shortage", queued: 4, reason: "concurrency_full", oldestQueuedAt: offline.evidence.last_seen_at,
+  });
+  for (const alert of [offline, rate, capacity]) {
+    expect(parseAdminAlert({ ...alert, subject_kind: "task" })).toBeNull();
+    expect(parseAdminAlert({ ...alert, evidence: null })?.evidence).toBeNull();
+  }
+  expect(parseAdminAlert({ ...rate, subject_id: "22222222-2222-4222-8222-222222222222" })).toBeNull();
+  for (const patch of [{ failed: 26 }, { previous_failed: 1 }, { window_from: raw.first_seen_at }, { total: -1 }]) {
+    expect(parseAdminAlert({ ...rate, evidence: { ...rate.evidence, ...patch } })).toBeNull();
+  }
+  expect(parseAdminAlert({ ...capacity, evidence: offline.evidence })).toBeNull();
+  for (const alert of [offline, rate, capacity]) {
+    expect(parseAdminAlert({ ...alert, first_seen_at: "2026-09-01T00:00:00Z" })).toBeNull();
+  }
+  expect(parseAdminAlert({ ...rate, evidence: { ...rate.evidence, window_to: "2026-10-01T00:00:00.988780Z" } })).not.toBeNull();
+  expect(parseAdminAlert({ ...capacity, evidence: { ...capacity.evidence, reason: "future" } })?.evidence)
+    .toMatchObject({ reason: "unknown" });
+  expect(parseAdminAlert({ ...raw, rule: "future", evidence: { message: "private" } })?.evidence).toBeNull();
+});
+
+it("preserves the opening sample when a later failure-rate window reaches critical severity", () => {
+  const opening = { window_from: "2026-09-30T23:45:00Z", window_to: raw.first_seen_at, total: 25, failed: 5,
+    previous_total: 20, previous_failed: 1, affected_workspaces: 2, top_failure_code: "idle_watchdog" };
+  const critical = { window_from: "2026-09-30T23:45:15Z", window_to: "2026-10-01T00:00:15Z", total: 20, failed: 8 };
+  const parse = (critical_window: unknown) => parseAdminAlert({
+    ...raw, severity: "critical", rule: "failure_rate", subject_kind: "organization",
+    evidence: { ...opening, critical_window },
+  });
+  expect(parse({ ...critical, details: "private" })?.evidence).toMatchObject({
+    windowFrom: opening.window_from, windowTo: opening.window_to, failed: 5, total: 25,
+    criticalWindow: { windowFrom: critical.window_from, windowTo: critical.window_to, total: 20, failed: 8 },
+  });
+  expect(JSON.stringify(parse({ ...critical, details: "private" }))).not.toContain("private");
+  for (const patch of [{ failed: 7 }, { total: 19 }, { failed: 21 }, { window_to: opening.window_to },
+    { window_to: "2026-09-30T23:59:59Z" }, { window_from: critical.window_to }, { window_from: "invalid" }]) {
+    expect(parse({ ...critical, ...patch })).toBeNull();
+  }
+});
+
+it.each(["failure_rate_normal", "capacity_available", "queue_drained"])("keeps %s automatic", resolutionCode => {
+  expect(parseAdminAlert({ ...raw, resolution_code: resolutionCode })?.resolutionCode).toBe(resolutionCode);
+  expect(adminAlertChangeSchema.safeParse({ action: "close", reason: "Reviewed", expectedVersion: "2", resolutionCode }).success).toBe(false);
+});

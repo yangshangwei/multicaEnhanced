@@ -1,6 +1,6 @@
 "use client";
 import { useId, useState, type FormEvent, type ReactNode } from "react";
-import { adminReturnHref, executionSources, executionStatuses, normalizeAdminFilters } from "@multica/core/admin";
+import { adminInstantInput, adminReturnHref, executionSources, executionStatuses, normalizeAdminFilters } from "@multica/core/admin";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { Label } from "@multica/ui/components/ui/label";
@@ -78,10 +78,17 @@ export function AdminExecutionFilters({ issueStatuses }: { issueStatuses?: Issue
     ["runtime_id", t($ => $.executions.runtime)],
     ["user_id", t($ => $.executions.user)],
     ["installation_id", t($ => $.executions.installation)],
+    ["model", t($ => $.executions.model)],
   );
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const next = normalizeAdminFilters(new FormData(event.currentTarget));
+    // The native controls show whole seconds. Keep the server's full bounds
+    // when a drilldown is refined without changing the displayed times.
+    for (const name of ["time_from", "time_to"]) {
+      const prior = params.get(name);
+      if (prior && next.get(name) === `${adminInstantInput(prior)}Z`) next.set(name, prior);
+    }
     const problem = next.get("problem");
     if (problem === "long_queue" || problem === "long_run") {
       next.delete("time_from");
@@ -93,6 +100,8 @@ export function AdminExecutionFilters({ issueStatuses }: { issueStatuses?: Issue
       next.set("time_basis", "finished");
       next.set("status", "failed");
     }
+    const code = params.get("failure_code");
+    if (!issues && code && next.get("status") === "failed") next.set("failure_code", code);
     if (!feedback.validate(next, event.currentTarget)) return;
     if (!issues && !problem) {
       const basis = params.get("time_basis");

@@ -13,7 +13,7 @@ function sameTarget(a: AdminControlTarget, b: AdminControlTarget) {
     case "admission": return b.action === "admission" && a.admission === b.admission && a.version === b.version;
     case "inbox": return b.action === "inbox" && a.reviewAction === b.reviewAction && a.version === b.version && a.reviewId === b.reviewId;
     case "alert_thresholds": return b.action === "alert_thresholds" && a.version === b.version &&
-      a.queueMinutes === b.queueMinutes && a.runMinutes === b.runMinutes;
+      a.queueMinutes === b.queueMinutes && a.runMinutes === b.runMinutes && a.offlineMinutes === b.offlineMinutes;
     case "alert_silence": return b.action === "alert_silence" && a.rule === b.rule && a.version === b.version && a.end === b.end;
     case "alert": return b.action === "alert" && a.alertAction === b.alertAction && a.version === b.version;
     case "collaboration_gate": return b.action === "collaboration_gate" && a.gateAction === b.gateAction;
@@ -42,7 +42,7 @@ export function AdminControlPanel({ id, scope, target = null, label = "", target
   const restored: AdminControlTarget | null = input ? input.action === "inbox"
     ? { id: input.id, action: "inbox", reviewAction: input.body.action, version: input.body.expectedVersion, reviewId: input.body.expectedReviewId }
     : input.action === "alert" ? { id: input.id, action: "alert", alertAction: input.body.action, version: input.body.expectedVersion, requiresResolution: input.body.action === "close" && !!input.body.resolutionCode } : input.action === "cancel" ? { id: input.id, action: "cancel", fence: input.body.expectedExecutionFence }
-    : input.action === "alert_thresholds" ? { id: input.id, action: "alert_thresholds", version: input.body.expectedVersion, queueMinutes: input.body.queueMinutes, runMinutes: input.body.runMinutes }
+    : input.action === "alert_thresholds" ? { id: input.id, action: "alert_thresholds", version: input.body.expectedVersion, queueMinutes: input.body.queueMinutes, runMinutes: input.body.runMinutes, offlineMinutes: input.body.offlineMinutes }
     : input.action === "alert_silence" ? { id: input.id, action: "alert_silence", version: input.body.expectedVersion, rule: input.body.rule, end: input.body.durationMinutes === 0 }
     : input.action === "collaboration_gate" ? { id: input.id, action: "collaboration_gate", gateAction: input.body.action, epoch: "" } : { id: input.id, action: "admission", admission: input.body.admission, version: input.body.expectedAdmissionVersion } : null;
   const selected = snapshot ?? restored;

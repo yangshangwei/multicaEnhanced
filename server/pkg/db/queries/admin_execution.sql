@@ -58,7 +58,11 @@ WITH candidates AS (
  AND (sqlc.narg('installation_id')::uuid IS NULL OR t.execution_installation_id = sqlc.narg('installation_id'))
  AND (sqlc.arg('status')::text = '' OR t.status = sqlc.arg('status'))
  AND (sqlc.narg('agent_id')::uuid IS NULL OR t.agent_id=sqlc.narg('agent_id'))
- AND (sqlc.arg('failure_code')::text='' OR t.failure_reason=sqlc.arg('failure_code'))
+ AND (sqlc.arg('failure_code')::text='' OR t.failure_reason=sqlc.arg('failure_code')
+   OR (sqlc.arg('failure_code')='unknown' AND NOT coalesce(t.failure_reason=ANY(sqlc.arg('known_reasons')::text[]),false)))
+ AND (sqlc.arg('model')::text='' OR EXISTS (
+   SELECT 1 FROM task_usage u WHERE u.task_id=t.id GROUP BY u.task_id
+   HAVING min(u.model)=sqlc.arg('model')::text AND max(u.model)=sqlc.arg('model')::text))
  AND (sqlc.arg('problem')::text=''
    OR (sqlc.arg('problem')='long_queue' AND t.queued_at_source='transition' AND t.queued_at<=sqlc.arg('as_of')::timestamptz-sqlc.arg('queue_minutes')::int*interval '1 minute')
    OR (sqlc.arg('problem')='long_run' AND t.started_at<=sqlc.arg('as_of')::timestamptz-sqlc.arg('run_minutes')::int*interval '1 minute')
@@ -115,3 +119,23 @@ AND (sqlc.arg('status')::text='' OR i.status=sqlc.arg('status'))
 AND (sqlc.arg('search')::text='' OR i.id::text ILIKE '%'||sqlc.arg('search')||'%' OR w.issue_prefix||'-'||i.number::text ILIKE '%'||sqlc.arg('search')||'%')
 AND (sqlc.narg('after_time')::timestamptz IS NULL OR (i.created_at,i.id)<(sqlc.narg('after_time'),sqlc.narg('after_id')::uuid))
 ORDER BY i.created_at DESC,i.id DESC LIMIT sqlc.arg('page_limit')::int;
+
+-- name: GetAdminExecutionFollowup :one
+-- Detail only. An explicit direct link to a newer attempt is required.
+SELECT child.id, child.status, CASE WHEN child.retry_of_task_id=original.id THEN 'retry' ELSE 'rerun' END::text AS kind
+FROM agent_task_queue original JOIN agent a ON a.id=original.agent_id
+JOIN organization_workspace ow ON ow.workspace_id=a.workspace_id AND ow.organization_id=sqlc.arg('organization_id')::uuid
+JOIN agent_task_queue child ON child.agent_id=original.agent_id AND child.id<>original.id
+ AND (child.retry_of_task_id=original.id OR child.rerun_of_task_id=original.id)
+ -- A successful quick-create child gains its own issue after completion.
+ -- The issue must attest to that exact child in the same workspace.
+ AND (child.issue_id IS NOT DISTINCT FROM original.issue_id OR (
+   original.issue_id IS NULL AND original.context->>'type'='quick_create'
+   AND child.context->>'type'='quick_create' AND child.status='completed'
+   AND EXISTS (SELECT 1 FROM issue produced WHERE produced.id=child.issue_id
+     AND produced.workspace_id=a.workspace_id AND produced.origin_type='quick_create' AND produced.origin_id=child.id)
+ ))
+ AND child.chat_session_id IS NOT DISTINCT FROM original.chat_session_id
+ AND child.created_at>=original.created_at AND child.created_at<=sqlc.arg('as_of')::timestamptz
+WHERE original.id=sqlc.arg('task_id')::uuid AND original.status='failed'
+ORDER BY child.created_at DESC, child.id DESC LIMIT 1;

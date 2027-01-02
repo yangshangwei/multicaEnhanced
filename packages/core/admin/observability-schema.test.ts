@@ -12,6 +12,19 @@ const raw = { scope: id, as_of: window.time_to, data_quality: "complete", window
   alerts: { open: 0, acknowledged: 0, resolved: 0 },
 };
 describe("observation windows and metric boundaries", () => {
+  it("keeps ranking filters bounded and treats missing comparisons as unavailable", () => {
+    const rank = { kind: "agent_id", key: id, label: null, count: 2 };
+    const today = { ...window, completed: 4, failed: 2 };
+    const yesterday = { ...window, time_from: "2026-09-30T00:00:00Z", time_to: window.time_from, completed: 0, failed: 0 };
+    expect(parseAdminOverview({ ...raw, failure_ranks: [rank], failure_comparison: { today, yesterday } })).toMatchObject({
+      failureRanks: [rank], failureComparison: { today: { completed: 4, failed: 2 }, yesterday: { failed: 0 } },
+    });
+    for (const invalid of [{ ...rank, kind: "return_to" }, { ...rank, key: "not an id" }, { ...rank, kind: "model", key: "bad model" }, { ...rank, count: 0 }]) {
+      expect(parseAdminOverview({ ...raw, failure_ranks: [invalid] })?.failureRanks).toBeUndefined();
+    }
+    expect(parseAdminOverview({ ...raw, failure_ranks: Array(26).fill(rank) })?.failureRanks).toBeUndefined();
+    expect(parseAdminOverview(raw)?.failureComparison).toBeUndefined();
+  });
   it("pins one explicit default window and preserves deliberate filters", () => {
     const params = observationParams(new URLSearchParams("timezone=Asia%2FShanghai&status=failed"), new Date("2026-10-02T00:00:00Z"));
     expect(params.get("time_from")).toBe("2026-10-01T00:00:00.000Z");

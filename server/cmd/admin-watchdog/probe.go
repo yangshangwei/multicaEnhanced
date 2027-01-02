@@ -137,7 +137,7 @@ func detectorCheck(ctx context.Context, db *pgx.ConnConfig) (string, string, str
 	return healthy, state, rule
 }
 
-var rules = []string{"installation_unreachable", "queue_timeout", "execution_failed", "run_timeout", "consecutive_failures"}
+var rules = []string{"installation_unreachable", "queue_timeout", "execution_failed", "run_timeout", "consecutive_failures", "installation_offline", "failure_rate", "capacity_shortage"}
 
 func detectorState(now time.Time, all map[string]observation) (string, string) {
 	worst, rule := healthy, ""

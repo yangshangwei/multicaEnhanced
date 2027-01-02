@@ -17,7 +17,7 @@ UPDATE admin_operation SET state=$1::text, result_code=$2::text,
     updated_at=clock_timestamp(), version=version+1
 WHERE id=$3::uuid AND organization_id=$4::uuid
   AND kind='alert.silence' AND target_kind='alert_silence'
-RETURNING id, organization_id, actor_kind, actor_id, actor_auth_version, target_kind, target_id, kind, idempotency_key, payload_hash, reason, state, result_code, version, confirmation, reconciliation_state, target_installation_id, target_task_id, binding_id, binding_epoch, execution_fence, root_operation_id, ack_deadline, accepted_at, applied_at, confirmed_at, created_at, updated_at, execution_runtime_id, execution_dispatched_at, next_reconcile_at, effects_completed_at
+RETURNING id, organization_id, actor_kind, actor_id, actor_auth_version, target_kind, target_id, kind, idempotency_key, payload_hash, reason, state, result_code, version, confirmation, reconciliation_state, target_installation_id, target_task_id, binding_id, binding_epoch, execution_fence, root_operation_id, ack_deadline, accepted_at, applied_at, confirmed_at, created_at, updated_at, execution_runtime_id, execution_dispatched_at, next_reconcile_at, effects_completed_at, handoff_peer_id, handoff_note
 `
 
 type FinishAdminAlertSilenceOperationParams struct {
@@ -68,6 +68,8 @@ func (q *Queries) FinishAdminAlertSilenceOperation(ctx context.Context, arg Fini
 		&i.ExecutionDispatchedAt,
 		&i.NextReconcileAt,
 		&i.EffectsCompletedAt,
+		&i.HandoffPeerID,
+		&i.HandoffNote,
 	)
 	return i, err
 }

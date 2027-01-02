@@ -160,8 +160,8 @@ func TestAdminAlertThresholdChangeIsAtomicAndScoped(t *testing.T) {
 		SELECT count(*) FROM admin_audit_event
 		WHERE operation_id=$1 AND action='alert.thresholds' AND phase='applied'
 		AND reason='Weekend maintenance' AND actor_user_id=$2
-		AND before_state='{"version":"1","queue_minutes":7,"run_minutes":60}'::jsonb
-		AND after_state='{"version":"2","queue_minutes":1,"run_minutes":43200}'::jsonb`, op.ID, ops) != 1 {
+		AND before_state='{"version":"1","queue_minutes":7,"run_minutes":60,"offline_minutes":30}'::jsonb
+		AND after_state='{"version":"2","queue_minutes":1,"run_minutes":43200,"offline_minutes":30}'::jsonb`, op.ID, ops) != 1 {
 		t.Fatal("missing or duplicate audit snapshot on replay", err)
 	}
 	other := change

@@ -3,8 +3,9 @@ import { z } from "zod";
 const instant = z.iso.datetime({ offset: true });
 const dayMs = 86_400_000;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+export const adminModelIdPattern = /^[A-Za-z0-9][A-Za-z0-9_./@:+~-]{0,127}$/;
 const utf8 = new TextEncoder();
-export type AdminFilterError = "invalidTime" | "invalidId" | "invalidTimezone" | "invalidRange" | "rangeTooLong" | "futureTime" | "tooLong";
+export type AdminFilterError = "invalidTime" | "invalidId" | "invalidModel" | "invalidTimezone" | "invalidRange" | "rangeTooLong" | "futureTime" | "tooLong";
 export interface AdminFilterValidationOptions {
   maxWindowDays?: number | null;
   now?: Date;
@@ -50,6 +51,7 @@ export function validateAdminFilters(params: URLSearchParams, { maxWindowDays = 
   for (const [name, value] of params) {
     if (!value || name === "cursor" || name === "return_to") continue;
     if (name.endsWith("_id") && !uuid.test(value)) errors[name] = "invalidId";
+    if (name === "model" && !adminModelIdPattern.test(value)) errors[name] = "invalidModel";
     if (utf8.encode(value).length > 128 || value.includes("\0")) errors[name] = "tooLong";
   }
   const zone = params.get("timezone");

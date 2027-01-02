@@ -16,7 +16,7 @@ UPDATE admin_operation SET target_installation_id=target_id,state='succeeded',
  confirmation='not_required',reconciliation_state='complete',applied_at=now(),confirmed_at=now(),
  updated_at=now(),version=version+1
 WHERE id=$1 AND kind='installation.admission' AND target_kind='installation'
-RETURNING id, organization_id, actor_kind, actor_id, actor_auth_version, target_kind, target_id, kind, idempotency_key, payload_hash, reason, state, result_code, version, confirmation, reconciliation_state, target_installation_id, target_task_id, binding_id, binding_epoch, execution_fence, root_operation_id, ack_deadline, accepted_at, applied_at, confirmed_at, created_at, updated_at, execution_runtime_id, execution_dispatched_at, next_reconcile_at, effects_completed_at
+RETURNING id, organization_id, actor_kind, actor_id, actor_auth_version, target_kind, target_id, kind, idempotency_key, payload_hash, reason, state, result_code, version, confirmation, reconciliation_state, target_installation_id, target_task_id, binding_id, binding_epoch, execution_fence, root_operation_id, ack_deadline, accepted_at, applied_at, confirmed_at, created_at, updated_at, execution_runtime_id, execution_dispatched_at, next_reconcile_at, effects_completed_at, handoff_peer_id, handoff_note
 `
 
 func (q *Queries) CompleteAdminAdmissionOperation(ctx context.Context, id pgtype.UUID) (AdminOperation, error) {
@@ -55,6 +55,8 @@ func (q *Queries) CompleteAdminAdmissionOperation(ctx context.Context, id pgtype
 		&i.ExecutionDispatchedAt,
 		&i.NextReconcileAt,
 		&i.EffectsCompletedAt,
+		&i.HandoffPeerID,
+		&i.HandoffNote,
 	)
 	return i, err
 }

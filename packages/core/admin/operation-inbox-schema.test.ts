@@ -29,3 +29,16 @@ it("accepts version strings without rounding and applies the shared reason limit
   expect(inboxReviewChangeSchema.parse(input)).toEqual({ ...input, reason: "Follow up" });
   expect(inboxReviewChangeSchema.safeParse({ ...input, reason: "中".repeat(334) }).success).toBe(false);
 });
+
+it("keeps named handovers versioned and rejects incomplete or unrelated details", () => {
+  const offer = { action: "offer", expectedReviewId: id, expectedVersion: "7", reason: "Shift change", recipientId: id, handoffNote: "  Check the process  " };
+  expect(inboxReviewChangeSchema.parse(offer)).toEqual({ ...offer, handoffNote: "Check the process" });
+  for (const invalid of [{ recipientId: undefined }, { recipientId: "bad" }, { handoffNote: "" }, { handoffNote: "中".repeat(334) }, { action: "claim" }, { action: "accept" }]) {
+    expect(inboxReviewChangeSchema.safeParse({ ...offer, ...invalid }).success).toBe(false);
+  }
+  const incoming = { ...row, review: "offer", handoff_peer_name: "Chris", handoff_note: "Awaiting confirmation", allowed_actions: ["accept", "return"] };
+  expect(parseAdminInbox({ ...page, items: [incoming] })?.items[0]).toMatchObject({
+    review: "offer", handoffPeerName: "Chris", handoffNote: "Awaiting confirmation", allowedActions: ["accept", "return"],
+  });
+  expect(parseAdminInbox({ ...page, items: [{ ...incoming, handoff_note: 123 }] })).toBeNull();
+});

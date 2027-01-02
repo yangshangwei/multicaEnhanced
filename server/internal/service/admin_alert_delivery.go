@@ -79,9 +79,12 @@ func (s *AdminAlertService) EscalationMinutes() *int32 {
 	return &minutes
 }
 
+func (s *AdminAlertService) AggregateNotificationsEnabled() bool { return s.notifyAggregates }
+
 // StartDeliveries runs once before the detector starts. Keeping the first
 // activation in PostgreSQL distinguishes old failures from restart catch-up.
 func (s *AdminAlertService) StartDeliveries(ctx context.Context, getenv func(string) string, smtp *EmailService) ([]string, []string, error) {
+	s.notifyAggregates = strings.TrimSpace(getenv("MULTICA_ADMIN_ALERT_NOTIFY_AGGREGATES")) == "true"
 	s.groupByIssue = strings.TrimSpace(getenv("MULTICA_ADMIN_ALERT_GROUP_BY_ISSUE")) == "true"
 	destinations, invalid, minutes := adminAlertDestinations(getenv, smtp)
 	s.escalationMinutes = minutes

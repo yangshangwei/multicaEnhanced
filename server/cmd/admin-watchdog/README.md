@@ -7,7 +7,7 @@ account, interactive session or model credentials.
 
 ## Installation
 
-Apply migrations through 980 and run the matching API with platform administration and
+Apply migrations through 982 and run the matching API with platform administration and
 managed installations enabled. Build from the repository root, then copy the
 binary to the monitoring host.
 
@@ -40,8 +40,8 @@ GRANT SELECT (organization_id, rule, source_state, scan_complete,
 ```
 
 The client requests read-only transactions and a 2.5 second statement timeout.
-Each observation opens a fresh connection and reads at most six rows
-to check all five rules and detect unexpected extra rows. HTTP
+Each observation opens a fresh connection and reads at most nine rows
+to check all eight rules and detect unexpected extra rows. HTTP
 requests have a three second timeout, reject redirects and inspect at most
 4 KiB of probe JSON. Only fixed status codes and allowlisted rule names leave
 the process. Probe responses, errors, URLs and account data stay out of logs.

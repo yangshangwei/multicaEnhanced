@@ -48,6 +48,7 @@ type AdminAlert struct {
 	FailureTaskIds    []pgtype.UUID      `json:"failure_task_ids"`
 	StreakFailedAt    pgtype.Timestamptz `json:"streak_failed_at"`
 	StreakSucceededAt pgtype.Timestamptz `json:"streak_succeeded_at"`
+	TriggerEvidence   []byte             `json:"trigger_evidence"`
 }
 
 type AdminAlertChannel struct {
@@ -153,6 +154,8 @@ type AdminOperation struct {
 	ExecutionDispatchedAt pgtype.Timestamptz `json:"execution_dispatched_at"`
 	NextReconcileAt       pgtype.Timestamptz `json:"next_reconcile_at"`
 	EffectsCompletedAt    pgtype.Timestamptz `json:"effects_completed_at"`
+	HandoffPeerID         pgtype.UUID        `json:"handoff_peer_id"`
+	HandoffNote           pgtype.Text        `json:"handoff_note"`
 }
 
 type Agent struct {
@@ -2836,6 +2839,7 @@ type Organization struct {
 	AlertQueueMinutes      pgtype.Int4        `json:"alert_queue_minutes"`
 	AlertRunMinutes        pgtype.Int4        `json:"alert_run_minutes"`
 	AlertThresholdsVersion int64              `json:"alert_thresholds_version"`
+	AlertOfflineMinutes    int32              `json:"alert_offline_minutes"`
 }
 
 type OrganizationWorkspace struct {

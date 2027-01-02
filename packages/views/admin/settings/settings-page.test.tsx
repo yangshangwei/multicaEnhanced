@@ -10,6 +10,7 @@ import { AdminSettingsPage } from "./settings-page";
 const scope = "11111111-1111-4111-8111-111111111111";
 const closed: AdminCollaborationGate = { scope, asOf: "2026-10-27T00:00:00Z", creationEnabled: false, allowedActions: ["open_creation"] };
 const state = vi.hoisted(() => ({
+  aggregate: undefined as boolean | undefined,
   silences: undefined as AdminSettings["alertSilences"],
   thresholds: undefined as AdminSettings["alertThresholds"], settingsError: false, actions: ["alerts.configure"], settingsRefresh: vi.fn(),
   role: "super_admin", gate: null as AdminCollaborationGate | null | undefined, gateError: false,
@@ -18,7 +19,8 @@ const state = vi.hoisted(() => ({
 vi.mock("@multica/core/admin", async original => ({ ...await original<typeof import("@multica/core/admin")>(),
   adminApiScope: () => "scope",
   useAdminAccess: () => ({ status: "ready", identity: { userId: "actor", organizationId: scope, role: state.role, allowedActions: state.actions } }),
-  useAdminSettings: () => ({ isPending: false, isError: state.settingsError, error: state.settingsError ? new TypeError("offline") : null, refetch: state.settingsRefresh, data: { scope, alertSilences: state.silences, alertThresholds: state.thresholds, asOf: "2026-10-27T00:00:00Z", dataQuality: "complete", configuration: { queueTimeout: { minutes: 11, invalid: false }, runTimeout: { minutes: 60, invalid: true }, authMode: "password", registrationEnabled: false, registrationPolicy: "disabled", managedInstallationsEnabled: true, workspaceCreationEnabled: true, collaborationMemoryMaxBytes: 131072, readOnly: true, source: "deployment" }, retention: { confirmedOperationsDays: 30, alertsDays: 30, auditDays: 90, automaticDeletionEnabled: false, policySource: "configured" }, refreshIntervalsSeconds: { list: 15, detail: 5 } } }),
+  useAdminSettings: () => ({ isPending: false, isError: state.settingsError, error: state.settingsError ? new TypeError("offline") : null, refetch: state.settingsRefresh, data: { scope,
+    aggregateNotificationsEnabled: state.aggregate, alertSilences: state.silences, alertThresholds: state.thresholds, asOf: "2026-10-27T00:00:00Z", dataQuality: "complete", configuration: { queueTimeout: { minutes: 11, invalid: false }, runTimeout: { minutes: 60, invalid: true }, authMode: "password", registrationEnabled: false, registrationPolicy: "disabled", managedInstallationsEnabled: true, workspaceCreationEnabled: true, collaborationMemoryMaxBytes: 131072, readOnly: true, source: "deployment" }, retention: { confirmedOperationsDays: 30, alertsDays: 30, auditDays: 90, automaticDeletionEnabled: false, policySource: "configured" }, refreshIntervalsSeconds: { list: 15, detail: 5 } } }),
   useAdminCollaborationGate: () => ({ data: state.gate, isError: state.gateError, refetch: state.refetch }),
   useAdminControlDraft: (_scope: unknown, _id: string, namespace?: string) => ({ loading: false, error: false, draft: state.draft?.scope.namespace === namespace ? state.draft : null, reload: vi.fn() }),
   useAdminControlMutation: () => ({ mutateAsync: state.submit, isPending: false, reset: vi.fn() }),
@@ -33,7 +35,7 @@ function content(locale: "en" | "zh-Hans" = "en") {
 function mount(locale: "en" | "zh-Hans" = "en") { return render(content(locale)); }
 function section() { return screen.getByRole("region", { name: en.settings.gate.title }); }
 const receipt = { id: "operation", organizationId: scope, actorId: "actor", targetId: scope, kind: "collaboration.gate", state: "succeeded" as const, resultCode: "collaboration_creation_opened", confirmation: "not_required" as const, reconciliationState: "complete" as const, rootOperationId: null, version: 2, acceptedAt: null, updatedAt: null, appliedAt: null, confirmedAt: null, ackDeadline: null, targetKind: "collaboration_gate" };
-beforeEach(() => { vi.resetAllMocks(); state.role = "super_admin"; state.gate = closed; state.gateError = false; state.draft = null; state.thresholds = undefined; state.silences = undefined; state.settingsError = false; state.actions = ["alerts.configure"]; });
+beforeEach(() => { vi.resetAllMocks(); state.role = "super_admin"; state.gate = closed; state.gateError = false; state.draft = null; state.thresholds = undefined; state.silences = undefined; state.settingsError = false; state.actions = ["alerts.configure"]; state.aggregate = undefined; });
 
 it("opens collaboration creation through a reasoned confirmation addressed to this server's scope", async () => {
   state.submit.mockResolvedValueOnce(receipt);
@@ -118,6 +120,28 @@ const rules: NonNullable<AdminSettings["alertThresholds"]> = {
   source: "deployment", version: "7", queueMinutes: 11, runMinutes: 60, allowedActions: ["alerts.configure"],
 };
 const updated = { ...receipt, kind: "alert.thresholds", targetKind: "alert_thresholds", resultCode: "alert_thresholds_updated" };
+
+it("shows monitor-only delivery and edits an advertised offline threshold with the same version", async () => {
+  state.aggregate = false;
+  state.thresholds = { ...rules, offlineMinutes: 30 };
+  state.submit.mockResolvedValueOnce(updated);
+  const view = mount();
+  expect(screen.getByText(/recorded here only/)).toBeVisible();
+  state.aggregate = true;
+  view.rerender(content());
+  expect(screen.getByText(/eligible for external delivery/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: en.settings.thresholds.edit }));
+  const offline = screen.getByRole("spinbutton", { name: "Terminal offline (minutes)" });
+  expect(offline).toHaveValue(30);
+  expect(offline).toHaveAttribute("min", "3");
+  expect(offline).toHaveAttribute("max", "1439");
+  fireEvent.change(offline, { target: { value: "75" } });
+  fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Night shifts" } });
+  fireEvent.click(screen.getByRole("button", { name: en.operations.confirm }));
+  await screen.findByText("Alert thresholds updated.");
+  expect(state.submit).toHaveBeenCalledWith({ id: scope, action: "alert_thresholds", key: expect.any(String),
+    body: { queueMinutes: 11, runMinutes: 60, offlineMinutes: 75, expectedVersion: "7", reason: "Night shifts" } });
+});
 
 it("submits both thresholds with a reason for this organization, then refreshes settings and links its audit", async () => {
   state.role = "ops_admin";

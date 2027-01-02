@@ -51,10 +51,10 @@ it("keeps the current on-call delay separate from an individual escalation's sch
   expect(parseAdminAlertDeliveries(page)).toMatchObject({ escalationMinutes: null, items: [{ scheduledAt: null }] });
   expect(parseAdminAlertDeliveries({ ...page, invalid_channels: ["escalation"], escalation_minutes: null })?.invalidChannels).toEqual(["escalation"]);
 });
-it("recognizes a consecutive failure alert through an on-call recovery", () => {
-  const recovery = { ...item, channel: "escalation", event: "recovered", rule: "consecutive_failures" };
+it.each(["consecutive_failures", "installation_offline", "failure_rate", "capacity_shortage"])("recognizes %s through an on-call recovery", rule => {
+  const recovery = { ...item, channel: "escalation", event: "recovered", rule };
   expect(parseAdminAlertDeliveries({ ...page, channels: ["escalation"], items: [recovery] })?.items[0])
-    .toMatchObject({ rule: "consecutive_failures", channel: "escalation", event: "recovered" });
+    .toMatchObject({ rule, channel: "escalation", event: "recovered" });
 });
 it("rejects malformed on-call delays and contradictory schedules", () => {
   for (const escalation_minutes of [0, 1.5, 43201, "15"]) {

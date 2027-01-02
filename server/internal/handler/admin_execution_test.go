@@ -75,6 +75,9 @@ func TestAdminExecutionsProjectionPaginationAndIssueCounts(t *testing.T) {
 	}
 	var detail map[string]any
 	call("/api/admin/tasks/" + first).Want(200).JSON(&detail)
+	if follow, ok := detail["followup"].(map[string]any); !ok || follow["id"] != second || follow["kind"] != "retry" || follow["status"] != "completed" {
+		t.Fatalf("missing observed retry outcome: %v", detail["followup"])
+	}
 	if detail["usage"] != nil || detail["started_at"] != nil || detail["failure_code"] != "unknown" {
 		t.Fatalf("unknown metadata invented: %v", detail)
 	}
@@ -106,6 +109,42 @@ func TestAdminExecutionsProjectionPaginationAndIssueCounts(t *testing.T) {
 	req := testutil.JSONRequest("GET", base, nil)
 	req.Header.Set("Authorization", "Bearer "+ordinary.Token)
 	testutil.Call(t, router.ServeHTTP, req).Want(403)
+}
+
+func TestAdminExecutionQuickCreateFollowupAfterIssueLink(t *testing.T) {
+	login := adminHandlerSetup(t)
+	ws := dbfx.Workspace(t, "Quick creation", "quick-"+uuid.NewString())
+	if _, err := testHandler.Queries.AssignWorkspaceOrganization(t.Context(), parseUUID(ws)); err != nil {
+		t.Fatal(err)
+	}
+	dbfx.Cleanup(t, "DELETE FROM organization_workspace WHERE workspace_id=$1", ws)
+	fx := testutil.New(testPool, ws, login.User.ID)
+	runtime := fx.Runtime(t, "Runtime")
+	agent := fx.Agent(t, "Agent", runtime)
+	router := chi.NewRouter()
+	router.Use(middleware.Auth(testHandler.Queries, nil, nil))
+	router.Get("/api/admin/tasks/{id}", testHandler.AdminTask)
+	created := time.Now().UTC().Add(-time.Hour)
+	quick := testutil.Raw(`'{"type":"quick_create"}'::jsonb`)
+	for _, kind := range []string{"retry", "rerun"} {
+		source := fx.Task(t, agent, testutil.Cols{"runtime_id": runtime, "context": quick, "status": "failed", "created_at": created})
+		child := fx.Task(t, agent, testutil.Cols{"runtime_id": runtime, "context": quick, "status": "completed", "created_at": created.Add(time.Minute), kind + "_of_task_id": source})
+		get := func() any {
+			req := testutil.JSONRequest("GET", "/api/admin/tasks/"+source, nil)
+			req.Header.Set("Authorization", "Bearer "+login.Token)
+			return testutil.Call(t, router.ServeHTTP, req).Want(200).Map()["followup"]
+		}
+		wrong := fx.Issue(t, "Unrelated", testutil.Cols{"origin_type": "quick_create", "origin_id": uuid.NewString()})
+		fx.Exec(t, "UPDATE agent_task_queue SET issue_id=$2 WHERE id=$1", child, wrong)
+		if get() != nil {
+			t.Fatalf("%s linked to an unrelated issue", kind)
+		}
+		produced := fx.Issue(t, "Created by the child", testutil.Cols{"origin_type": "quick_create", "origin_id": child})
+		fx.Exec(t, "UPDATE agent_task_queue SET issue_id=$2 WHERE id=$1", child, produced)
+		if follow, ok := get().(map[string]any); !ok || follow["id"] != child || follow["kind"] != kind || follow["status"] != "completed" {
+			t.Fatalf("lost %s after quick-create attachment: %v", kind, follow)
+		}
+	}
 }
 
 func TestAdminExecutionsSourceScopeAndChatPrivacy(t *testing.T) {

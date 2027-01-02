@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { alertSilencesSchema } from "./alert-silence-schema";
-import { alertMinutes, alertThresholdsSchema } from "./alert-threshold-schema";
+import { alertMinutes, alertThresholdsSchema, offlineAlertMinutes } from "./alert-threshold-schema";
 import { adminRoles } from "./roles";
+import { adminModelIdPattern } from "./view-params";
 import { parseWithFallback } from "../api/schema";
 
 export const observationInstant = z.iso.datetime({ offset: true });
@@ -21,8 +22,18 @@ const subjects = z.object({ users: observationCount, workspaces: observationCoun
 const bucket = z.object({ time_from: observationInstant, time_to: observationInstant, completed: observationCount, failed: observationCount })
   .refine(row => Date.parse(row.time_from) < Date.parse(row.time_to))
   .transform(row => ({ timeFrom: row.time_from, timeTo: row.time_to, completed: row.completed, failed: row.failed }));
+const failureRank = z.object({
+  kind: z.enum(["workspace_id", "agent_id", "installation_id", "failure_code", "model"]),
+  key: z.string(), label: z.string().nullable(), count: observationCount.positive(),
+}).refine(row => {
+  if (row.kind === "model") return adminModelIdPattern.test(row.key);
+  if (row.kind === "failure_code") return /^[a-z][a-z0-9_.]{0,127}$/.test(row.key);
+  return z.uuid().safeParse(row.key).success;
+});
 const overviewSchema = z.object({
   activity: subjects.optional(), impact: subjects.optional(), day_start: observationInstant.optional(),
+  failure_ranks: z.array(failureRank).max(25).optional().catch(undefined),
+  failure_comparison: z.object({ today: bucket, yesterday: bucket }).optional().catch(undefined),
   trend: z.array(bucket).max(31).optional(),
   inbox: z.object({ pending: observationCount, overdue: observationCount, unavailable: observationCount, failed: observationCount }).optional(),
   reported_cost_usd_ticks: z.string().regex(/^\d+$/).nullish(),
@@ -43,6 +54,7 @@ const overviewSchema = z.object({
 }).transform(value => ({
   scope: value.scope, asOf: value.as_of, dataQuality: value.data_quality, window: value.window, ruleVersion: value.rule_version,
   activity: value.activity, dayStart: value.day_start, impact: value.impact, trend: value.trend, inbox: value.inbox,
+  failureRanks: value.failure_ranks, failureComparison: value.failure_comparison,
   reportedCostTicks: value.reported_cost_usd_ticks ?? null,
   installations: {
     unreachable: value.installations.daemon_unreachable, blocked: value.installations.blocked, stopped: value.installations.stopped,
@@ -83,6 +95,7 @@ const optionalBoolean = z.boolean().nullable();
 const timeoutThreshold = z.object({ minutes: alertMinutes, invalid: z.boolean() }).optional().catch(undefined);
 const settingsSchema = z.object({ ...observationEnvelope,
   alert_silences: alertSilencesSchema.optional().catch(undefined),
+  aggregate_notifications_enabled: z.boolean().optional().catch(undefined),
   alert_thresholds: alertThresholdsSchema.optional().catch(undefined),
   configuration: z.object({ queue_timeout: timeoutThreshold, run_timeout: timeoutThreshold, auth_mode: z.string().nullable(), registration_enabled: optionalBoolean, registration_policy: z.string().nullable(), managed_installations_enabled: optionalBoolean, workspace_creation_enabled: optionalBoolean,
     // Additive: older servers omit it, and an unusable value displays as unknown.
@@ -93,6 +106,7 @@ const settingsSchema = z.object({ ...observationEnvelope,
 }).transform(value => ({ scope: value.scope, asOf: value.as_of, dataQuality: value.data_quality,
   alertThresholds: value.alert_thresholds,
   alertSilences: value.alert_silences,
+  ...(value.aggregate_notifications_enabled === undefined ? {} : { aggregateNotificationsEnabled: value.aggregate_notifications_enabled }),
   configuration: { queueTimeout: value.configuration.queue_timeout, runTimeout: value.configuration.run_timeout, authMode: value.configuration.auth_mode, registrationEnabled: value.configuration.registration_enabled, registrationPolicy: value.configuration.registration_policy, managedInstallationsEnabled: value.configuration.managed_installations_enabled, workspaceCreationEnabled: value.configuration.workspace_creation_enabled, collaborationMemoryMaxBytes: value.configuration.collaboration_memory_max_bytes, readOnly: value.configuration.read_only, source: value.configuration.source },
   retention: { confirmedOperationsDays: value.retention.confirmed_operations_days, alertsDays: value.retention.alerts_days, auditDays: value.retention.audit_days, automaticDeletionEnabled: value.retention.automatic_deletion_enabled, policySource: value.retention.policy_source },
   refreshIntervalsSeconds: value.refresh_intervals_seconds,
@@ -106,6 +120,7 @@ const snapshotId = z.uuid().nullable().optional();
 const auditSnapshot = z.object({
   silenced_until: observationInstant.nullish().catch(undefined),
   queue_minutes: alertMinutes.optional().catch(undefined), run_minutes: alertMinutes.optional().catch(undefined),
+  offline_minutes: offlineAlertMinutes.optional().catch(undefined),
   kind: z.enum(["skill", "mcp"]).optional().catch(undefined),
   key: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/).optional().catch(undefined),
   role: z.enum(adminRoles).nullable().optional(),

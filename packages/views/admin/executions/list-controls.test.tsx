@@ -13,6 +13,19 @@ it("preserves the finished reporting basis when filters change", () => {
   fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
   expect(new URL(push.mock.calls[0]![0], "https://test.invalid").searchParams.get("time_basis")).toBe("finished");
 });
+it("retains ranked failure filters and subsecond bounds when refining a drilldown", () => {
+  const filters = new URLSearchParams({
+    time_basis: "finished", status: "failed", failure_code: "unknown", model: "family/fast+1",
+    time_from: "2026-10-01T00:00:00.123456Z", time_to: "2026-10-02T00:00:00.123456Z",
+  });
+  mount(filters);
+  fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+  const params = new URL(push.mock.calls[0]![0], "https://test.invalid").searchParams;
+  expect(Object.fromEntries(params)).toEqual(Object.fromEntries(filters));
+  fireEvent.change(screen.getByLabelText("Status"), { target: { value: "completed" } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+  expect(new URL(push.mock.calls[1]![0], "https://test.invalid").searchParams.has("failure_code")).toBe(false);
+});
 it.each([["preparing", "", true], ["queued", "", true], ["failed", "", false], ["queued", "2026-10-01T00:00:00Z", false]])("keeps current-state scope only for a legal %s filter (%s)", (status, from, current) => {
   // An open-ended time_from is measured against now and must stay inside the
   // 31-day window, so pin Date (timers stay real) to the day after the fixture.

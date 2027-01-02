@@ -3,11 +3,12 @@ import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import pg from "pg";
 import { expect, test } from "@playwright/test";
+import { TestApiClient } from "./fixtures";
 
 test.describe("platform operations inbox", () => {
   test.skip(process.env.E2E_PLATFORM_ADMIN !== "1", "Requires the isolated password-mode production snapshot");
   test.use({ locale: "en-US" });
-  test("claim, handover and review preserve pending evidence until a late acknowledgement", async ({ page }) => {
+  test("claim, handover and review preserve pending evidence until a late acknowledgement", async ({ page, browser }) => {
     test.setTimeout(120_000);
     const web = process.env.PLAYWRIGHT_BASE_URL ?? process.env.FRONTEND_ORIGIN;
     const api = process.env.NEXT_PUBLIC_API_URL;
@@ -101,6 +102,49 @@ test.describe("platform operations inbox", () => {
       await page.goto(`${web}/admin/operations/${pending}/review`);
       await expect(page.getByText("Confirmed by daemon", { exact: true })).toBeVisible();
       await expect(page.getByRole("button", { name: "Take ownership" })).toHaveCount(0);
+      // Deployments with registration disabled still cover the public queue.
+      if (process.env.ALLOW_SIGNUP === "true") {
+        const member = new TestApiClient();
+        const responder = "shift" + randomUUID().replaceAll("-", "").slice(0, 16);
+        const pass = "fixture-" + randomUUID();
+        const next = await browser.newContext({ locale: "en-US", viewport: { width: 390, height: 844 } });
+        let recipientId: string | undefined;
+        try {
+          recipientId = (await member.registerPassword(responder, pass, "Incoming responder")).id;
+          await db.query("INSERT INTO platform_role_binding (user_id,role) VALUES ($1,'on_call')", [recipientId]);
+          await page.goto(`${web}/admin/operations/${unavailable}/review`);
+          await perform("Take ownership", "Check execution", "Ownership taken");
+          await page.getByRole("button", { name: "Choose next responder", exact: true }).click();
+          await page.getByRole("combobox", { name: "Next responder", exact: true }).selectOption(recipientId);
+          const note = "Confirm the process with the device owner";
+          await page.getByLabel("Handover note", { exact: true }).fill(note);
+          await page.getByLabel("Reason", { exact: true }).fill("Synthetic transfer");
+          await page.getByRole("button", { name: "Confirm operation", exact: true }).click();
+          await expect(page.getByText("Handover sent for acceptance", { exact: true })).toBeVisible();
+          const incoming = await next.newPage();
+          incoming.on("pageerror", error => errors.push(error.message));
+          await incoming.goto(`${web}/admin/operations?assignment=mine`);
+          await incoming.locator("#password-username").fill(responder);
+          await incoming.locator("#password-value").fill(pass);
+          await incoming.locator('button[type="submit"]').click();
+          await incoming.locator(`main a[href^="/admin/operations/${unavailable}/review?"]`).click();
+          await expect(incoming.getByText(note, { exact: true })).toBeVisible();
+          await expect(incoming.getByRole("button", { name: "Return to sender" })).toBeVisible();
+          await incoming.screenshot({ path: resolve(dir, "named-handover-mobile.png"), fullPage: true });
+          await incoming.getByRole("button", { name: "Accept handover" }).click();
+          await incoming.getByLabel("Reason", { exact: true }).fill("Taking next shift");
+          await incoming.getByRole("button", { name: "Confirm operation", exact: true }).click();
+          await expect(incoming.getByText("Ownership transferred", { exact: true })).toBeVisible();
+          await expect(incoming.getByText("Process confirmation unavailable", { exact: true })).toBeVisible();
+          expect(await incoming.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+        } finally {
+          await next.close();
+          if (recipientId) {
+            await db.query("DELETE FROM platform_role_binding WHERE user_id=$1", [recipientId]);
+            await member.deletePasswordAccount(responder);
+          }
+        }
+      }
       expect(errors).toEqual([]);
     } finally {
       try {

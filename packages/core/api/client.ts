@@ -2635,7 +2635,8 @@ export class ApiClient {
   async changeAdminInboxReview(id: string, body: InboxReviewChange, key: string) {
     return parseAdminInboxReview(await this.fetch<unknown>(`/api/admin/operation-inbox/${encodeURIComponent(id)}/${body.action}`, {
       method: "POST", headers: { "Idempotency-Key": key },
-      body: JSON.stringify({ expected_version: body.expectedVersion, expected_review_id: body.expectedReviewId, reason: body.reason }),
+      body: JSON.stringify({ expected_version: body.expectedVersion, expected_review_id: body.expectedReviewId, reason: body.reason,
+        recipient_id: body.recipientId, handoff_note: body.handoffNote }),
     }));
   }
 
@@ -2695,7 +2696,7 @@ export class ApiClient {
       method: "POST", headers: { "Idempotency-Key": key },
       body: JSON.stringify({
         organization_id: organizationId, expected_version: body.expectedVersion,
-        queue_minutes: body.queueMinutes, run_minutes: body.runMinutes, reason: body.reason,
+        queue_minutes: body.queueMinutes, run_minutes: body.runMinutes, offline_minutes: body.offlineMinutes, reason: body.reason,
       }),
     }));
   }

@@ -789,6 +789,7 @@ func main() {
 		}
 		h.AdminReadConfig.AlertChannels, h.AdminReadConfig.InvalidAlertChannels = channels, invalid
 		h.AdminReadConfig.AlertEscalationMinutes = alertSvc.EscalationMinutes()
+		h.AdminReadConfig.AggregateNotificationsEnabled = alertSvc.AggregateNotificationsEnabled()
 		if len(invalid) > 0 {
 			slog.Warn("invalid platform alert configuration, affected channels disabled", "channels", invalid)
 		}

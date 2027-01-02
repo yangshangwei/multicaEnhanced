@@ -15,16 +15,19 @@ const finishAdminInboxReview = `-- name: FinishAdminInboxReview :one
 UPDATE admin_operation SET state=$1::text, result_code=$2::text,
  applied_at=CASE WHEN $1::text='succeeded' THEN
    greatest(clock_timestamp(),$3::timestamptz+interval '1 microsecond') END,
+ handoff_peer_id=$4::uuid, handoff_note=$5::text,
  updated_at=clock_timestamp(),version=version+1
-WHERE id=$4::uuid AND organization_id=$5::uuid
- AND target_kind='operation' AND kind IN ('operation.claim','operation.handoff','operation.review')
-RETURNING id, organization_id, actor_kind, actor_id, actor_auth_version, target_kind, target_id, kind, idempotency_key, payload_hash, reason, state, result_code, version, confirmation, reconciliation_state, target_installation_id, target_task_id, binding_id, binding_epoch, execution_fence, root_operation_id, ack_deadline, accepted_at, applied_at, confirmed_at, created_at, updated_at, execution_runtime_id, execution_dispatched_at, next_reconcile_at, effects_completed_at
+WHERE id=$6::uuid AND organization_id=$7::uuid
+ AND target_kind='operation' AND kind IN ('operation.claim','operation.handoff','operation.review','operation.offer','operation.accept','operation.return')
+RETURNING id, organization_id, actor_kind, actor_id, actor_auth_version, target_kind, target_id, kind, idempotency_key, payload_hash, reason, state, result_code, version, confirmation, reconciliation_state, target_installation_id, target_task_id, binding_id, binding_epoch, execution_fence, root_operation_id, ack_deadline, accepted_at, applied_at, confirmed_at, created_at, updated_at, execution_runtime_id, execution_dispatched_at, next_reconcile_at, effects_completed_at, handoff_peer_id, handoff_note
 `
 
 type FinishAdminInboxReviewParams struct {
 	State          string             `json:"state"`
 	ResultCode     string             `json:"result_code"`
 	PreviousAt     pgtype.Timestamptz `json:"previous_at"`
+	HandoffPeerID  pgtype.UUID        `json:"handoff_peer_id"`
+	HandoffNote    pgtype.Text        `json:"handoff_note"`
 	ID             pgtype.UUID        `json:"id"`
 	OrganizationID pgtype.UUID        `json:"organization_id"`
 }
@@ -36,6 +39,8 @@ func (q *Queries) FinishAdminInboxReview(ctx context.Context, arg FinishAdminInb
 		arg.State,
 		arg.ResultCode,
 		arg.PreviousAt,
+		arg.HandoffPeerID,
+		arg.HandoffNote,
 		arg.ID,
 		arg.OrganizationID,
 	)
@@ -73,6 +78,8 @@ func (q *Queries) FinishAdminInboxReview(ctx context.Context, arg FinishAdminInb
 		&i.ExecutionDispatchedAt,
 		&i.NextReconcileAt,
 		&i.EffectsCompletedAt,
+		&i.HandoffPeerID,
+		&i.HandoffNote,
 	)
 	return i, err
 }
@@ -119,7 +126,7 @@ func (q *Queries) GetAdminInboxCounts(ctx context.Context, arg GetAdminInboxCoun
 }
 
 const latestAdminInboxReview = `-- name: LatestAdminInboxReview :one
-SELECT id,actor_id,kind,applied_at FROM admin_operation
+SELECT id,actor_id,kind,applied_at,handoff_peer_id,handoff_note FROM admin_operation
 WHERE organization_id=$1 AND target_id=$2 AND target_kind='operation' AND state='succeeded' AND applied_at IS NOT NULL
 ORDER BY applied_at DESC,id DESC LIMIT 1
 `
@@ -130,10 +137,12 @@ type LatestAdminInboxReviewParams struct {
 }
 
 type LatestAdminInboxReviewRow struct {
-	ID        pgtype.UUID        `json:"id"`
-	ActorID   pgtype.UUID        `json:"actor_id"`
-	Kind      string             `json:"kind"`
-	AppliedAt pgtype.Timestamptz `json:"applied_at"`
+	ID            pgtype.UUID        `json:"id"`
+	ActorID       pgtype.UUID        `json:"actor_id"`
+	Kind          string             `json:"kind"`
+	AppliedAt     pgtype.Timestamptz `json:"applied_at"`
+	HandoffPeerID pgtype.UUID        `json:"handoff_peer_id"`
+	HandoffNote   pgtype.Text        `json:"handoff_note"`
 }
 
 // Take a fresh statement snapshot after acquiring the root lock.
@@ -145,6 +154,8 @@ func (q *Queries) LatestAdminInboxReview(ctx context.Context, arg LatestAdminInb
 		&i.ActorID,
 		&i.Kind,
 		&i.AppliedAt,
+		&i.HandoffPeerID,
+		&i.HandoffNote,
 	)
 	return i, err
 }
@@ -167,20 +178,27 @@ WITH candidates AS (
    AND ($6::timestamptz IS NULL OR (o.accepted_at,o.id)<($6,$7::uuid))
 ), page AS (
  SELECT c.id, c.organization_id, c.target_kind, c.target_id, c.target_installation_id, c.actor_id, c.kind, c.state, c.confirmation, c.result_code, c.accepted_at, c.ack_deadline, c.version, c.category, review.id AS review_id, review.actor_id AS reviewer_id, review.applied_at AS reviewed_at,
-        coalesce(review.kind,'')::text AS review_kind
+        coalesce(review.kind,'')::text AS review_kind, review.handoff_peer_id,
+        CASE WHEN $3::uuid IS NOT NULL AND $8::uuid IN (review.actor_id,review.handoff_peer_id)
+             THEN coalesce(review.handoff_note,'') ELSE '' END::text AS handoff_note
  FROM candidates c LEFT JOIN LATERAL (
-    SELECT r.id, r.actor_id, r.kind, r.applied_at
+    SELECT r.id, r.actor_id, r.kind, r.applied_at, r.handoff_peer_id, r.handoff_note
     FROM admin_operation r
     WHERE r.organization_id=c.organization_id AND r.target_id=c.id
       AND r.target_kind='operation' AND r.state='succeeded' AND r.applied_at IS NOT NULL
     ORDER BY r.applied_at DESC,r.id DESC LIMIT 1
  ) review ON true
- WHERE ($8::text='' OR c.category=$8)
-   AND ($9::text='' OR coalesce(review.kind,'unclaimed')=$9)
- ORDER BY c.accepted_at DESC,c.id DESC LIMIT $10::int
+ WHERE ($9::text='' OR c.category=$9)
+   AND ($10::text='' OR coalesce(review.kind,'unclaimed')=$10)
+   AND (NOT $11::boolean
+      OR (review.kind IN ('operation.claim','operation.offer','operation.accept') AND review.actor_id=$8::uuid)
+      OR (review.kind IN ('operation.offer','operation.return') AND review.handoff_peer_id=$8::uuid))
+ ORDER BY c.accepted_at DESC,c.id DESC LIMIT $12::int
 )
-SELECT page.id, page.organization_id, page.target_kind, page.target_id, page.target_installation_id, page.actor_id, page.kind, page.state, page.confirmation, page.result_code, page.accepted_at, page.ack_deadline, page.version, page.category, page.review_id, page.reviewer_id, page.reviewed_at, page.review_kind,coalesce(actor.name,'')::text AS actor_name,coalesce(reviewer.name,'')::text AS reviewer_name
+SELECT page.id, page.organization_id, page.target_kind, page.target_id, page.target_installation_id, page.actor_id, page.kind, page.state, page.confirmation, page.result_code, page.accepted_at, page.ack_deadline, page.version, page.category, page.review_id, page.reviewer_id, page.reviewed_at, page.review_kind, page.handoff_peer_id, page.handoff_note,coalesce(actor.name,'')::text AS actor_name,coalesce(reviewer.name,'')::text AS reviewer_name,
+       coalesce(peer.name,'')::text AS handoff_peer_name
 FROM page LEFT JOIN "user" actor ON actor.id=page.actor_id LEFT JOIN "user" reviewer ON reviewer.id=page.reviewer_id
+LEFT JOIN "user" peer ON peer.id=page.handoff_peer_id
 ORDER BY page.accepted_at DESC,page.id DESC
 `
 
@@ -192,8 +210,10 @@ type ListAdminInboxParams struct {
 	TimeTo         pgtype.Timestamptz `json:"time_to"`
 	AfterTime      pgtype.Timestamptz `json:"after_time"`
 	AfterID        pgtype.UUID        `json:"after_id"`
+	ViewerID       pgtype.UUID        `json:"viewer_id"`
 	CategoryFilter string             `json:"category_filter"`
 	ReviewFilter   string             `json:"review_filter"`
+	Mine           bool               `json:"mine"`
 	PageLimit      int32              `json:"page_limit"`
 }
 
@@ -216,8 +236,11 @@ type ListAdminInboxRow struct {
 	ReviewerID           pgtype.UUID        `json:"reviewer_id"`
 	ReviewedAt           pgtype.Timestamptz `json:"reviewed_at"`
 	ReviewKind           string             `json:"review_kind"`
+	HandoffPeerID        pgtype.UUID        `json:"handoff_peer_id"`
+	HandoffNote          string             `json:"handoff_note"`
 	ActorName            string             `json:"actor_name"`
 	ReviewerName         string             `json:"reviewer_name"`
+	HandoffPeerName      string             `json:"handoff_peer_name"`
 }
 
 // Keep completed cancellations addressable by ID after a late acknowledgement,
@@ -231,8 +254,10 @@ func (q *Queries) ListAdminInbox(ctx context.Context, arg ListAdminInboxParams) 
 		arg.TimeTo,
 		arg.AfterTime,
 		arg.AfterID,
+		arg.ViewerID,
 		arg.CategoryFilter,
 		arg.ReviewFilter,
+		arg.Mine,
 		arg.PageLimit,
 	)
 	if err != nil {
@@ -261,8 +286,11 @@ func (q *Queries) ListAdminInbox(ctx context.Context, arg ListAdminInboxParams) 
 			&i.ReviewerID,
 			&i.ReviewedAt,
 			&i.ReviewKind,
+			&i.HandoffPeerID,
+			&i.HandoffNote,
 			&i.ActorName,
 			&i.ReviewerName,
+			&i.HandoffPeerName,
 		); err != nil {
 			return nil, err
 		}

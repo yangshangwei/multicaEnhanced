@@ -105,3 +105,64 @@ it("links the agent and all three original attempts, then shows the successful e
   expect(screen.queryByRole("combobox", { name: en.alerts.resolution })).toBeNull();
   expect(screen.getByText(en.alerts.closeRecoveredNotice)).toBeVisible();
 });
+
+it("links a prolonged outage to its terminal and keeps the opening heartbeat separate from later scans", () => {
+  state.rule = "installation_offline";
+  state.overrides = { subjectKind: "installation", subjectId: "device", subjectName: "Runner 5",
+    evidence: { rule: state.rule, lastSeenAt: "2026-09-30T23:25:00Z", offlineMinutes: 30 } };
+  mount();
+  expect(screen.getByRole("link", { name: /Runner 5/ })).toHaveAttribute("href", "/admin/installations/device");
+  expect(screen.getByText("35 min")).toBeVisible();
+  expect(screen.getByText("30 min")).toBeVisible();
+});
+
+it("keeps failure rate drilldown on the exact trigger interval and excludes an empty baseline", () => {
+  state.rule = "failure_rate";
+  const evidence = { rule: state.rule, total: 25, failed: 10, previousTotal: 0, previousFailed: 0, affectedWorkspaces: 3,
+    topFailureCode: "PRIVATE_DIAGNOSTIC", windowFrom: "2026-09-30T23:45:00Z", windowTo: "2026-10-01T00:00:00Z" };
+  state.overrides = { subjectKind: "organization", subjectId: "org", subjectName: null, subjectWorkspaceName: null, evidence };
+  const view = mount();
+  expect(screen.getByText("40% (10/25)")).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "First critical window" })).toBeNull();
+  expect(screen.getByText(en.observability.noSamples)).toBeVisible();
+  expect(screen.queryByText(evidence.topFailureCode)).toBeNull();
+  const link = screen.getByRole("link", { name: "View failed executions" });
+  const params = new URL(link.getAttribute("href")!, "https://admin.invalid").searchParams;
+  expect(Object.fromEntries(params)).toMatchObject({ status: "failed", time_basis: "finished", time_from: evidence.windowFrom, time_to: evidence.windowTo });
+  state.overrides = { ...state.overrides, evidence: { ...evidence, previousTotal: 2, previousFailed: 1 } };
+  view.rerender(content());
+  expect(screen.getByText("Too few samples (1/2)")).toBeVisible();
+  state.overrides = { ...state.overrides, evidence: null };
+  view.rerender(content());
+  expect(screen.queryByRole("link", { name: "View failed executions" })).toBeNull();
+  expect(screen.queryByRole("link", { name: /Organization/ })).toBeNull();
+});
+
+it("drills into the warning and first critical windows independently after a promotion", () => {
+  state.rule = "failure_rate";
+  const criticalWindow = { total: 20, failed: 8, windowFrom: "2026-09-30T23:45:15Z", windowTo: "2026-10-01T00:00:15Z" };
+  const evidence = { rule: state.rule, total: 25, failed: 5, previousTotal: 20, previousFailed: 1, affectedWorkspaces: 3,
+    topFailureCode: "unknown", windowFrom: "2026-09-30T23:45:00Z", windowTo: "2026-10-01T00:00:00Z", criticalWindow };
+  state.overrides = { subjectKind: "organization", subjectId: "org", severity: "critical", evidence };
+  mount("timezone=Asia%2FShanghai");
+  expect(screen.getByText("20% (5/25)")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "First critical window" })).toBeVisible();
+  expect(screen.getByText("40% (8/20)")).toBeVisible();
+  for (const [name, sample] of [["View failed executions", evidence], ["View failures in the critical window", criticalWindow]] as const) {
+    const link = screen.getByRole("link", { name });
+    const params = new URL(link.getAttribute("href")!, "https://admin.invalid").searchParams;
+    expect(Object.fromEntries(params)).toMatchObject({ status: "failed", time_basis: "finished", timezone: "Asia/Shanghai",
+      time_from: sample.windowFrom, time_to: sample.windowTo });
+  }
+});
+
+it("links a capacity alert to all currently queued tasks for the agent", () => {
+  state.rule = "capacity_shortage";
+  state.overrides = { subjectKind: "agent", subjectId: "busy", subjectName: "Review agent",
+    evidence: { rule: state.rule, queued: 4, reason: "concurrency_full", oldestQueuedAt: "2026-09-30T23:25:00Z" } };
+  mount("timezone=Asia%2FShanghai");
+  expect(screen.getByText("Agent concurrency limit reached")).toBeVisible();
+  const link = screen.getByRole("link", { name: "View current queue" });
+  const params = new URL(link.getAttribute("href")!, "https://admin.invalid").searchParams;
+  expect(Object.fromEntries(params)).toEqual({ agent_id: "busy", status: "queued", state_scope: "current", timezone: "Asia/Shanghai" });
+});

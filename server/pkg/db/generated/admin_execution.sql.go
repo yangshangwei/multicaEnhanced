@@ -11,6 +11,46 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const getAdminExecutionFollowup = `-- name: GetAdminExecutionFollowup :one
+SELECT child.id, child.status, CASE WHEN child.retry_of_task_id=original.id THEN 'retry' ELSE 'rerun' END::text AS kind
+FROM agent_task_queue original JOIN agent a ON a.id=original.agent_id
+JOIN organization_workspace ow ON ow.workspace_id=a.workspace_id AND ow.organization_id=$1::uuid
+JOIN agent_task_queue child ON child.agent_id=original.agent_id AND child.id<>original.id
+ AND (child.retry_of_task_id=original.id OR child.rerun_of_task_id=original.id)
+ -- A successful quick-create child gains its own issue after completion.
+ -- The issue must attest to that exact child in the same workspace.
+ AND (child.issue_id IS NOT DISTINCT FROM original.issue_id OR (
+   original.issue_id IS NULL AND original.context->>'type'='quick_create'
+   AND child.context->>'type'='quick_create' AND child.status='completed'
+   AND EXISTS (SELECT 1 FROM issue produced WHERE produced.id=child.issue_id
+     AND produced.workspace_id=a.workspace_id AND produced.origin_type='quick_create' AND produced.origin_id=child.id)
+ ))
+ AND child.chat_session_id IS NOT DISTINCT FROM original.chat_session_id
+ AND child.created_at>=original.created_at AND child.created_at<=$2::timestamptz
+WHERE original.id=$3::uuid AND original.status='failed'
+ORDER BY child.created_at DESC, child.id DESC LIMIT 1
+`
+
+type GetAdminExecutionFollowupParams struct {
+	OrganizationID pgtype.UUID        `json:"organization_id"`
+	AsOf           pgtype.Timestamptz `json:"as_of"`
+	TaskID         pgtype.UUID        `json:"task_id"`
+}
+
+type GetAdminExecutionFollowupRow struct {
+	ID     pgtype.UUID `json:"id"`
+	Status string      `json:"status"`
+	Kind   string      `json:"kind"`
+}
+
+// Detail only. An explicit direct link to a newer attempt is required.
+func (q *Queries) GetAdminExecutionFollowup(ctx context.Context, arg GetAdminExecutionFollowupParams) (GetAdminExecutionFollowupRow, error) {
+	row := q.db.QueryRow(ctx, getAdminExecutionFollowup, arg.OrganizationID, arg.AsOf, arg.TaskID)
+	var i GetAdminExecutionFollowupRow
+	err := row.Scan(&i.ID, &i.Status, &i.Kind)
+	return i, err
+}
+
 const listAdminIssues = `-- name: ListAdminIssues :many
 SELECT i.id, i.workspace_id, i.number, w.issue_prefix, w.name AS workspace_name, st.name AS status_name, i.status, i.created_at, i.updated_at,
  CASE WHEN m.user_id IS NOT NULL THEN i.title ELSE '' END::text AS title,
@@ -168,11 +208,15 @@ WITH candidates AS (
  AND ($13::uuid IS NULL OR t.execution_installation_id = $13)
  AND ($14::text = '' OR t.status = $14)
  AND ($15::uuid IS NULL OR t.agent_id=$15)
- AND ($16::text='' OR t.failure_reason=$16)
- AND ($17::text=''
-   OR ($17='long_queue' AND t.queued_at_source='transition' AND t.queued_at<=$7::timestamptz-$18::int*interval '1 minute')
-   OR ($17='long_run' AND t.started_at<=$7::timestamptz-$19::int*interval '1 minute')
-   OR ($17='consecutive' AND t.id IN (
+ AND ($16::text='' OR t.failure_reason=$16
+   OR ($16='unknown' AND NOT coalesce(t.failure_reason=ANY($17::text[]),false)))
+ AND ($18::text='' OR EXISTS (
+   SELECT 1 FROM task_usage u WHERE u.task_id=t.id GROUP BY u.task_id
+   HAVING min(u.model)=$18::text AND max(u.model)=$18::text))
+ AND ($19::text=''
+   OR ($19='long_queue' AND t.queued_at_source='transition' AND t.queued_at<=$7::timestamptz-$20::int*interval '1 minute')
+   OR ($19='long_run' AND t.started_at<=$7::timestamptz-$21::int*interval '1 minute')
+   OR ($19='consecutive' AND t.id IN (
      SELECT unnest(array_agg(recent.id))
      FROM (
        SELECT q.id,q.agent_id,q.status,row_number() OVER(PARTITION BY q.agent_id ORDER BY q.completed_at DESC,q.id DESC) AS position
@@ -183,11 +227,11 @@ WITH candidates AS (
        AND q.completed_at<=$7::timestamptz
      ) recent WHERE recent.position<=3 GROUP BY recent.agent_id HAVING count(*)=3 AND bool_and(recent.status='failed')
    )))
- AND ($20::text = '' OR t.id::text ILIKE '%' || $20 || '%' OR w.issue_prefix || '-' || i.number::text ILIKE '%' || $20 || '%')
- AND ($21::timestamptz IS NULL OR ((CASE WHEN $3::text='finished' THEN t.completed_at ELSE t.created_at END),t.id) < ($21,$22::uuid))
+ AND ($22::text = '' OR t.id::text ILIKE '%' || $22 || '%' OR w.issue_prefix || '-' || i.number::text ILIKE '%' || $22 || '%')
+ AND ($23::timestamptz IS NULL OR ((CASE WHEN $3::text='finished' THEN t.completed_at ELSE t.created_at END),t.id) < ($23,$24::uuid))
 ), page AS (
- SELECT id, agent_id, workspace_id, issue_id, runtime_id, workspace_name, issue_created_at, issue_identifier, agent_name, runtime_name, chat_session_id, autopilot_run_id, status, attempt, parent_task_id, retry_of_task_id, rerun_of_task_id, accountable_user_id, submitted_installation_id, execution_installation_id, created_at, dispatched_at, started_at, completed_at, failure_reason, state_version, sort_time, source, title, content_url, provider FROM candidates WHERE $23::text = '' OR source = $23
- ORDER BY sort_time DESC,id DESC LIMIT $24::int
+ SELECT id, agent_id, workspace_id, issue_id, runtime_id, workspace_name, issue_created_at, issue_identifier, agent_name, runtime_name, chat_session_id, autopilot_run_id, status, attempt, parent_task_id, retry_of_task_id, rerun_of_task_id, accountable_user_id, submitted_installation_id, execution_installation_id, created_at, dispatched_at, started_at, completed_at, failure_reason, state_version, sort_time, source, title, content_url, provider FROM candidates WHERE $25::text = '' OR source = $25
+ ORDER BY sort_time DESC,id DESC LIMIT $26::int
 )
 SELECT page.id, page.agent_id, page.workspace_id, page.issue_id, page.runtime_id, page.workspace_name, page.issue_created_at, page.issue_identifier, page.agent_name, page.runtime_name, page.chat_session_id, page.autopilot_run_id, page.status, page.attempt, page.parent_task_id, page.retry_of_task_id, page.rerun_of_task_id, page.accountable_user_id, page.submitted_installation_id, page.execution_installation_id, page.created_at, page.dispatched_at, page.started_at, page.completed_at, page.failure_reason, page.state_version, page.sort_time, page.source, page.title, page.content_url, page.provider, usage.input_tokens, usage.output_tokens, usage.cache_read_tokens, usage.cache_write_tokens,
  usage.reported_models, usage.model, responsible.name AS accountable_user_name, device.display_name AS execution_installation_name
@@ -222,6 +266,8 @@ type ListAdminTasksParams struct {
 	Status         string             `json:"status"`
 	AgentID        pgtype.UUID        `json:"agent_id"`
 	FailureCode    string             `json:"failure_code"`
+	KnownReasons   []string           `json:"known_reasons"`
+	Model          string             `json:"model"`
 	Problem        string             `json:"problem"`
 	QueueMinutes   int32              `json:"queue_minutes"`
 	RunMinutes     int32              `json:"run_minutes"`
@@ -294,6 +340,8 @@ func (q *Queries) ListAdminTasks(ctx context.Context, arg ListAdminTasksParams) 
 		arg.Status,
 		arg.AgentID,
 		arg.FailureCode,
+		arg.KnownReasons,
+		arg.Model,
 		arg.Problem,
 		arg.QueueMinutes,
 		arg.RunMinutes,

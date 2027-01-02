@@ -18,6 +18,8 @@ const usage = z.object({
 const taskSchema = z.object({
   id: z.uuid(), workspace_id: z.uuid(), agent_id: z.uuid(), issue_id: optionalId, runtime_id: optionalId, chat_session_id: optionalId,
   autopilot_run_id: optionalId, parent_task_id: optionalId, retry_of_task_id: optionalId, rerun_of_task_id: optionalId,
+  followup: z.object({ id: z.uuid(), kind: z.enum(["retry", "rerun"]), status: z.enum(executionStatuses).catch("unknown") })
+    .optional().catch(undefined),
   accountable_user_id: optionalId, submitted_installation_id: optionalId, execution_installation_id: optionalId,
   workspace_name: z.string().nullish(), issue_identifier: z.string().nullish(), issue_created_at: optionalTime,
   agent_name: z.string().nullish(), runtime_name: z.string().nullish(), accountable_user_name: z.string().nullish(),
@@ -33,6 +35,7 @@ const taskSchema = z.object({
   id: v.id, workspaceId: v.workspace_id, agentId: v.agent_id, issueId: v.issue_id, runtimeId: v.runtime_id,
   chatSessionId: v.chat_session_id, autopilotRunId: v.autopilot_run_id, parentTaskId: v.parent_task_id,
   retryOfTaskId: v.retry_of_task_id, rerunOfTaskId: v.rerun_of_task_id, accountableUserId: v.accountable_user_id,
+  ...(v.status === "failed" && v.followup && v.followup.id !== v.id && { followup: v.followup }),
   submittedInstallationId: v.submitted_installation_id, executionInstallationId: v.execution_installation_id,
   workspaceName: v.workspace_name ?? null, agentName: v.agent_name ?? null,
   issueIdentifier: v.issue_id ? v.issue_identifier ?? null : null, issueCreatedAt: v.issue_id ? v.issue_created_at : null,

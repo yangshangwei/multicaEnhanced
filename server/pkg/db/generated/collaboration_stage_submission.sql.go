@@ -148,7 +148,7 @@ func (q *Queries) GetCollaborationStageSubmission(ctx context.Context, arg GetCo
 }
 
 const lockCollaborationStageAdminOperation = `-- name: LockCollaborationStageAdminOperation :one
-SELECT operation.id, operation.organization_id, operation.actor_kind, operation.actor_id, operation.actor_auth_version, operation.target_kind, operation.target_id, operation.kind, operation.idempotency_key, operation.payload_hash, operation.reason, operation.state, operation.result_code, operation.version, operation.confirmation, operation.reconciliation_state, operation.target_installation_id, operation.target_task_id, operation.binding_id, operation.binding_epoch, operation.execution_fence, operation.root_operation_id, operation.ack_deadline, operation.accepted_at, operation.applied_at, operation.confirmed_at, operation.created_at, operation.updated_at, operation.execution_runtime_id, operation.execution_dispatched_at, operation.next_reconcile_at, operation.effects_completed_at FROM admin_operation operation
+SELECT operation.id, operation.organization_id, operation.actor_kind, operation.actor_id, operation.actor_auth_version, operation.target_kind, operation.target_id, operation.kind, operation.idempotency_key, operation.payload_hash, operation.reason, operation.state, operation.result_code, operation.version, operation.confirmation, operation.reconciliation_state, operation.target_installation_id, operation.target_task_id, operation.binding_id, operation.binding_epoch, operation.execution_fence, operation.root_operation_id, operation.ack_deadline, operation.accepted_at, operation.applied_at, operation.confirmed_at, operation.created_at, operation.updated_at, operation.execution_runtime_id, operation.execution_dispatched_at, operation.next_reconcile_at, operation.effects_completed_at, operation.handoff_peer_id, operation.handoff_note FROM admin_operation operation
 WHERE operation.id=$1 AND operation.organization_id=$2 AND operation.actor_id=$3
  AND operation.target_kind='collaboration_issue' AND operation.target_id=$4
  AND EXISTS (SELECT 1 FROM issue WHERE id=operation.target_id AND workspace_id=$5)
@@ -205,6 +205,8 @@ func (q *Queries) LockCollaborationStageAdminOperation(ctx context.Context, arg 
 		&i.ExecutionDispatchedAt,
 		&i.NextReconcileAt,
 		&i.EffectsCompletedAt,
+		&i.HandoffPeerID,
+		&i.HandoffNote,
 	)
 	return i, err
 }

@@ -106,3 +106,61 @@ WHERE ow.organization_id=sqlc.arg('organization_id')::uuid AND t.status IN ('com
 AND t.completed_at>=sqlc.arg('time_from')::timestamptz AND t.completed_at<sqlc.arg('time_to')::timestamptz
 AND t.completed_at<=sqlc.arg('as_of')::timestamptz
 GROUP BY 1 ORDER BY 1;
+
+-- name: GetAdminFailureComparison :one
+-- Compare local calendar days through the same wall time, independently of
+-- the selected historical window. Only finished, non-cancelled outcomes count.
+SELECT count(*) FILTER(WHERE t.status='failed' AND t.completed_at>=sqlc.arg('today_start')::timestamptz)::bigint AS today_failed,
+ count(*) FILTER(WHERE t.status='completed' AND t.completed_at>=sqlc.arg('today_start')::timestamptz)::bigint AS today_completed,
+ count(*) FILTER(WHERE t.status='failed' AND t.completed_at<sqlc.arg('yesterday_end')::timestamptz)::bigint AS yesterday_failed,
+ count(*) FILTER(WHERE t.status='completed' AND t.completed_at<sqlc.arg('yesterday_end')::timestamptz)::bigint AS yesterday_completed
+FROM agent_task_queue t JOIN agent a ON a.id=t.agent_id
+JOIN organization_workspace ow ON ow.workspace_id=a.workspace_id
+WHERE ow.organization_id=sqlc.arg('organization_id')::uuid AND t.status IN ('completed','failed')
+AND t.completed_at>=sqlc.arg('yesterday_start')::timestamptz AND t.completed_at<sqlc.arg('as_of')::timestamptz
+AND (t.completed_at<sqlc.arg('yesterday_end') OR t.completed_at>=sqlc.arg('today_start'));
+
+-- name: ListAdminFailureRanks :many
+-- Aggregate each dimension before resolving subject names. A task reporting
+-- multiple models has no unique model to use for this breakdown.
+WITH failed AS MATERIALIZED (
+ SELECT t.id, t.agent_id, a.workspace_id, t.execution_installation_id,
+  CASE WHEN t.failure_reason=ANY(sqlc.arg('known_reasons')::text[]) THEN t.failure_reason ELSE 'unknown' END AS code
+ FROM agent_task_queue t JOIN agent a ON a.id=t.agent_id
+ JOIN organization_workspace ow ON ow.workspace_id=a.workspace_id
+ WHERE ow.organization_id=sqlc.arg('organization_id')::uuid AND t.status='failed'
+ AND t.completed_at>=sqlc.arg('time_from')::timestamptz AND t.completed_at<sqlc.arg('time_to')::timestamptz
+ AND t.completed_at<=sqlc.arg('as_of')::timestamptz
+), reported AS (
+ SELECT u.task_id, min(u.model) AS model
+ FROM failed f JOIN task_usage u ON u.task_id=f.id
+ GROUP BY u.task_id HAVING min(u.model)=max(u.model)
+), models AS MATERIALIZED (
+ -- Check the identifier format once per distinct model before ranking.
+ SELECT model, count(*) AS failures FROM reported GROUP BY model
+), counts AS (
+ SELECT 'workspace_id'::text AS kind, workspace_id::text AS value, count(*) AS failures FROM failed GROUP BY workspace_id
+ UNION ALL SELECT 'agent_id', agent_id::text, count(*) FROM failed GROUP BY agent_id
+ UNION ALL SELECT 'failure_code', code, count(*) FROM failed GROUP BY code
+ UNION ALL SELECT 'installation_id', i.id::text, count(*) FROM failed f
+  JOIN managed_installation i ON i.id=f.execution_installation_id AND i.organization_id=sqlc.arg('organization_id')::uuid
+  AND i.deployment_id=sqlc.narg('deployment_id')::uuid GROUP BY i.id
+ UNION ALL SELECT 'model', model, failures FROM models WHERE model COLLATE "C" ~ '^[A-Za-z0-9][A-Za-z0-9_./@:+~-]{0,127}$'
+), ranked AS (
+ SELECT kind, value, failures, row_number() OVER(PARTITION BY kind ORDER BY failures DESC, value) AS position FROM counts
+)
+SELECT r.kind::text AS kind, r.value::text AS filter_value, r.failures::bigint AS failures,
+ CASE WHEN r.kind='workspace_id' THEN coalesce(w.name,'')
+      WHEN r.kind='installation_id' THEN coalesce(i.display_name,'')
+      WHEN r.kind='agent_id' AND m.user_id IS NOT NULL AND a.kind='user' AND
+       (a.owner_id=m.user_id OR m.role IN ('owner','admin')
+        OR (a.permission_mode='public_to' AND EXISTS (
+         SELECT 1 FROM agent_invocation_target target WHERE target.agent_id=a.id
+         AND (target.target_type='workspace' OR (target.target_type='member' AND target.target_id=m.user_id)))))
+      THEN a.name ELSE '' END::text AS label
+FROM ranked r
+LEFT JOIN workspace w ON w.id=CASE WHEN r.kind='workspace_id' THEN r.value::uuid END
+LEFT JOIN managed_installation i ON i.id=CASE WHEN r.kind='installation_id' THEN r.value::uuid END
+LEFT JOIN agent a ON a.id=CASE WHEN r.kind='agent_id' THEN r.value::uuid END
+LEFT JOIN member m ON m.workspace_id=a.workspace_id AND m.user_id=sqlc.arg('actor_id')::uuid
+WHERE r.position<=5 ORDER BY r.kind, r.position;

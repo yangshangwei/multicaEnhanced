@@ -45,6 +45,13 @@ it("shows actual attempt links, missing usage and restricted content", () => {
   expect(screen.queryByRole("link", { name: "Open original content" })).not.toBeInTheDocument();
   expect(screen.getAllByText("Not reported").length).toBeGreaterThan(0);
 });
+it("links to the latest direct rerun outcome while keeping original content restricted", () => {
+  state.data.followup = { id: "next-run", kind: "rerun", status: "completed" };
+  mount();
+  const link = screen.getByRole("link", { name: /Latest direct rerun · Completed/ });
+  expect(link.getAttribute("href")).toMatch(/^\/admin\/tasks\/next-run\?/);
+  expect(screen.queryByRole("link", { name: "Open original content" })).not.toBeInTheDocument();
+});
 it("shows the full permitted title and keeps list context across details and lineage", () => {
   const title = "Investigate the deployment queue and preserve the complete diagnostic context for this execution";
   state.data.title = title;

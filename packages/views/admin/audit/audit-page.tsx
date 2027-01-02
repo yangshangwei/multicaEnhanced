@@ -69,6 +69,7 @@ function AuditEvent({ event, ownOperation, params }: { event: AdminAudit["items"
           <dd>{values.queue_minutes != null && values.run_minutes != null
             ? t($ => $.settings.thresholds.summary, { queue: values.queue_minutes, run: values.run_minutes })
             : t($ => $.observability.unknown)}</dd>
+          {values.offline_minutes != null && <dd>{t($ => $.settings.thresholds.offlineSummary, { minutes: values.offline_minutes })}</dd>}
         </div>)}
     </dl>}
     {event.targetKind === "alert_silence" && <dl className="grid gap-3 text-body sm:grid-cols-2">

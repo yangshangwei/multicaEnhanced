@@ -17,7 +17,7 @@ UPDATE admin_operation SET state='succeeded', result_code='daemon_stopped',
  next_reconcile_at=$1::timestamptz, version=version+1, updated_at=now()
 WHERE id=$2::uuid AND version=$3::bigint
  AND kind='task.cancel' AND root_operation_id IS NULL AND state='applied'
-RETURNING id, organization_id, actor_kind, actor_id, actor_auth_version, target_kind, target_id, kind, idempotency_key, payload_hash, reason, state, result_code, version, confirmation, reconciliation_state, target_installation_id, target_task_id, binding_id, binding_epoch, execution_fence, root_operation_id, ack_deadline, accepted_at, applied_at, confirmed_at, created_at, updated_at, execution_runtime_id, execution_dispatched_at, next_reconcile_at, effects_completed_at
+RETURNING id, organization_id, actor_kind, actor_id, actor_auth_version, target_kind, target_id, kind, idempotency_key, payload_hash, reason, state, result_code, version, confirmation, reconciliation_state, target_installation_id, target_task_id, binding_id, binding_epoch, execution_fence, root_operation_id, ack_deadline, accepted_at, applied_at, confirmed_at, created_at, updated_at, execution_runtime_id, execution_dispatched_at, next_reconcile_at, effects_completed_at, handoff_peer_id, handoff_note
 `
 
 type ConfirmAdminCancellationRootParams struct {
@@ -62,12 +62,14 @@ func (q *Queries) ConfirmAdminCancellationRoot(ctx context.Context, arg ConfirmA
 		&i.ExecutionDispatchedAt,
 		&i.NextReconcileAt,
 		&i.EffectsCompletedAt,
+		&i.HandoffPeerID,
+		&i.HandoffNote,
 	)
 	return i, err
 }
 
 const findAdminCancellationRoot = `-- name: FindAdminCancellationRoot :one
-SELECT id, organization_id, actor_kind, actor_id, actor_auth_version, target_kind, target_id, kind, idempotency_key, payload_hash, reason, state, result_code, version, confirmation, reconciliation_state, target_installation_id, target_task_id, binding_id, binding_epoch, execution_fence, root_operation_id, ack_deadline, accepted_at, applied_at, confirmed_at, created_at, updated_at, execution_runtime_id, execution_dispatched_at, next_reconcile_at, effects_completed_at FROM admin_operation
+SELECT id, organization_id, actor_kind, actor_id, actor_auth_version, target_kind, target_id, kind, idempotency_key, payload_hash, reason, state, result_code, version, confirmation, reconciliation_state, target_installation_id, target_task_id, binding_id, binding_epoch, execution_fence, root_operation_id, ack_deadline, accepted_at, applied_at, confirmed_at, created_at, updated_at, execution_runtime_id, execution_dispatched_at, next_reconcile_at, effects_completed_at, handoff_peer_id, handoff_note FROM admin_operation
 WHERE organization_id=$1::uuid AND kind='task.cancel' AND state<>'failed'
  AND target_task_id=$2::uuid AND root_operation_id IS NULL
  AND execution_runtime_id IS NOT DISTINCT FROM $3::uuid
@@ -123,12 +125,14 @@ func (q *Queries) FindAdminCancellationRoot(ctx context.Context, arg FindAdminCa
 		&i.ExecutionDispatchedAt,
 		&i.NextReconcileAt,
 		&i.EffectsCompletedAt,
+		&i.HandoffPeerID,
+		&i.HandoffNote,
 	)
 	return i, err
 }
 
 const getAdminCancellationRootForUpdate = `-- name: GetAdminCancellationRootForUpdate :one
-SELECT id, organization_id, actor_kind, actor_id, actor_auth_version, target_kind, target_id, kind, idempotency_key, payload_hash, reason, state, result_code, version, confirmation, reconciliation_state, target_installation_id, target_task_id, binding_id, binding_epoch, execution_fence, root_operation_id, ack_deadline, accepted_at, applied_at, confirmed_at, created_at, updated_at, execution_runtime_id, execution_dispatched_at, next_reconcile_at, effects_completed_at FROM admin_operation
+SELECT id, organization_id, actor_kind, actor_id, actor_auth_version, target_kind, target_id, kind, idempotency_key, payload_hash, reason, state, result_code, version, confirmation, reconciliation_state, target_installation_id, target_task_id, binding_id, binding_epoch, execution_fence, root_operation_id, ack_deadline, accepted_at, applied_at, confirmed_at, created_at, updated_at, execution_runtime_id, execution_dispatched_at, next_reconcile_at, effects_completed_at, handoff_peer_id, handoff_note FROM admin_operation
 WHERE id=$1 AND kind='task.cancel' AND root_operation_id IS NULL AND state<>'failed'
 FOR UPDATE
 `
@@ -169,6 +173,8 @@ func (q *Queries) GetAdminCancellationRootForUpdate(ctx context.Context, id pgty
 		&i.ExecutionDispatchedAt,
 		&i.NextReconcileAt,
 		&i.EffectsCompletedAt,
+		&i.HandoffPeerID,
+		&i.HandoffNote,
 	)
 	return i, err
 }
@@ -271,7 +277,7 @@ func (q *Queries) GetAdminCancellationTaskForUpdate(ctx context.Context, arg Get
 }
 
 const getAdminOperationRoot = `-- name: GetAdminOperationRoot :one
-SELECT root.id, root.organization_id, root.actor_kind, root.actor_id, root.actor_auth_version, root.target_kind, root.target_id, root.kind, root.idempotency_key, root.payload_hash, root.reason, root.state, root.result_code, root.version, root.confirmation, root.reconciliation_state, root.target_installation_id, root.target_task_id, root.binding_id, root.binding_epoch, root.execution_fence, root.root_operation_id, root.ack_deadline, root.accepted_at, root.applied_at, root.confirmed_at, root.created_at, root.updated_at, root.execution_runtime_id, root.execution_dispatched_at, root.next_reconcile_at, root.effects_completed_at FROM admin_operation root JOIN admin_operation follower ON follower.root_operation_id=root.id
+SELECT root.id, root.organization_id, root.actor_kind, root.actor_id, root.actor_auth_version, root.target_kind, root.target_id, root.kind, root.idempotency_key, root.payload_hash, root.reason, root.state, root.result_code, root.version, root.confirmation, root.reconciliation_state, root.target_installation_id, root.target_task_id, root.binding_id, root.binding_epoch, root.execution_fence, root.root_operation_id, root.ack_deadline, root.accepted_at, root.applied_at, root.confirmed_at, root.created_at, root.updated_at, root.execution_runtime_id, root.execution_dispatched_at, root.next_reconcile_at, root.effects_completed_at, root.handoff_peer_id, root.handoff_note FROM admin_operation root JOIN admin_operation follower ON follower.root_operation_id=root.id
 WHERE follower.id=$1 AND root.root_operation_id IS NULL
  AND root.organization_id=follower.organization_id AND root.kind=follower.kind
  AND root.kind='task.cancel' AND root.target_kind=follower.target_kind AND root.target_id=follower.target_id
@@ -319,6 +325,8 @@ func (q *Queries) GetAdminOperationRoot(ctx context.Context, id pgtype.UUID) (Ad
 		&i.ExecutionDispatchedAt,
 		&i.NextReconcileAt,
 		&i.EffectsCompletedAt,
+		&i.HandoffPeerID,
+		&i.HandoffNote,
 	)
 	return i, err
 }
@@ -412,7 +420,7 @@ func (q *Queries) GetCancellationTaskForUpdate(ctx context.Context, id pgtype.UU
 }
 
 const getTaskCancellationRoot = `-- name: GetTaskCancellationRoot :one
-SELECT op.id, op.organization_id, op.actor_kind, op.actor_id, op.actor_auth_version, op.target_kind, op.target_id, op.kind, op.idempotency_key, op.payload_hash, op.reason, op.state, op.result_code, op.version, op.confirmation, op.reconciliation_state, op.target_installation_id, op.target_task_id, op.binding_id, op.binding_epoch, op.execution_fence, op.root_operation_id, op.ack_deadline, op.accepted_at, op.applied_at, op.confirmed_at, op.created_at, op.updated_at, op.execution_runtime_id, op.execution_dispatched_at, op.next_reconcile_at, op.effects_completed_at FROM admin_operation op JOIN agent_task_queue task ON task.id=op.target_task_id
+SELECT op.id, op.organization_id, op.actor_kind, op.actor_id, op.actor_auth_version, op.target_kind, op.target_id, op.kind, op.idempotency_key, op.payload_hash, op.reason, op.state, op.result_code, op.version, op.confirmation, op.reconciliation_state, op.target_installation_id, op.target_task_id, op.binding_id, op.binding_epoch, op.execution_fence, op.root_operation_id, op.ack_deadline, op.accepted_at, op.applied_at, op.confirmed_at, op.created_at, op.updated_at, op.execution_runtime_id, op.execution_dispatched_at, op.next_reconcile_at, op.effects_completed_at, op.handoff_peer_id, op.handoff_note FROM admin_operation op JOIN agent_task_queue task ON task.id=op.target_task_id
 WHERE task.id=$1 AND task.status='cancelled' AND op.kind='task.cancel' AND op.root_operation_id IS NULL
  AND op.execution_runtime_id IS NOT DISTINCT FROM task.runtime_id
  AND op.execution_dispatched_at IS NOT DISTINCT FROM task.dispatched_at
@@ -458,6 +466,8 @@ func (q *Queries) GetTaskCancellationRoot(ctx context.Context, id pgtype.UUID) (
 		&i.ExecutionDispatchedAt,
 		&i.NextReconcileAt,
 		&i.EffectsCompletedAt,
+		&i.HandoffPeerID,
+		&i.HandoffNote,
 	)
 	return i, err
 }
@@ -490,7 +500,7 @@ WITH due AS (
 )
 UPDATE admin_operation op SET next_reconcile_at=$1::timestamptz,
  version=op.version+1,updated_at=now()
-FROM due WHERE op.id=due.id RETURNING op.id, op.organization_id, op.actor_kind, op.actor_id, op.actor_auth_version, op.target_kind, op.target_id, op.kind, op.idempotency_key, op.payload_hash, op.reason, op.state, op.result_code, op.version, op.confirmation, op.reconciliation_state, op.target_installation_id, op.target_task_id, op.binding_id, op.binding_epoch, op.execution_fence, op.root_operation_id, op.ack_deadline, op.accepted_at, op.applied_at, op.confirmed_at, op.created_at, op.updated_at, op.execution_runtime_id, op.execution_dispatched_at, op.next_reconcile_at, op.effects_completed_at
+FROM due WHERE op.id=due.id RETURNING op.id, op.organization_id, op.actor_kind, op.actor_id, op.actor_auth_version, op.target_kind, op.target_id, op.kind, op.idempotency_key, op.payload_hash, op.reason, op.state, op.result_code, op.version, op.confirmation, op.reconciliation_state, op.target_installation_id, op.target_task_id, op.binding_id, op.binding_epoch, op.execution_fence, op.root_operation_id, op.ack_deadline, op.accepted_at, op.applied_at, op.confirmed_at, op.created_at, op.updated_at, op.execution_runtime_id, op.execution_dispatched_at, op.next_reconcile_at, op.effects_completed_at, op.handoff_peer_id, op.handoff_note
 `
 
 type LeaseDueAdminCancellationsParams struct {
@@ -541,6 +551,8 @@ func (q *Queries) LeaseDueAdminCancellations(ctx context.Context, arg LeaseDueAd
 			&i.ExecutionDispatchedAt,
 			&i.NextReconcileAt,
 			&i.EffectsCompletedAt,
+			&i.HandoffPeerID,
+			&i.HandoffNote,
 		); err != nil {
 			return nil, err
 		}
@@ -553,7 +565,7 @@ func (q *Queries) LeaseDueAdminCancellations(ctx context.Context, arg LeaseDueAd
 }
 
 const listAdminCancellationFollowers = `-- name: ListAdminCancellationFollowers :many
-SELECT follower.id, follower.organization_id, follower.actor_kind, follower.actor_id, follower.actor_auth_version, follower.target_kind, follower.target_id, follower.kind, follower.idempotency_key, follower.payload_hash, follower.reason, follower.state, follower.result_code, follower.version, follower.confirmation, follower.reconciliation_state, follower.target_installation_id, follower.target_task_id, follower.binding_id, follower.binding_epoch, follower.execution_fence, follower.root_operation_id, follower.ack_deadline, follower.accepted_at, follower.applied_at, follower.confirmed_at, follower.created_at, follower.updated_at, follower.execution_runtime_id, follower.execution_dispatched_at, follower.next_reconcile_at, follower.effects_completed_at FROM admin_operation follower JOIN admin_operation root ON root.id=follower.root_operation_id
+SELECT follower.id, follower.organization_id, follower.actor_kind, follower.actor_id, follower.actor_auth_version, follower.target_kind, follower.target_id, follower.kind, follower.idempotency_key, follower.payload_hash, follower.reason, follower.state, follower.result_code, follower.version, follower.confirmation, follower.reconciliation_state, follower.target_installation_id, follower.target_task_id, follower.binding_id, follower.binding_epoch, follower.execution_fence, follower.root_operation_id, follower.ack_deadline, follower.accepted_at, follower.applied_at, follower.confirmed_at, follower.created_at, follower.updated_at, follower.execution_runtime_id, follower.execution_dispatched_at, follower.next_reconcile_at, follower.effects_completed_at, follower.handoff_peer_id, follower.handoff_note FROM admin_operation follower JOIN admin_operation root ON root.id=follower.root_operation_id
 WHERE root.id=$1::uuid AND root.root_operation_id IS NULL
  AND follower.organization_id=root.organization_id AND follower.kind=root.kind
  AND follower.target_task_id=root.target_task_id AND follower.execution_fence=root.execution_fence
@@ -609,6 +621,8 @@ func (q *Queries) ListAdminCancellationFollowers(ctx context.Context, arg ListAd
 			&i.ExecutionDispatchedAt,
 			&i.NextReconcileAt,
 			&i.EffectsCompletedAt,
+			&i.HandoffPeerID,
+			&i.HandoffNote,
 		); err != nil {
 			return nil, err
 		}
@@ -641,7 +655,7 @@ UPDATE admin_operation SET confirmation='unconfirmed',reconciliation_state='unco
  version=version+1,updated_at=now()
 WHERE id=$1::uuid AND kind='task.cancel' AND root_operation_id IS NULL
  AND state='applied' AND confirmation='pending' AND ack_deadline<=$2::timestamptz
-RETURNING id, organization_id, actor_kind, actor_id, actor_auth_version, target_kind, target_id, kind, idempotency_key, payload_hash, reason, state, result_code, version, confirmation, reconciliation_state, target_installation_id, target_task_id, binding_id, binding_epoch, execution_fence, root_operation_id, ack_deadline, accepted_at, applied_at, confirmed_at, created_at, updated_at, execution_runtime_id, execution_dispatched_at, next_reconcile_at, effects_completed_at
+RETURNING id, organization_id, actor_kind, actor_id, actor_auth_version, target_kind, target_id, kind, idempotency_key, payload_hash, reason, state, result_code, version, confirmation, reconciliation_state, target_installation_id, target_task_id, binding_id, binding_epoch, execution_fence, root_operation_id, ack_deadline, accepted_at, applied_at, confirmed_at, created_at, updated_at, execution_runtime_id, execution_dispatched_at, next_reconcile_at, effects_completed_at, handoff_peer_id, handoff_note
 `
 
 type MarkAdminCancellationUnconfirmedParams struct {
@@ -685,6 +699,8 @@ func (q *Queries) MarkAdminCancellationUnconfirmed(ctx context.Context, arg Mark
 		&i.ExecutionDispatchedAt,
 		&i.NextReconcileAt,
 		&i.EffectsCompletedAt,
+		&i.HandoffPeerID,
+		&i.HandoffNote,
 	)
 	return i, err
 }
@@ -765,7 +781,7 @@ UPDATE admin_operation SET target_task_id=$1::uuid,
  version=version+1, updated_at=now()
 WHERE id=$18::uuid AND organization_id=$19::uuid
  AND kind='task.cancel' AND target_kind='task'
-RETURNING id, organization_id, actor_kind, actor_id, actor_auth_version, target_kind, target_id, kind, idempotency_key, payload_hash, reason, state, result_code, version, confirmation, reconciliation_state, target_installation_id, target_task_id, binding_id, binding_epoch, execution_fence, root_operation_id, ack_deadline, accepted_at, applied_at, confirmed_at, created_at, updated_at, execution_runtime_id, execution_dispatched_at, next_reconcile_at, effects_completed_at
+RETURNING id, organization_id, actor_kind, actor_id, actor_auth_version, target_kind, target_id, kind, idempotency_key, payload_hash, reason, state, result_code, version, confirmation, reconciliation_state, target_installation_id, target_task_id, binding_id, binding_epoch, execution_fence, root_operation_id, ack_deadline, accepted_at, applied_at, confirmed_at, created_at, updated_at, execution_runtime_id, execution_dispatched_at, next_reconcile_at, effects_completed_at, handoff_peer_id, handoff_note
 `
 
 type SetAdminCancellationOperationParams struct {
@@ -846,6 +862,8 @@ func (q *Queries) SetAdminCancellationOperation(ctx context.Context, arg SetAdmi
 		&i.ExecutionDispatchedAt,
 		&i.NextReconcileAt,
 		&i.EffectsCompletedAt,
+		&i.HandoffPeerID,
+		&i.HandoffNote,
 	)
 	return i, err
 }
@@ -859,7 +877,7 @@ FROM admin_operation root WHERE follower.id=$1::uuid
  AND follower.root_operation_id=root.id AND root.root_operation_id IS NULL
  AND follower.organization_id=root.organization_id AND follower.kind=root.kind
  AND follower.target_task_id=root.target_task_id AND follower.execution_fence=root.execution_fence
-RETURNING follower.id, follower.organization_id, follower.actor_kind, follower.actor_id, follower.actor_auth_version, follower.target_kind, follower.target_id, follower.kind, follower.idempotency_key, follower.payload_hash, follower.reason, follower.state, follower.result_code, follower.version, follower.confirmation, follower.reconciliation_state, follower.target_installation_id, follower.target_task_id, follower.binding_id, follower.binding_epoch, follower.execution_fence, follower.root_operation_id, follower.ack_deadline, follower.accepted_at, follower.applied_at, follower.confirmed_at, follower.created_at, follower.updated_at, follower.execution_runtime_id, follower.execution_dispatched_at, follower.next_reconcile_at, follower.effects_completed_at
+RETURNING follower.id, follower.organization_id, follower.actor_kind, follower.actor_id, follower.actor_auth_version, follower.target_kind, follower.target_id, follower.kind, follower.idempotency_key, follower.payload_hash, follower.reason, follower.state, follower.result_code, follower.version, follower.confirmation, follower.reconciliation_state, follower.target_installation_id, follower.target_task_id, follower.binding_id, follower.binding_epoch, follower.execution_fence, follower.root_operation_id, follower.ack_deadline, follower.accepted_at, follower.applied_at, follower.confirmed_at, follower.created_at, follower.updated_at, follower.execution_runtime_id, follower.execution_dispatched_at, follower.next_reconcile_at, follower.effects_completed_at, follower.handoff_peer_id, follower.handoff_note
 `
 
 type SyncAdminCancellationFollowerParams struct {
@@ -903,6 +921,8 @@ func (q *Queries) SyncAdminCancellationFollower(ctx context.Context, arg SyncAdm
 		&i.ExecutionDispatchedAt,
 		&i.NextReconcileAt,
 		&i.EffectsCompletedAt,
+		&i.HandoffPeerID,
+		&i.HandoffNote,
 	)
 	return i, err
 }

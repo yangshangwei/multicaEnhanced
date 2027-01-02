@@ -6,6 +6,7 @@ import { FAILURE_REASON_I18N_KEYS, failureReasonLabel } from "../../agents/compo
 import { useT } from "../../i18n";
 import { AppLink, useNavigation } from "../../navigation";
 import { TechnicalId } from "../technical-details";
+import { BatchCancellation } from "./batch-cancellation";
 import { AdminExecutionFilters, AdminExecutionTabs, AdminListPagination, AdminListState, RelatedObjectBackLink, adminTouchLinkClass, formatAdminTime } from "./list-controls";
 export function AdminExecutionListPage() {
   const { t } = useT("admin");
@@ -28,6 +29,8 @@ export function AdminExecutionListPage() {
     </header>
     <AdminExecutionTabs />
     <AdminExecutionFilters />
+    <BatchCancellation page={data} stale={query.isError} refresh={async () => (await query.refetch({ throwOnError: true })).data}>
+    {selector =>
     <AdminListState loading={query.isPending} error={query.isError} empty={!data?.items.length} retry={() => void query.refetch()}>
       <Table role="table" className="block w-full lg:table">
         <TableHeader className="sr-only lg:not-sr-only lg:table-header-group">
@@ -48,9 +51,12 @@ export function AdminExecutionListPage() {
           const context = [title && item.issueIdentifier, subject === source && item.source === "unknown" ? null : item.workspaceName, item.agentName || item.runtimeName || item.provider, item.accountableUserName, item.executionInstallationName].filter(value => value && value !== subject);
           return <TableRow role="row" key={item.id} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 py-3 lg:table-row lg:py-0">
             <TableCell className="block min-w-0 space-y-1 align-top whitespace-normal lg:table-cell">
-              <AppLink className={`block break-words text-body font-medium underline decoration-foreground/30 underline-offset-4 ${adminTouchLinkClass}`} href={adminDetailHref(`/admin/tasks/${item.id}`, nav.pathname, nav.searchParams)}>
-                {subject}
-              </AppLink>
+              <div className="flex min-w-0 items-center gap-3">
+                {selector?.(item)}
+                <AppLink className={`block min-w-0 break-words text-body font-medium underline decoration-foreground/30 underline-offset-4 ${adminTouchLinkClass}`} href={adminDetailHref(`/admin/tasks/${item.id}`, nav.pathname, nav.searchParams)}>
+                  {subject}
+                </AppLink>
+              </div>
               {context.length > 0 && <p className="break-words text-caption text-muted-foreground">{context.join(" · ")}</p>}
               {!item.contentAccess && (item.issueId || item.chatSessionId || item.source === "issue") && <p className="text-caption text-muted-foreground">{t($ => $.executions.restricted)}</p>}
               {item.status === "failed" && (item.failureCode && Object.hasOwn(FAILURE_REASON_I18N_KEYS, item.failureCode)
@@ -70,7 +76,8 @@ export function AdminExecutionListPage() {
           </TableRow>;
         })}</TableBody>
       </Table>
-    </AdminListState>
+    </AdminListState>}
+    </BatchCancellation>
     {data && !query.isError && <AdminListPagination cursor={data.nextCursor} asOf={data.asOf} refresh={() => void query.refetch()} notice={t($ => $.executions.live_notice)} />}
   </section>;
 }

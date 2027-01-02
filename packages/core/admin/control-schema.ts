@@ -11,7 +11,10 @@ export const adminVersionSchema = z.union([
   z.string().regex(/^[1-9]\d{0,18}$/).refine(value => value.length < 19 || value <= "9223372036854775807"),
   z.number().int().positive().max(Number.MAX_SAFE_INTEGER).transform(String),
 ]);
-export const knownAdminAlertRules = ["installation_unreachable", "queue_timeout", "execution_failed", "run_timeout", "consecutive_failures"] as const;
+export const knownAdminAlertRules = [
+  "installation_unreachable", "queue_timeout", "execution_failed", "run_timeout", "consecutive_failures",
+  "installation_offline", "failure_rate", "capacity_shortage",
+] as const;
 export const executionFenceSchema = z.object({
   runtime_id: z.uuid().nullable(),
   dispatched_at: z.iso.datetime({ offset: true }).nullable(),

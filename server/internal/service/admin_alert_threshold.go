@@ -44,12 +44,13 @@ func AdminAlertQueueMinutes() int32 { return AdminAlertQueueThreshold().Minutes 
 func AdminAlertRunMinutes() int32   { return AdminAlertRunThreshold().Minutes }
 
 type AdminAlertThresholds struct {
-	Queue, Run AdminAlertThreshold
-	Version    int64
-	Source     string
+	Queue, Run     AdminAlertThreshold
+	OfflineMinutes int32
+	Version        int64
+	Source         string
 }
 
-// Read both thresholds from one snapshot. A missing organization or a failed
+// Read all thresholds from one snapshot. A missing organization or a failed
 // lookup is not evidence that the deployment defaults still apply.
 func LoadAdminAlertThresholds(ctx context.Context, q *db.Queries, org pgtype.UUID) (AdminAlertThresholds, error) {
 	row, err := q.GetAdminAlertThresholds(ctx, org)
@@ -61,14 +62,14 @@ func LoadAdminAlertThresholds(ctx context.Context, q *db.Queries, org pgtype.UUI
 
 func effectiveAlertThresholds(org db.Organization) AdminAlertThresholds {
 	if org.AlertThresholdsVersion == 1 {
-		return AdminAlertThresholds{Version: 1, Source: "deployment", Queue: AdminAlertQueueThreshold(), Run: AdminAlertRunThreshold()}
+		return AdminAlertThresholds{OfflineMinutes: org.AlertOfflineMinutes, Version: 1, Source: "deployment", Queue: AdminAlertQueueThreshold(), Run: AdminAlertRunThreshold()}
 	}
-	return AdminAlertThresholds{Version: org.AlertThresholdsVersion, Source: "organization",
+	return AdminAlertThresholds{OfflineMinutes: org.AlertOfflineMinutes, Version: org.AlertThresholdsVersion, Source: "organization",
 		Queue: AdminAlertThreshold{Minutes: org.AlertQueueMinutes.Int32}, Run: AdminAlertThreshold{Minutes: org.AlertRunMinutes.Int32}}
 }
 
 func (v AdminAlertThresholds) snapshot() []byte {
-	data, _ := json.Marshal(map[string]any{"version": strconv.FormatInt(v.Version, 10), "queue_minutes": v.Queue.Minutes, "run_minutes": v.Run.Minutes})
+	data, _ := json.Marshal(map[string]any{"version": strconv.FormatInt(v.Version, 10), "queue_minutes": v.Queue.Minutes, "run_minutes": v.Run.Minutes, "offline_minutes": v.OfflineMinutes})
 	return data
 }
 
@@ -76,14 +77,16 @@ type AdminAlertThresholdChangeParams struct {
 	OrganizationID, IdempotencyKey pgtype.UUID
 	ExpectedVersion                int64
 	QueueMinutes, RunMinutes       int32
+	OfflineMinutes                 *int32
 	Reason, RequestID              string
 }
 
 func (s *PlatformAdminService) ChangeAlertThresholds(ctx context.Context, p AdminAlertThresholdChangeParams) (db.AdminOperation, error) {
 	var empty db.AdminOperation
 	if !p.OrganizationID.Valid || !p.IdempotencyKey.Valid || p.ExpectedVersion < 1 ||
-		p.QueueMinutes < 1 || p.QueueMinutes > maxAdminAlertMinutes || p.RunMinutes < 1 || p.RunMinutes > maxAdminAlertMinutes {
-		return empty, platformError(400, "invalid_request", "A valid organization, version, idempotency key and timeout pair are required")
+		p.QueueMinutes < 1 || p.QueueMinutes > maxAdminAlertMinutes || p.RunMinutes < 1 || p.RunMinutes > maxAdminAlertMinutes ||
+		p.OfflineMinutes != nil && (*p.OfflineMinutes < 3 || *p.OfflineMinutes > 1439) {
+		return empty, platformError(400, "invalid_request", "A valid organization, version, idempotency key and timeout thresholds are required")
 	}
 	if err := validateAdminReason(p.Reason, p.RequestID); err != nil {
 		return empty, err
@@ -93,7 +96,8 @@ func (s *PlatformAdminService) ChangeAlertThresholds(ctx context.Context, p Admi
 		Version    int64
 		Queue, Run int32
 		Reason     string
-	}{p.ExpectedVersion, p.QueueMinutes, p.RunMinutes, reason})
+		Offline    *int32 `json:",omitempty"`
+	}{p.ExpectedVersion, p.QueueMinutes, p.RunMinutes, reason, p.OfflineMinutes})
 	if err != nil {
 		return empty, err
 	}
@@ -130,8 +134,12 @@ func (s *PlatformAdminService) ChangeAlertThresholds(ctx context.Context, p Admi
 		state, code, phase = "failed", "alert_thresholds_conflict", "failed"
 		outcome = conflict
 	} else {
+		var offline pgtype.Int4
+		if p.OfflineMinutes != nil {
+			offline = pgtype.Int4{Int32: *p.OfflineMinutes, Valid: true}
+		}
 		updated, err := q.UpdateAdminAlertThresholds(ctx, db.UpdateAdminAlertThresholdsParams{
-			OrganizationID: p.OrganizationID, ExpectedVersion: p.ExpectedVersion, QueueMinutes: p.QueueMinutes, RunMinutes: p.RunMinutes,
+			OrganizationID: p.OrganizationID, ExpectedVersion: p.ExpectedVersion, QueueMinutes: p.QueueMinutes, RunMinutes: p.RunMinutes, OfflineMinutes: offline,
 		})
 		if err != nil {
 			return empty, err

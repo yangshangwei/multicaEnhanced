@@ -144,6 +144,40 @@ type adminTrendBucket struct {
 	Failed    int64     `json:"failed"`
 }
 
+type adminFailureComparison struct {
+	Today     adminTrendBucket `json:"today"`
+	Yesterday adminTrendBucket `json:"yesterday"`
+}
+
+func (h *Handler) adminDailyFailures(ctx context.Context, org pgtype.UUID, local, dayStart time.Time) (*adminFailureComparison, error) {
+	// An elapsed 24-hour offset would shift the comparison across DST.
+	// Omit comparisons for skipped wall times and empty midnight windows.
+	previous := local.AddDate(0, 0, -1)
+	start := time.Date(previous.Year(), previous.Month(), previous.Day(), 0, 0, 0, 0, local.Location()).UTC()
+	if previous.Hour() != local.Hour() || previous.Minute() != local.Minute() ||
+		!previous.After(start) || previous.After(dayStart) || !local.After(dayStart) {
+		return nil, nil
+	}
+	row, err := h.Queries.GetAdminFailureComparison(ctx, db.GetAdminFailureComparisonParams{
+		OrganizationID: org, TodayStart: adminTimestamp(dayStart), AsOf: adminTimestamp(local.UTC()),
+		YesterdayStart: adminTimestamp(start), YesterdayEnd: adminTimestamp(previous.UTC()),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &adminFailureComparison{
+		Today:     adminTrendBucket{From: dayStart, To: local.UTC(), Completed: row.TodayCompleted, Failed: row.TodayFailed},
+		Yesterday: adminTrendBucket{From: start, To: previous.UTC(), Completed: row.YesterdayCompleted, Failed: row.YesterdayFailed},
+	}, nil
+}
+
+type adminFailureRank struct {
+	Kind  string  `json:"kind"`
+	Key   string  `json:"key"`
+	Label *string `json:"label"`
+	Count int64   `json:"count"`
+}
+
 func (h *Handler) adminTrend(ctx context.Context, org pgtype.UUID, p AdminListQuery) ([]adminTrendBucket, error) {
 	step := 24 * time.Hour
 	if p.To.Sub(p.From) <= 24*time.Hour {
@@ -235,6 +269,25 @@ func (h *Handler) AdminOverview(w http.ResponseWriter, r *http.Request) {
 		adminServiceError(w, r, err)
 		return
 	}
+	comparison, err := h.adminDailyFailures(ctx, identity.OrganizationID, local, dayStart)
+	if err != nil {
+		adminServiceError(w, r, err)
+		return
+	}
+	ranks := []adminFailureRank{}
+	if outcomes.Failed > 0 {
+		rows, err := h.Queries.ListAdminFailureRanks(ctx, db.ListAdminFailureRanksParams{
+			OrganizationID: identity.OrganizationID, ActorID: identity.UserID, DeploymentID: deployment,
+			TimeFrom: adminTimestamp(p.From), TimeTo: adminTimestamp(p.To), AsOf: adminTimestamp(p.AsOf), KnownReasons: adminFailureCodes,
+		})
+		if err != nil {
+			adminServiceError(w, r, err)
+			return
+		}
+		for _, row := range rows {
+			ranks = append(ranks, adminFailureRank{Kind: row.Kind, Key: row.FilterValue, Label: adminOptionalText(row.Label), Count: row.Failures})
+		}
+	}
 	trend, err := h.adminTrend(ctx, identity.OrganizationID, p)
 	if err != nil {
 		adminServiceError(w, r, err)
@@ -255,6 +308,7 @@ func (h *Handler) AdminOverview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"scope": uuidToString(identity.OrganizationID), "as_of": p.AsOf.Format(time.RFC3339Nano), "window": adminWindow(p), "rule_version": strconv.FormatInt(thresholds.Version, 10), "data_quality": quality,
 		"installations": installations, "executions": executions, "usage": usage,
 		"activity": activity, "day_start": dayStart, "impact": impact, "trend": trend, "inbox": inbox,
+		"failure_comparison": comparison, "failure_ranks": ranks,
 		"reported_cost_usd_ticks": adminOptionalText(outcomes.ReportedCostTicks),
 		"alerts":                  map[string]int64{"critical": counts.AlertsCritical, "open": counts.AlertsOpen, "acknowledged": counts.AlertsAcknowledged, "resolved": counts.AlertsResolved, "closed": counts.AlertsClosed}})
 }

@@ -58,6 +58,16 @@ test.describe("operations workbench", () => {
       expect(Date.parse(fixed.get("time_to")!) - Date.parse(fixed.get("time_from")!)).toBe(7 * 86400000);
       await mkdir(dir, { recursive: true });
       await page.screenshot({ path: resolve(dir, "overview.png"), fullPage: true });
+      const rankings = page.getByRole("region", { name: "Most failed attempts" });
+      await expect(rankings).not.toContainText("Restricted test agent");
+      await rankings.locator('a[href*="agent_id=' + agent + '"]').click();
+      await expect(page).toHaveURL(url => url.pathname === "/admin/tasks" && url.searchParams.get("agent_id") === agent);
+      const drilldown = new URL(page.url()).searchParams;
+      expect(drilldown.get("status")).toBe("failed");
+      expect(drilldown.get("time_basis")).toBe("finished");
+      for (const key of ["time_from", "time_to", "timezone"]) expect(drilldown.get(key)).toBe(fixed.get(key));
+      await expect(page.locator("main table tbody tr")).toHaveCount(3);
+      await page.goBack();
       await page.getByRole("link", { name: "Last 3 outcomes failed" }).click();
       await expect(page).toHaveURL(/problem=consecutive/);
       await expect(page.locator("main table tbody tr")).toHaveCount(3);

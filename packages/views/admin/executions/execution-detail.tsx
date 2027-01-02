@@ -75,6 +75,10 @@ export function AdminExecutionDetailPage({ id }: {
           </AppLink>}
           {!task.contentAccess && (task.issueId || task.chatSessionId || task.source === "chat") && <p className="text-caption text-muted-foreground">{t($ => $.executions.restricted)}</p>}
           {task.status === "failed" && <p className="text-body">{t($ => $.executions.failure_reason)} · {failure}</p>}
+          {!stale && task.followup && <AppLink className={`inline-block text-body underline underline-offset-4 ${adminTouchLinkClass}`}
+            href={`/admin/tasks/${task.followup.id}?${lineageParams}`}>
+            {task.followup.kind === "retry" ? t($ => $.executions.latestRetry) : t($ => $.executions.latestRerun)} · {t($ => $.executions.statuses[task.followup!.status])}
+          </AppLink>}
           <dl className="flex flex-wrap gap-x-8 gap-y-3">
             <div className="space-y-1">
               <dt className="text-caption text-muted-foreground">{t($ => $.executions.status)}</dt>

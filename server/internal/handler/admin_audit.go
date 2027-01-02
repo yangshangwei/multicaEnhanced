@@ -114,9 +114,9 @@ func adminAuditTargetSnapshot(raw []byte, targetKind string) map[string]any {
 			}
 			return result
 		}
-		for _, key := range []string{"queue_minutes", "run_minutes"} {
+		for _, key := range []string{"queue_minutes", "run_minutes", "offline_minutes"} {
 			var minutes int32
-			if json.Unmarshal(snapshot[key], &minutes) == nil && minutes >= 1 && minutes <= 30*24*60 {
+			if json.Unmarshal(snapshot[key], &minutes) == nil && minutes >= 1 && minutes <= 30*24*60 && (key != "offline_minutes" || minutes >= 3 && minutes <= 1439) {
 				result[key] = minutes
 			}
 		}

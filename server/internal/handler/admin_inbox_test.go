@@ -155,3 +155,87 @@ func TestAdminOperationInbox(t *testing.T) {
 		t.Fatal("late machine evidence was ignored")
 	}
 }
+
+func TestAdminOperationInboxNamedHandover(t *testing.T) {
+	login := adminHandlerSetup(t)
+	org, err := testHandler.Queries.GetInternalOrganization(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	recipient := passwordRegister(t, fmt.Sprintf("shift%d", time.Now().UnixNano()))
+	other := passwordRegister(t, fmt.Sprintf("other%d", time.Now().UnixNano()))
+	for _, id := range []string{recipient.User.ID, other.User.ID} {
+		dbfx.InsertNoID(t, "platform_role_binding", testutil.Cols{"user_id": id, "role": "on_call"}, "user_id=$1", id)
+	}
+	root := dbfx.Insert(t, "admin_operation", testutil.Cols{
+		"organization_id": uuidToString(org.ID), "actor_kind": "user", "actor_id": login.User.ID, "actor_auth_version": 1,
+		"target_kind": "task", "target_id": uuid.NewString(), "kind": "task.cancel", "state": "applied", "confirmation": "pending",
+		"idempotency_key": uuid.NewString(), "payload_hash": "PRIVATE", "reason": "PRIVATE",
+	})
+	dbfx.Cleanup(t, "DELETE FROM admin_operation WHERE target_kind='operation' AND target_id=$1", root)
+	dbfx.Cleanup(t, "DELETE FROM admin_audit_event WHERE target_kind='operation' AND target_id=$1", root)
+	const path = "/api/admin/operation-inbox"
+	router := chi.NewRouter()
+	router.Use(middleware.Auth(testHandler.Queries, nil, nil))
+	router.Post(path+"/{id}/{action}", testHandler.AdminReviewOperation)
+	write := func(token, action string, previous any, recipientID string, status int) string {
+		t.Helper()
+		body := map[string]any{"expected_version": "1", "expected_review_id": previous, "reason": "Public audit reason"}
+		if recipientID != "" {
+			body["recipient_id"] = recipientID
+			body["handoff_note"] = "Check the running process"
+		}
+		r := testutil.JSONRequest("POST", path+"/"+root+"/"+action, body)
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("Idempotency-Key", uuid.NewString())
+		res := testutil.Call(t, router.ServeHTTP, r).Want(status)
+		if status != 200 {
+			return ""
+		}
+		var response struct {
+			Operation struct {
+				ID string `json:"id"`
+			} `json:"operation"`
+		}
+		res.JSON(&response)
+		return response.Operation.ID
+	}
+	read := func(token, filter string, count int) map[string]any {
+		t.Helper()
+		var result struct {
+			Items []map[string]any `json:"items"`
+		}
+		passwordCall(t, "GET", path+"?operation_id="+root+filter, nil, token, testHandler.AdminOperationInbox).Want(200).JSON(&result)
+		if len(result.Items) != count {
+			t.Fatalf("filter %q returned %d items, want %d", filter, len(result.Items), count)
+		}
+		if count == 0 {
+			return nil
+		}
+		return result.Items[0]
+	}
+	claim := write(login.Token, "claim", nil, "", 200)
+	write(login.Token, "offer", claim, "bad-id", 400)
+	offer := write(login.Token, "offer", claim, recipient.User.ID, 200)
+	const mine = "&assignment=mine"
+	read(login.Token, mine+"&review=offer", 1)
+	read(other.Token, mine, 0)
+	if row := read(other.Token, "", 1); row["handoff_note"] != nil || len(row["allowed_actions"].([]any)) != 0 {
+		t.Fatal("unrelated responder saw handover details or controls")
+	}
+	if row := read(recipient.Token, mine, 1); row["handoff_note"] != "Check the running process" || row["own_operation"] != false || row["handoff_peer_name"] == nil || len(row["allowed_actions"].([]any)) != 2 {
+		t.Fatal("designated responder is missing note, party or controls")
+	}
+	passwordCall(t, "GET", path+"?assignment=other", nil, login.Token, testHandler.AdminOperationInbox).Want(400)
+	ret := write(recipient.Token, "return", offer, "", 200)
+	read(recipient.Token, mine, 0)
+	read(login.Token, mine+"&review=return", 1)
+	offer = write(login.Token, "offer", ret, recipient.User.ID, 200)
+	write(recipient.Token, "accept", offer, "", 200)
+	read(login.Token, mine, 0)
+	read(recipient.Token, mine+"&review=accept", 1)
+	dbfx.Exec(t, "UPDATE admin_operation SET confirmation='confirmed', state='succeeded', version=version+1 WHERE id=$1", root)
+	if row := read(recipient.Token, "", 1); row["category"] != "confirmed" || len(row["allowed_actions"].([]any)) != 0 {
+		t.Fatal("late acknowledgement did not supersede review controls")
+	}
+}

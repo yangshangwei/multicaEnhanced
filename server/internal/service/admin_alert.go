@@ -27,6 +27,9 @@ const (
 	AdminAlertExecutionFailed         = "execution_failed"
 	AdminAlertRunTimeout              = "run_timeout"
 	AdminAlertConsecutiveFailures     = "consecutive_failures"
+	AdminAlertInstallationOffline     = "installation_offline"
+	AdminAlertFailureRate             = "failure_rate"
+	AdminAlertCapacityShortage        = "capacity_shortage"
 	adminAlertBatchSize               = 200
 	adminAlertInterval                = 15 * time.Second
 	adminAlertFailureWindow           = 31 * 24 * time.Hour
@@ -49,6 +52,7 @@ type AdminAlertService struct {
 	deliveryChannels  []string
 	escalationMinutes int32
 	groupByIssue      bool
+	notifyAggregates  bool
 }
 
 func NewAdminAlertService(q *db.Queries, tx TxStarter, deployment string, liveness AdminAlertLiveness) *AdminAlertService {
@@ -66,10 +70,12 @@ type alertObservation struct {
 	FirstFailedAt  pgtype.Timestamptz
 	SuccessTaskID  pgtype.UUID
 	SucceededAt    pgtype.Timestamptz
+	Evidence       any
+	Critical       bool
 }
 
 func AdminAlertRules() []string {
-	return []string{AdminAlertInstallationUnreachable, AdminAlertQueueTimeout, AdminAlertExecutionFailed, AdminAlertRunTimeout, AdminAlertConsecutiveFailures}
+	return []string{AdminAlertInstallationUnreachable, AdminAlertQueueTimeout, AdminAlertExecutionFailed, AdminAlertRunTimeout, AdminAlertConsecutiveFailures, AdminAlertInstallationOffline, AdminAlertFailureRate, AdminAlertCapacityShortage}
 }
 
 func alertRuleValid(rule string) bool {
@@ -83,7 +89,7 @@ func alertFingerprint(rule string, id pgtype.UUID) string {
 // diagnostic text must never become a management code through a legacy row.
 func AdminAlertResolutionCode(value string) string {
 	switch value {
-	case "handled", "no_action_needed", "retry_succeeded", "queue_left", "queue_below_threshold", "daemon_reachable", "execution_finished", "run_left", "run_below_threshold", "task_removed", "agent_succeeded":
+	case "handled", "no_action_needed", "retry_succeeded", "queue_left", "queue_below_threshold", "daemon_reachable", "execution_finished", "run_left", "run_below_threshold", "task_removed", "agent_succeeded", "failure_rate_normal", "capacity_available", "queue_drained":
 		return value
 	default:
 		return "unknown"
@@ -138,6 +144,9 @@ func (s *AdminAlertService) applyObservations(ctx context.Context, q *db.Queries
 			if !found || observation.Rule == AdminAlertExecutionFailed {
 				continue
 			}
+			if observation.Rule == AdminAlertFailureRate && observation.ObservedAt.Before(current.FirstSeenAt.Time.Add(2*failureRateWindow)) {
+				continue
+			}
 			if current.ConditionActive {
 				event = "recovered"
 			}
@@ -145,6 +154,17 @@ func (s *AdminAlertService) applyObservations(ctx context.Context, q *db.Queries
 				ID: current.ID, ObservedAt: observed, ResolutionCode: observation.ResolutionCode,
 				SuccessTaskID: observation.SuccessTaskID, StreakSucceededAt: observation.SucceededAt,
 			})
+		} else if found && current.ConditionActive && current.Rule == AdminAlertFailureRate && current.Severity == "warning" && observation.Critical {
+			// A severity change keeps the same acknowledgement and notification IDs.
+			sample, ok := observation.Evidence.(failureRateEvidence)
+			if !ok {
+				return nil, errors.New("missing critical sample")
+			}
+			window, encodeErr := json.Marshal(criticalWindow{WindowFrom: sample.WindowFrom, WindowTo: sample.WindowTo, Total: sample.Total, Failed: sample.Failed})
+			if encodeErr != nil {
+				return nil, encodeErr
+			}
+			current, err = q.PromoteAdminFailureRate(ctx, db.PromoteAdminFailureRateParams{ID: current.ID, ObservedAt: observed, CriticalWindow: window})
 		} else if found && current.ConditionActive {
 			current, err = q.ObserveAdminAlertCondition(ctx, db.ObserveAdminAlertConditionParams{ID: current.ID, ObservedAt: observed})
 		} else {
@@ -152,7 +172,31 @@ func (s *AdminAlertService) applyObservations(ctx context.Context, q *db.Queries
 				OrganizationID: org, Rule: observation.Rule, SubjectKind: "task", SubjectID: observation.SubjectID,
 				Fingerprint: fingerprint, Severity: "warning", FirstSeenAt: observed,
 			}
+			// A Redis heartbeat can recover an installation before the database
+			// heartbeat catches up. Never reopen from the same old DB clock.
+			if snapshot, ok := observation.Evidence.(offlineEvidence); ok && found && snapshot.LastSeenAt.Before(current.ResolvedAt.Time) {
+				snapshot.LastSeenAt = current.LastObservedAt.Time.UTC()
+				if observation.ObservedAt.Before(snapshot.LastSeenAt.Add(time.Duration(snapshot.OfflineMinutes) * time.Minute)) {
+					continue
+				}
+				observation.Evidence = snapshot
+			}
+			if observation.Evidence != nil {
+				params.TriggerEvidence, err = json.Marshal(observation.Evidence)
+				if err != nil {
+					return nil, err
+				}
+			}
 			switch observation.Rule {
+			case AdminAlertInstallationOffline:
+				params.SubjectKind = "installation"
+			case AdminAlertFailureRate:
+				params.SubjectKind = "organization"
+				if observation.Critical {
+					params.Severity = "critical"
+				}
+			case AdminAlertCapacityShortage:
+				params.SubjectKind = "agent"
 			case AdminAlertInstallationUnreachable:
 				params.SubjectKind, params.Severity = "installation", "critical"
 			case AdminAlertConsecutiveFailures:
@@ -165,7 +209,9 @@ func (s *AdminAlertService) applyObservations(ctx context.Context, q *db.Queries
 		if err != nil {
 			return nil, err
 		}
-		if event != "" && len(s.deliveryChannels) != 0 {
+		// Always finish delivery for incidents opened before a policy change.
+		aggregate := current.Rule == AdminAlertFailureRate || current.Rule == AdminAlertCapacityShortage
+		if event != "" && len(s.deliveryChannels) != 0 && (event != "opened" || !aggregate || s.notifyAggregates) {
 			err = q.EnqueueAdminAlertDeliveries(ctx, db.EnqueueAdminAlertDeliveriesParams{
 				OrganizationID: org, Channels: s.deliveryChannels, AlertID: current.ID, Event: event,
 				GroupByIssue: s.groupByIssue, EscalationMinutes: s.escalationMinutes,
@@ -554,7 +600,7 @@ func (s *AdminAlertService) readAlertBatch(ctx context.Context, org pgtype.UUID,
 	// Read after acquiring the lease. A concurrent change restarts both timeout
 	// cycles, so the lease check before applying observations fences stale reads.
 	var thresholds AdminAlertThresholds
-	if rule == AdminAlertQueueTimeout || rule == AdminAlertRunTimeout {
+	if rule == AdminAlertQueueTimeout || rule == AdminAlertRunTimeout || rule == AdminAlertInstallationOffline || rule == AdminAlertCapacityShortage {
 		var err error
 		thresholds, err = LoadAdminAlertThresholds(ctx, s.Queries, org)
 		if err != nil {
@@ -569,6 +615,10 @@ func (s *AdminAlertService) readAlertBatch(ctx context.Context, org pgtype.UUID,
 		}
 	}
 	switch rule {
+	case AdminAlertFailureRate:
+		return s.failureRateBatch(ctx, org, now)
+	case AdminAlertCapacityShortage:
+		return s.capacityBatch(ctx, org, state, now, horizon, thresholds.Queue.Minutes)
 	case AdminAlertConsecutiveFailures:
 		rows, err := s.Queries.ListAdminAlertConsecutiveCandidates(ctx, db.ListAdminAlertConsecutiveCandidatesParams{
 			OrganizationID: org, WindowFrom: cancellationTimestamp(horizon.Add(-adminAlertStreakWindow)),
@@ -660,7 +710,7 @@ func (s *AdminAlertService) readAlertBatch(ctx context.Context, org pgtype.UUID,
 			add(row.SubjectID, row.CursorTime, condition, resolution)
 		}
 		batch.Complete = len(rows) < adminAlertBatchSize
-	case AdminAlertInstallationUnreachable:
+	case AdminAlertInstallationUnreachable, AdminAlertInstallationOffline:
 		deployment, err := util.ParseUUID(s.DeploymentID)
 		if err != nil {
 			return batch, errAdminAlertDeployment
@@ -697,6 +747,17 @@ func (s *AdminAlertService) readAlertBatch(ctx context.Context, org pgtype.UUID,
 			}
 		}
 		for _, row := range rows {
+			if rule == AdminAlertInstallationOffline {
+				batch.CursorID, batch.CursorTime = row.SubjectID, row.CursorTime
+				obs := offlineObservation(row, grouped[row.SubjectID], alive, now, thresholds.OfflineMinutes)
+				if obs.Condition == "unknown" {
+					batch.Unknown++
+				}
+				if obs.Condition != "" {
+					batch.Observations = append(batch.Observations, obs)
+				}
+				continue
+			}
 			condition, resolution := "unknown", ""
 			if row.Lifecycle == "active" {
 				if row.InflightCount == 0 {

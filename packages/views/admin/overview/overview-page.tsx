@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, type ReactNode } from "react";
-import { HealthSummary, reportedUSD, SubjectCounts, SuccessTrend, WaitDuration } from "./workbench";
+import { FailureComparison, FailureRanks, HealthSummary, reportedUSD, SubjectCounts, SuccessTrend, WaitDuration } from "./workbench";
 import { useAdminHealth, useAdminOverview, observationDrilldown } from "@multica/core/admin";
 import { Button } from "@multica/ui/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@multica/ui/components/ui/table";
@@ -134,6 +134,7 @@ export function AdminOverviewPage() {
         </OverviewPanel>
         <OverviewPanel title={t($ => $.workbench.today)} description={t($ => $.workbench.todayHint, { zone: timezone })}>
           <SubjectCounts data={data.activity} href={data.dayStart ? observationDrilldown("/admin/tasks", { timeFrom: data.dayStart, timeTo: data.asOf, timezone }, { time_basis: "created" }) : "/admin/tasks"} />
+          <FailureComparison data={data} />
         </OverviewPanel>
         <OverviewPanel title={t($ => $.observability.historyWindow)} description={rolling ? t($ => $.workbench.rolling) : t($ => $.workbench.fixed)}>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -150,6 +151,9 @@ export function AdminOverviewPage() {
           <SubjectCounts data={data.impact} href={finished("failed")!} />
           <AppLink className="inline-flex min-h-11 items-center text-body underline" href={finished("failed") + "&problem=consecutive"}>{t($ => $.workbench.consecutive)}</AppLink>
         </OverviewPanel>
+        {!!data.failureRanks?.length && <OverviewPanel title={t($ => $.workbench.failureRanks)} description={t($ => $.workbench.rankHint)}>
+          <FailureRanks data={data} />
+        </OverviewPanel>}
         <div className={styles.twoColumns}>
           <OverviewPanel title={t($ => $.observability.finished)} description={t($ => $.observability.finishedHint)}>
             <MetricRows rows={[

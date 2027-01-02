@@ -8,6 +8,7 @@ SELECT * FROM organization WHERE id=$1 AND state='active' FOR UPDATE;
 UPDATE organization
 SET alert_queue_minutes=sqlc.arg('queue_minutes')::integer,
     alert_run_minutes=sqlc.arg('run_minutes')::integer,
+    alert_offline_minutes=COALESCE(sqlc.narg(offline_minutes)::integer,alert_offline_minutes),
     alert_thresholds_version=alert_thresholds_version+1, updated_at=clock_timestamp()
 WHERE id=sqlc.arg('organization_id')::uuid AND state='active'
   AND alert_thresholds_version=sqlc.arg('expected_version')::bigint
@@ -17,7 +18,7 @@ RETURNING *;
 -- name: RestartAdminAlertTimeoutDetectors :exec
 -- An upsert also fences the very first lease if the scanner is starting now.
 INSERT INTO admin_alert_detector_state (organization_id,rule)
-VALUES ($1,'queue_timeout'), ($1,'run_timeout')
+VALUES ($1,'queue_timeout'), ($1,'run_timeout'), ($1,'installation_offline'), ($1,'capacity_shortage')
 ON CONFLICT (organization_id,rule) DO UPDATE
 SET lease_owner=NULL, lease_until=NULL, cursor_time=NULL, cursor_id=NULL,
     cycle_started_at=NULL, cycle_unknown_count=0, scan_complete=false,

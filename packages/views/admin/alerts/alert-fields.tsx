@@ -9,7 +9,7 @@ import { useT } from "../../i18n";
 
 const utf8 = new TextEncoder();
 
-function AssigneePicker({ scope, locked }: { scope: AdminScope; locked: boolean }) {
+export function AssigneePicker({ scope, locked, handover = false }: { scope: AdminScope; locked: boolean; handover?: boolean }) {
   const { t } = useT("admin");
   const [text, setText] = useState("");
   const [composing, setComposing] = useState(false);
@@ -17,12 +17,12 @@ function AssigneePicker({ scope, locked }: { scope: AdminScope; locked: boolean 
   const search = useDebouncedValue(committed, 250);
   const [page, setPage] = useState<{ search: string; cursor: string }>();
   const cursor = page?.search === search ? page.cursor : undefined;
-  const [selected, setSelected] = useState({ id: scope.userId, name: t($ => $.alerts.myself) });
+  const [selected, setSelected] = useState({ id: handover ? "" : scope.userId, name: t($ => $.alerts.myself) });
   const invalid = text.includes("\0") || utf8.encode(text.trim()).length > 128;
   const waiting = composing || text.trim() !== search;
   const query = useAdminUsers(scope, { role: "responders", status: "active", q: search || undefined, cursor, limit: 50 }, !locked && !invalid && !waiting);
   const pending = waiting || query.isPending;
-  const users = invalid || pending || query.isError ? [] : (query.data?.items ?? []);
+  const users = invalid || pending || query.isError ? [] : (query.data?.items ?? []).filter(user => !handover || user.id !== scope.userId);
   const next = query.data?.nextCursor;
   return <div className="space-y-3">
     <label className="block space-y-1 text-caption">{t($ => $.alerts.ownerSearch)}
@@ -31,15 +31,15 @@ function AssigneePicker({ scope, locked }: { scope: AdminScope; locked: boolean 
         onCompositionEnd={event => { setComposing(false); setText(event.currentTarget.value); setPage(undefined); setCommitted(event.currentTarget.value.trim()); }}
         onChange={event => { setPage(undefined); setText(event.target.value); if (!composing) setCommitted(event.target.value.trim()); }} />
     </label>
-    <label className="block space-y-1 text-caption">{t($ => $.alerts.assignee)}
-      <select name="assignee" disabled={locked} value={selected.id} onChange={event => setSelected({ id: event.target.value, name: event.target.selectedOptions[0]!.text })}
+    <label className="block space-y-1 text-caption">{handover ? t($ => $.operationInbox.recipient) : t($ => $.alerts.assignee)}
+      <select name="assignee" disabled={locked} value={selected.id} required={handover} onChange={event => setSelected({ id: event.target.value, name: event.target.selectedOptions[0]!.text })}
         className="h-10 w-full rounded-md border border-input bg-background px-3 text-body">
-        <option value="">{t($ => $.alerts.unassigned)}</option>
+        <option value="">{handover ? t($ => $.operationInbox.choose) : t($ => $.alerts.unassigned)}</option>
         {selected.id && !users.some(user => user.id === selected.id) && <option value={selected.id}>{selected.name}</option>}
         {users.map(user => <option key={user.id} value={user.id}>{user.name.trim() || t($ => $.identity.unnamed)} · {user.username || user.id.slice(0, 8)}</option>)}
       </select>
     </label>
-    <p className="text-caption text-muted-foreground">{t($ => $.alerts.ownerHint)}</p>
+    {!handover && <p className="text-caption text-muted-foreground">{t($ => $.alerts.ownerHint)}</p>}
     {invalid ? <p role="alert">{t($ => $.filters.errors.tooLong)}</p>
       : pending ? <p role="status">{t($ => $.alerts.searching)}</p>
       : query.isError ? <div role="alert">{t($ => $.observability.error)} <Button type="button" variant="outline" disabled={locked} onClick={() => void query.refetch()}>{t($ => $.state.retry)}</Button></div>

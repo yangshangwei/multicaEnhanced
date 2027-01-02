@@ -5,11 +5,14 @@ import { observationInstant, observationPage } from "./observability-schema";
 import { adminOperationSchema, operationConfirmation, operationState } from "./operation-schema";
 
 export const inboxCategories = ["pending", "overdue", "unavailable", "failed"] as const;
-export const inboxReviewActions = ["claim", "handoff", "review"] as const;
+export const inboxReviewActions = ["claim", "handoff", "review", "offer", "accept", "return"] as const;
 export const inboxProgress = ["unclaimed", ...inboxReviewActions] as const;
 export const inboxReviewChangeSchema = z.object({
   action: z.enum(inboxReviewActions), expectedVersion: adminVersionSchema, expectedReviewId: z.uuid().nullable(), reason: adminReasonSchema,
-});
+  recipientId: z.uuid().optional(), handoffNote: adminReasonSchema.optional(),
+}).refine(input => input.action === "offer"
+  ? !!input.recipientId && !!input.handoffNote
+  : input.recipientId === undefined && input.handoffNote === undefined);
 export type InboxReviewChange = z.output<typeof inboxReviewChangeSchema>;
 
 const item = z.object({
@@ -19,6 +22,7 @@ const item = z.object({
   accepted_at: observationInstant, ack_deadline: observationInstant.nullable(),
   actor_name: z.string().nullable(), own_operation: z.boolean(),
   review: z.enum(inboxProgress), review_id: z.uuid().nullable(),
+  handoff_peer_name: z.string().nullish(), handoff_note: adminReasonSchema.nullish(),
   reviewer_name: z.string().nullable(), reviewed_at: observationInstant.nullable(), allowed_actions: z.array(z.enum(inboxReviewActions)),
 }).refine(value => (value.review === "unclaimed") === (value.review_id === null)).transform(value => ({
   id: value.id, category: value.category, version: value.version,
@@ -27,6 +31,7 @@ const item = z.object({
   acceptedAt: value.accepted_at, ackDeadline: value.ack_deadline,
   actorName: value.actor_name, ownOperation: value.own_operation,
   review: value.review, reviewId: value.review_id, reviewerName: value.reviewer_name,
+  handoffPeerName: value.handoff_peer_name ?? null, handoffNote: value.handoff_note ?? null,
   reviewedAt: value.reviewed_at, allowedActions: value.allowed_actions,
 }));
 const page = z.object({ ...observationPage, items: z.array(item).max(100) }).transform(value => ({

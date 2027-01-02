@@ -92,3 +92,116 @@ func TestAdminInboxReviewSerializesShiftsAndRechecksAuthority(t *testing.T) {
 		t.Fatal("expected one successful claim and the two rejected conflicting writes")
 	}
 }
+
+func TestAdminInboxNamedHandover(t *testing.T) {
+	f := newPlatformAdminFixture(t)
+	sender, recipient := f.user(t, PlatformRoleOps), f.user(t, PlatformRoleOnCall)
+	other, observer := f.user(t, PlatformRoleOps), f.user(t, PlatformRoleObserver)
+	root := util.MustParseUUID(f.fx.Insert(t, "admin_operation", testutil.Cols{
+		"organization_id": f.org, "actor_kind": "user", "actor_id": sender, "actor_auth_version": 1,
+		"kind": "task.cancel", "target_kind": "task", "target_id": uuid.NewString(),
+		"idempotency_key": uuid.NewString(), "payload_hash": "private", "reason": "Private cancellation reason",
+		"state": "applied", "confirmation": "pending",
+	}))
+	change := func(action string, previous pgtype.UUID) AdminInboxReviewParams {
+		return AdminInboxReviewParams{
+			OrganizationID: f.org, OperationID: root, ExpectedVersion: 1, ExpectedReviewID: previous,
+			IdempotencyKey: randomAccountKey(), Action: action, RequestID: uuid.NewString(), Reason: "Shift change",
+		}
+	}
+	write := func(actor pgtype.UUID, p AdminInboxReviewParams, code string) db.AdminOperation {
+		t.Helper()
+		op, err := f.svc.ReviewInboxOperation(adminTestContext(actor, 1), p)
+		if code == "" {
+			if err != nil || op.State != "succeeded" {
+				t.Fatalf("%s: result=%s, err=%v", p.Action, op.State, err)
+			}
+		} else {
+			assertPlatformAdminError(t, err, code)
+		}
+		return op
+	}
+	claim := write(sender, change("claim", pgtype.UUID{}), "")
+	offer := change("offer", claim.ID)
+	write(sender, offer, "invalid_request")
+	offer.RecipientID, offer.HandoffNote = recipient, "Check the terminal"
+	for _, invalid := range []pgtype.UUID{sender, observer, randomAccountKey()} {
+		bad := offer
+		bad.IdempotencyKey, bad.RecipientID = randomAccountKey(), invalid
+		rejected := write(sender, bad, "operation_review_conflict")
+		if replay := write(sender, bad, "operation_review_conflict"); replay.ID != rejected.ID ||
+			f.fx.Count(t, "SELECT count(*) FROM admin_audit_event WHERE operation_id=$1 AND phase='failed'", rejected.ID) != 1 {
+			t.Fatal("a rejected offer must replay its original conflict and single audit event")
+		}
+	}
+	offered := write(sender, offer, "")
+	if again := write(sender, offer, ""); again.ID != offered.ID {
+		t.Fatal("offer was replayed as a new handover")
+	}
+	changed := offer
+	changed.RecipientID = other
+	write(sender, changed, "idempotency_conflict")
+	write(other, change("accept", offered.ID), "operation_review_conflict")
+	write(other, change("claim", offered.ID), "operation_review_conflict")
+	write(sender, change("accept", offered.ID), "operation_review_conflict")
+	f.fx.Exec(t, "UPDATE platform_role_binding SET role='platform_observer' WHERE user_id=$1", recipient)
+	write(recipient, change("accept", offered.ID), "admin_forbidden")
+	f.fx.Exec(t, "UPDATE platform_role_binding SET role='on_call' WHERE user_id=$1", recipient)
+	returned := write(recipient, change("return", offered.ID), "")
+	write(recipient, change("accept", offered.ID), "operation_review_conflict")
+	write(recipient, change("review", returned.ID), "operation_review_conflict")
+	offer.ExpectedReviewID, offer.IdempotencyKey = returned.ID, randomAccountKey()
+	offered = write(sender, offer, "")
+	accepted := write(recipient, change("accept", offered.ID), "")
+	write(sender, change("handoff", accepted.ID), "operation_review_conflict")
+	write(recipient, change("review", accepted.ID), "")
+	if f.fx.Count(t, "SELECT count(*) FROM admin_operation WHERE id=$1 AND confirmation='pending' AND version=1", root) != 1 {
+		t.Fatal("named handover altered machine evidence")
+	}
+	if f.fx.Count(t, "SELECT count(*) FROM admin_audit_event WHERE target_id=$1 AND action='operation.offer' AND after_state->>'assigned_to'=$2 AND after_state->>'assignee_id'=$3", root, util.UUIDToString(recipient), util.UUIDToString(sender)) != 2 {
+		t.Fatal("audit lost the original owner or the designated recipient")
+	}
+}
+
+func TestAdminInboxConcurrentHandoverResponses(t *testing.T) {
+	f := newPlatformAdminFixture(t)
+	sender, recipient := f.user(t, PlatformRoleOps), f.user(t, PlatformRoleOnCall)
+	id := util.MustParseUUID(f.fx.Insert(t, "admin_operation", testutil.Cols{
+		"organization_id": f.org, "actor_kind": "user", "actor_id": sender, "actor_auth_version": 1,
+		"kind": "task.cancel", "target_kind": "task", "target_id": uuid.NewString(),
+		"idempotency_key": uuid.NewString(), "payload_hash": "fixture", "reason": "Cancel execution",
+		"state": "applied", "confirmation": "unconfirmed",
+	}))
+	p := AdminInboxReviewParams{OrganizationID: f.org, OperationID: id, Action: "claim", ExpectedVersion: 1, IdempotencyKey: randomAccountKey(), Reason: "Follow up", RequestID: uuid.NewString()}
+	claim, err := f.svc.ReviewInboxOperation(adminTestContext(sender, 1), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Action, p.ExpectedReviewID, p.IdempotencyKey, p.RecipientID, p.HandoffNote = "offer", claim.ID, randomAccountKey(), recipient, "Check next shift"
+	offer, err := f.svc.ReviewInboxOperation(adminTestContext(sender, 1), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	done := make(chan error, 2)
+	for _, action := range []string{"accept", "return"} {
+		request := AdminInboxReviewParams{OrganizationID: f.org, OperationID: id, Action: action, ExpectedVersion: 1, ExpectedReviewID: offer.ID, IdempotencyKey: randomAccountKey(), Reason: "Answer offer", RequestID: uuid.NewString()}
+		go func() {
+			<-start
+			_, err := f.svc.ReviewInboxOperation(adminTestContext(recipient, 1), request)
+			done <- err
+		}()
+	}
+	close(start)
+	success := 0
+	for range 2 {
+		if err := <-done; err != nil {
+			assertPlatformAdminError(t, err, "operation_review_conflict")
+		} else {
+			success++
+		}
+	}
+	if success != 1 || f.fx.Count(t, "SELECT count(*) FROM admin_operation WHERE target_id=$1 AND kind IN ('operation.accept','operation.return') AND state='succeeded'", id) != 1 {
+		t.Fatal("a handover must have one winning reply")
+	}
+}

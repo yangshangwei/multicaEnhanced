@@ -12,18 +12,19 @@ import (
 // AdminReadConfig contains only the deployment settings this read API exposes.
 // Nil retention values mean unconfigured; no value schedules deletion.
 type AdminReadConfig struct {
-	Configured                  bool
-	AuthMode                    string
-	RegistrationEnabled         bool
-	RegistrationPolicy          string
-	ManagedInstallationsEnabled bool
-	WorkspaceCreationEnabled    bool
-	ConfirmedOperationsDays     *int
-	AlertsDays                  *int
-	AlertChannels               []string
-	InvalidAlertChannels        []string
-	AlertEscalationMinutes      *int32
-	AuditDays                   *int
+	Configured                    bool
+	AuthMode                      string
+	RegistrationEnabled           bool
+	RegistrationPolicy            string
+	ManagedInstallationsEnabled   bool
+	WorkspaceCreationEnabled      bool
+	ConfirmedOperationsDays       *int
+	AlertsDays                    *int
+	AggregateNotificationsEnabled bool
+	AlertChannels                 []string
+	InvalidAlertChannels          []string
+	AlertEscalationMinutes        *int32
+	AuditDays                     *int
 	// CollaborationMemoryMaxBytes is the effective shared-context byte limit.
 	CollaborationMemoryMaxBytes int
 }
@@ -87,10 +88,10 @@ func (h *Handler) AdminSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, 200, map[string]any{"scope": uuidToString(identity.OrganizationID), "as_of": time.Now().UTC().Format(time.RFC3339Nano), "data_quality": quality, "configuration": configuration,
-		"alert_silences": settings,
+		"alert_silences": settings, "aggregate_notifications_enabled": config.AggregateNotificationsEnabled,
 		"alert_thresholds": map[string]any{
 			"source": thresholds.Source, "version": strconv.FormatInt(thresholds.Version, 10),
-			"queue_minutes": thresholds.Queue.Minutes, "run_minutes": thresholds.Run.Minutes,
+			"queue_minutes": thresholds.Queue.Minutes, "run_minutes": thresholds.Run.Minutes, "offline_minutes": thresholds.OfflineMinutes,
 			"allowed_actions": actions,
 		},
 		"retention": map[string]any{"confirmed_operations_days": operations, "alerts_days": alerts, "audit_days": audit, "automatic_deletion_enabled": false, "policy_source": policy}, "refresh_intervals_seconds": map[string]int{"list": 15, "detail": 5}})
@@ -135,8 +136,9 @@ func (body alertSettingsInput) scopedVersion(w http.ResponseWriter, r *http.Requ
 func (h *Handler) AdminChangeAlertThresholds(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		alertSettingsInput
-		QueueMinutes int32 `json:"queue_minutes"`
-		RunMinutes   int32 `json:"run_minutes"`
+		QueueMinutes   int32  `json:"queue_minutes"`
+		RunMinutes     int32  `json:"run_minutes"`
+		OfflineMinutes *int32 `json:"offline_minutes"`
 	}
 	actor, key, ok := h.decodeAlertSettings(w, r, &body)
 	if !ok {
@@ -148,7 +150,7 @@ func (h *Handler) AdminChangeAlertThresholds(w http.ResponseWriter, r *http.Requ
 	}
 	op, err := h.platformAdminService().ChangeAlertThresholds(r.Context(), service.AdminAlertThresholdChangeParams{
 		OrganizationID: actor.OrganizationID, IdempotencyKey: key, ExpectedVersion: version,
-		QueueMinutes: body.QueueMinutes, RunMinutes: body.RunMinutes, Reason: body.Reason, RequestID: adminRequestID(r),
+		QueueMinutes: body.QueueMinutes, RunMinutes: body.RunMinutes, OfflineMinutes: body.OfflineMinutes, Reason: body.Reason, RequestID: adminRequestID(r),
 	})
 	if err != nil {
 		adminServiceError(w, r, err)

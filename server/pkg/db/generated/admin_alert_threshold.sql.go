@@ -17,7 +17,7 @@ UPDATE admin_operation SET state=$1::text, result_code=$2::text,
     updated_at=clock_timestamp(), version=version+1
 WHERE id=$3::uuid AND organization_id=$4::uuid
   AND kind='alert.thresholds' AND target_kind='alert_thresholds'
-RETURNING id, organization_id, actor_kind, actor_id, actor_auth_version, target_kind, target_id, kind, idempotency_key, payload_hash, reason, state, result_code, version, confirmation, reconciliation_state, target_installation_id, target_task_id, binding_id, binding_epoch, execution_fence, root_operation_id, ack_deadline, accepted_at, applied_at, confirmed_at, created_at, updated_at, execution_runtime_id, execution_dispatched_at, next_reconcile_at, effects_completed_at
+RETURNING id, organization_id, actor_kind, actor_id, actor_auth_version, target_kind, target_id, kind, idempotency_key, payload_hash, reason, state, result_code, version, confirmation, reconciliation_state, target_installation_id, target_task_id, binding_id, binding_epoch, execution_fence, root_operation_id, ack_deadline, accepted_at, applied_at, confirmed_at, created_at, updated_at, execution_runtime_id, execution_dispatched_at, next_reconcile_at, effects_completed_at, handoff_peer_id, handoff_note
 `
 
 type FinishAdminAlertThresholdOperationParams struct {
@@ -68,12 +68,14 @@ func (q *Queries) FinishAdminAlertThresholdOperation(ctx context.Context, arg Fi
 		&i.ExecutionDispatchedAt,
 		&i.NextReconcileAt,
 		&i.EffectsCompletedAt,
+		&i.HandoffPeerID,
+		&i.HandoffNote,
 	)
 	return i, err
 }
 
 const getAdminAlertThresholds = `-- name: GetAdminAlertThresholds :one
-SELECT id, name, state, internal, created_at, updated_at, alert_queue_minutes, alert_run_minutes, alert_thresholds_version FROM organization WHERE id=$1 AND state='active'
+SELECT id, name, state, internal, created_at, updated_at, alert_queue_minutes, alert_run_minutes, alert_thresholds_version, alert_offline_minutes FROM organization WHERE id=$1 AND state='active'
 `
 
 func (q *Queries) GetAdminAlertThresholds(ctx context.Context, id pgtype.UUID) (Organization, error) {
@@ -89,12 +91,13 @@ func (q *Queries) GetAdminAlertThresholds(ctx context.Context, id pgtype.UUID) (
 		&i.AlertQueueMinutes,
 		&i.AlertRunMinutes,
 		&i.AlertThresholdsVersion,
+		&i.AlertOfflineMinutes,
 	)
 	return i, err
 }
 
 const lockAdminAlertThresholds = `-- name: LockAdminAlertThresholds :one
-SELECT id, name, state, internal, created_at, updated_at, alert_queue_minutes, alert_run_minutes, alert_thresholds_version FROM organization WHERE id=$1 AND state='active' FOR UPDATE
+SELECT id, name, state, internal, created_at, updated_at, alert_queue_minutes, alert_run_minutes, alert_thresholds_version, alert_offline_minutes FROM organization WHERE id=$1 AND state='active' FOR UPDATE
 `
 
 func (q *Queries) LockAdminAlertThresholds(ctx context.Context, id pgtype.UUID) (Organization, error) {
@@ -110,13 +113,14 @@ func (q *Queries) LockAdminAlertThresholds(ctx context.Context, id pgtype.UUID) 
 		&i.AlertQueueMinutes,
 		&i.AlertRunMinutes,
 		&i.AlertThresholdsVersion,
+		&i.AlertOfflineMinutes,
 	)
 	return i, err
 }
 
 const restartAdminAlertTimeoutDetectors = `-- name: RestartAdminAlertTimeoutDetectors :exec
 INSERT INTO admin_alert_detector_state (organization_id,rule)
-VALUES ($1,'queue_timeout'), ($1,'run_timeout')
+VALUES ($1,'queue_timeout'), ($1,'run_timeout'), ($1,'installation_offline'), ($1,'capacity_shortage')
 ON CONFLICT (organization_id,rule) DO UPDATE
 SET lease_owner=NULL, lease_until=NULL, cursor_time=NULL, cursor_id=NULL,
     cycle_started_at=NULL, cycle_unknown_count=0, scan_complete=false,
@@ -135,16 +139,18 @@ const updateAdminAlertThresholds = `-- name: UpdateAdminAlertThresholds :one
 UPDATE organization
 SET alert_queue_minutes=$1::integer,
     alert_run_minutes=$2::integer,
+    alert_offline_minutes=COALESCE($3::integer,alert_offline_minutes),
     alert_thresholds_version=alert_thresholds_version+1, updated_at=clock_timestamp()
-WHERE id=$3::uuid AND state='active'
-  AND alert_thresholds_version=$4::bigint
+WHERE id=$4::uuid AND state='active'
+  AND alert_thresholds_version=$5::bigint
   AND alert_thresholds_version<9223372036854775807
-RETURNING id, name, state, internal, created_at, updated_at, alert_queue_minutes, alert_run_minutes, alert_thresholds_version
+RETURNING id, name, state, internal, created_at, updated_at, alert_queue_minutes, alert_run_minutes, alert_thresholds_version, alert_offline_minutes
 `
 
 type UpdateAdminAlertThresholdsParams struct {
 	QueueMinutes    int32       `json:"queue_minutes"`
 	RunMinutes      int32       `json:"run_minutes"`
+	OfflineMinutes  pgtype.Int4 `json:"offline_minutes"`
 	OrganizationID  pgtype.UUID `json:"organization_id"`
 	ExpectedVersion int64       `json:"expected_version"`
 }
@@ -153,6 +159,7 @@ func (q *Queries) UpdateAdminAlertThresholds(ctx context.Context, arg UpdateAdmi
 	row := q.db.QueryRow(ctx, updateAdminAlertThresholds,
 		arg.QueueMinutes,
 		arg.RunMinutes,
+		arg.OfflineMinutes,
 		arg.OrganizationID,
 		arg.ExpectedVersion,
 	)
@@ -167,6 +174,7 @@ func (q *Queries) UpdateAdminAlertThresholds(ctx context.Context, arg UpdateAdmi
 		&i.AlertQueueMinutes,
 		&i.AlertRunMinutes,
 		&i.AlertThresholdsVersion,
+		&i.AlertOfflineMinutes,
 	)
 	return i, err
 }

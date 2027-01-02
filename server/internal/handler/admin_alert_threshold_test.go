@@ -27,12 +27,12 @@ func TestAdminAlertThresholdSettings(t *testing.T) {
 	initial := read(login.Token)
 	org := initial["scope"].(string)
 	thresholds, ok := initial["alert_thresholds"].(map[string]any)
-	if !ok || thresholds["source"] != "deployment" || thresholds["version"] != "1" ||
+	if !ok || thresholds["offline_minutes"] != float64(30) || thresholds["source"] != "deployment" || thresholds["version"] != "1" ||
 		thresholds["queue_minutes"] != float64(15) || thresholds["run_minutes"] != float64(25) ||
 		!slices.Contains(thresholds["allowed_actions"].([]any), any("alerts.configure")) {
 		t.Fatalf("unexpected inherited settings: %v", thresholds)
 	}
-	dbfx.Cleanup(t, "UPDATE organization SET alert_queue_minutes=NULL,alert_run_minutes=NULL,alert_thresholds_version=1 WHERE id=$1", org)
+	dbfx.Cleanup(t, "UPDATE organization SET alert_offline_minutes=30,alert_queue_minutes=NULL,alert_run_minutes=NULL,alert_thresholds_version=1 WHERE id=$1", org)
 	responder := passwordRegister(t, fmt.Sprintf("responder%d", time.Now().UnixNano()))
 	dbfx.InsertNoID(t, "platform_role_binding", testutil.Cols{"user_id": responder.User.ID, "role": "on_call"}, "user_id=$1", responder.User.ID)
 	if len(read(responder.Token)["alert_thresholds"].(map[string]any)["allowed_actions"].([]any)) != 0 {
@@ -54,7 +54,7 @@ func TestAdminAlertThresholdSettings(t *testing.T) {
 	post(login.Token, uuid.NewString(), map[string]any{"organization_id": uuid.NewString()}).Want(403)
 	post(login.Token, "invalid", nil).Want(400)
 	for _, fields := range []map[string]any{
-		{"queue_minutes": 0}, {"run_minutes": 43201}, {"run_minutes": 1.5}, {"queue_minutes": nil},
+		{"offline_minutes": 2}, {"offline_minutes": 1440}, {"offline_minutes": 1.5}, {"queue_minutes": 0}, {"run_minutes": 43201}, {"run_minutes": 1.5}, {"queue_minutes": nil},
 		{"expected_version": "01"}, {"expected_version": 1}, {"reason": " "}, {"extra": 42}, {"organization_id": "invalid"},
 	} {
 		post(login.Token, uuid.NewString(), fields).Want(400)
@@ -85,10 +85,11 @@ func TestAdminAlertThresholdSettings(t *testing.T) {
 	}
 
 	key := uuid.NewString()
-	saved := post(login.Token, key, nil).Want(200).Map()
+	fields := map[string]any{"offline_minutes": 45}
+	saved := post(login.Token, key, fields).Want(200).Map()
 	op := saved["operation"].(map[string]any)
 	if saved["target"].(map[string]any)["id"] != org || op["state"] != "succeeded" || op["kind"] != "alert.thresholds" ||
-		post(login.Token, key, nil).Want(200).Map()["operation"].(map[string]any)["id"] != op["id"] {
+		post(login.Token, key, fields).Want(200).Map()["operation"].(map[string]any)["id"] != op["id"] {
 		t.Fatal("threshold changes must have a stable, scoped receipt")
 	}
 	if post(login.Token, uuid.NewString(), nil).Want(409).Map()["code"] != "alert_thresholds_conflict" {
@@ -109,7 +110,7 @@ func TestAdminAlertThresholdSettings(t *testing.T) {
 	before, after := event["before_state"].(map[string]any), event["after_state"].(map[string]any)
 	if event["target_id"] != org || event["actor_user_id"] != login.User.ID || event["reason"] != "Check incident response" ||
 		before["version"] != "1" || before["queue_minutes"] != float64(15) || before["run_minutes"] != float64(25) ||
-		after["version"] != "2" || after["queue_minutes"] != float64(3) || after["run_minutes"] != float64(5) {
+		after["offline_minutes"] != float64(45) || after["version"] != "2" || after["queue_minutes"] != float64(3) || after["run_minutes"] != float64(5) {
 		t.Fatalf("incomplete audit projection: %v", event)
 	}
 	overview := passwordCall(t, "GET", "/api/admin/overview?range=24h", nil, login.Token, testHandler.AdminOverview).Want(200).Map()
@@ -123,6 +124,9 @@ func TestAdminAlertThresholdSettings(t *testing.T) {
 	list(next).Want(200)
 	post(login.Token, uuid.NewString(), map[string]any{"expected_version": "2", "queue_minutes": 30}).Want(200)
 	list(next).Want(400)
+	if read(login.Token)["alert_thresholds"].(map[string]any)["offline_minutes"] != float64(45) {
+		t.Fatal("old client reset the offline threshold")
+	}
 }
 
 func TestAdminAlertThresholdAuditRejectsUncontrolledFields(t *testing.T) {

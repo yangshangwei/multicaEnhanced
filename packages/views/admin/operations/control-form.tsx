@@ -2,10 +2,11 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiError } from "@multica/core/api";
 import {
-  AdminControlUncertainError, AdminControlDraftError, useAdminControlMutation, useAdminControlLookup,
+  AdminControlUncertainError, AdminControlDraftError, useAdminControlMutation, useAdminControlLookup, inboxReviewChangeSchema,
   alertSilenceChangeSchema, alertThresholdChangeSchema, adminAlertChangeSchema, type AdminAlertSilenceRule, type InboxReviewChange, type AdminAlertAction, type AdminCollaborationGateAction, type AdminControlInput, type AdminExecutionFence, type AdminOperation, type AdminScope,
 } from "@multica/core/admin";
 import { Input } from "@multica/ui/components/ui/input";
+import { Textarea } from "@multica/ui/components/ui/textarea";
 import { Button } from "@multica/ui/components/ui/button";
 import { useAdminReasonField } from "./reason-field";
 import { TechnicalDetails } from "../technical-details";
@@ -13,14 +14,14 @@ import { useT } from "../../i18n";
 import { useNavigation } from "../../navigation";
 import { formatAdminTime } from "../executions/list-controls";
 import { AdminOperationReceipt } from "./operation-receipt";
-import { AdminAlertFields } from "../alerts/alert-fields";
+import { AdminAlertFields, AssigneePicker } from "../alerts/alert-fields";
 
 export type AdminControlTarget = { id: string } & (
   { action: "cancel"; fence: AdminExecutionFence } |
   { action: "admission"; admission: "accepting" | "stopped"; version: string } |
   { action: "inbox"; reviewAction: InboxReviewChange["action"]; version: string; reviewId: string | null } |
   { action: "alert"; alertAction: AdminAlertAction; version: string; requiresResolution?: boolean } |
-  { action: "alert_thresholds"; version: string; queueMinutes: number; runMinutes: number } |
+  { action: "alert_thresholds"; version: string; queueMinutes: number; runMinutes: number; offlineMinutes?: number } |
   { action: "alert_silence"; version: string; rule: AdminAlertSilenceRule; end: boolean } |
   { action: "collaboration_gate"; gateAction: AdminCollaborationGateAction; epoch: string }
 );
@@ -83,6 +84,17 @@ export function AdminControlForm({ scope, target, restoredInput, targetName, sta
     const reason = reasonField.read();
     if (!reason) return;
     let alertInput: AdminControlInput | null = null;
+    if (!snapshot.current && target.action === "inbox") {
+      const parsed = inboxReviewChangeSchema.safeParse({
+        action: target.reviewAction, expectedVersion: target.version, expectedReviewId: target.reviewId, reason,
+        ...(target.reviewAction === "offer" && { recipientId: values.get("assignee"), handoffNote: values.get("handoffNote") }),
+      });
+      if (!parsed.success) {
+        setFeedback(t($ => $.operationInbox.invalid));
+        return;
+      }
+      alertInput = { id: target.id, key, action: "inbox", body: parsed.data };
+    }
     if (!snapshot.current && target.action === "alert_silence") {
       const durationMinutes = target.end ? 0 : Number(values.get("durationMinutes"));
       const parsed = alertSilenceChangeSchema.safeParse({
@@ -98,9 +110,10 @@ export function AdminControlForm({ scope, target, restoredInput, targetName, sta
       const parsed = alertThresholdChangeSchema.safeParse({
         expectedVersion: target.version, queueMinutes: Number(values.get("queueMinutes")),
         runMinutes: Number(values.get("runMinutes")), reason,
+        ...(target.offlineMinutes === undefined ? {} : { offlineMinutes: Number(values.get("offlineMinutes")) }),
       });
       if (!parsed.success) {
-        setFeedback(t($ => $.settings.thresholds.range));
+        setFeedback(t($ => $.settings.thresholds[target.offlineMinutes === undefined ? "range" : "withOfflineRange"]));
         return;
       }
       alertInput = { id: target.id, key, action: "alert_thresholds", body: parsed.data };
@@ -118,7 +131,6 @@ export function AdminControlForm({ scope, target, restoredInput, targetName, sta
     const input: AdminControlInput | null = snapshot.current ?? alertInput ?? (target.action === "cancel"
       ? { id: target.id, key, action: "cancel", body: { expectedExecutionFence: target.fence, reason } }
       : target.action === "admission" ? { id: target.id, key, action: "admission", body: { admission: target.admission, expectedAdmissionVersion: target.version, reason } }
-      : target.action === "inbox" ? { id: target.id, key, action: "inbox", body: { action: target.reviewAction, expectedVersion: target.version, expectedReviewId: target.reviewId, reason } }
       : target.action === "collaboration_gate" ? { id: target.id, key, action: "collaboration_gate", body: { action: target.gateAction, reason } } : null);
     if (!input) return;
     sending.current = true;
@@ -163,6 +175,16 @@ export function AdminControlForm({ scope, target, restoredInput, targetName, sta
       { label: t($ => $.operations.key), value: uncertain ? key : null },
     ]} />
     <form className="grid max-w-xl gap-4" onSubmit={submit}>
+      {target.action === "inbox" && target.reviewAction === "offer" && <>
+        {restoredInput?.action === "inbox"
+          ? <TechnicalDetails fields={[{ label: t($ => $.operationInbox.recipient), value: restoredInput.body.recipientId }]} />
+          : <AssigneePicker scope={scope} locked={working || !!snapshot.current} handover />}
+        <label className="grid gap-1.5 text-caption">
+          {t($ => $.operationInbox.note)}
+          <Textarea name="handoffNote" required readOnly={working || !!snapshot.current}
+            defaultValue={restoredInput?.action === "inbox" ? restoredInput.body.handoffNote : undefined} />
+        </label>
+      </>}
       {target.action === "alert_silence" && !target.end && <div className="max-w-xs space-y-1.5">
         <label className="grid gap-1.5 text-caption">
           {t($ => $.settings.silences.duration)}
@@ -175,14 +197,15 @@ export function AdminControlForm({ scope, target, restoredInput, targetName, sta
       {target.action === "alert" && <AdminAlertFields scope={scope} action={target.alertAction} requiresResolution={target.requiresResolution === true} locked={working || !!snapshot.current} restored={restoredInput?.action === "alert" ? restoredInput.body : undefined} />}
       {target.action === "alert_thresholds" && <div className="space-y-2">
         <div className="grid gap-3 sm:grid-cols-2">
-          {([["queueMinutes", "queue"], ["runMinutes", "run"]] as const).map(([field, label]) =>
+          {([["queueMinutes", "queue", 1, 43200], ["runMinutes", "run", 1, 43200],
+            ["offlineMinutes", "offline", 3, 1439]] as const).map(([field, label, min, max]) => target[field] !== undefined &&
             <label key={field} className="grid min-w-0 gap-1.5 text-caption">
               {t($ => $.settings.thresholds[label])}
-              <Input name={field} type="number" inputMode="numeric" required min={1} max={43200} step={1}
+              <Input name={field} type="number" inputMode="numeric" required min={min} max={max} step={1}
                 className="min-h-11" defaultValue={target[field]} readOnly={working || !!snapshot.current} />
             </label>)}
         </div>
-        <p className="text-caption text-muted-foreground">{t($ => $.settings.thresholds.range)}</p>
+        <p className="text-caption text-muted-foreground">{t($ => $.settings.thresholds[target.offlineMinutes === undefined ? "range" : "withOfflineRange"])}</p>
       </div>}
       {reasonField.field}
       {changed && !conflict && !uncertain && <p role="alert" className="text-body">{t($ => $.operations.conflict)}</p>}

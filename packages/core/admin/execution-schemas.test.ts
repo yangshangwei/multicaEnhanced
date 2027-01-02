@@ -7,6 +7,13 @@ const task = {
   id, workspace_id: id, agent_id: id, status: "failed", source: "issue", attempt: 2, created_at: date, content_access: false, title: null, content_url: null, usage: null
 };
 describe("platform execution response boundary", () => {
+  it("accepts only observed follow-up identities and known relation types", () => {
+    const followup = { id: "22222222-2222-4222-8222-222222222222", kind: "rerun", status: "completed" };
+    expect(parseAdminExecution({ ...task, followup })?.followup).toEqual(followup);
+    for (const invalid of [{ ...followup, id: "bad" }, { ...followup, kind: "other" }, { ...followup, id }]) {
+      expect(parseAdminExecution({ ...task, followup: invalid })?.followup).toBeUndefined();
+    }
+  });
   it("preserves the exact dispatch fence and disables legacy affordances without one", () => {
     const precise = "2026-10-01T00:00:00.123456789Z";
     expect(parseAdminExecution({ ...task, state_version: "7", execution_fence: { runtime_id: id, dispatched_at: precise, target_version: "7" }, allowed_actions: ["cancel"] })).toMatchObject({ stateVersion: "7", executionFence: { runtimeId: id, dispatchedAt: precise, targetVersion: "7" }, allowedActions: ["cancel"] });

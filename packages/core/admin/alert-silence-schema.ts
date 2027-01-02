@@ -15,8 +15,9 @@ const silence = z.object({
 }));
 export const alertSilencesSchema = z.array(silence).refine(rows => {
   const rules = new Set(rows.map(row => row.rule));
-  // Older deployments return the complete original four-rule roster.
-  return rules.size === rows.length && knownAdminAlertRules.every(name => name === "consecutive_failures" || rules.has(name));
+  // Older deployments advertise the first four or five rules, in any order.
+  const complete = rows.length === 4 || rows.length === 5 || rows.length === knownAdminAlertRules.length;
+  return complete && rules.size === rows.length && knownAdminAlertRules.slice(0, rows.length).every(name => rules.has(name));
 });
 
 export const alertSilenceChangeSchema = z.strictObject({

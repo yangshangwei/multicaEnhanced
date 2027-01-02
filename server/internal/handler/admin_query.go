@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -157,10 +158,22 @@ func decodeAdminCursor(token string) (adminCursor, error) {
 	return c, err
 }
 
+// Both ranking and drilldown use this allowlist. Free-text historical reasons
+// remain in one unknown bucket and never become a user-visible filter.
+var adminFailureCodes = func() []string {
+	var codes []string
+	for _, reason := range taskfailure.AllReasons() {
+		codes = append(codes, reason.String())
+	}
+	return codes
+}()
+
+var adminModelID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_./@:+~-]{0,127}$`)
+
 func parseAdminQuery(r *http.Request, resource, actor, org string, now time.Time) (AdminListQuery, error) {
 	filters := []string{"q", "workspace_id", "issue_id", "status"}
 	if resource == "tasks" {
-		filters = append(filters, "task_id", "runtime_id", "user_id", "installation_id", "source", "time_basis", "state_scope", "problem", "failure_code", "agent_id")
+		filters = append(filters, "task_id", "runtime_id", "user_id", "installation_id", "source", "time_basis", "state_scope", "problem", "failure_code", "agent_id", "model")
 	}
 	window := 31 * 24 * time.Hour
 	if resource == "tasks" && r.URL.Query().Get("state_scope") == "current" {
@@ -193,16 +206,12 @@ func parseAdminQuery(r *http.Request, resource, actor, org string, now time.Time
 		}
 	}
 	if code := p.Filters["failure_code"]; code != "" {
-		valid := false
-		for _, reason := range taskfailure.AllReasons() {
-			if reason.String() == code {
-				valid = true
-				break
-			}
-		}
-		if !valid || p.Filters["status"] != "failed" {
+		if (code != "unknown" && !adminContains(adminFailureCodes, code)) || p.Filters["status"] != "failed" {
 			return p, adminQueryError()
 		}
+	}
+	if model := p.Filters["model"]; model != "" && !adminModelID.MatchString(model) {
+		return p, adminQueryError()
 	}
 	if len(p.Filters["q"]) > 128 || strings.ContainsRune(p.Filters["q"], 0) {
 		return p, adminQueryError()

@@ -45,13 +45,24 @@ it("accepts explicit release or bounded whole minutes for a known rule", () => {
   }
 });
 
-it("supports both complete silence rosters without accepting a missing original rule", () => {
+it("supports previous complete silence rosters without accepting a missing original rule", () => {
   const streak = { ...silences[0], rule: "consecutive_failures" };
   const alert_silences = [streak, ...silences];
   expect(parseAdminSettings({ ...settings, alert_silences })?.alertSilences?.[0]).toMatchObject({ rule: streak.rule, silencedUntil: until });
   expect(parseAdminSettings({ ...settings, alert_silences: alert_silences.slice(0, -1) })?.alertSilences).toBeUndefined();
   expect(parseAdminSettings({ ...settings, alert_silences: [...alert_silences, streak] })?.alertSilences).toBeUndefined();
   expect(alertSilenceChangeSchema.safeParse({ rule: streak.rule, expectedVersion: "1", durationMinutes: 15, reason: "Maintenance" }).success).toBe(true);
+});
+
+it("requires the complete eight-rule roster once any new detector is present", () => {
+  const extra = ["consecutive_failures", "installation_offline", "failure_rate", "capacity_shortage"]
+    .map(rule => ({ ...silences[0], rule }));
+  const rows = [...silences, ...extra];
+  expect(parseAdminSettings({ ...settings, alert_silences: rows })?.alertSilences).toHaveLength(8);
+  for (const item of extra) {
+    expect(parseAdminSettings({ ...settings, alert_silences: rows.filter(row => row !== item) })?.alertSilences).toBeUndefined();
+    expect(alertSilenceChangeSchema.safeParse({ rule: item.rule, expectedVersion: "1", durationMinutes: 30, reason: "Upgrade" }).success).toBe(true);
+  }
 });
 
 it("sends an explicit zero and the original key when releasing a silence", async () => {

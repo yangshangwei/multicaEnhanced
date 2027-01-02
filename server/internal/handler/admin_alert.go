@@ -36,6 +36,10 @@ func adminAlertResponse(alert db.AdminAlert, canWrite bool) map[string]any {
 		resolution = &code
 	}
 	response := map[string]any{"id": uuidToString(alert.ID), "organization_id": uuidToString(alert.OrganizationID), "rule": alert.Rule, "severity": alert.Severity, "subject_kind": alert.SubjectKind, "subject_id": uuidToString(alert.SubjectID), "status": alert.Status, "condition_active": alert.ConditionActive, "first_seen_at": timestampToString(alert.FirstSeenAt), "last_seen_at": timestampToString(alert.LastSeenAt), "last_observed_at": timestampToString(alert.LastObservedAt), "occurrence_count": alert.OccurrenceCount, "assignee_id": uuidToPtr(alert.AssigneeID), "acknowledged_at": timestampToPtr(alert.AcknowledgedAt), "resolved_at": timestampToPtr(alert.ResolvedAt), "closed_at": timestampToPtr(alert.ClosedAt), "version": strconv.FormatInt(alert.Version, 10), "resolution_code": resolution, "related_task_id": uuidToPtr(alert.RelatedTaskID), "operation_id": uuidToPtr(alert.OperationID), "allowed_actions": actions}
+	if evidence := service.AdminAlertTriggerEvidence(alert); evidence != nil {
+		response["evidence"] = evidence
+		response["first_seen_at"] = timestampToNanoPtr(alert.FirstSeenAt)
+	}
 	if alert.Rule == service.AdminAlertConsecutiveFailures {
 		response["failure_task_ids"] = alert.FailureTaskIds
 	}
@@ -86,7 +90,7 @@ func parseAdminAlertQuery(r *http.Request, actor service.PlatformAdminIdentity, 
 	if p.Filters["severity"] != "" && !adminContains([]string{"warning", "critical"}, p.Filters["severity"]) {
 		return p, adminQueryError()
 	}
-	if p.Filters["subject_kind"] != "" && !adminContains([]string{"installation", "task", "agent"}, p.Filters["subject_kind"]) {
+	if p.Filters["subject_kind"] != "" && !adminContains([]string{"installation", "task", "agent", "organization"}, p.Filters["subject_kind"]) {
 		return p, adminQueryError()
 	}
 	for _, key := range []string{"subject_id", "assignee_id"} {

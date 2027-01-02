@@ -28,7 +28,7 @@ function auditLink(row: AdminInboxItem, timezone: string, history = false) {
   return `/admin/audit?${params}`;
 }
 
-function InboxRow({ row, detail = false }: { row: AdminInboxItem; detail?: boolean }) {
+function InboxRow({ row, detail = false, showNote = false }: { row: AdminInboxItem; detail?: boolean; showNote?: boolean }) {
   const { t } = useT("admin");
   const { searchParams } = useNavigation();
   const timezone = searchParams.get("timezone") || "UTC";
@@ -40,6 +40,9 @@ function InboxRow({ row, detail = false }: { row: AdminInboxItem; detail?: boole
   const result = auditCodeEntry(auditResultCodes, row.resultCode);
   const tone = row.category === "failed" || row.category === "overdue" ? styles.statusDanger
     : row.category === "confirmed" ? styles.statusSuccess : styles.statusWarning;
+  const handover = row.review === "offer" || row.review === "return" || row.review === "accept";
+  const reviewer = row.reviewerName || t($ => $.identity.missing);
+  const peer = row.handoffPeerName || t($ => $.identity.missing);
   const summary = <>{action ? t($ => $.audit.actionCodes[action]) : t($ => $.identity.unknownAction)} · {row.id.slice(0, 8)}</>;
   const targetLabel = <>{target ? t($ => $.audit.targetKinds[target]) : t($ => $.identity.unknownObject)} · {row.targetId.slice(0, 8)}</>;
   const origin = detail ? adminReturnHref(searchParams, list) : list + (searchParams.size ? `?${searchParams}` : "");
@@ -69,10 +72,17 @@ function InboxRow({ row, detail = false }: { row: AdminInboxItem; detail?: boole
       </div>
       <div>
         <dt className="text-caption text-muted-foreground">{t($ => $.operationInbox.progress)}</dt>
-        <dd>{t($ => $.operationInbox.stages[row.review])}{row.reviewId && <> · {row.reviewerName || t($ => $.identity.missing)}</>}</dd>
+        <dd>{t($ => $.operationInbox.stages[row.review])}{row.reviewId && !handover && <> · {reviewer}</>}</dd>
+        {handover && <dd>{t($ => $.operationInbox.owner)} · {row.review === "return" ? peer : reviewer}</dd>}
+        {(row.review === "offer" || row.review === "return") && <dd>{t($ => $.operationInbox.recipient)} · {row.review === "offer" ? peer : reviewer}</dd>}
+        {row.review === "accept" && <dd>{t($ => $.operationInbox.sender)} · {peer}</dd>}
         {row.reviewedAt && <dd className="text-caption text-muted-foreground">{time(row.reviewedAt)}</dd>}
       </div>
     </dl>
+    {detail && showNote && row.handoffNote && <div className="space-y-1">
+      <h3 className="text-caption text-muted-foreground">{t($ => $.operationInbox.note)}</h3>
+      <p className="whitespace-pre-wrap text-body">{row.handoffNote}</p>
+    </div>}
     <div className="flex flex-wrap items-center gap-x-5">
       {targetPath ? <AppLink className={link} href={adminDetailHref(`/admin/${targetPath}/${row.targetId}`, list, originParams)}>{targetLabel}</AppLink> : <span>{targetLabel}</span>}
       {row.installationId && row.installationId !== row.targetId && <AppLink className={link} href={adminDetailHref(`/admin/installations/${row.installationId}`, list, originParams)}>{t($ => $.audit.targetKinds.installation)} · {row.installationId.slice(0, 8)}</AppLink>}
@@ -95,6 +105,7 @@ export function AdminOperationInboxPage() {
   return <section className="space-y-5">
     <ObservationHeader title={t($ => $.operationInbox.title)} description={t($ => $.operationInbox.description)} />
     <ObservationFilters params={searchParams} advanced fields={[
+      { name: "assignment", label: t($ => $.operationInbox.assignment), options: [{ value: "mine", label: t($ => $.operationInbox.mine) }] },
       { name: "category", label: t($ => $.operationInbox.category), options: inboxCategories.map(value => ({ value, label: t($ => $.operationInbox.categories[value]) })) },
       { name: "review", label: t($ => $.operationInbox.progress), options: inboxProgress.map(value => ({ value, label: t($ => $.operationInbox.stages[value]) })) },
       { name: "operation_id", label: t($ => $.operations.operation) },
@@ -116,14 +127,15 @@ export function AdminOperationReviewPage({ id }: { id: string }) {
   const query = useAdminInbox(new URLSearchParams({ operation_id: id }));
   const row = query.data?.items.find(item => item.id === id);
   const stale = !!row && query.isError && isAdminRefreshFailure(query.error);
+  const canReview = enabled && identity?.allowedActions.includes("operations.review") === true;
   return <section className="space-y-5">
     <AppLink className={link} href={adminReturnHref(searchParams, list)}>{t($ => $.operationInbox.back)}</AppLink>
     <ObservationHeader title={t($ => $.operationInbox.detail)} description={t($ => $.operationInbox.evidence)} />
     <ObservationState pending={query.isPending} error={query.isError} stale={stale} quality={query.data?.dataQuality}
       empty={!row} asOf={query.data?.asOf} timezone={searchParams.get("timezone") || "UTC"} retry={() => void query.refetch()}>
       {row && <>
-        <InboxRow row={row} detail />
-        {enabled && identity?.allowedActions.includes("operations.review") && <AdminControlPanel
+        <InboxRow row={row} detail showNote={canReview && !query.isError} />
+        {canReview && <AdminControlPanel
           key={JSON.stringify([scope, row.id])} scope={scope} id={row.id} stale={stale}
           targetName={`${t($ => $.audit.targetKinds.operation)} · ${row.id.slice(0, 8)}`}
           targets={row.allowedActions.map(action => ({

@@ -52,6 +52,13 @@ func TestDetectorEvidence(t *testing.T) {
 	if state, _ := detectorState(now, data); state != healthy {
 		t.Fatal("complete scan not healthy")
 	}
+	for _, name := range []string{"installation_offline", "capacity_shortage", "failure_rate"} {
+		delete(data, name)
+		if state, rule := detectorState(now, data); state != unknown || rule != name {
+			t.Fatalf("missing detector %s reported as %s %s", name, state, rule)
+		}
+		data[name] = observation{source: "healthy", complete: true, success: &now}
+	}
 	delete(data, "consecutive_failures")
 	if state, rule := detectorState(now, data); state != unknown || rule != "consecutive_failures" {
 		t.Fatal("missing consecutive failure detector hidden by healthy rules")

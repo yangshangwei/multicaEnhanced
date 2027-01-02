@@ -47,6 +47,53 @@ func (q *Queries) GetAdminExecutionActivity(ctx context.Context, arg GetAdminExe
 	return i, err
 }
 
+const getAdminFailureComparison = `-- name: GetAdminFailureComparison :one
+SELECT count(*) FILTER(WHERE t.status='failed' AND t.completed_at>=$1::timestamptz)::bigint AS today_failed,
+ count(*) FILTER(WHERE t.status='completed' AND t.completed_at>=$1::timestamptz)::bigint AS today_completed,
+ count(*) FILTER(WHERE t.status='failed' AND t.completed_at<$2::timestamptz)::bigint AS yesterday_failed,
+ count(*) FILTER(WHERE t.status='completed' AND t.completed_at<$2::timestamptz)::bigint AS yesterday_completed
+FROM agent_task_queue t JOIN agent a ON a.id=t.agent_id
+JOIN organization_workspace ow ON ow.workspace_id=a.workspace_id
+WHERE ow.organization_id=$3::uuid AND t.status IN ('completed','failed')
+AND t.completed_at>=$4::timestamptz AND t.completed_at<$5::timestamptz
+AND (t.completed_at<$2 OR t.completed_at>=$1)
+`
+
+type GetAdminFailureComparisonParams struct {
+	TodayStart     pgtype.Timestamptz `json:"today_start"`
+	YesterdayEnd   pgtype.Timestamptz `json:"yesterday_end"`
+	OrganizationID pgtype.UUID        `json:"organization_id"`
+	YesterdayStart pgtype.Timestamptz `json:"yesterday_start"`
+	AsOf           pgtype.Timestamptz `json:"as_of"`
+}
+
+type GetAdminFailureComparisonRow struct {
+	TodayFailed        int64 `json:"today_failed"`
+	TodayCompleted     int64 `json:"today_completed"`
+	YesterdayFailed    int64 `json:"yesterday_failed"`
+	YesterdayCompleted int64 `json:"yesterday_completed"`
+}
+
+// Compare local calendar days through the same wall time, independently of
+// the selected historical window. Only finished, non-cancelled outcomes count.
+func (q *Queries) GetAdminFailureComparison(ctx context.Context, arg GetAdminFailureComparisonParams) (GetAdminFailureComparisonRow, error) {
+	row := q.db.QueryRow(ctx, getAdminFailureComparison,
+		arg.TodayStart,
+		arg.YesterdayEnd,
+		arg.OrganizationID,
+		arg.YesterdayStart,
+		arg.AsOf,
+	)
+	var i GetAdminFailureComparisonRow
+	err := row.Scan(
+		&i.TodayFailed,
+		&i.TodayCompleted,
+		&i.YesterdayFailed,
+		&i.YesterdayCompleted,
+	)
+	return i, err
+}
+
 const getAdminOverviewCounts = `-- name: GetAdminOverviewCounts :one
 SELECT
  (SELECT count(*) FROM managed_installation WHERE organization_id=$1::uuid AND deployment_id=$2::uuid)::bigint AS installations,
@@ -256,6 +303,102 @@ func (q *Queries) GetAdminOverviewExecutions(ctx context.Context, arg GetAdminOv
 		&i.Deferred,
 	)
 	return i, err
+}
+
+const listAdminFailureRanks = `-- name: ListAdminFailureRanks :many
+WITH failed AS MATERIALIZED (
+ SELECT t.id, t.agent_id, a.workspace_id, t.execution_installation_id,
+  CASE WHEN t.failure_reason=ANY($2::text[]) THEN t.failure_reason ELSE 'unknown' END AS code
+ FROM agent_task_queue t JOIN agent a ON a.id=t.agent_id
+ JOIN organization_workspace ow ON ow.workspace_id=a.workspace_id
+ WHERE ow.organization_id=$3::uuid AND t.status='failed'
+ AND t.completed_at>=$4::timestamptz AND t.completed_at<$5::timestamptz
+ AND t.completed_at<=$6::timestamptz
+), reported AS (
+ SELECT u.task_id, min(u.model) AS model
+ FROM failed f JOIN task_usage u ON u.task_id=f.id
+ GROUP BY u.task_id HAVING min(u.model)=max(u.model)
+), models AS MATERIALIZED (
+ -- Check the identifier format once per distinct model before ranking.
+ SELECT model, count(*) AS failures FROM reported GROUP BY model
+), counts AS (
+ SELECT 'workspace_id'::text AS kind, workspace_id::text AS value, count(*) AS failures FROM failed GROUP BY workspace_id
+ UNION ALL SELECT 'agent_id', agent_id::text, count(*) FROM failed GROUP BY agent_id
+ UNION ALL SELECT 'failure_code', code, count(*) FROM failed GROUP BY code
+ UNION ALL SELECT 'installation_id', i.id::text, count(*) FROM failed f
+  JOIN managed_installation i ON i.id=f.execution_installation_id AND i.organization_id=$3::uuid
+  AND i.deployment_id=$7::uuid GROUP BY i.id
+ UNION ALL SELECT 'model', model, failures FROM models WHERE model COLLATE "C" ~ '^[A-Za-z0-9][A-Za-z0-9_./@:+~-]{0,127}$'
+), ranked AS (
+ SELECT kind, value, failures, row_number() OVER(PARTITION BY kind ORDER BY failures DESC, value) AS position FROM counts
+)
+SELECT r.kind::text AS kind, r.value::text AS filter_value, r.failures::bigint AS failures,
+ CASE WHEN r.kind='workspace_id' THEN coalesce(w.name,'')
+      WHEN r.kind='installation_id' THEN coalesce(i.display_name,'')
+      WHEN r.kind='agent_id' AND m.user_id IS NOT NULL AND a.kind='user' AND
+       (a.owner_id=m.user_id OR m.role IN ('owner','admin')
+        OR (a.permission_mode='public_to' AND EXISTS (
+         SELECT 1 FROM agent_invocation_target target WHERE target.agent_id=a.id
+         AND (target.target_type='workspace' OR (target.target_type='member' AND target.target_id=m.user_id)))))
+      THEN a.name ELSE '' END::text AS label
+FROM ranked r
+LEFT JOIN workspace w ON w.id=CASE WHEN r.kind='workspace_id' THEN r.value::uuid END
+LEFT JOIN managed_installation i ON i.id=CASE WHEN r.kind='installation_id' THEN r.value::uuid END
+LEFT JOIN agent a ON a.id=CASE WHEN r.kind='agent_id' THEN r.value::uuid END
+LEFT JOIN member m ON m.workspace_id=a.workspace_id AND m.user_id=$1::uuid
+WHERE r.position<=5 ORDER BY r.kind, r.position
+`
+
+type ListAdminFailureRanksParams struct {
+	ActorID        pgtype.UUID        `json:"actor_id"`
+	KnownReasons   []string           `json:"known_reasons"`
+	OrganizationID pgtype.UUID        `json:"organization_id"`
+	TimeFrom       pgtype.Timestamptz `json:"time_from"`
+	TimeTo         pgtype.Timestamptz `json:"time_to"`
+	AsOf           pgtype.Timestamptz `json:"as_of"`
+	DeploymentID   pgtype.UUID        `json:"deployment_id"`
+}
+
+type ListAdminFailureRanksRow struct {
+	Kind        string `json:"kind"`
+	FilterValue string `json:"filter_value"`
+	Failures    int64  `json:"failures"`
+	Label       string `json:"label"`
+}
+
+// Aggregate each dimension before resolving subject names. A task reporting
+// multiple models has no unique model to use for this breakdown.
+func (q *Queries) ListAdminFailureRanks(ctx context.Context, arg ListAdminFailureRanksParams) ([]ListAdminFailureRanksRow, error) {
+	rows, err := q.db.Query(ctx, listAdminFailureRanks,
+		arg.ActorID,
+		arg.KnownReasons,
+		arg.OrganizationID,
+		arg.TimeFrom,
+		arg.TimeTo,
+		arg.AsOf,
+		arg.DeploymentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAdminFailureRanksRow{}
+	for rows.Next() {
+		var i ListAdminFailureRanksRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.FilterValue,
+			&i.Failures,
+			&i.Label,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listAdminOutcomeTrend = `-- name: ListAdminOutcomeTrend :many

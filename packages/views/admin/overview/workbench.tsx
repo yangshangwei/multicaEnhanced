@@ -2,6 +2,7 @@
 
 import { adminHealthSources, observationDrilldown, type AdminHealth, type AdminOverview } from "@multica/core/admin";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@multica/ui/components/ui/table";
+import { FAILURE_REASON_I18N_KEYS, failureReasonLabel } from "../../agents/components/tabs/task-failure";
 import { useT } from "../../i18n";
 import { AppLink } from "../../navigation";
 import { formatAdminTime } from "../executions/list-controls";
@@ -55,6 +56,59 @@ export function SubjectCounts({ data, href }: { data: AdminOverview["activity"];
     { label: t($ => $.workbench.agents), value: data?.agents, href },
     { label: t($ => $.workbench.missing), value: data?.unattributed },
   ]} />;
+}
+
+export function FailureComparison({ data }: { data: AdminOverview }) {
+  const { t } = useT("admin");
+  const comparison = data.failureComparison;
+  if (!comparison) return null;
+  const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
+  const rows = (["today", "yesterday"] as const).map(period => {
+    const bucket = comparison[period];
+    const total = bucket.completed + bucket.failed;
+    return {
+      label: period === "today" ? t($ => $.workbench.failureToday) : t($ => $.workbench.failureYesterday),
+      value: total ? `${percent.format(bucket.failed / total)} · ${bucket.failed}/${total}` : t($ => $.observability.noSamples),
+      href: total ? observationDrilldown("/admin/tasks", { ...bucket, timezone: data.window.timezone }, { status: "failed", time_basis: "finished" }) : undefined,
+    };
+  });
+  return <div className="mt-4 space-y-2">
+    <MetricRows rows={rows} />
+    <p className="text-caption text-muted-foreground">{t($ => $.workbench.comparisonHint)}</p>
+  </div>;
+}
+
+export function FailureRanks({ data }: { data: AdminOverview }) {
+  const { t } = useT("admin");
+  const { t: agents } = useT("agents");
+  const headings = {
+    failure_code: t($ => $.executions.failure_reason),
+    workspace_id: t($ => $.executions.workspace_name),
+    agent_id: t($ => $.executions.agent_name),
+    installation_id: t($ => $.executions.target),
+    model: t($ => $.executions.model),
+  };
+  return <div className="grid gap-x-8 gap-y-5 sm:grid-cols-2 xl:grid-cols-3">
+    {Object.entries(headings).map(([kind, heading]) => {
+      const ranks = data.failureRanks?.filter(row => row.kind === kind);
+      if (!ranks?.length) return null;
+      return <div key={kind} className="min-w-0">
+        <h3 className="text-body font-semibold">{heading}</h3>
+        <ol>{ranks.map(row => {
+          const label = row.kind === "failure_code"
+            ? Object.hasOwn(FAILURE_REASON_I18N_KEYS, row.key) ? failureReasonLabel(row.key, agents) : t($ => $.workbench.rankUnknown)
+            : row.kind === "model" ? row.key : row.label?.trim() || `${t($ => $.workbench.rankUnnamed)} · ${row.key.slice(0, 8)}`;
+          const href = observationDrilldown("/admin/tasks", data.window, { status: "failed", time_basis: "finished", [row.kind]: row.key });
+          return <li key={row.key}>
+            <AppLink href={href} className="flex min-h-11 items-center justify-between gap-3 text-body">
+              <span className="min-w-0 underline underline-offset-4 [overflow-wrap:anywhere]">{label}</span>
+              <span className="shrink-0 font-medium tabular-nums">{row.count.toLocaleString()}</span>
+            </AppLink>
+          </li>;
+        })}</ol>
+      </div>;
+    })}
+  </div>;
 }
 
 export function SuccessTrend({ data }: { data: AdminOverview }) {

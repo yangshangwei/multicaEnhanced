@@ -7,13 +7,23 @@ ORDER BY first_seen_at DESC,id DESC LIMIT 1 FOR UPDATE;
 
 -- name: CreateAdminAlert :one
 INSERT INTO admin_alert (organization_id,rule,subject_kind,subject_id,fingerprint,severity,
- first_seen_at,last_seen_at,last_observed_at,failure_task_ids,streak_failed_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$7,$8,$9) RETURNING *;
+ first_seen_at,last_seen_at,last_observed_at,failure_task_ids,streak_failed_at,trigger_evidence)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$7,$8,$9,$10) RETURNING *;
 
 -- name: ObserveAdminAlertCondition :one
 UPDATE admin_alert SET last_seen_at=GREATEST(last_seen_at,sqlc.arg('observed_at')::timestamptz),
  last_observed_at=GREATEST(last_observed_at,sqlc.arg('observed_at')::timestamptz),updated_at=now()
 WHERE id=sqlc.arg('id')::uuid AND condition_active RETURNING *;
+
+-- name: PromoteAdminFailureRate :one
+-- Preserve the opening and its receipt. Show the first critical sample on
+-- the same episode, without rearming notification or acknowledgement.
+UPDATE admin_alert SET severity='critical',
+ trigger_evidence=trigger_evidence || jsonb_build_object('critical_window',sqlc.arg(critical_window)::jsonb),
+ last_seen_at=sqlc.arg(observed_at)::timestamptz,last_observed_at=sqlc.arg(observed_at)::timestamptz,
+ version=version+1,updated_at=now()
+WHERE id=sqlc.arg(id)::uuid AND condition_active AND rule='failure_rate' AND severity='warning'
+RETURNING *;
 
 -- name: ObserveAdminAlertRecovery :one
 UPDATE admin_alert SET condition_active=false,
@@ -173,7 +183,7 @@ SELECT * FROM candidates WHERE cursor_time<=sqlc.arg('observed_at')::timestamptz
 ORDER BY cursor_time,subject_id LIMIT sqlc.arg('batch_limit')::int;
 
 -- name: ListAdminAlertInstallationCandidates :many
-SELECT i.id AS subject_id,i.created_at AS cursor_time,i.lifecycle,
+SELECT i.id AS subject_id,i.created_at AS cursor_time,i.lifecycle,i.admission,
  (SELECT count(*) FROM agent_task_queue t JOIN agent a ON a.id=t.agent_id
   JOIN organization_workspace own_scope ON own_scope.workspace_id=a.workspace_id AND own_scope.organization_id=i.organization_id
   WHERE t.execution_installation_id=i.id
@@ -184,7 +194,7 @@ FROM managed_installation i WHERE i.organization_id=sqlc.arg('organization_id'):
 ORDER BY i.created_at,i.id LIMIT sqlc.arg('batch_limit')::int;
 
 -- name: ListAdminAlertInstallationEvidence :many
-SELECT b.installation_id,b.id AS binding_id,b.last_seen_at AS binding_seen_at,
+SELECT b.installation_id,b.id AS binding_id,b.authenticated_at,b.last_seen_at AS binding_seen_at,
  r.id AS runtime_id,r.last_seen_at AS runtime_seen_at,
  (SELECT count(*) FROM agent_task_queue task JOIN agent owner ON owner.id=task.agent_id AND owner.workspace_id=b.workspace_id
   WHERE task.runtime_id=r.id
@@ -282,3 +292,93 @@ LEFT JOIN LATERAL (
  ORDER BY t.completed_at DESC NULLS LAST,t.id DESC LIMIT 1
 ) success ON true
 ORDER BY c.subject_id;
+
+-- name: GetAdminFailureRate :one
+-- Two adjacent, non-overlapping windows. Classify before grouping: raw
+-- diagnostics must never become a reason in a platform alert.
+WITH outcomes AS (
+ SELECT t.status, a.workspace_id, t.completed_at >= sqlc.arg(window_from)::timestamptz AS recent,
+   CASE WHEN t.failure_reason=ANY(sqlc.arg(known_codes)::text[]) THEN t.failure_reason ELSE 'unknown' END AS code
+ FROM agent_task_queue t
+ JOIN agent a ON a.id=t.agent_id
+ JOIN organization_workspace ow ON ow.workspace_id=a.workspace_id
+ WHERE ow.organization_id=sqlc.arg(organization_id)::uuid
+   AND t.status IN ('completed','failed') AND t.completed_at>=sqlc.arg(previous_from)::timestamptz
+   AND t.completed_at<sqlc.arg(window_to)::timestamptz
+)
+SELECT count(*) FILTER (WHERE recent)::bigint AS total,
+ count(*) FILTER (WHERE recent AND status='failed')::bigint AS failed,
+ count(*) FILTER (WHERE NOT recent)::bigint AS previous_total,
+ count(*) FILTER (WHERE NOT recent AND status='failed')::bigint AS previous_failed,
+ count(DISTINCT workspace_id) FILTER (WHERE recent AND status='failed')::bigint AS affected_workspaces,
+ coalesce((SELECT code FROM outcomes WHERE recent AND status='failed'
+           GROUP BY code ORDER BY count(*) DESC,code LIMIT 1),'unknown')::text AS top_failure_code
+FROM outcomes;
+
+-- name: ListAdminCapacityCandidates :many
+-- Inspect the same assignment, reservation, admission and serialization
+-- constraints as ClaimAgentTask, without acquiring execution locks. Report
+-- shortage only if every waiting attempt has a proven blocker.
+WITH candidates AS (
+ SELECT a.id FROM agent a
+ JOIN organization_workspace ow ON ow.workspace_id=a.workspace_id
+ WHERE ow.organization_id=sqlc.arg(organization_id)::uuid
+   AND (sqlc.narg(cursor_id)::uuid IS NULL OR a.id>sqlc.narg(cursor_id))
+   AND (EXISTS (SELECT 1 FROM agent_task_queue q WHERE q.agent_id=a.id AND q.status='queued'
+         AND q.queued_at<=sqlc.arg(cutoff)::timestamptz)
+     OR EXISTS (SELECT 1 FROM admin_alert opened WHERE opened.organization_id=ow.organization_id
+        AND opened.rule='capacity_shortage' AND opened.subject_id=a.id AND opened.condition_active))
+ ORDER BY a.id LIMIT sqlc.arg(batch_limit)::int
+), availability AS (
+ SELECT a.id AS subject_id, q.id AS task_id,q.queued_at,
+  CASE
+   WHEN q.id IS NULL THEN 'empty'
+   WHEN q.queued_at IS NULL OR q.queued_at>sqlc.arg(observed_at)::timestamptz THEN 'unknown'
+   WHEN a.runtime_id IS NULL OR a.runtime_id IS DISTINCT FROM q.runtime_id OR r.id IS NULL THEN 'no_runtime'
+   WHEN r.visibility='private' AND r.owner_id IS DISTINCT FROM a.owner_id THEN 'permission_unavailable'
+   WHEN i.lifecycle='active' AND i.admission='stopped' THEN 'admission_stopped'
+   WHEN b.id IS NOT NULL AND i.id IS NULL THEN 'unknown'
+   WHEN b.id IS NOT NULL AND (i.lifecycle<>'active' OR NOT EXISTS (
+     SELECT 1 FROM "user" u JOIN user_password_credential c ON c.user_id=u.id
+     JOIN member m ON m.user_id=u.id AND m.workspace_id=b.workspace_id
+     WHERE u.id=b.principal_user_id AND u.disabled_at IS NULL AND NOT c.must_change_password AND c.session_version=b.auth_version
+       AND NOT (u.id::text=ANY(sqlc.arg(temporarily_disabled_user_ids)::text[]) OR lower(btrim(COALESCE(u.email,''), E' \t\n\r\013\f\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000'))=ANY(sqlc.arg(temporarily_disabled_user_emails)::text[]))
+       AND EXISTS (SELECT 1 FROM daemon_token dt WHERE dt.installation_binding_id=b.id
+         AND dt.installation_binding_epoch=b.binding_epoch AND dt.user_id=b.principal_user_id
+         AND dt.auth_version=b.auth_version AND dt.workspace_id=b.workspace_id AND dt.daemon_id=b.daemon_id
+         AND dt.expires_at>sqlc.arg(observed_at)::timestamptz)
+   )) THEN 'permission_unavailable'
+   WHEN q.execution_binding_id IS NOT NULL AND (q.execution_binding_id IS DISTINCT FROM b.id
+     OR q.execution_binding_epoch IS DISTINCT FROM b.binding_epoch) THEN 'permission_unavailable'
+   WHEN b.id IS NULL AND EXISTS (SELECT 1 FROM installation_daemon_binding history
+     WHERE history.workspace_id=r.workspace_id AND history.daemon_id=r.daemon_id) THEN 'permission_unavailable'
+   WHEN r.status='offline' THEN 'runtime_unavailable'
+   WHEN r.status<>'online' OR r.last_seen_at IS NULL OR r.last_seen_at>sqlc.arg(observed_at)::timestamptz THEN 'unknown'
+   WHEN r.last_seen_at<sqlc.arg(fresh_since)::timestamptz THEN 'runtime_unavailable'
+   WHEN EXISTS (SELECT 1 FROM collaboration_runtime_reservation cr WHERE cr.execution_workspace_id=r.workspace_id
+     AND cr.daemon_id=r.daemon_id AND cr.released_at IS NULL) THEN 'reserved'
+   WHEN (SELECT count(*) FROM agent_task_queue active WHERE active.agent_id=a.id
+            AND active.status IN ('dispatched','running','waiting_local_directory'))
+      + (SELECT count(*) FROM collaboration_runtime_reservation cr WHERE cr.agent_id=a.id AND cr.released_at IS NULL)
+      >=a.max_concurrent_tasks THEN 'concurrency_full'
+   WHEN EXISTS (SELECT 1 FROM agent_task_queue active WHERE active.agent_id=a.id
+      AND active.status IN ('dispatched','running','waiting_local_directory') AND
+      (active.issue_id=q.issue_id OR active.chat_session_id=q.chat_session_id OR
+        (q.issue_id IS NULL AND q.chat_session_id IS NULL AND q.autopilot_run_id IS NULL
+        AND active.issue_id IS NULL AND active.chat_session_id IS NULL AND active.autopilot_run_id IS NULL))) THEN 'serialization'
+   ELSE 'available'
+  END::text AS reason
+ FROM candidates c JOIN agent a ON a.id=c.id
+ LEFT JOIN agent_task_queue q ON q.agent_id=a.id AND q.status='queued'
+ LEFT JOIN agent_runtime r ON r.id=q.runtime_id AND r.workspace_id=a.workspace_id
+ LEFT JOIN installation_daemon_binding b ON b.workspace_id=r.workspace_id AND b.daemon_id=r.daemon_id
+   AND b.principal_user_id=r.owner_id AND b.state='active'
+ LEFT JOIN managed_installation i ON i.id=b.installation_id AND i.organization_id=sqlc.arg(organization_id)::uuid
+   AND i.deployment_id=sqlc.narg(deployment_id)::uuid
+)
+SELECT subject_id,count(task_id)::bigint AS queued,
+ (array_agg(queued_at ORDER BY queued_at,task_id))[1]::timestamptz AS oldest_queued_at,
+ (array_agg(reason ORDER BY queued_at,task_id))[1]::text AS oldest_reason,
+ bool_or(reason='available')::boolean AS available,
+ bool_or(reason='unknown')::boolean AS uncertain
+FROM availability GROUP BY subject_id ORDER BY subject_id;

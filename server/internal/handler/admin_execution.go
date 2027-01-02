@@ -2,17 +2,18 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
-	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 func adminTimestamp(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }
@@ -49,6 +50,7 @@ func (h *Handler) AdminTasks(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	params := adminTaskParams(identity, p)
+	params.Model, params.KnownReasons = p.Filters["model"], adminFailureCodes
 	if params.Problem == "long_queue" || params.Problem == "long_run" {
 		thresholds, err := service.LoadAdminAlertThresholds(ctx, h.Queries, identity.OrganizationID)
 		if err != nil {
@@ -112,7 +114,19 @@ func (h *Handler) AdminTask(w http.ResponseWriter, r *http.Request) {
 		adminError(w, r, 404, "admin_not_found", "The execution was not found")
 		return
 	}
-	writeJSON(w, 200, adminExecutionResponse(rows[0], service.PlatformRoleAllows(identity.Role, service.PlatformActionCancel)))
+	response := adminExecutionResponse(rows[0], service.PlatformRoleAllows(identity.Role, service.PlatformActionCancel))
+	if rows[0].Status == "failed" {
+		followup, err := h.Queries.GetAdminExecutionFollowup(ctx, db.GetAdminExecutionFollowupParams{
+			OrganizationID: identity.OrganizationID, TaskID: rows[0].ID, AsOf: adminTimestamp(now),
+		})
+		if err == nil {
+			response["followup"] = map[string]string{"id": uuidToString(followup.ID), "kind": followup.Kind, "status": followup.Status}
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			adminServiceError(w, r, err)
+			return
+		}
+	}
+	writeJSON(w, 200, response)
 }
 
 func adminExecutionResponse(row db.ListAdminTasksRow, canWrite bool) map[string]any {
@@ -130,17 +144,20 @@ func adminExecutionResponse(row db.ListAdminTasksRow, canWrite bool) map[string]
 	var failure *string
 	if row.Status == "failed" || row.FailureReason.Valid {
 		code := "unknown"
-		for _, known := range taskfailure.AllReasons() {
-			if string(known) == row.FailureReason.String {
-				code = string(known)
-				break
-			}
+		if adminContains(adminFailureCodes, row.FailureReason.String) {
+			code = row.FailureReason.String
 		}
 		failure = &code
 	}
 	var title *string
 	if row.ContentUrl != "" {
 		title = adminOptionalText(row.Title)
+	}
+	// Apply the same identifier boundary as the model breakdown. A usage
+	// report can contain an arbitrary label rather than a usable model ID.
+	var model *string
+	if adminModelID.MatchString(row.Model) {
+		model = &row.Model
 	}
 	return map[string]any{
 		"id": uuidToString(row.ID), "workspace_id": uuidToString(row.WorkspaceID), "agent_id": uuidToString(row.AgentID), "issue_id": uuidToPtr(row.IssueID), "runtime_id": uuidToPtr(row.RuntimeID), "chat_session_id": uuidToPtr(row.ChatSessionID), "autopilot_run_id": uuidToPtr(row.AutopilotRunID),
@@ -149,7 +166,7 @@ func adminExecutionResponse(row db.ListAdminTasksRow, canWrite bool) map[string]
 		"accountable_user_name": textToPtr(row.AccountableUserName), "execution_installation_name": textToPtr(row.ExecutionInstallationName),
 		"source": row.Source, "status": row.Status, "attempt": row.Attempt, "parent_task_id": uuidToPtr(row.ParentTaskID), "retry_of_task_id": uuidToPtr(row.RetryOfTaskID), "rerun_of_task_id": uuidToPtr(row.RerunOfTaskID), "accountable_user_id": uuidToPtr(row.AccountableUserID),
 		"submitted_installation_id": uuidToPtr(row.SubmittedInstallationID), "execution_installation_id": uuidToPtr(row.ExecutionInstallationID), "created_at": timestampToString(row.CreatedAt), "dispatched_at": timestampToPtr(row.DispatchedAt), "started_at": timestampToPtr(row.StartedAt), "completed_at": timestampToPtr(row.CompletedAt),
-		"provider": adminOptionalText(row.Provider), "model": adminOptionalText(row.Model), "failure_code": failure, "usage": usage, "title": title, "content_access": row.ContentUrl != "", "content_url": adminOptionalText(row.ContentUrl), "allowed_actions": actions, "state_version": strconv.FormatInt(row.StateVersion, 10), "execution_fence": adminTaskFenceResponse(row.RuntimeID, row.DispatchedAt, row.StateVersion),
+		"provider": adminOptionalText(row.Provider), "model": model, "failure_code": failure, "usage": usage, "title": title, "content_access": row.ContentUrl != "", "content_url": adminOptionalText(row.ContentUrl), "allowed_actions": actions, "state_version": strconv.FormatInt(row.StateVersion, 10), "execution_fence": adminTaskFenceResponse(row.RuntimeID, row.DispatchedAt, row.StateVersion),
 	}
 }
 

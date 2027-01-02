@@ -95,7 +95,7 @@ func delegatedOperationAction(kind string) string {
 		return PlatformActionConfigureAlerts
 	case "alert.acknowledge", "alert.assign", "alert.close":
 		return PlatformActionAlerts
-	case "operation.claim", "operation.handoff", "operation.review":
+	case "operation.claim", "operation.handoff", "operation.review", "operation.offer", "operation.accept", "operation.return":
 		return PlatformActionReview
 	case "task.cancel":
 		return PlatformActionCancel
