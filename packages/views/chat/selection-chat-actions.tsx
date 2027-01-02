@@ -6,17 +6,15 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useChatStore } from "@multica/core/chat";
 import { selectionChatSessionOptions } from "@multica/core/chat/selection-queries";
 import { chatKeys } from "@multica/core/chat/queries";
-import { useWorkspacePaths } from "@multica/core/paths";
 import { isSelectionScopeCurrent, selectionSourceAccessOptions, useSelectionActionStore, type SelectionOperation } from "@multica/core/selection-actions";
 import { Button } from "@multica/ui/components/ui/button";
 import { DialogFooter } from "@multica/ui/components/ui/dialog";
 import { SelectionExcerptPreview } from "../selection-actions/excerpt-preview";
-import { useNavigation } from "../navigation";
 import { useT } from "../i18n";
 import { ChatInput } from "./components/chat-input";
 import { AgentPicker } from "./components/new-chat-button";
 import { useChatController } from "./components/use-chat-controller";
-import { isFloatingChatRouteSuppressed } from "./floating-chat-visibility";
+import { useSelectionChatDestination } from "./use-selection-chat-destination";
 
 /** Hosted inside the shared action card; no second modal or global new-chat draft. */
 export function SelectionChatActions({ operation, onClose, onDiscard, sourceBlocked = false }: {
@@ -26,8 +24,7 @@ export function SelectionChatActions({ operation, onClose, onDiscard, sourceBloc
   sourceBlocked?: boolean;
 }) {
   const { t } = useT("selection-actions");
-  const navigation = useNavigation();
-  const paths = useWorkspacePaths();
+  const { openChat, floating } = useSelectionChatDestination();
   const qc = useQueryClient();
   const c = useChatController({ isActive: false, selectionOperation: operation });
   const sessions = useMemo(() => c.sessions.filter((session) => session.status !== "archived"), [c.sessions]);
@@ -52,13 +49,9 @@ export function SelectionChatActions({ operation, onClose, onDiscard, sourceBloc
       ?? (state.operation?.id === operation.id ? state.operation : null);
   };
   const current = () => isSelectionScopeCurrent(operation.scope) && !!liveOperation();
-  const openChat = (sessionId: string) => {
+  const openSession = (sessionId: string) => {
     if (!current()) return;
-    const chat = useChatStore.getState();
-    chat.setActiveSession(sessionId);
-    if (!chat.floatingChatEnabled || isFloatingChatRouteSuppressed(navigation.pathname, paths.chat())) {
-      navigation.push(`${paths.chat()}?session=${encodeURIComponent(sessionId)}`);
-    } else chat.setOpen(true);
+    openChat(sessionId);
     onClose();
   };
   const append = async () => {
@@ -72,7 +65,7 @@ export function SelectionChatActions({ operation, onClose, onDiscard, sourceBloc
         setFailed(true); return;
       }
       if (!useSelectionActionStore.getState().update(operation.id, operation.scope, { targetId: session.id })) return;
-      openChat(session.id);
+      openSession(session.id);
     } catch { if (current()) setFailed(true); }
     finally { if (current()) setChecking(false); }
   };
@@ -107,7 +100,10 @@ export function SelectionChatActions({ operation, onClose, onDiscard, sourceBloc
     </> : <>
       <div className="flex min-h-0 flex-col gap-2.5 group-data-[maximized=true]/popup:flex-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-body text-foreground">{t(($) => $.chat.question_hint)}</p>
+          <p className="min-w-0 flex-1 basis-60 text-body text-foreground">
+            {operation.sessionId || locked ? t(($) => $.chat.question_hint)
+              : floating ? t(($) => $.chat.ask_floating_hint) : t(($) => $.chat.ask_page_hint)}
+          </p>
           {!operation.sessionId && <AgentPicker agents={c.availableAgents} userId={c.user?.id} currentAgentId={operation.targetId}
             onSelect={(agent) => { if (!locked && current()) useSelectionActionStore.getState().update(operation.id, operation.scope, { targetId: agent.id }); }}
             triggerRender={<Button variant="outline" disabled={locked} className="pointer-coarse:min-h-11" aria-label={c.activeAgent ? `${t(($) => $.chat.choose_agent)}: ${c.activeAgent.name}` : t(($) => $.chat.choose_agent)} />}
@@ -119,6 +115,7 @@ export function SelectionChatActions({ operation, onClose, onDiscard, sourceBloc
         <ChatInput embedded draftKeyOverride={operation.draftKey} editorKeyOverride={`selection-chat:${operation.id}`}
           disabled={sourceBlocked || locked || !c.activeAgent || c.isAgentArchived || c.isAgentAccessRevoked || !c.isAgentRuntimeBound}
           noAgent={!c.activeAgent}
+          noAgentPlaceholder={!operation.sessionId && c.availableAgents.length > 0 ? t(($) => $.chat.choose_agent_hint) : undefined}
           agentArchived={c.isAgentArchived}
           agentAccessRevoked={c.isAgentAccessRevoked}
           agentRuntimeRequired={!c.isAgentRuntimeBound}
@@ -130,7 +127,7 @@ export function SelectionChatActions({ operation, onClose, onDiscard, sourceBloc
             if (!current()) return false;
             if (accepted) {
               const sessionId = liveOperation()?.sessionId;
-              if (sessionId) openChat(sessionId);
+              if (sessionId) openSession(sessionId);
             } else setFailed(true);
             return accepted;
           }} />
@@ -140,8 +137,8 @@ export function SelectionChatActions({ operation, onClose, onDiscard, sourceBloc
       {saved && <p role="status" className="text-body">{operation.execution === "queued" ? t(($) => $.task.queued) : t(($) => $.task.accepted)}</p>}
       {(operation.sessionId || unknown) && <DialogFooter>
         <Button variant="outline" className="pointer-coarse:min-h-11" onClick={() => {
-          if (operation.sessionId) openChat(operation.sessionId);
-          else { void qc.invalidateQueries({ queryKey: chatKeys.sessions(operation.scope.workspaceId) }); navigation.push(paths.chat()); onClose(); }
+          if (operation.sessionId) openSession(operation.sessionId);
+          else { void qc.invalidateQueries({ queryKey: chatKeys.sessions(operation.scope.workspaceId) }); openChat(); onClose(); }
         }}>{unknown ? t(($) => $.chat.check_result) : t(($) => $.chat.open_chat)}</Button>
       </DialogFooter>}
     </>}

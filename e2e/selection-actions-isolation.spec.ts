@@ -14,7 +14,7 @@ const selected = "Private selection isolated to its original workspace";
 const question = "Keep this unsent question with its original private excerpt";
 const filename = "selection-isolation-private-material.txt";
 const toolbar = (page: Page) => page.getByRole("toolbar", { name: "Actions for selected text", exact: true });
-const askDialog = (page: Page) => page.getByRole("dialog", { name: "Ask about this", exact: true });
+const askDialog = (page: Page) => page.getByRole("dialog", { name: "Ask AI about this", exact: true });
 const resume = (page: Page) => page.getByRole("button", { name: "Resume unfinished action", exact: true });
 
 function workspaceRailEntry(scope: Page | Locator, workspace: Workspace, includeHidden = false) {
@@ -93,7 +93,7 @@ test("native Ask retains an in-flight upload in its original workspace and acros
     page.on("request", observeWrite);
     const reply = page.locator('[data-selection-source="chat_reply"]').filter({ hasText: selected });
     await selectExcerpt(page, reply, selected);
-    await toolbar(page).getByRole("button", { name: "Ask about this", exact: true }).click();
+    await toolbar(page).getByRole("button", { name: "Ask AI", exact: true }).click();
     const ask = askDialog(page);
     await expect(ask).not.toContainText("Unselected private context");
     await ask.getByRole("button", { name: "Choose agent", exact: true }).click();

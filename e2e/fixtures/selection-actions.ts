@@ -116,7 +116,7 @@ export async function selectionTaskJourney(page: Page, session: SelectionSession
   await page.keyboard.press("Tab");
   await expect(menu(page).getByRole("button", { name: "Quote in chat", exact: true })).toBeFocused();
   await page.keyboard.press("ArrowRight");
-  await expect(menu(page).getByRole("button", { name: "Ask about this", exact: true })).toBeFocused();
+  await expect(menu(page).getByRole("button", { name: "Ask AI", exact: true })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(menu(page)).toHaveCount(0);
   await selectExcerpt(page, description, "Saved description excerpt");
@@ -224,8 +224,8 @@ export async function selectionChatJourney(page: Page, session: SelectionSession
   expect(await session.api.requestJSON<unknown[]>(`/api/chat/sessions/${original.id}/messages`)).toHaveLength(2);
 
   await selectExcerpt(page, reply, "Private reply excerpt");
-  await menu(page).getByRole("button", { name: "Ask about this", exact: true }).click();
-  const ask = page.getByRole("dialog", { name: "Ask about this", exact: true });
+  await menu(page).getByRole("button", { name: "Ask AI", exact: true }).click();
+  const ask = page.getByRole("dialog", { name: "Ask AI about this", exact: true });
   await expect(ask).not.toContainText("Keep my existing draft");
   await expect(ask).not.toContainText(attachmentName);
   await expect(ask).not.toContainText("Private history outside");

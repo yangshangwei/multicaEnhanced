@@ -1,18 +1,46 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { Ellipsis, ListPlus, MessageSquareQuote, Plus, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@multica/ui/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@multica/ui/components/ui/dropdown-menu";
 import { usePopupVisibility } from "@multica/ui/components/ui/popup-visibility";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/ui/tooltip";
 import { captureSelectionScope, isSelectionScopeCurrent, useSelectionActionStore, type SelectionAction, type SelectionExcerpt, type SelectionScope } from "@multica/core/selection-actions";
+import { useSelectionChatDestination } from "../chat/use-selection-chat-destination";
 import { useT } from "../i18n";
 import { captureSourceSelection, isSelectionSourceVisible } from "./capture-selection";
 
 export type SelectionSourceMetadata = Omit<SelectionExcerpt, "version" | "text" | "capturedAt">;
 export interface SelectionActionRequest { action: SelectionAction; excerpt: SelectionExcerpt; scope: SelectionScope }
 interface CapturedSelection { excerpt: SelectionExcerpt; scope: SelectionScope; range: Range; focus: HTMLElement | null }
+
+function AskTooltip() {
+  const { t } = useT("selection-actions");
+  const { floating } = useSelectionChatDestination();
+  return floating ? t(($) => $.menu.ask_floating_hint) : t(($) => $.menu.ask_hint);
+}
+
+function ChatActionButton({ hint, inline, onClick, children }: {
+  hint: ReactNode;
+  inline: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  const hintId = useId();
+  const [open, setOpen] = useState(false);
+  return <Tooltip open={open} onOpenChange={setOpen}>
+    <TooltipTrigger
+      aria-describedby={open ? hintId : undefined}
+      render={<Button size="sm" variant="ghost" onClick={onClick} />}
+    >
+      {children}
+    </TooltipTrigger>
+    <TooltipContent id={hintId} role="tooltip" side={inline ? "top" : "bottom"}>{hint}</TooltipContent>
+  </Tooltip>;
+}
 
 /** A registered source owns capture; the core operation store owns the handoff. */
 export function SelectionSource({ source, resolveMetadata, renderExtraActions, workspaceId, canCapture, inlineActions = false, className, children, onAction }: {
@@ -111,14 +139,15 @@ export function SelectionSource({ source, resolveMetadata, renderExtraActions, w
       }
     };
     document.addEventListener("pointerdown", dismissOutside, true);
-    document.addEventListener("keydown", keyboard);
+    // Handle Escape before a focused tooltip consumes it. More owns its own Escape.
+    document.addEventListener("keydown", keyboard, true);
     document.addEventListener("selectionchange", dismissSelection);
     window.addEventListener("scroll", dismissScroll, true);
     window.addEventListener("resize", dismissScroll);
     window.addEventListener("blur", dismissBlur);
     return () => {
       document.removeEventListener("pointerdown", dismissOutside, true);
-      document.removeEventListener("keydown", keyboard);
+      document.removeEventListener("keydown", keyboard, true);
       document.removeEventListener("selectionchange", dismissSelection);
       window.removeEventListener("scroll", dismissScroll, true);
       window.removeEventListener("resize", dismissScroll);
@@ -179,14 +208,29 @@ export function SelectionSource({ source, resolveMetadata, renderExtraActions, w
       buttons[next]?.focus();
     }}
   >
-    <Button size="sm" variant="ghost" onClick={() => void launch("quote")}>{t(($) => $.menu.quote)}</Button>
-    <Button size="sm" variant="ghost" onClick={() => void launch("ask")}>{t(($) => $.menu.ask)}</Button>
-    <Button size="sm" variant="ghost" onClick={() => void launch("create_issue")}>{t(($) => $.menu.create_issue)}</Button>
+    <ChatActionButton hint={t(($) => $.menu.quote_hint)} inline={inlineActions} onClick={() => void launch("quote")}>
+      <MessageSquareQuote aria-hidden className="size-3.5" />
+      {t(($) => $.menu.quote)}
+    </ChatActionButton>
+    <ChatActionButton hint={<AskTooltip />} inline={inlineActions} onClick={() => void launch("ask")}>
+      <Sparkles aria-hidden className="size-3.5 text-brand" />
+      {t(($) => $.menu.ask)}
+    </ChatActionButton>
+    <Button size="sm" variant="ghost" onClick={() => void launch("create_issue")}>
+      <Plus aria-hidden className="size-3.5" />
+      {t(($) => $.menu.create_issue)}
+    </Button>
     {renderExtraActions?.({ excerpt: current.excerpt, close: () => close(false) })}
     <DropdownMenu open={moreOpen} onOpenChange={setMoreOpen}>
-      <DropdownMenuTrigger render={<Button size="sm" variant="ghost" />}>{t(($) => $.menu.more)}</DropdownMenuTrigger>
+      <DropdownMenuTrigger render={<Button size="sm" variant="ghost" />}>
+        <Ellipsis aria-hidden className="size-3.5" />
+        {t(($) => $.menu.more)}
+      </DropdownMenuTrigger>
       <DropdownMenuContent data-selection-action-popup="" align="end">
-        <DropdownMenuItem onClick={() => void launch("append_issue")}>{t(($) => $.menu.append_issue)}</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => void launch("append_issue")}>
+          <ListPlus aria-hidden className="size-3.5" />
+          {t(($) => $.menu.append_issue)}
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   </div> : null;

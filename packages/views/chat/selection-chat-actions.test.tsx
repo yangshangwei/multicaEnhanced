@@ -13,7 +13,10 @@ vi.mock("@multica/core/selection-actions", () => ({
   selectionSourceAccessOptions: () => ({ queryKey: ["source"] }),
   useSelectionActionStore: { getState: () => ({ operation: h.operation, operations: h.operation ? [h.operation] : [], update: (_id: string, _scope: unknown, patch: object) => { h.operation = { ...h.operation!, ...patch }; return true; } }) },
 }));
-vi.mock("@multica/core/chat", () => ({ useChatStore: { getState: () => ({ activeSessionId: h.activeSessionId, floatingChatEnabled: h.floating, setActiveSession: h.active, setOpen: h.open }) } }));
+vi.mock("@multica/core/chat", () => {
+  const getState = () => ({ activeSessionId: h.activeSessionId, floatingChatEnabled: h.floating, setActiveSession: h.active, setOpen: h.open });
+  return { useChatStore: Object.assign((select: (state: ReturnType<typeof getState>) => unknown) => select(getState()), { getState }) };
+});
 vi.mock("@multica/core/chat/selection-queries", () => ({ selectionChatSessionOptions: () => ({ queryKey: ["target"] }) }));
 vi.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({ fetchQuery: h.query, invalidateQueries: vi.fn() }) }));
 vi.mock("@multica/core/paths", () => ({
@@ -76,12 +79,24 @@ describe("selection chat action handoff", () => {
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Quote and open chat" })); });
     expect(h.active).not.toHaveBeenCalled(); expect(h.send).not.toHaveBeenCalled(); expect(h.close).not.toHaveBeenCalled();
   });
-  it("uses an independent question draft and opens the created session only after acceptance", async () => {
+  it("uses an independent question draft and opens the accepted session in place in the inbox", async () => {
+    h.pathname = "/account";
     h.operation = { ...operation("ask"), targetId: "agent" };
     render(<SelectionChatActions operation={h.operation} onClose={h.close} />);
+    expect(screen.getByText(/a floating window on this page/)).toBeVisible();
     expect(screen.getByTestId("input")).toHaveAttribute("data-draft-key", "selection:op"); expect(h.active).not.toHaveBeenCalled();
     await act(async () => { fireEvent.click(screen.getByTestId("input")); });
     expect(h.active).toHaveBeenCalledWith("created"); expect(h.close).toHaveBeenCalledOnce();
+    expect(h.open).toHaveBeenCalledWith(true);
+    expect(h.push).not.toHaveBeenCalled();
+  });
+  it.each([["/space/chat", true], ["/account", false]] as const)("describes the chat page for %s with floating enabled=%s", (path, floating) => {
+    h.pathname = path;
+    h.floating = floating;
+    h.operation = operation("ask");
+    render(<SelectionChatActions operation={h.operation} onClose={h.close} />);
+    expect(screen.getByText(/on the AI Chat page/)).toBeVisible();
+    expect(screen.queryByText(/floating window/)).toBeNull();
   });
   it("retains an unknown first-send result and cannot submit it again", () => {
     h.operation = { ...operation("ask"), targetId: "agent", sessionId: "created", status: "unknown" };
@@ -101,7 +116,7 @@ describe("selection chat action handoff", () => {
     expect(h.active).not.toHaveBeenCalled(); expect(h.close).not.toHaveBeenCalled();
   });
   it("opens the floating chat window in place from the unified inbox when floating chat is enabled", async () => {
-    h.pathname = "/account/inbox";
+    h.pathname = "/account";
     h.floating = true;
     h.operation = operation("quote");
     render(<SelectionChatActions operation={h.operation} onClose={h.close} />);

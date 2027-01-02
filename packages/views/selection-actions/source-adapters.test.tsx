@@ -94,7 +94,7 @@ describe("selection source adapters", () => {
       </CollaborationDescriptionSelectionSource>,
     );
     select(screen.getByText("collab description"));
-    fireEvent.click(screen.getByRole("button", { name: "Ask about this" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ask AI" }));
     await waitFor(() => expect(mocks.begin).toHaveBeenCalledWith("ask", expect.objectContaining({
       text: "collab description",
       visibility: "collaboration",
@@ -163,7 +163,7 @@ describe("selection source adapters", () => {
     selection.addRange(range);
     fireEvent.pointerUp(codeEl);
 
-    fireEvent.click(screen.getByRole("button", { name: "Ask about this" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ask AI" }));
     await waitFor(() => expect(mocks.begin).toHaveBeenCalledWith("ask", expect.objectContaining({
       text: "const token = sign();\nreturn token",
       visibility: "workspace",

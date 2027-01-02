@@ -1579,6 +1579,11 @@ describe("ChatInput send keeps composer focus", () => {
 // agent is the one this user may no longer run — and "create an agent" would then
 // send them to build a second agent they do not need.
 describe("ChatInput revoked-access placeholder", () => {
+  it("can prompt for an agent selection when agents are already available", () => {
+    renderInput({ disabled: true, noAgent: true, noAgentPlaceholder: "Choose an agent, then enter your question" });
+    expect(editorProps.last?.placeholder).toBe("Choose an agent, then enter your question");
+  });
+
   it("names the revoked permission rather than the archived-session reason", () => {
     renderInput({ disabled: true, agentAccessRevoked: true });
 

@@ -51,12 +51,12 @@ To interrupt, click the stop button next to the input. Content already returned 
 
 ## Actions for selected text
 
-On Web and Desktop, selecting text in a saved **issue description**, an ordinary **task comment**, or a completed **agent reply** opens an in-place action menu so you can act on the excerpt without copy-pasting or losing your place:
+On Web and Desktop, selecting text in a saved **issue description**, an ordinary **task comment**, or a completed **agent reply** opens a menu of actions for that selection.
 
 | Action | What it does | Notes |
 | --- | --- | --- |
 | **Quote in chat** | Inserts the excerpt into an existing conversation's composer | Choose the target conversation explicitly; unsent drafts and attachments are preserved, and the entry clears automatically once inserted |
-| **Ask about this** | Starts a focused question to an agent about the excerpt | Creates an isolated private conversation lazily when sent; the quoted text is attached as reference material |
+| **Ask AI** | Choose an agent and ask about the selected text or code | Sending your question starts a new private chat with the selection as reference. From Inbox or Collaboration, the chat opens in a floating window by default. If floating chat is off, it opens on the AI Chat page |
 | **Create issue** | Turns the excerpt into a new issue | Defaults to **Create only**; switch to **Create and start** (with execution target preview) and optionally **Set as my default** |
 | **More → Add to existing issue** | Appends the excerpt to an existing issue | Pick the target issue from the inline dropdown; defaults to **Save note** (no execution), or choose **Request processing** |
 
@@ -69,7 +69,7 @@ If a request times out or its outcome is unconfirmed, Multica retains your draft
 ### Privacy and visibility boundaries
 
 - When you run **Create issue** or **Add to existing issue** from a private **Chat** reply, only the excerpt shown in the preview is shared with members who can view the target issue; the source link never grants access to your private conversation.
-- When you run **Quote in chat** or **Ask about this** from an issue or comment, only the selected text and materials you explicitly add are sent to that private conversation.
+- When you run **Quote in chat** or **Ask AI** from an issue or comment, only the selected text and materials you explicitly add are sent to that private conversation.
 
 ## Organize the conversation list
 

@@ -71,8 +71,13 @@ describe("selection workspace host", () => {
   it("uses a comfortable expanded frame for the ask dialog", () => {
     mocks.operation = { ...mocks.operation!, action: "ask", targetId: "agent" };
     renderWithI18n(<SelectionActionHost />);
-    expect(screen.getByRole("dialog")).toHaveAttribute("data-popup-size-variant", "comfortable");
+    expect(screen.getByRole("dialog", { name: "Ask AI about this" })).toHaveAttribute("data-popup-size-variant", "comfortable");
     expect(screen.getByRole("button", { name: "Expand dialog" })).toBeInTheDocument();
+  });
+  it("names the Chinese question dialog separately from the short toolbar action", () => {
+    mocks.operation = { ...mocks.operation!, action: "ask" };
+    renderWithI18n(<SelectionActionHost />, { locale: "zh-Hans" });
+    expect(screen.getByRole("dialog", { name: "向 AI 提问" })).toBeVisible();
   });
   it("keeps the quote dialog compact without a maximize control", () => {
     mocks.operation = { ...mocks.operation!, action: "quote" };

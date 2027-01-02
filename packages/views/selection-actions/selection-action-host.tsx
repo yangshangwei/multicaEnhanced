@@ -2,7 +2,7 @@
 
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronUp, Layers, ListPlus, MessageCircleQuestion, MessageSquareQuote, PlusCircle, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Layers, ListPlus, MessageSquareQuote, Plus, Sparkles, X } from "lucide-react";
 import { useAuthStore } from "@multica/core/auth";
 import { discardSelectionChatDraft } from "@multica/core/chat/selection-draft";
 import { clearSelectionIssueDraft } from "@multica/core/issues/stores/selection-draft-store";
@@ -146,8 +146,8 @@ export function SelectionActionHost({ workspaceSwitcher }: { workspaceSwitcher?:
   const actionIcon = (record: SelectionOperation) => {
     const iconClassName = "size-3.5 shrink-0 text-muted-foreground";
     if (record.action === "quote") return <MessageSquareQuote className={iconClassName} aria-hidden="true" />;
-    if (record.action === "ask") return <MessageCircleQuestion className={iconClassName} aria-hidden="true" />;
-    if (record.action === "create_issue") return <PlusCircle className={iconClassName} aria-hidden="true" />;
+    if (record.action === "ask") return <Sparkles className="size-3.5 shrink-0 text-brand" aria-hidden="true" />;
+    if (record.action === "create_issue") return <Plus className={iconClassName} aria-hidden="true" />;
     return <ListPlus className={iconClassName} aria-hidden="true" />;
   };
 
@@ -374,7 +374,13 @@ function SelectionActionDestination({ operation, onClose, onDiscard, workspaceSw
         closeLabel={t(($) => $.host.close)}
       >
         <DialogHeader>
-          <DialogTitle>{operation.action === "quote" ? t(($) => $.menu.quote) : t(($) => $.menu.ask)}</DialogTitle>
+          <DialogTitle className="flex items-center gap-2">
+            {operation.action === "quote" ? (
+              <><MessageSquareQuote aria-hidden className="size-4" />{t(($) => $.menu.quote)}</>
+            ) : (
+              <><Sparkles aria-hidden className="size-4 text-brand" />{t(($) => $.chat.ask_title)}</>
+            )}
+          </DialogTitle>
           <DialogDescription>{t(($) => $.chat.privacy)}</DialogDescription>
         </DialogHeader>
         {sourceFeedback}

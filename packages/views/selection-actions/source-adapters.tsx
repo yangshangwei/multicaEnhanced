@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { Copy, Link2 } from "lucide-react";
 import { toast } from "sonner";
 import type { CollaborationComment } from "@multica/core/collaboration";
 import { accountPath, paths, useCurrentWorkspace, useWorkspaceScope } from "@multica/core/paths";
@@ -247,6 +248,7 @@ export function SourceCodeSelectionSource({
               variant="ghost"
               onClick={() => void handleCopy(pathRef)}
             >
+              <Copy aria-hidden className="size-3.5" />
               {t(($) => $.menu.copy_path_ref)}
             </Button>
             {directUrl && (
@@ -255,6 +257,7 @@ export function SourceCodeSelectionSource({
                 variant="ghost"
                 onClick={() => void handleCopy(directUrl)}
               >
+                <Link2 aria-hidden className="size-3.5" />
                 {t(($) => $.menu.copy_link)}
               </Button>
             )}

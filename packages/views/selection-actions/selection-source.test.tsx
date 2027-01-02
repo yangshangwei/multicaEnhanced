@@ -7,9 +7,15 @@ import { SelectionSource, type SelectionSourceMetadata } from "./selection-sourc
 
 const mocks = vi.hoisted(() => ({
   valid: true,
+  floating: true,
   scope: { server: "server", viewerId: "viewer", workspaceId: "workspace", generation: 1 },
   hydrate: vi.fn(), begin: vi.fn(), error: vi.fn(),
 }));
+vi.mock("@multica/core/chat", () => ({
+  useChatStore: (select: (state: { floatingChatEnabled: boolean }) => unknown) => select({ floatingChatEnabled: mocks.floating }),
+}));
+vi.mock("@multica/core/paths", () => ({ useWorkspacePaths: () => ({ chat: () => "/space/chat" }) }));
+vi.mock("../navigation", () => ({ useNavigation: () => ({ pathname: "/account" }) }));
 vi.mock("@multica/core/selection-actions", () => ({
   captureSelectionScope: (workspaceId: string) => mocks.valid && workspaceId === mocks.scope.workspaceId ? mocks.scope : null,
   isSelectionScopeCurrent: () => mocks.valid,
@@ -43,6 +49,7 @@ function selectText(keyboard = false) {
 
 beforeEach(() => {
   mocks.valid = true;
+  mocks.floating = true;
   mocks.hydrate.mockReset().mockResolvedValue(true);
   mocks.begin.mockReset().mockReturnValue({ id: "operation" });
   mocks.error.mockClear();
@@ -52,6 +59,34 @@ afterEach(() => { document.getSelection()?.removeAllRanges(); vi.restoreAllMocks
 
 // The capture helper owns DOM boundary/serialization cases; this suite owns menu wiring and focus.
 describe("SelectionSource", () => {
+  it("distinguishes quoting from asking AI with icons and Chinese tooltips without losing the selection", async () => {
+    const user = userEvent.setup();
+    renderWithI18n(<Example inline />, { locale: "zh-Hans" });
+    selectText();
+    const toolbar = within(screen.getByRole("toolbar"));
+    for (const name of ["引用到对话", "问 AI", "建任务", "更多"]) {
+      expect(toolbar.getByRole("button", { name }).querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+    }
+    const quote = toolbar.getByRole("button", { name: "引用到对话" });
+    await user.hover(quote);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("将选中文字添加到已有对话的草稿中");
+    await user.unhover(quote);
+    const ask = toolbar.getByRole("button", { name: "问 AI" });
+    await user.hover(ask);
+    await screen.findByText("在浮窗中新建对话，围绕选中文字提问");
+    expect(ask).toHaveAccessibleDescription("在浮窗中新建对话，围绕选中文字提问");
+    expect(mocks.begin).not.toHaveBeenCalled();
+    await user.click(ask);
+    expect(mocks.begin).toHaveBeenCalledExactlyOnceWith("ask", expect.objectContaining({ text: "selected excerpt" }), mocks.scope);
+  });
+  it("describes a new chat without promising a window when floating chat is off", async () => {
+    mocks.floating = false;
+    const user = userEvent.setup();
+    renderWithI18n(<Example />, { locale: "zh-Hans" });
+    selectText();
+    await user.hover(screen.getByRole("button", { name: "问 AI" }));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("在新对话中围绕选中文字提问");
+  });
   it("prepares the selected action only after an explicit click", async () => {
     const user = userEvent.setup(); renderWithI18n(<Example />); selectText();
     const menu = screen.getByRole("toolbar", { name: "Actions for selected text" });
@@ -91,7 +126,7 @@ describe("SelectionSource", () => {
   it("lets keyboard users enter the toolbar, navigate actions and restore source focus", async () => {
     const user = userEvent.setup(); renderWithI18n(<Example />); const element = selectText(true);
     await user.tab(); expect(screen.getByRole("button", { name: "Quote in chat" })).toHaveFocus();
-    await user.keyboard("{ArrowRight}"); expect(screen.getByRole("button", { name: "Ask about this" })).toHaveFocus();
+    await user.keyboard("{ArrowRight}"); expect(screen.getByRole("button", { name: "Ask AI" })).toHaveFocus();
     await user.keyboard("{End}"); expect(screen.getByRole("button", { name: "More" })).toHaveFocus();
     await user.keyboard("{Home}"); expect(screen.getByRole("button", { name: "Quote in chat" })).toHaveFocus();
     await user.keyboard("{Escape}"); expect(screen.queryByRole("toolbar")).not.toBeInTheDocument(); expect(element).toHaveFocus();
@@ -113,7 +148,7 @@ describe("SelectionSource", () => {
     clean = true; selectText();
     let finish!: (ready: boolean) => void;
     mocks.hydrate.mockImplementationOnce(() => new Promise<boolean>((resolve) => { finish = resolve; }));
-    await user.click(screen.getByRole("button", { name: "Ask about this" }));
+    await user.click(screen.getByRole("button", { name: "Ask AI" }));
     mocks.valid = false;
     await act(async () => finish(true));
     expect(mocks.begin).not.toHaveBeenCalled();

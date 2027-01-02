@@ -2,7 +2,10 @@
   "menu": {
     "label": "Actions for selected text",
     "quote": "Quote in chat",
-    "ask": "Ask about this",
+    "quote_hint": "Add the selected text to a draft in an existing chat",
+    "ask": "Ask AI",
+    "ask_hint": "Ask about the selected text in a new chat",
+    "ask_floating_hint": "Ask about the selected text in a new floating chat",
     "create_issue": "Create issue",
     "more": "More",
     "append_issue": "Add to existing issue",
@@ -82,8 +85,12 @@
     "switch_workspace_hint": "Switching workspace discards the current unsaved draft"
   },
   "chat": {
+    "ask_title": "Ask AI about this",
+    "ask_floating_hint": "AI will use the selected text to answer your question. When you send it, a new chat opens in a floating window on this page.",
+    "ask_page_hint": "AI will use the selected text to answer your question. When you send it, a new chat opens on the AI Chat page.",
     "choose_session": "Choose conversation",
     "choose_agent": "Choose agent",
+    "choose_agent_hint": "Choose an agent, then enter your question",
     "append_draft": "Quote and open chat",
     "open_chat": "Open conversation",
     "question_hint": "Write your question; quoted text is reference material.",

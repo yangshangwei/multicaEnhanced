@@ -2,7 +2,10 @@
   "menu": {
     "label": "选中文字的操作",
     "quote": "引用到对话",
-    "ask": "问一问",
+    "quote_hint": "将选中文字添加到已有对话的草稿中",
+    "ask": "问 AI",
+    "ask_hint": "在新对话中围绕选中文字提问",
+    "ask_floating_hint": "在浮窗中新建对话，围绕选中文字提问",
     "create_issue": "建任务",
     "more": "更多",
     "append_issue": "补充到已有任务",
@@ -82,8 +85,12 @@
     "switch_workspace_hint": "切换目标工作空间后会清空当前未提交草稿"
   },
   "chat": {
+    "ask_title": "向 AI 提问",
+    "ask_floating_hint": "AI 会结合选中文字回答你的问题。发送后，新对话会在当前页面的浮窗中打开。",
+    "ask_page_hint": "AI 会结合选中文字回答你的问题。发送后，新对话会在 AI 对话页面打开。",
     "choose_session": "选择对话",
     "choose_agent": "选择智能体",
+    "choose_agent_hint": "请先选择智能体，再输入问题",
     "append_draft": "引用并打开对话",
     "open_chat": "打开对话",
     "question_hint": "填写你的问题，引用文字仅作为参考材料。",
